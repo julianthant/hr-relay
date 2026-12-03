@@ -8,6 +8,8 @@ import type { ElementId, ObservationId } from "../../../../rules/identity/ids.js
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { clickWithMutationCapability } from "../../browser-shared/mutation-click.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
+import { taskFailer } from "../../../../workflow-kit/task.js";
+import { KualiStageSeparationFinalization } from "../../../../models/systems/kuali/stage-separation-finalization.js";
 import {
   KUALI_ACTION_LIST_DOCUMENT_LINK,
   KUALI_ACTION_LIST_MATCHED_NUMBER,
@@ -29,9 +31,7 @@ import {
   KualiDocumentNumberSchema,
   KualiRrssDocumentDriverSchema,
 } from "../../../../models/ui/kuali-rrss-document.js";
-import type {
-  KualiRrssDocumentDriver,
-} from "../../../../models/ui/kuali-rrss-document.js";
+import type { KualiRrssDocumentDriver } from "../../../../models/ui/kuali-rrss-document.js";
 import {
   KUALI_BLANK_OPTION_TEXT,
   KUALI_RRSS_DEPARTMENT_FIELD,
@@ -95,6 +95,7 @@ const KUALI_HOST = "ucsd.kualibuild.com";
 const NAVIGATION_TIMEOUT_MS = 60_000;
 const STATE_TIMEOUT_MS = 30_000;
 const FIELD_TIMEOUT_MS = 10_000;
+const failFinalizationStage = taskFailer(KualiStageSeparationFinalization);
 
 // Save issues submitDocumentV2; status saved requests persistence without advancing the workflow.
 const KUALI_GRAPHQL_PATH = "/app/api/v0/graphql";
@@ -109,7 +110,6 @@ const SUBMIT_OBSERVE_TIMEOUT_MS = 30_000;
 
 /** The private marker the model-commit barrier stamps on the staged control. */
 const STAGED_PROPS_MARKER = "__hrautoStagedProps";
-
 
 const INTERNAL_DIVISION_FIELD = "Division*";
 const INTERNAL_EMPLOYEE_TYPE_FIELD = "Employee Type*";
@@ -1356,8 +1356,12 @@ export function createKualiRrssDocumentDriver(assertCurrent: () => void, page: P
       documentNumber: target.documentNumber,
     });
     assertCurrent();
+    if (view.observedEid !== target.emplId) {
+      failFinalizationStage("subject-mismatch", `Kuali document ${view.documentNumber} displays a different EID than the run named`, {
+        subject: target.emplId,
+      });
+    }
     const before = await readFinalizationFields(view.documentNumber);
-
     // Preserve the comments read upstream; a changed field must refuse instead of overwriting an edit.
     if (before.fields.timekeeperComments !== target.variables.observedExistingComments) {
       throw new KualiCommentsChangedError({
@@ -1368,8 +1372,6 @@ export function createKualiRrssDocumentDriver(assertCurrent: () => void, page: P
     }
     const conflict = kualiFinalizationConflictReason(target, before.fields);
     if (conflict !== undefined) throw new Error(conflict);
-    // **S55.** Refuse an option the live control does not offer, and record the
-    // whole list it did offer.
     if (!before.departmentOptions.includes(fields.department)) {
       throw new KualiDepartmentOptionNotOfferedError({
         documentNumber: view.documentNumber,
@@ -1378,7 +1380,6 @@ export function createKualiRrssDocumentDriver(assertCurrent: () => void, page: P
       });
     }
 
-    // ONE pass, every field, from the staged variables only.
     assertCurrent();
     const departmentControl = await exactlyOne(assertCurrent, page, KUALI_RRSS_DEPARTMENT_FIELD);
     assertCurrent();
@@ -1472,7 +1473,6 @@ export function createKualiRrssDocumentDriver(assertCurrent: () => void, page: P
     assertCurrent();
     await stageText(KUALI_RRSS_TIMEKEEPER_COMMENTS_FIELD, fields.timekeeperComments, "timekeeper comments", view.documentNumber);
 
-    // Every control read back, against the exact staged field set.
     assertCurrent();
     const after = await readFinalizationFields(view.documentNumber);
     const mismatches = compareKualiFinalizationFields(fields, after.fields);
