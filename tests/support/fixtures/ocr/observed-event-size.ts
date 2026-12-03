@@ -9,6 +9,7 @@ import { observationLeafPaths, resolveObservationOrigin } from "../../../../src/
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
+import { childRunOutcomeSchema } from "../../../../src/models/workflow/graph.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -36,6 +37,9 @@ import { sourceFixture, READING_ID, SOURCE_RUN_ID, READ_AT } from "./source-page
 
 const LIMIT = 262_144;
 const captureSchema = z.strictObject({ review: ReadOcrReviewSeed.input, result: ReadOcrResult.input });
+const canonicalCaptureSchema = captureSchema.extend({
+  result: ReadOcrResult.input.extend({ outcomes: z.array(childRunOutcomeSchema(PersonLookupResultSchema)) }),
+});
 const employee = (index: number) => ({ name: `Example${String.fromCharCode(65 + Math.floor(index / 26), 65 + index % 26)}, Avery`, eid: String(10800000 + index) });
 
 function filledPages(pageCount: number) {
@@ -69,7 +73,7 @@ function sizingDescriptor(capture: z.output<typeof captureSchema>) {
     input: captureSchema, output: captureSchema, subject: { kind: "none", reason: "Deterministic synthetic byte measurement" }, errorCodes: ["INCONSISTENT_INPUTS"],
     scenarios: ["ocr/observed-size"], freshness: { defaultMaxAgeMs: Infinity, defaultOverride: "forbidden" }, provenance: { default: "live" }, example: capture });
   return compileWorkflow(defineWorkflow({ id: "ocr", version: 1, code: "oc", label: "OCR size fixture", icon: "FileScan", category: "documents",
-    input: captureSchema, canonicalInput: defineCanonicalInput(captureSchema, captureSchema, [capture]), inputSubject: "document",
+    input: captureSchema, canonicalInput: defineCanonicalInput(captureSchema, canonicalCaptureSchema, [capture]), inputSubject: "document",
     surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [], scenarios: ["ocr/observed-size"],
     identity: { matchKey: input => input.review.readingId }, presentation: { title: () => "Synthetic OCR size fixture" },
     role: defineWorkflowRole({ kind: "standalone" }), steps: ({ task, result }) => {

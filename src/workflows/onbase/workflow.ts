@@ -1,7 +1,7 @@
 import { ONBASE_EXAMPLE_INPUT } from "../../models/systems/onbase/import-document.js";
 import { defineCanonicalInput } from "../../models/workflow/canonical-input.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
-import { OnbaseWorkflowInputSchema } from "../../models/workflows/onbase/input.js";
+import { OnbaseWorkflowCanonicalInputSchema, OnbaseWorkflowInputSchema } from "../../models/workflows/onbase/input.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
@@ -9,7 +9,7 @@ import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { onbaseSourcePageDefinition } from "./steps/source-page/step.js";
 import { onbaseImportDocumentDefinition } from "./steps/import-document/step.js";
 
-export const OnbaseCanonicalInput = defineCanonicalInput(OnbaseWorkflowInputSchema, OnbaseWorkflowInputSchema, [ONBASE_EXAMPLE_INPUT]);
+export const OnbaseCanonicalInput = defineCanonicalInput(OnbaseWorkflowInputSchema, OnbaseWorkflowCanonicalInputSchema, [ONBASE_EXAMPLE_INPUT]);
 export const onbaseWorkflow = defineWorkflow({
   requiredWorkbookFields: [],
   id: "onbase", version: 1, code: "ob", label: "OnBase Emergency Contact", icon: "Upload", category: "documents",
