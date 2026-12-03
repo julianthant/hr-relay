@@ -11,6 +11,7 @@ import { OCR_EXTRACTION_REQUEST_HASH, OCR_EXTRACTION_RESPONSE_HASH, OcrExtractio
 import { ProviderAdapterOutcomeSchema } from "../../../models/providers/providers.js";
 import { ChatGptAccountError, ChatGptResourceClosureUnprovedError, type ChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
 import { ChatGptCredentialError } from "../../storage/configuration/chatgpt-credential-repository.js";
+import { CHATGPT_OCR_PROVIDER_POLICY } from "./provider-client.js";
 
 export const CHATGPT_OCR_PROVIDER_ID = "chatgpt-subscription";
 export const CHATGPT_OCR_MODEL = "gpt-6.1-sol";
@@ -95,7 +96,7 @@ export function createChatGptOcrAdapter(deps: ChatGptOcrPageDependencies) {
   const reader = createChatGptOcrPageReader(deps);
   return Object.freeze({
     capability: "ocr.extract" as const,
-    policy: Object.freeze({ kind: "chatgpt-subscription-only" as const, timeoutMs: 120_000 }),
+    policy: CHATGPT_OCR_PROVIDER_POLICY,
     async invoke(request: ProviderRequestEnvelope, options: ProviderCallOptions) {
       const capturedAt = deps.clock.now().toISOString();
       const outcome = (response: unknown, providerRequestId?: string) => ProviderAdapterOutcomeSchema.parse({ response,
