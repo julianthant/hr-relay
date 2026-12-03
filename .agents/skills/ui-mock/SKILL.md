@@ -12,7 +12,7 @@ metadata:
 
 # ui-mock — variants in the real dashboard
 
-Read [DESIGN.md](../../../src/dashboard/DESIGN.md), the
+Read [DESIGN.md](../../../DESIGN.md), the
 [dashboard instructions](../../../src/dashboard/AGENTS.md) and [MOCKS.md](../../../src/dashboard/MOCKS.md)
 first. Open the specimen page (`npm run web`, then `http://localhost:5174/kit.html`) before choosing
 primitives.
