@@ -13,8 +13,10 @@ export async function chatGptFixture(ownedAdmission?: RuntimeAdmission, profileF
   if (admission === undefined) throw new Error("actual profile fixture admission required");
   const root = admission.stateRoot;
   const clock = manualClock(new Date("2026-10-12T12:00:00.000Z"));
+  const rsaStart = performance.now();
   const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "fixture-key", alg: "RS256", use: "sig" };
+  const rsaSetupMs = performance.now() - rsaStart;
   let nonce = "", count = 0;
   const calls: { url: string; init: RequestInit }[] = [];
   let claimsPatch: { [key: string]: unknown } = {}, grantedScopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -63,7 +65,7 @@ export async function chatGptFixture(ownedAdmission?: RuntimeAdmission, profileF
     await service.close();
     await profile?.close();
   }
-  return { root, admission, clock, service, repository, transport, calls, callback, connected, cleanup,
+  return { root, admission, clock, service, repository, transport, calls, callback, connected, cleanup, rsaSetupMs,
     setClaims(patch: { [key: string]: unknown }) { claimsPatch = patch; },
     setModels(value: unknown) { models = value; }, setModelsHook(hook: (init?: RequestInit) => Promise<Response>) { modelsHook = hook; },
     setScopes(scopes: string) { grantedScopes = scopes; }, setSse(value: string) { sse = value; },
