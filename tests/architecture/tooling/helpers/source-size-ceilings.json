@@ -36,7 +36,6 @@
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 889,
     "src/dashboard/kit/kit-page.tsx": 1473,
     "src/dashboard/state/run-wiring-adapter.ts": 1161,
-    "src/dashboard/surfaces/intake/intake.tsx": 1434,
     "src/dashboard/surfaces/queue/queue.tsx": 1179,
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 506,
     "src/dashboard/surfaces/run-start/run-start.tsx": 741,
