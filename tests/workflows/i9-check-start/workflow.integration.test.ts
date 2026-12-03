@@ -32,12 +32,10 @@ describe("I-9 Start worksheet choices", () => {
     { multiSheet: "conflicting", rerun: true },
     { multiSheet: "blank-pps-id", rerun: false },
   ] as const)("takes the selected second-sheet values ($multiSheet, interrupted Rerun $rerun)", async ({ multiSheet, rerun }) => {
-    const f = await world.fixture({ multiSheet });
+    const f = await world.fixture({ multiSheet, singlePdf: true });
     const signal = new AbortController().signal;
-    for (let index = 0; index < 2; index++) {
-      await f.canonical.execute(f.run, signal);
-      f.approveNext();
-    }
+    await f.canonical.execute(f.run, signal);
+    f.approveNext();
     const { run: parked } = await f.canonical.execute(f.run, signal);
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
     const authority = f.database.authority;
