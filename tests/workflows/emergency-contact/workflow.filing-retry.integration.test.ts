@@ -8,13 +8,16 @@ import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/
 
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
-afterAll(world.releaseTemplates);
+afterAll(() => world.releaseSources());
 const options = { failures: 0, filingFailures: 1 };
 let template: Awaited<ReturnType<typeof world.prepareTemplate>>;
 type Fixture = Awaited<ReturnType<typeof world.reopenTemplate>>;
 let f: Fixture;
 // Both people Save; the first person's OnBase session open fails once, before any Import, and the parent is still open.
-beforeAll(async () => { template = await world.prepareTemplate(options); });
+beforeAll(async () => {
+  template = await world.prepareTemplate(options);
+  await world.cleanup();
+});
 beforeEach(async () => { f = await world.reopenTemplate(template, options); });
 const signal = () => new AbortController().signal;
 
