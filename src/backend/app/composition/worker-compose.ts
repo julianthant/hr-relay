@@ -8,7 +8,7 @@ import { createNominatimGeocodeAdapter } from "../../processing/providers/geocod
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
 import type { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
-import { CHATGPT_OCR_PROVIDER_POLICY, type ChatGptOcrAdapter } from "../../processing/providers/provider-client.js";
+import { CHATGPT_OCR_PROVIDER_POLICY } from "../../processing/providers/chatgpt-ocr-policy.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
@@ -75,6 +75,8 @@ import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
 
 export { createTimeoutDeadlineScheduler };
+
+type WorkerOcrAdapter = Parameters<typeof createRunResourcesFactory>[0]["ocr"];
 
 // Worker stdout carries ids, states, codes and counts only; every other task field stays in the run log.
 const STDOUT_LOG_FIELDS: ReadonlySet<string> = new Set(["runId", "workerId", "nodeId", "taskId", "requestId", "writeIntentId", "attempt",
@@ -440,11 +442,12 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
 
-  let ocrAdapter: ChatGptOcrAdapter | undefined;
-  const ocr = Object.freeze<ChatGptOcrAdapter>({
+  let ocrAdapter: WorkerOcrAdapter | undefined;
+  const ocr = Object.freeze<WorkerOcrAdapter>({
     capability: "ocr.extract",
     policy: CHATGPT_OCR_PROVIDER_POLICY,
     async invoke(request, options) {
+      options.signal.throwIfAborted();
       if (ocrAdapter === undefined) {
         const [{ createChatGptAccountService }, { createChatGptOcrAdapter, CHATGPT_OCR_MODEL }] = await Promise.all([
           import("../../accounts/chatgpt-account-service.js"),

@@ -10,7 +10,6 @@ import type { Clock } from "../../../rules/time/clock.js";
 export type ChatGptOcrAdapter = ProviderAdapter<"ocr.extract"> & Readonly<{
   policy: Readonly<{ kind: "chatgpt-subscription-only"; timeoutMs: number }>;
 }>;
-export const CHATGPT_OCR_PROVIDER_POLICY = Object.freeze({ kind: "chatgpt-subscription-only", timeoutMs: 120_000 } as const);
 export type ProviderAdapterRegistry = Readonly<{ [C in Exclude<ProviderCapabilityId, "ocr.extract">]?: ProviderAdapter<C> } & { "ocr.extract"?: ChatGptOcrAdapter }>;
 export interface ProviderRequestIdFactory { next(): string }
 export interface ProviderClientDependencies {
