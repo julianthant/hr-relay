@@ -49,7 +49,7 @@ it("admits a store written by the pre-initials build as retired history without 
   try {
     const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
     const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-    const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+    const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
     const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
     const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
     const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
@@ -135,7 +135,7 @@ async function parseRecord(row: string | undefined) {
 async function readBack(f: PredecessorStore, check: (database: AuthorityDatabase, admission: ProfileAdmission) => Promise<void>) {
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createCredentialStore } = await import("../../../../src/backend/storage/configuration/credential-store.js");
   const lifetime = await RuntimeLifetimeLock.acquire(0);
