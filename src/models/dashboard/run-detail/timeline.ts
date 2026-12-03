@@ -15,7 +15,7 @@ import { SpanNotRunReasonSchema } from "../../events/types.js";
 export const TimelineNotRunReasonSchema = SpanNotRunReasonSchema;
 
 /** How long ONE step took, or why that is not a number: the executor's own span measurement for the SAME `(attempt, spanPath)` identity, never a wall-clock reconstruction. */
-export const TimelineDurationSchema = z.discriminatedUnion("state", [
+const TimelineDurationSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), ms: z.number().int().nonnegative() }),
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
 ]);
@@ -73,13 +73,13 @@ export const TimelineEventWireSchema = z.strictObject({
 const TimelineStepStateSchema = z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped", "replayed"]);
 
 /** WHERE a replayed step's stored fact came from — the checkpoint row's own identity, never a derived one, with the claim generation absent for a row that names none. */
-export const TimelineReplaySourceSchema = z.strictObject({
+const TimelineReplaySourceSchema = z.strictObject({
   attempt: z.number().int().positive(),
   claimGeneration: z.number().int().positive().optional(),
 });
 
 /** One displayed substep, with the exact node IDs whose events belong to it. */
-export const TimelineStepMemberWireSchema = z.strictObject({
+const TimelineStepMemberWireSchema = z.strictObject({
   nodeId: NodeIdSchema.optional(),
   additionalNodeIds: z.array(NodeIdSchema).min(1).optional(),
   categoryKey: TimelineCategoryKeySchema.optional(),
@@ -121,7 +121,7 @@ export const TypedValueMarkSchema = z.enum(["Typed by hand", "From the earlier r
 export type TypedValueMark = z.infer<typeof TypedValueMarkSchema>;
 
 /** The values typed in place of a step's reading, each under the label it was typed with. */
-export const TimelineTypedValuesWireSchema = z.strictObject({
+const TimelineTypedValuesWireSchema = z.strictObject({
   title: z.literal("Operator-entered values"),
   reading: z.literal("Not run, typed by hand"),
   fields: z.array(z.union([
@@ -135,7 +135,7 @@ export const TimelineTypedValuesWireSchema = z.strictObject({
 export type TimelineTypedValuesWire = z.infer<typeof TimelineTypedValuesWireSchema>;
 
 /** A step whose nodes read values typed for another step names them. */
-export const TimelineUsesTypedWireSchema = z.strictObject({
+const TimelineUsesTypedWireSchema = z.strictObject({
   line: z.string().min(1),
   labels: z.array(z.string().min(1)).min(1),
 }).superRefine((uses, context) => {
