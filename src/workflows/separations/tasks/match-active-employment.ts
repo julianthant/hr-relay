@@ -3,7 +3,7 @@ import {
   MatchActiveEmploymentOutputSchema,
   SeparationsMatchActiveEmployment,
 } from "../../../models/workflows/separations/match-active-employment.js";
-import { selectSeparationEmployment } from "../../../rules/separations/employment-selection.js";
+import { selectSeparationEmployment } from "../../../rules/separations/index.js";
 
 /** The employment fold's refusal, executed. The gate still shows every row (match-identity carries the classification); this node decides which employment the form names. */
 export const matchActiveEmploymentTask = defineTask(SeparationsMatchActiveEmployment, {

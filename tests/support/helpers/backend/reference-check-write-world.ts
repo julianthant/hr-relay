@@ -19,7 +19,7 @@ import type { ActionDescriptorWire } from "../../../../src/models/dashboard/acti
 import type { WorkbookActiveSelectionSchema } from "../../../../src/models/dashboard/workbook-library.js";
 import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandRequestSchema, GateArmAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
