@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, vi } from "vitest";
-import { appendProfileSelectionChange, importLocalDebugLogViaWriter, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendProfileSelectionChange, importLocalDebugLog, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../src/models/profiles/profile.js";
 import { debugTimelineFixture as fixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 const AT = new Date("2026-10-10T12:00:00.000Z");
@@ -26,7 +26,7 @@ it("refuses to log a selection transition when the installed package version can
   } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });
 
-it("keeps closed, value-free profile transition evidence when the local spool transfers into SQLite", async () => {
+it("keeps closed, value-free profile transition evidence when the local spool transfers into SQLite", () => {
   const root = mkdtempSync(join(tmpdir(), "relay-profile-log-"));
   try {
     const change = { reason: "profile-logout-requested" as const, oldGeneration: 8, newGeneration: 9 };
@@ -44,14 +44,12 @@ it("keeps closed, value-free profile transition evidence when the local spool tr
       assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, reason: "unknown" }).success, false);
       assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, caller: "src/backend/profiles/profile-session.ts:activate" }).success, false);
     }
-    const { records, repository } = fixture();
-    await assert.rejects(importLocalDebugLogViaWriter(root, () => Promise.reject(new Error("log-writer-unavailable"))), /log-writer-unavailable/u);
+    const { records, repository } = fixture(), get = repository.get.bind(repository);
+    repository.get = () => undefined;
+    assert.throws(() => importLocalDebugLog(root, repository), /verification-failed/u);
     assert.equal(existsSync(join(root, "logs/boot.jsonl")), true);
-    assert.equal(await importLocalDebugLogViaWriter(root, async record => {
-      const result = repository.append(record);
-      if (result.state === "queued") throw new Error("fixture-receipt-unavailable");
-      return result.state;
-    }), 2);
+    repository.get = get;
+    assert.equal(importLocalDebugLog(root, repository), 2);
     assert.equal(records.length, 2);
     assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
   } finally { rmSync(root, { recursive: true, force: true }); }

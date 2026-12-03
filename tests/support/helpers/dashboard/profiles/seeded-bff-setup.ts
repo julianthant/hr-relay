@@ -26,8 +26,6 @@ import type { StartupCleanup } from "../../../../../src/backend/app/composition/
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
-import { openLogDatabases, openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import type { DashboardAppDeps } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { type DashboardApp } from "../../../../../src/backend/transports/http/routes/api.js";
@@ -143,25 +141,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
     try { database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "mock-seeded-bff" }, clock); }
     catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
     held.database = database;
-    // Log rows reach the real log files at publish, so the projection, watcher and Run Detail read what production reads.
-    const { installationId, profileId } = database.getMeta();
-    if (installationId === undefined || profileId === undefined) throw new Error("seeded-log-profile-unbound");
-    const logFiles = openLogDatabases(profile.path, stateRoot);
-    const logReader = openTimelineLogReader(stateRoot, { installationId, profileId }, 1000);
-    const logListeners = new Set<(notes: readonly TimelineEventRecord[]) => void>();
-    let logRevision = 0;
-    const unbindLogs = database.bindLogPublisher(mutation => {
-      const { notes } = logFiles.apply([mutation]);
-      logRevision++;
-      for (const listener of logListeners) queueMicrotask(() => listener(notes));
-    });
-    const logs = { ready: Promise.resolve(), committedRevision: () => logRevision,
-      onTimelineCommitted: (listener: (notes: readonly TimelineEventRecord[]) => void) => {
-        logListeners.add(listener);
-        return () => { logListeners.delete(listener); };
-      } };
-    const timeline = Object.freeze({ ...database.authority.timelineEvents,
-      withReadSnapshot: logReader.withReadSnapshot, page: logReader.page, highWaterMark: logReader.highWaterMark });
 
     const workers = new Map<string, WorkerActivity>();
     held.workers = workers;
@@ -170,9 +149,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       if (cleanupAttempted) { if (cleanupFailure !== undefined) throw cleanupFailure; return; }
       cleanupAttempted = true;
       try {
-        unbindLogs();
-        logReader.close();
-        logFiles.close();
         database.close();
         await profile.close();
         retainedSeededFixtureOwners.delete(held);
@@ -189,7 +165,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
         : input.scriptedRuns === true ? scriptedDescriptorOf(workflowId) : undefined,
     };
     const projection = createRunQueueProjection({
-      timeline,
+      timeline: database.authority.timelineEvents,
       reader: input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock),
       stateRoot,
       clock,
@@ -239,7 +215,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       seedDateNavigation(database, source);
     }
     const selectionServices = await input.prepareSelection?.({database,clock,root});
-    const services = composeFixtureServices({database,timeline,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,
+    const services = composeFixtureServices({database,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,
       scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
     held.services = services;
     const { app, hub, scripted, notificationInbox } = services;
@@ -267,7 +243,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
     });
     const watcherCleanups: StartupCleanup[] = [];
     if (input.scriptedRuns === true) {
-      composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission, logs,
+      composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission,
         lifecycle: services.lifecycle, loggingRepository: database.authority.timelineEvents,
         debugEvents: createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" }) });
     } else projection.rebuildFromAuthority();

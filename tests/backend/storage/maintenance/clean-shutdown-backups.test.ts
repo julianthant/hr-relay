@@ -8,7 +8,7 @@ import { retainCleanShutdownBackups, resumeShutdownBackupRetirement } from "../.
 import { backupLogPaths, verifyBackupBytesAtPath, verifyBackupManifestAtPath, type VerifiedBackup } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 vi.mock("../../../../src/backend/storage/admission/admission-identity.js", () => ({ requireRuntimeAdmission: (input: unknown) => input }));
@@ -44,7 +44,7 @@ function fixture(firstGeneration = 0, sameInstant = false, withLogs = false) {
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding: { installationId, profileId } });
   for (let index = 0; index < 6; index++) {
     const backupFileName = `authority-g${firstGeneration + index}-20261101000000000-${randomUUID()}${index === 5 ? "" : ".shutdown"}.sqlite`;
-    const observed = { applicationId: AUTHORITY_APPLICATION_ID, schemaVersion: withLogs ? CURRENT_AUTHORITY_SCHEMA_VERSION : LOG_DATABASE_CUTOVER_VERSION - 1, installationId, profileId, pageCount: 1, authorityGeneration: firstGeneration + index, authorityContentFingerprint: digest };
+    const observed = { applicationId: AUTHORITY_APPLICATION_ID, schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, installationId, profileId, pageCount: 1, authorityGeneration: firstGeneration + index, authorityContentFingerprint: digest };
     const manifest = AuthorityBackupManifestSchema.parse({ ...observed, kind: "hrauto-authority-backup", manifestVersion: 4, backupFileName,
       sourceDatabaseIdentity: sourceIdentity, createdAt: new Date(Date.parse("2026-11-01T12:00:00.000Z") + (sameInstant ? 0 : index * 1000)).toISOString(), byteSize: 2, sha256: digest,
       ...(withLogs ? { logFiles: { timeline: { byteSize: 2, sha256: digest }, dashboard: { byteSize: 2, sha256: digest } } } : {}),

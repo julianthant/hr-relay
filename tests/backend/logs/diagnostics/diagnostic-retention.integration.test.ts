@@ -18,7 +18,6 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
-import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 
 const DAY_MS = 86_400_000;
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -106,9 +105,8 @@ it("keeps rows and files for not-due, pinned, active, shared and pending diagnos
   }
 });
 
-it("sweeps diagnostics and requests log pruning daily on an unref'd timer and clears it on cleanup", async () => {
+it("sweeps diagnostics and timeline rows daily on an unref'd timer and clears it on cleanup", async () => {
   const fixture = await trustWorld();
-  const logs = captureLogs(fixture.database);
   let timeline: ReturnType<typeof startTimeline> | undefined;
   try {
     const run = fixture.create(820);
@@ -118,12 +116,10 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     const clock = fixture.world.clock;
     createNoteTimelineWriter({ repository, clock, pid: 1 }).emitNote({ workflow: "person-lookup",
       address: { workerId: fixture.workerId, spanPath: fixture.workerId }, level: "step", message: "daily-timeline" });
-    const record = logs.timeline().find(row => row.payload.kind === "note");
-    assert.ok(record);
-    assert.equal(createDebugEventWriter({ repository, clock, build: "test" })
-      .emit({ category: "http", phase: "settled", correlationId: "daily-debug" }).state, "queued");
-    const debug = logs.debug()[0];
-    assert.ok(debug);
+    const record = repository.page({ after: repository.highWaterMark() - 1 })[0];
+    assert.ok(record); assert.equal(record.payload.kind, "note");
+    const { record: debug } = createDebugEventWriter({ repository, clock, build: "test" })
+      .emit({ category: "http", phase: "settled", correlationId: "daily-debug" });
     clock.advanceWall(DAY_MS);
     const bundle = await operatorRequestedCapture(capture.request(run.envelope.runId, '{"daily":true}'));
     clock.advanceWall(29 * DAY_MS);
@@ -131,26 +127,22 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     timeline = startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
-    // Debug entries keep 7 days, so the startup prune already covers the 30-day-old one; the 30-day note is still inside its window.
-    const [startup, ...later] = logs.prunes();
-    assert.deepEqual(later, []);
-    assert.ok(startup?.kind === "prune" && startup.debugBefore !== undefined && startup.timelineBefore !== undefined);
-    assert.ok(startup.debugBefore > debug.retentionDate);
-    assert.ok(startup.timelineBefore <= record.retentionDate);
+    // Debug entries keep 7 days, so the startup sweep already removed the 30-day-old one.
+    assert.equal(repository.get(debug.eventId), undefined);
+    const projectionGeneration = fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration;
     const queueGeneration = fixture.world.projection.generation();
     clock.advanceWall(DAY_MS - 1);
     vi.advanceTimersByTime(DAY_MS - 1);
     assert.ok(fixture.database.authority.diagnosticBundles.get(bundle.bundleId));
     assert.equal(existsSync(capture.path(bundle)), true);
-    assert.equal(logs.prunes().length, 1);
+    assert.ok(repository.get(record.eventId));
 
     clock.advanceWall(1);
     vi.advanceTimersByTime(1);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId), undefined);
     assert.equal(existsSync(capture.path(bundle)), false);
-    const daily = logs.prunes()[1];
-    assert.equal(logs.prunes().length, 2);
-    assert.ok(daily?.kind === "prune" && daily.timelineBefore !== undefined && daily.timelineBefore > record.retentionDate);
+    assert.equal(repository.get(record.eventId), undefined);
+    assert.ok(fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration > projectionGeneration);
     assert.equal(fixture.world.projection.generation(), queueGeneration);
     await timeline.stop();
     assert.equal(vi.getTimerCount(), 0);
@@ -163,7 +155,6 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
 
 it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keeps the timer running", async phase => {
   const fixture = await trustWorld();
-  const logs = captureLogs(fixture.database);
   let timeline: ReturnType<typeof startTimeline> | undefined;
   try {
     const run = fixture.create(820);
@@ -178,7 +169,7 @@ it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keep
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     timeline = startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
-    const failures = () => logs.debug().filter(record =>
+    const failures = () => fixture.database.authority.timelineEvents.debugPage({ limit: 1000 }).filter(record =>
       record.payload.kind === "debug" && record.payload.event.area === "diagnostic-retention");
     assert.equal(failures().length, 1);
     fixture.world.clock.advanceWall(DAY_MS);
