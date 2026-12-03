@@ -13,17 +13,28 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
-import { UcpathReadExactTransaction } from "../../../../../src/models/systems/ucpath/read-exact-transaction.js";
-import { ReadUcpathCheckJobRow } from "../../../../../src/models/workflows/ucpath-check/read-job-row.js";
+import { UcpathReadEmergencyContacts } from "../../../../../src/models/systems/ucpath/read-emergency-contacts.js";
+import { SearchPersonOrg } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { UcpathCheckResult } from "../../../../../src/models/workflows/ucpath-check/input.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
+import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../../../../src/workflow-kit/workflow.js";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
+
+const job = { state: 'found', jobStatus: 'terminated', terminationDate: '09/01/2026' } as const;
+const transaction = { state: 'withdrawn', status: 'Withdrawn', savedDate: '06/10/26 9:12:34.123456AM' } as const;
+const contact = { name: 'Example Contact', relationship: 'Parent', primary: true, phone: '2025550100',
+  address: { kind: 'explicit', fields: { address1: '1 Example Street', address2: null, city: 'Example', state: 'CA', postalCode: '90000', country: null } } };
+const [personExample] = SearchPersonOrg.example.results; assert.ok(personExample);
+const person = { ...personExample, emplId: EXECUTOR_EID, name: 'Example, Alex' };
+const personSearch = { results: [person], selection: { status: 'resolved', selected: person, candidateEids: [person.emplId] } };
+const persistedContacts = { ...UcpathReadEmergencyContacts.example.contacts, emplId: person.emplId,
+  displayedName: person.name, rows: [{ kind: 'contact', rowIndex: 0, effect: contact }] };
 
 function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number) {
     const fixtureEidBase = 10_990_000;
@@ -103,11 +114,14 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
 });
 
 it.each([
-  ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', 'read-transaction', ReadUcpathCheckJobRow.output,
-    { state: 'found', jobStatus: 'terminated', terminationDate: '09/01/2026' }],
-  ['transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' }, 'read-transaction', 'job-row',
-    UcpathReadExactTransaction.output, { state: 'withdrawn', status: 'Withdrawn', savedDate: '06/10/26 9:12:34.123456AM' }],
-] as const)('reads a settled UCPath %s through the served assistant', async (_kind, input, nodeId, skippedNodeId, schema, value) => {
+  ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', { 'job-row': job }, job],
+  ['transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    'read-transaction', { 'read-transaction': transaction }, transaction],
+  ['emergency contacts', { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
+    'read-emergency-contacts', { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
+    { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
+      phone: { type: 'Primary', number: contact.phone }, address: contact.address }] }],
+] as const)('reads a settled UCPath %s through the served assistant', async (kind, input, nodeId, outputs, expected) => {
   await withServedAssistant(async ({ context, transport, clock, origin }) => {
     const { database } = context;
     const { descriptor } = workflowModuleOf('ucpath-check');
@@ -140,27 +154,32 @@ it.each([
       const running = repositories.runs.transition({ runId, claim, expectedVersion: validating.run.version, now,
         lifecycle: { state: 'running', currentNodeId: nodeId, ...claimFields } });
       assert.equal(running.state, 'applied');
-      const checkpoint = RunCheckpointRecordSchema.parse({
-        workflowId: descriptor.id, runId, nodeId, itemId: queued.envelope.itemId, attempt: queued.envelope.attempt,
-        claimGeneration: claim.claimGeneration, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
-        implFingerprint: descriptor.contractFingerprint, writtenAt: now,
-        output: { schemaHash: deriveSchemaHash(schema, 'output'), value },
-        provenance: Object.keys(value).map(path => ({ path, source: 'live', observedAt: now, originalObservedAt: now })),
+      const nodes = descriptorRuntimeNodes(descriptor);
+      const evidence = workflowTerminalResultExecution(descriptor).dependsOn.map(dependency => {
+        const value: unknown = Reflect.get(outputs, dependency);
+        if (value === undefined) return { state: 'not-run', nodeId: dependency, reason: 'condition-false' };
+        const node = nodes.find(candidate => candidate.id === dependency);
+        assert.ok(node?.kind === 'task' && value !== null && typeof value === 'object');
+        const checkpoint = RunCheckpointRecordSchema.parse({
+          workflowId: descriptor.id, runId, nodeId: dependency, itemId: queued.envelope.itemId, attempt: queued.envelope.attempt,
+          claimGeneration: claim.claimGeneration, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+          implFingerprint: descriptor.contractFingerprint, writtenAt: now,
+          output: { schemaHash: deriveSchemaHash(node.uses.output, 'output'), value: node.uses.output.parse(value) },
+          provenance: Object.keys(value).map(path => ({ path, source: 'live', observedAt: now, originalObservedAt: now })),
+        });
+        repositories.runCheckpoints.insert(checkpoint);
+        if (dependency === 'job-row' && expected.state === 'found') {
+          const person = SearchPersonOrgOutputSchema.shape.results.element.parse({ emplId: input.emplId, name: 'Fixtureworker, Current',
+            department: 'Fixture department', jobTitle: 'Fixture title', employeeStatus: expected.jobStatus, hdh: false, hrStatus: 'Terminated',
+            startDate: '', effectiveDate: '', terminationDate: expected.terminationDate, terminationReason: '' });
+          repositories.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ ...checkpoint, nodeId: 'search-person',
+            output: { schemaHash: deriveSchemaHash(SearchPersonOrgOutputSchema, 'output'), value: { results: [person],
+              selection: { status: 'resolved', selected: person, candidateEids: [person.emplId] } } }, provenance: [],
+          }));
+        }
+        return { state: 'resolved', nodeId: checkpoint.nodeId, checkpoint };
       });
-      repositories.runCheckpoints.insert(checkpoint);
-      if (value.state === 'found') {
-        const person = SearchPersonOrgOutputSchema.shape.results.element.parse({ emplId: input.emplId, name: 'Fixtureworker, Current',
-          department: 'Fixture department', jobTitle: 'Fixture title', employeeStatus: value.jobStatus, hdh: false, hrStatus: 'Terminated',
-          startDate: '', effectiveDate: '', terminationDate: value.terminationDate, terminationReason: '' });
-        repositories.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ ...checkpoint, nodeId: 'search-person',
-          output: { schemaHash: deriveSchemaHash(SearchPersonOrgOutputSchema, 'output'), value: { results: [person],
-            selection: { status: 'resolved', selected: person, candidateEids: [person.emplId] } } }, provenance: [],
-        }));
-      }
-      const built = buildRunResult(descriptor, running.run, [
-        { state: 'resolved', nodeId: checkpoint.nodeId, checkpoint },
-        { state: 'not-run', nodeId: skippedNodeId, reason: 'condition-false' },
-      ], clock);
+      const built = buildRunResult(descriptor, running.run, evidence, clock);
       return database.terminalizeSuccess({ result: built.record, authorization: {
         kind: 'done', runId, workflowId: descriptor.id, attempt: built.record.attempt, descriptorVersion: descriptor.version,
         contractFingerprint: descriptor.contractFingerprint, expectedVersion: running.run.version, claim, authorizedAt: now,
@@ -168,8 +187,8 @@ it.each([
       } }, built.authorization).run;
     });
     assert.ok(settled.lifecycle.state === 'terminal' && settled.lifecycle.outcome === 'done');
-    if (value.state === 'found') assert.deepEqual(readCrossCheckResult(database.authority, settled, descriptor),
-      { state: 'found', fields: { eid: input.emplId, name: 'Fixtureworker, Current', date: value.terminationDate } });
+    if (expected.state === 'found') assert.deepEqual(readCrossCheckResult(database.authority, settled, descriptor),
+      { state: 'found', fields: { eid: input.emplId, name: 'Fixtureworker, Current', date: expected.terminationDate } });
 
     let turns = 0;
     transport.setResponse(init => {
@@ -181,7 +200,7 @@ it.each([
       const last = request.input.at(-1);
       if (++turns === 2) {
         assert.ok(last !== undefined && 'type' in last && last.type === 'function_call_output');
-        assert.deepEqual(z.object({ ucpathCheck: UcpathCheckResult }).parse(JSON.parse(last.output)).ucpathCheck, value);
+        assert.deepEqual(z.object({ ucpathCheck: UcpathCheckResult }).parse(JSON.parse(last.output)).ucpathCheck, expected);
       }
       const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'read_run', call_id: 'read_job_row',
         arguments: JSON.stringify({ run: token }), status: 'completed' }]
@@ -189,7 +208,7 @@ it.each([
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
     const client = createDashboardClient({ baseUrl: origin });
-    assert.deepEqual(await send(clientDoor(client), { message: 'Read the job row', subjectRef: `run_${runId}_${settled.version}` }),
+    assert.deepEqual(await send(clientDoor(client), { message: `Read the ${kind}`, subjectRef: `run_${runId}_${settled.version}` }),
       { state: 'answered', text: 'Job row read.' });
     assert.equal(turns, 2);
   });

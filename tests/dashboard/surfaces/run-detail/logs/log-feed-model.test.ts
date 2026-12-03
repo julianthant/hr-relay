@@ -45,5 +45,15 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.equal(matchRanges_m1(drawn, "date 2026").length, 0, "two drawn nodes are not one match");
     assert_m1.equal(matchRanges_m1(drawn, "  ").length, 0);
   });
+
+  it_m1("highlights the original spans when lowercasing expands a character", () => {
+    const drawn = document.createElement("div");
+    drawn.textContent = "İX 😀İx";
+    assert_m1.deepEqual(matchRanges_m1(drawn, "x").map(range => [range.startOffset, range.endOffset, range.toString()]), [
+      [1, 2, "X"],
+      [6, 7, "x"],
+    ]);
+    assert_m1.deepEqual(matchRanges_m1(drawn, "i").map(range => range.toString()), ["İ", "İ"]);
+  });
 });
 }

@@ -277,8 +277,8 @@ function loadNative() {
     });
   }
   return {
-    inspect,
-    securityWitness,
+    inspect, securityWitness,
+    koffi, kernel,
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
       ancestry(path);
@@ -328,6 +328,27 @@ export function assertWindowsPrivateParent(path: string): void {
 export function createWindowsPrivateDirectory(path: string): void { bridge().createDirectory(path); }
 export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
+
+function loadWindowsFileLock() {
+  const { koffi, kernel } = bridge();
+  const fileHandle = koffi.load(null).func("intptr_t uv_get_osfhandle(int fd)");
+  const lock = kernel.func("int __stdcall LockFileEx(intptr_t file, uint32 flags, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
+  const unlock = kernel.func("int __stdcall UnlockFileEx(intptr_t file, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
+  const exclusive = 2;
+  return (fd: number, offset: number): (() => void) => {
+    const handle: unknown = fileHandle(fd);
+    requireFact((typeof handle === "bigint" && handle > 0n) || (typeof handle === "number" && handle > 0), "native-lock-handle-invalid");
+    const overlapped = Buffer.alloc(32);
+    overlapped.writeUInt32LE(offset, 16);
+    requireFact(lock(handle, exclusive, 0, 1, 0, overlapped) !== 0, "native-file-lock-failed");
+    return () => { requireFact(unlock(handle, 0, 1, 0, overlapped) !== 0, "native-file-unlock-failed"); };
+  };
+}
+
+let windowsFileLock: ReturnType<typeof loadWindowsFileLock> | undefined;
+export function lockWindowsFileDescriptor(fd: number, offset: number): () => void {
+  return (windowsFileLock ??= loadWindowsFileLock())(fd, offset);
+}
 
 // Each witness holds its slot through native close and uses at most one Koffi async call at a time.
 const WINDOWS_WITNESS_CONCURRENCY = 8;

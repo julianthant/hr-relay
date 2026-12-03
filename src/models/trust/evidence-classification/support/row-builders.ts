@@ -27,6 +27,10 @@ export function population(scope: EvidenceValueScope, ...paths: readonly string[
   return paths.map((path) => ({ scope, path, classification: "sensitive-hr", transform: "count" }));
 }
 
+export function privateHr(scope: EvidenceValueScope, ...paths: readonly string[]): unknown[] {
+  return paths.map(path => ({ scope, path, classification: "sensitive-hr", transform: "drop" }));
+}
+
 export const workflowInput = (id: string): EvidenceValueScope =>
   ({ kind: "workflow-input", workflowId: WorkflowIdSchema.parse(id) });
 export const workflowResult = (id: string): EvidenceValueScope =>
@@ -41,7 +45,9 @@ export const gateResult = (workflowId: string, gateId: string): EvidenceValueSco
 export const writeProof = (id: string): EvidenceValueScope =>
   ({ kind: "write-proof", taskId: TaskIdSchema.parse(id) });
 
-export const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, workflowInput, workflowResult, taskOutput });
+export const ucpathReadEvidence = declareUcpathReadEvidence({
+  open, person, population, privateHr, workflowInput, workflowResult, taskOutput,
+});
 export const OCR_FORM_PAGE = taskOutput("ocr/extract-form-page");
 
 export function identifierDigest(scope: EvidenceValueScope, ...paths: readonly string[]): unknown[] {

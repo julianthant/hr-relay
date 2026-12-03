@@ -1,10 +1,6 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { gateResult, open, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { gateResult, open, population, privateHr as ocrPrivateLeaves, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
-
-function ocrPrivateLeaves(scope: EvidenceValueScope, ...paths: readonly string[]): unknown[] {
-  return paths.map(path => ({ scope, path, classification: "sensitive-hr", transform: "drop" }));
-}
 
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];

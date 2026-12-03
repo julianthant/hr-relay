@@ -91,13 +91,14 @@ export function renderTextTemplate(
 export const ENTRY_PATTERNS = Object.freeze({
   eid: /^10\d{6}$/,
   "ucpath-transaction": /^(10\d{6})[ \t]+(T\d{6,})$/u,
+  "ucpath-emergency-contacts": /^(10\d{6})[ \t]+emergency-contacts$/iu,
   digits: /^\d+$/,
     /* A Kuali Build document number — `KualiDocumentNumberSchema`'s own three-to-eight-digit rule, pinned equal by a guard so the box cannot accept a shape the workflow refuses. */
   "document-number": /^\d{3,8}$/,
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
   "non-empty": /\S/,
 });
-export const EntryPatternNameSchema = z.enum(["eid", "ucpath-transaction", "digits", "document-number", "email", "non-empty"]);
+export const EntryPatternNameSchema = z.enum(["eid", "ucpath-transaction", "ucpath-emergency-contacts", "digits", "document-number", "email", "non-empty"]);
 export type EntryPatternName = z.infer<typeof EntryPatternNameSchema>;
 
 /** The operator's words for each pattern, declared beside the regex so words and rule move together and a guard pins the two key sets equal. */
@@ -105,6 +106,8 @@ const ENTRY_PATTERN_PROSE = Object.freeze({
   eid: { one: "an employee ID", many: "employee IDs", shape: "eight digits beginning 10" },
   "ucpath-transaction": { one: "a UCPath transaction lookup", many: "UCPath transaction lookups",
     shape: "an employee ID followed by a space and a transaction number beginning with T" },
+  "ucpath-emergency-contacts": { one: "a UCPath emergency contact lookup", many: "UCPath emergency contact lookups",
+    shape: "an employee ID followed by a space and emergency-contacts" },
   digits: { one: "a number", many: "numbers", shape: "digits only" },
   "document-number": {
     one: "a Kuali document number",
@@ -204,12 +207,11 @@ export function parseInputRunText(
       throw new Error(spec.unmatched ?? `input-run entry ${String(index)} ("${sourceText}") matched no parser rule`);
     }
     const values = new Map<string, SurfaceValue>();
-    if (rule.secondCapture === undefined) {
-      values.set(rule.emit, { kind: "text", text: sourceText });
-    } else {
-      const [, first, second] = ENTRY_PATTERNS["ucpath-transaction"].exec(sourceText) ?? [];
+    const match = rule.when.kind === "pattern" ? ENTRY_PATTERNS[rule.when.pattern].exec(sourceText) : null;
+    const [, first, second] = match ?? [];
+    values.set(rule.emit, { kind: "text", text: first ?? sourceText });
+    if (rule.secondCapture !== undefined) {
       if (first === undefined || second === undefined) throw new Error("UCPath transaction lookup is missing an employee ID or a transaction number.");
-      values.set(rule.emit, { kind: "text", text: first });
       values.set(rule.secondCapture, { kind: "text", text: second });
     }
     const captured = new Set(values.keys());
