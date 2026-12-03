@@ -1,6 +1,21 @@
 {
   "modules": [
     {
+      "folder": "src/rules/commands",
+      "interfaces": [
+        "src/rules/commands/commands.ts",
+        "src/rules/commands/command-groups.ts",
+        "src/rules/commands/command-lifecycle.ts",
+        "src/rules/commands/lifecycle-command-id.ts"
+      ],
+      "private": [
+        "src/rules/commands/command-effects.ts",
+        "src/rules/commands/command-records.ts",
+        "src/rules/commands/families/*.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/kit",
       "interfaces": ["src/dashboard/kit/kit-page.tsx"],
       "private": ["src/dashboard/kit/sections/**"],
