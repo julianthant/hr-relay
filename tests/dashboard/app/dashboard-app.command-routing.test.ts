@@ -136,13 +136,12 @@ it("a refused queue command's bell entry opens that run and leaves the list", as
   assert.ok(entry() === undefined, "an opened local result is cleared");
 });
 
-it("Logs Stop on a running member sends cancel from run detail after both confirmations", async () => {
+it("Logs Stop on a running member sends cancel from run detail after one confirmation", async () => {
   const row = FIXTURE_DAY_WIRE.queueSurfaces.find(surface => surface.title === "EID 10480021"); assert.ok(row);
   const f = await mountApp(`/?day=${FIXTURE_DAY_WIRE.day}&run=${row.runId}&section=logs`, servedLogsComposition, true);
   const stop = await vi.waitFor(() => button(f.host, "Stop EID 10480021"));
   await click(stop);
-  await click(dialogButton("Stop"));
-  assert.equal(f.sent.length, 0, "the served cancel confirmation still asks");
+  assert.equal(f.sent.length, 0, "Stop asks before sending a command");
   await click(dialogButton("Cancel the run"));
   assert.equal(f.sent.length, 1);
   assertRunCommand(f.sent[0], "cancel", row, "run-detail");
