@@ -5,12 +5,14 @@ import type { UcpathPersonSelection as UcpathPersonSelection_m0 } from "../../..
 import type { KualiEidField as KualiEidField_m0 } from "../../../src/models/ui/kuali-separation-document.js";
 import type { UcpathTerminationProof as UcpathTerminationProof_m0 } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { EidSchema as EidSchema_m0 } from "../../../src/rules/identity/ids.js";
-import { resolveSeparationSubject as resolveSeparationSubject_m0 } from "../../../src/rules/separations/separation-subject.js";
-import { verifyTerminationReceipt as verifyTerminationReceipt_m0 } from "../../../src/rules/separations/termination-receipt.js";
+import {
+  resolveSeparationSubject as resolveSeparationSubject_m0,
+  verifyTerminationReceipt as verifyTerminationReceipt_m0,
+  assertTerminationReceipt as assertTerminationReceipt_m1,
+} from "../../../src/rules/separations/index.js";
 
 import assert_m1 from "node:assert/strict";
 import { describe as describe_m1,it as it_m1 } from "vitest";
-import { assertTerminationReceipt as assertTerminationReceipt_m1 } from "../../../src/rules/separations/termination-receipt.js";
 
 
 {

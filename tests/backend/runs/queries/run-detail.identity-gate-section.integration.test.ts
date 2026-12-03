@@ -25,17 +25,19 @@ import { IdentityGateAnswerRequestSchema, type CommandRequest, type IdentityGate
 import { deriveStableUuid } from "../../../../src/rules/identity/identifiers.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { ApprovedIdentitySubjectSchema, IdentityApprovalResultSchema, verifyIdentityApproval } from "../../../../src/rules/separations/identity-approval.js";
+import {
+  ApprovedIdentitySubjectSchema,
+  IdentityApprovalResultSchema,
+  verifyIdentityApproval,
+  type IdentityEvidencePacket,
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../../src/rules/separations/index.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../../../src/models/workflows/separations/verify-identity-approval.js";
 import { IdentityGateDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { SeparationsCanonicalInput } from "../../../../src/workflows/separations/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import type { IdentityEvidencePacket } from "../../../../src/rules/separations/identity-evidence.js";
-import {
-buildIdentityEvidencePacket,
-deriveIdentityEvidenceDigest,
-} from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import {

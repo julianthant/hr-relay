@@ -6,7 +6,7 @@ import {
 import {
   auditTerminationTypeOptionList,
   resolveTerminationType,
-} from "../../../rules/separations/termination-type.js";
+} from "../../../rules/separations/index.js";
 
 /** §4a's refusal, executed: nothing decides here, the map does; ORDER matters — the option-list drift check runs before the lookup, because a republished control makes every match suspect. */
 export const matchTerminationTypeTask = defineTask(SeparationsMatchTerminationType, {

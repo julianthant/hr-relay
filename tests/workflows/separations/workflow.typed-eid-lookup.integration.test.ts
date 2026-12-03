@@ -20,8 +20,11 @@ import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoi
 import { MatchIdentityOutputSchema } from "../../../src/models/workflows/separations/match-identity.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../src/rules/identity/ids.js";
 import { failureCodeFromTaskCode } from "../../../src/models/failures/error-catalog.js";
-import { buildIdentityEvidencePacket, deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../src/rules/separations/write-plan.js";
+import {
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../src/rules/separations/index.js";
 import { APPROVAL_NODE, JOB_SUMMARY_NODE } from "../../../src/workflows/separations/steps/identity-check/step.js";
 import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { taskFailer } from "../../../src/workflow-kit/task.js";
