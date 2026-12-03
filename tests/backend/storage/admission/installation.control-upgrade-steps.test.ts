@@ -38,7 +38,7 @@ const write = (path: string, value: unknown) => writeFileSync(path, canonicalJso
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const FileSchema = z.looseObject({ digest: z.string() });
 const ReceiptSchema = z.looseObject({ operationId: z.uuid(), phase: z.string(), browsers: z.looseObject({}),
-  registryBackup: FileSchema, registryStage: FileSchema, markerBackup: FileSchema, markerStage: FileSchema, browserStage: FileSchema.optional() });
+  priorRegistry: FileSchema, registryBackup: FileSchema, registryStage: FileSchema, controlBackup: FileSchema, controlStage: FileSchema, markerBackup: FileSchema, markerStage: FileSchema, browserStage: FileSchema.optional() });
 const VerifiedReceiptSchema = ReceiptSchema.extend({ backups: z.tuple([z.looseObject({ profileId: z.uuid(), directory: z.string(),
   verifiedBackup: z.looseObject({ manifest: z.looseObject({ backupFileName: z.string() }), manifestSha256: z.string() }) })]) });
 const cleanups: (() => Promise<void>)[] = [];
@@ -84,7 +84,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   const receipt = ReceiptSchema.parse(read(intent));
   assert.equal(receipt.phase, phase);
   const prefix = join(archives, receipt.operationId);
-  return { workspace, held, intent, archives, receipt, prefix, control, browsers, retained };
+  return { workspace, held, intent, archives, receipt, prefix, registry, control, browsers, retained };
 }
 
 /** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
@@ -204,6 +204,31 @@ describe("stopped control-upgrade receipt refusals", () => {
     writeFileSync(path, `${readFileSync(path, "utf8")} `);
     refuses(stopped, "profile-control-upgrade-browser-stage-changed");
   });
+
+  it("refuses a staged registry whose live file is no longer the recorded prior registry", async () => {
+    const stopped = await stoppedAt("preparing");
+    write(stopped.intent, { ...stopped.receipt, priorRegistry: { ...stopped.receipt.priorRegistry, digest: "0".repeat(64) } });
+    refuses(stopped, "profile-control-upgrade-publication-uncertain");
+  });
+
+  it("refuses a published registry whose live file is not the recorded stage", async () => {
+    const stopped = await stoppedAt("preparing");
+    fs.renameSync(`${stopped.prefix}.registry.stage`, stopped.registry);
+    write(stopped.intent, { ...stopped.receipt, registryStage: { ...stopped.receipt.registryStage, digest: "0".repeat(64) } });
+    refuses(stopped, "profile-control-upgrade-publication-uncertain");
+  });
+
+  it.each([["backup", "control.before.json", "controlBackup", "profile-control-upgrade-backup-diverged"],
+    ["stage", "control.stage", "controlStage", "profile-control-upgrade-stage-diverged"]] as const)(
+    "refuses a control %s that no longer holds the recorded control document", async (_role, suffix, field, code) => {
+      const stopped = await stoppedAt("preparing"), path = `${stopped.prefix}.${suffix}`;
+      const document = z.looseObject({ digest: z.string() }).parse(JSON.parse(readFileSync(path, "utf8")));
+      const bytes = JSON.stringify({ ...document, digest: "f".repeat(64) });
+      assert.notEqual(document.digest, "f".repeat(64));
+      writeFileSync(path, bytes);
+      write(stopped.intent, { ...stopped.receipt, [field]: { ...stopped.receipt[field], digest: sha256(Buffer.from(bytes)) } });
+      refuses(stopped, code);
+    });
 
   it("refuses a browser stage that no longer holds the recorded browser plan", async () => {
     const stopped = await stoppedAt("backing-up"), path = `${stopped.prefix}.browser.stage`, browserStage = stopped.receipt.browserStage;
