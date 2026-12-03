@@ -111,7 +111,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
     if (PROFILE_WAIT_CODES.has(failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
-      reason: failure.reason, error: new Error(failure.reason), now: clock.now() });
+      reason: failure.reason, now: clock.now() });
   } };
   registerDebugResponses(app, debugEvents);
   type Selection = { sessionId: string; token: string; profileId: string; epoch: number; runtime: DashboardRuntime };
@@ -207,10 +207,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     // A busy wait is an expected answer, so it writes no fault even when it carries a cause.
     const causes = error instanceof ProfileSessionRefusedError && PROFILE_WAIT_CODES.has(error.code) ? [] : mapped.status === 500 || error.cause !== undefined || mapped.body.code === "CREDENTIAL_CONVERSION_REQUIRED" ? serializeTokenedErrorCauses(error) : [];
     for (const cause of causes) {
-      const diagnostic = new Error(cause.name);
-      diagnostic.name = cause.name;
-      diagnostic.stack = cause.stack;
-      appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: cause.code, error: diagnostic,
+      appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: cause.code, cause,
         area: "profile-request", reason: cause.token ?? "profile-request-cause", now: clock.now() });
     }
     if (error instanceof ProfileSessionRefusedError) return { status: 409 as const,
@@ -230,8 +227,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       if (probe.state === "not-owned" && probe.cleanupFailure !== undefined) {
         try {
           appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: "DASHBOARD_FRONTEND_NOT_OWNED", area: "profile-request",
-            reason: "frontend-probe-cleanup-failed", now: clock.now(),
-            error: probe.cleanupFailure instanceof Error ? probe.cleanupFailure : new Error("frontend-probe-cleanup-failed", { cause: probe.cleanupFailure }) });
+            reason: "frontend-probe-cleanup-failed", now: clock.now() });
         } catch (logFailure) {
           // The refusal still answers; codes and class names only, since messages can carry paths.
           process.stderr.write(`${JSON.stringify({ code: "DASHBOARD_FRONTEND_NOT_OWNED", reason: "frontend-probe-cleanup-failed",

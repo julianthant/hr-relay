@@ -45,7 +45,7 @@ export const ParkedWriteSubjectEvidenceSchema = z.discriminatedUnion("kind", [
 ]);
 
 /** WHO the fenced write was bound to, in the only form a surface may see it; a binding proof carries both the expected and the observed subject evidence. */
-export const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
+const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("subject-match"),
     proofId: WriteBindingProofIdSchema,
@@ -66,7 +66,7 @@ export const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
 /* ── the completion proof contract (ref write-safety ) ───────────────────── */
 
 /** One leaf of the proof a confirmed-present resolution carries, addressed by the dot path it occupies; the server derives these from the commit contract's own schema. */
-export const ProofFieldWireSchema = z.discriminatedUnion("kind", [
+const ProofFieldWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("fixed"),
     path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
@@ -96,7 +96,6 @@ export const ProofFieldWireSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("boolean"), path: ContractFieldPathSchema }),
 ]);
-export type ProofFieldWire = z.infer<typeof ProofFieldWireSchema>;
 
 /** Completion-proof metadata for parked-write evidence; rechecks obtain proof from the target system. */
 export const ProofContractWireSchema = z.discriminatedUnion("state", [
@@ -112,7 +111,6 @@ export const ProofContractWireSchema = z.discriminatedUnion("state", [
   }),
   z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
 ]);
-export type ProofContractWire = z.infer<typeof ProofContractWireSchema>;
 
 /** The parked-write section: a `parked-write` run is the one lifecycle whose ordinary controls are REFUSED BY NAME, because a fenced write may already exist in a real HR system. */
 export const ParkedWriteDetailWireSchema = z.strictObject({

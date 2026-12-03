@@ -44,7 +44,7 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   let effort: AssistantModelPreference["effort"] = "medium";
   let editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
-  let failLog: Error | undefined, usageAttempts = 0, tools = 0, facts = 0, catalogs = 0, refuseTool = false, historyFault: "read" | "write" | undefined, failIssue = false;
+  let failLog: (() => never | Promise<never>) | undefined, usageAttempts = 0, tools = 0, facts = 0, catalogs = 0, refuseTool = false, historyFault: "read" | "write" | undefined, failIssue = false;
   const history = { ...storage.history,
     repeat(...args: Parameters<typeof storage.history.repeat>) { if (historyFault === "read") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.repeat(...args); },
     settle(...args: Parameters<typeof storage.history.settle>) { if (historyFault === "write") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.settle(...args); } };
@@ -73,7 +73,13 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
     } }),
-    debugEvents: { emit(event) { if (event.area === "assistant-usage") usageAttempts++; if (failLog !== undefined) throw failLog; writer.emit(event); } } };
+    debugEvents: { emit(event) {
+      if (event.area === "assistant-usage") {
+        usageAttempts++;
+        if (failLog !== undefined) return failLog();
+      }
+      writer.emit(event);
+    } } };
   let service = createAssistantM1Service(options);
   const create = () => { const id = randomUUID(); assert.equal(service.history({ operation: "create", conversationId: id, title: "Chat" }).state, "saved"); return id; };
   const request = (id = create(), text = "Explain") => { const view = service.conversation(id); assert.ok(view); return { conversationId: id, expectedRevision: view.revision, messageId: randomUUID(), message: text }; };
@@ -87,7 +93,7 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },
-    logFailure(error: Error) { failLog = error; }, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
+    logFailure(fail: NonNullable<typeof failLog>) { failLog = fail; }, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
     foreignInput() { const value = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
       row = RunRecordSchema.parse({ ...row, input: { ...row.input, parsed: { ...row.input.parsed, value: { ...value, emplId: "10000001" } } } }); },
     async close() { storage.database.close(); await account.cleanup(); } };
@@ -401,12 +407,29 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
     assert.equal(w.counts().posts, 2); assert.equal(w.counts().usageAttempts, 1); assert.equal(w.usageEvents().length, 1);
   } finally { await w.close(); }
 });
-for (const closure of [false, true]) it("preserves a known stored answer while explicitly reporting logger failure", async () => {
+it.each([
+  ["synchronous", false], ["synchronous", true], ["asynchronous", false], ["asynchronous", true],
+] as const)("preserves a stored answer after %s logger failure (closure=%s)", async (mode, closure) => {
   const w = await world(); try {
-    w.logFailure(closure ? new ChatGptResourceClosureUnprovedError(new Error("PRIVATE_LOG_CANARY")) : new Error("PRIVATE_LOG_CANARY")); w.script.push(message("Answer"));
-    const envelope = await w.send(); assert.equal(result(envelope).state, "answered");
+    const input = w.request(), cause = new Error("PRIVATE_LOG_CANARY");
+    const error = closure ? new ChatGptResourceClosureUnprovedError(cause) : cause;
+    w.logFailure(() => {
+      if (mode === "synchronous") throw error;
+      const commit = Promise.reject(error);
+      void commit.catch(() => {}); // The queued writer returns a handled promise.
+      return commit;
+    });
+    w.script.push(message("Answer"));
+    const envelope = await w.send(input), answer = result(envelope);
+    assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.deepEqual(envelope.diagnostic, { code: closure ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" });
     assert.equal(JSON.stringify(envelope).includes("PRIVATE_LOG_CANARY"), false); assert.equal(w.counts().usageAttempts, 1);
+    assert.deepEqual(w.service().conversation(input.conversationId)?.messages[1]?.payload.parts, answer.reply.parts);
+    assert.equal(w.usageEvents().length, 0);
+    const before = w.counts(), repeat = await w.send(input);
+    assert.equal(repeat.kind, "delivery"); if (repeat.kind !== "delivery") assert.fail();
+    assert.equal(repeat.receipt.delivery, "answered"); assert.deepEqual(repeat.usage, answer.reply.usage);
+    assert.deepEqual(w.counts(), before);
   } finally { await w.close(); }
 });
 
