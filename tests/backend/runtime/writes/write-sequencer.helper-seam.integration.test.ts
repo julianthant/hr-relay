@@ -248,7 +248,10 @@ const termination = (patch: Record<string, unknown> = {}) => ({ transactionId: T
 
 interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
 
-async function typedRecheck(rows: readonly ReturnType<typeof termination>[], options: Readonly<{ ignoreTypedId?: boolean }> = {}) {
+async function typedRecheck(
+  rows: readonly ReturnType<typeof termination>[],
+  options: Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error }> = {},
+) {
   const h = await compositionHarness({ rows: [] }); compositions.push(h);
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
   h.ucpath.commitPerformed = false;
@@ -302,7 +305,10 @@ async function typedRecheck(rows: readonly ReturnType<typeof termination>[], opt
     async withDriver(need, _instance, _signal, operation, owner) {
       leases.push({ access: need.access, owner: owner === undefined ? undefined
         : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
-      return await operation(driver, async () => { captures += 1; });
+      return await operation(driver, async () => {
+        captures += 1;
+        if (options.captureFailure !== undefined) throw options.captureFailure;
+      });
     },
     withTransactionDriver: () => { throw new Error("a typed recheck never opens a transaction lease"); },
     async closeAll(reason) { closes.push(reason); },
@@ -328,6 +334,27 @@ describe("parked-write recheck of a typed transaction ID through the sequencer",
     const committed = h.database.authority.writeIntents.get(intent.writeIntentId);
     assert.ok(committed?.status === "committed");
     assert.deepEqual(committed.completionProof.value, TYPED_RECEIPT);
+  });
+
+  it.each([
+    ["present", [termination()]],
+    ["absent", [termination({ transactionId: "T999999999" })]],
+  ] as const)("re-parks a %s typed recheck when its required capture fails", async (_verdict, rows) => {
+    const failure = new Error("required step screenshot failed");
+    const { h, intent, runId, leases, closes, captures, settled } = await typedRecheck(rows, { captureFailure: failure });
+    assert.ok("error" in settled && settled.error instanceof Error);
+    const cause = settled.error.cause;
+    assert.ok(cause instanceof Error);
+    assert.equal(cause.cause, failure);
+    assert.equal(captures(), 1);
+    assert.equal(leases.length, 1);
+    assert.deepEqual(closes, ["parked"]);
+    assert.deepEqual(h.ucpath.events, ["scan"]);
+    const parked = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(parked?.status === "parked");
+    assert.equal(parked.recheck, undefined);
+    assert.equal(parked.authorityReason?.code, "inline-recovery-probe-exception");
+    assert.equal(h.database.authority.runs.get(runId)?.lifecycle.state, "parked-write");
   });
 
   it.each([
