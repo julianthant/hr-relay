@@ -1,5 +1,9 @@
 # WSL Actions runners
 
+On upstream task pushes, the pool runs unit shards and integration shards above the midpoint.
+The `wslSuites` list in [checks.yml](../checks.yml) controls the split. The feasibility plan
+currently selects only hosted architecture shards.
+
 ## Provision the pool
 
 1. In repository Actions settings, require workflow approval for all external contributors.

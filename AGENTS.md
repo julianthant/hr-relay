@@ -63,9 +63,6 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
     static, privacy and selected unit shards. A `task/**` PR runs only the `development` gate:
     names, the workflow allowlist and the push run's `proof` at the PR head SHA. Edited PRs rerun
     the gate only.
-    On this repository's task pushes, `RELAY_WSL_RUNNERS=true` routes the three unit shards and
-    integration shards above the midpoint to the WSL pool. The `wslSuites` list in `checks.yml`
-    controls the split. Feasibility currently selects only hosted architecture shards.
   - Every 20 minutes dev-auto asks Development whether to start a full run on the development
     head. The run covers all suites, 30 integration shards, perf, smoke, native macOS, CodeQL and
     npm audit. It starts when that head has no green full run and either CI is idle or no full
@@ -79,16 +76,13 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
     CodeQL on hotfixes; ready pull requests also build the web bundle for perf and smoke, while
     manual releases skip those jobs. Only the operator starts full-release CI; agents never dispatch or
     rerun CI workflows.
+- The [WSL runner pool](.github/workflows/wsl-runner/README.md) caps concurrency at two jobs and three Vitest workers per job.
+- If WSL goes offline, set `RELAY_WSL_RUNNERS=false` in repository variables, cancel affected queued runs and use the next task push.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards, retaining
   release coverage. Add new native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
 - Docs-only changes need link, whitespace and affected generated-output checks and any tests that
   parse the edited documents; prose alone needs no runtime suite.
-
-- The WSL pool caps concurrency at two jobs and three Vitest workers per job. To change
-  either cap, see the [WSL runner runbook](.github/workflows/wsl-runner/README.md).
-- If the WSL pool goes offline, set the repository variable `RELAY_WSL_RUNNERS` to `false`,
-  cancel any affected queued run and use the next task push.
 
 ## PR instructions
 
