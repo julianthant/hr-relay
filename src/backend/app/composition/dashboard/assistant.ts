@@ -18,7 +18,7 @@ import { createAssistantEditApply, type AssistantEditOwner, type LocalEditComman
 import { canonicalJsonStringify } from '../../../../rules/validation/canonical-json.js';
 import type { AssistantPluginDeps } from '../../../assistant/plugins/registry.js';
 import type { AssistantWorkflowFacts } from '../../../assistant/plugins/workflows/facts.js';
-import type { NotificationWire } from '../../../../models/dashboard/projection.js';
+import type { NotificationWire } from '../../../../models/dashboard/notification-wire.js';
 import type { WorkbookLibraryService } from '../../../workbooks/workbook-library-service.js';
 import type { Clock } from '../../../../rules/time/clock.js';
 import type { RunRecordService } from '../../../runs/lifecycle/run-record-service.js';

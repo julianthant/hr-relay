@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { notificationSourceEventOf, notificationTitle, notificationWireOf } from "../../../src/models/dashboard/projection.js";
+import { notificationSourceEventOf, notificationTitle, notificationWireOf } from "../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema, NotificationTriggerSchema, type NotificationRecord } from "../../../src/models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../../../src/rules/notifications/notification-triggers.js";
 
