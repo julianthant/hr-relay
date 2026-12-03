@@ -1,10 +1,25 @@
 import assert from "node:assert/strict";
 import type { ChildProcess,SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
 
+const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
 const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => ChildProcess>() }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readFileSync(path: Parameters<typeof actual.readFileSync>[0], options?: Parameters<typeof actual.readFileSync>[1]) {
+      if (path === join(viteRoot, "package.json")) {
+        return JSON.stringify({ name: "vite", bin: { vite: "relocated/cli.js" } });
+      }
+      return actual.readFileSync(path, options);
+    },
+  };
+});
 
 class Child extends EventEmitter {
   exitCode: number | null = null;
@@ -39,7 +54,7 @@ describe("dashboard launcher", () => {
     children[0].emit("message", { type: "hrauto-dashboard-ready" });
     assert.equal(children.length, 2);
     assert.equal(mocks.spawn.mock.calls[1][0], process.execPath);
-    assert.match(mocks.spawn.mock.calls[1][1][0], /vite\/bin\/vite\.js$/u);
+    assert.equal(mocks.spawn.mock.calls[1][1][0], join(viteRoot, "relocated", "cli.js"));
     assert.deepEqual(mocks.spawn.mock.calls[1][1].slice(1), ["--config", "vite.dashboard.config.ts"]);
     assert.equal(mocks.spawn.mock.calls[0][2].env, mocks.spawn.mock.calls[1][2].env);
     signals.emit("SIGINT"); children.forEach(child => child.close());
