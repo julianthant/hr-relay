@@ -253,12 +253,12 @@ afterEach(_afterEachFixture0);
       assert.equal(requestAtRoute.signal.reason, cancelReason, "Request abort and body cancel must share one cause");
       releaseCancel.resolve();
       await cancelSettled.promise;
-
       const reportedError = await transferReported.promise;
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(transferErrors.length, 1, "one failed transfer has one local report");
       assert.ok(errorTree(reportedError).includes(cancelFailure), "the reported outcome must retain cleanup failure identity");
       assert.deepEqual(unhandledRejections, [], "body cancellation rejection must remain owned");
+      await assert.rejects(closeServer(server), error => error === reportedError);
     } finally {
       process.removeListener("unhandledRejection", onUnhandledRejection);
     }
