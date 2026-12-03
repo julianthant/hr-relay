@@ -8,7 +8,8 @@ import {
 import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 
-const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: "http://relay.test" }));
+const client = createDashboardClient({ baseUrl: "http://relay.test" });
+const adapter = createSpreadsheetWiringAdapter(client);
 const noop = () => undefined;
 const display = {
   input: {
@@ -26,7 +27,12 @@ const display = {
     },
     savedRows: {
       rowCapability: undefined, rowReference: undefined, rowLibrary: undefined, rowVersion: undefined, rowIdentity: "",
-      workbookRows: { authority: {}, state: "idle", choices: [], error: null }, rowSource: "", rowSelectionFresh: true, rowChoices: [],
+      workbookRows: {
+        authority: { client, identity: "", authority: client, enabled: false, ready: false, libraryId: "",
+          version: undefined, keyFieldId: undefined, selectedSheetIds: undefined },
+        state: "idle", choices: [], error: null,
+      },
+      rowSource: "", rowSelectionFresh: true, rowChoices: [],
     },
   },
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),
