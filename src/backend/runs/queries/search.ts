@@ -242,112 +242,97 @@ function signedTokenDigest(domain: string, encodedPayload: string, signingKey: U
     .digest("hex");
 }
 
-function encodeCursor(payload: CrossDateSearchCursorPayload, signingKey: Uint8Array): string {
-  const encoded = Buffer.from(canonicalJsonStringify(payload), "utf8").toString("base64url");
-  return `sc1.${encoded}.${signedTokenDigest("cross-date-search-cursor:v1\0", encoded, signingKey)}`;
+const CURSOR_ENVELOPE = {
+  field: "cursor",
+  label: "search cursor",
+  prefix: "sc1",
+  domain: "cross-date-search-cursor:v1\0",
+  payloadSchema: CrossDateSearchCursorPayloadSchema,
+  contract: "cursor",
+  nonCanonicalEncoding: "is not valid base64url",
+} as const;
+
+const SNAPSHOT_TOKEN_ENVELOPE = {
+  field: "snapshotToken",
+  label: "search snapshot token",
+  prefix: "ss1",
+  domain: "cross-date-search-snapshot:v1\0",
+  payloadSchema: CrossDateSearchSnapshotTokenPayloadSchema,
+  contract: "token",
+  nonCanonicalEncoding: "is not canonical base64url",
+} as const;
+
+type SearchTokenBinding = {
+  readonly queryHash: z.infer<typeof FingerprintSchema>;
+  readonly sourceIdentity: z.infer<typeof FingerprintSchema>;
+};
+
+interface SearchTokenEnvelope<Payload extends SearchTokenBinding> {
+  readonly field: "cursor" | "snapshotToken";
+  readonly label: string;
+  readonly prefix: string;
+  readonly domain: string;
+  readonly payloadSchema: z.ZodType<Payload>;
+  readonly contract: string;
+  readonly nonCanonicalEncoding: string;
 }
 
-function decodeCursor(
+function encodeSearchToken<Payload extends SearchTokenBinding>(
+  envelope: SearchTokenEnvelope<Payload>,
+  payload: NoInfer<Payload>,
+  signingKey: Uint8Array,
+): string {
+  const encoded = Buffer.from(canonicalJsonStringify(payload), "utf8").toString("base64url");
+  return `${envelope.prefix}.${encoded}.${signedTokenDigest(envelope.domain, encoded, signingKey)}`;
+}
+
+function verifySearchToken<Payload extends SearchTokenBinding>(
   raw: string,
+  envelope: SearchTokenEnvelope<Payload>,
   signingKey: Uint8Array,
-  sourceIdentity: z.infer<typeof FingerprintSchema>,
-  queryHash: z.infer<typeof FingerprintSchema>,
-): CrossDateSearchCursorPayload {
+  binding: SearchTokenBinding,
+): Payload {
+  const refuse = (reason: string): never => searchSelectionRefusal(envelope.field, `${envelope.label} ${reason}`);
   const parts = raw.split(".");
-  if (parts.length !== 3 || parts[0] !== "sc1") {
-    return cursorRefusal("search cursor is malformed or uses an unsupported version");
+  if (parts.length !== 3 || parts[0] !== envelope.prefix) {
+    return refuse("is malformed or uses an unsupported version");
   }
   const encoded = parts[1];
   const suppliedDigest = parts[2];
   if (encoded === undefined || suppliedDigest === undefined || !/^[0-9a-f]{64}$/.test(suppliedDigest)) {
-    return cursorRefusal("search cursor is malformed");
+    return refuse("is malformed");
   }
-  const expectedDigest = signedTokenDigest("cross-date-search-cursor:v1\0", encoded, signingKey);
+  const expectedDigest = signedTokenDigest(envelope.domain, encoded, signingKey);
   if (!timingSafeEqual(Buffer.from(suppliedDigest, "hex"), Buffer.from(expectedDigest, "hex"))) {
-    return cursorRefusal("search cursor signature belongs to a different BFF process or was modified");
+    return refuse("signature belongs to a different BFF process or was modified");
   }
   let decoded: string;
+  let canonicalEncoding: string;
   try {
     const bytes = Buffer.from(encoded, "base64url");
-    if (bytes.toString("base64url") !== encoded) return cursorRefusal("search cursor payload is not canonical base64url");
+    canonicalEncoding = bytes.toString("base64url");
     decoded = bytes.toString("utf8");
   } catch {
-    return cursorRefusal("search cursor payload is not valid base64url");
+    return refuse("payload is not valid base64url");
+  }
+  if (canonicalEncoding !== encoded) {
+    return refuse(`payload ${envelope.nonCanonicalEncoding}`);
   }
   let untrusted: unknown;
   try {
     untrusted = JSON.parse(decoded);
   } catch {
-    return cursorRefusal("search cursor payload is not valid JSON");
+    return refuse("payload is not valid JSON");
   }
-  const parsed = CrossDateSearchCursorPayloadSchema.safeParse(untrusted);
-  if (!parsed.success) return cursorRefusal("search cursor payload does not match the strict cursor contract");
-  if (parsed.data.sourceIdentity !== sourceIdentity) {
-    return cursorRefusal("search cursor belongs to a foreign authority source");
-  }
-  if (parsed.data.queryHash !== queryHash) {
-    return cursorRefusal("search cursor belongs to a different query");
-  }
-  return parsed.data;
-}
-
-function encodeSnapshotToken(
-  payload: CrossDateSearchSnapshotTokenPayload,
-  signingKey: Uint8Array,
-): z.infer<typeof CrossDateSearchSnapshotTokenSchema> {
-  const encoded = Buffer.from(canonicalJsonStringify(payload), "utf8").toString("base64url");
-  return CrossDateSearchSnapshotTokenSchema.parse(
-    `ss1.${encoded}.${signedTokenDigest("cross-date-search-snapshot:v1\0", encoded, signingKey)}`,
-  );
-}
-
-function decodeSnapshotToken(
-  rawInput: unknown,
-  signingKey: Uint8Array,
-  sourceIdentity: z.infer<typeof FingerprintSchema>,
-  queryHash: z.infer<typeof FingerprintSchema>,
-): CrossDateSearchSnapshotTokenPayload {
-  const raw = CrossDateSearchSnapshotTokenSchema.parse(rawInput);
-  const parts = raw.split(".");
-  if (parts.length !== 3 || parts[0] !== "ss1") {
-    return snapshotTokenRefusal("search snapshot token is malformed or uses an unsupported version");
-  }
-  const encoded = parts[1];
-  const suppliedDigest = parts[2];
-  if (encoded === undefined || suppliedDigest === undefined || !/^[0-9a-f]{64}$/.test(suppliedDigest)) {
-    return snapshotTokenRefusal("search snapshot token is malformed");
-  }
-  const expectedDigest = signedTokenDigest("cross-date-search-snapshot:v1\0", encoded, signingKey);
-  if (!timingSafeEqual(Buffer.from(suppliedDigest, "hex"), Buffer.from(expectedDigest, "hex"))) {
-    return snapshotTokenRefusal(
-      "search snapshot token signature belongs to a different BFF process or was modified",
-    );
-  }
-  let decoded: string;
-  try {
-    const bytes = Buffer.from(encoded, "base64url");
-    if (bytes.toString("base64url") !== encoded) {
-      return snapshotTokenRefusal("search snapshot token payload is not canonical base64url");
-    }
-    decoded = bytes.toString("utf8");
-  } catch {
-    return snapshotTokenRefusal("search snapshot token payload is not valid base64url");
-  }
-  let untrusted: unknown;
-  try {
-    untrusted = JSON.parse(decoded);
-  } catch {
-    return snapshotTokenRefusal("search snapshot token payload is not valid JSON");
-  }
-  const parsed = CrossDateSearchSnapshotTokenPayloadSchema.safeParse(untrusted);
+  const parsed = envelope.payloadSchema.safeParse(untrusted);
   if (!parsed.success) {
-    return snapshotTokenRefusal("search snapshot token payload does not match the strict token contract");
+    return refuse(`payload does not match the strict ${envelope.contract} contract`);
   }
-  if (parsed.data.sourceIdentity !== sourceIdentity) {
-    return snapshotTokenRefusal("search snapshot token belongs to a foreign authority source");
+  if (parsed.data.sourceIdentity !== binding.sourceIdentity) {
+    return refuse("belongs to a foreign authority source");
   }
-  if (parsed.data.queryHash !== queryHash) {
-    return snapshotTokenRefusal("search snapshot token belongs to a different query");
+  if (parsed.data.queryHash !== binding.queryHash) {
+    return refuse("belongs to a different query");
   }
   return parsed.data;
 }
@@ -437,7 +422,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
     const limit = Math.min(query.limit, exportPageSize ?? query.limit);
     const cursor = query.cursor === undefined
       ? undefined
-      : decodeCursor(query.cursor, cursorSigningKey, sourceIdentity, queryHash);
+      : verifySearchToken(query.cursor, CURSOR_ENVELOPE, cursorSigningKey, { sourceIdentity, queryHash });
     const expiresAt = selectedSnapshot?.expiresAt ?? cursor?.expiresAt ?? new Date(deps.clock.now().getTime() + 15 * 60 * 1000).toISOString();
     if (Date.parse(expiresAt) <= deps.clock.now().getTime()) return snapshotTokenRefusal("search snapshot expired; run a fresh query");
     const generatedAt = selectedSnapshot?.generatedAt ?? cursor?.generatedAt ?? deps.clock.now().toISOString();
@@ -517,7 +502,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
           ? { state: "absent" as const, reason: "the snapshot has no later matching run" }
           : {
             state: "present" as const,
-            value: encodeCursor(CrossDateSearchCursorPayloadSchema.parse({
+            value: encodeSearchToken(CURSOR_ENVELOPE, CURSOR_ENVELOPE.payloadSchema.parse({
               version: 1,
               queryHash,
               sourceIdentity,
@@ -539,7 +524,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
           snapshot: {
             authorityGeneration: snapshotGeneration,
             order: CROSS_DATE_SEARCH_ORDER,
-            token: encodeSnapshotToken(CrossDateSearchSnapshotTokenPayloadSchema.parse({
+            token: CrossDateSearchSnapshotTokenSchema.parse(encodeSearchToken(SNAPSHOT_TOKEN_ENVELOPE, SNAPSHOT_TOKEN_ENVELOPE.payloadSchema.parse({
               version: 1,
               queryHash,
               sourceIdentity,
@@ -547,7 +532,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
               expiresAt,
               generatedAt,
               order: CROSS_DATE_SEARCH_ORDER,
-            }), cursorSigningKey),
+            }), cursorSigningKey)),
           },
           totalMatches: page.totalMatches,
           coverage: page.coverage,
@@ -562,11 +547,12 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
     },
     searchSelected(input: unknown, snapshotToken: unknown): CrossDateSearchPage {
       const query = CrossDateSearchSelectionQuerySchema.parse(input);
-      const selectedSnapshot = decodeSnapshotToken(
-        snapshotToken,
+      const queryHash = queryHashOf(query);
+      const selectedSnapshot = verifySearchToken(
+        CrossDateSearchSnapshotTokenSchema.parse(snapshotToken),
+        SNAPSHOT_TOKEN_ENVELOPE,
         cursorSigningKey,
-        sourceIdentity,
-        queryHashOf(query),
+        { sourceIdentity, queryHash },
       );
       return search(query, selectedSnapshot);
     },
