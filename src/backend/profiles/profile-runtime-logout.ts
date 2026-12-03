@@ -190,7 +190,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
   };
   return { pendingLogout, prepareColdLogout, coldLogouts, beginClose,
     completedLogout: (operationId: string) => completedLogouts.get(operationId),
-    async awaitClosurePreparation(profileId: string): Promise<void> {
+    awaitClosurePreparation: async (profileId: string): Promise<void> => {
       const cold = coldLogouts.get(profileId);
       if (cold !== undefined) {
         await cold.completion;
@@ -210,7 +210,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
         throw new Error("profile-work-drain-unproved");
       }
     },
-    async close(purpose: "logout" | "shutdown" = closePurpose): Promise<void> {
+    close: async (purpose: "logout" | "shutdown" = closePurpose): Promise<void> => {
       beginClose(purpose);
       for (const cold of coldLogouts.values()) {
         try { await cold.completion; }
@@ -270,7 +270,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
     beginClose, awaitClosurePreparation, close, busyCounts,
     /** A log out whose drain found counted work: its admission hold is kept and the session is not revoked. */
     logoutHeld: (profileId: string): boolean => resources.get(profileId)?.ordinary?.logoutDrain?.state === "busy",
-    async drainForLogout(token: string): Promise<void> {
+    drainForLogout: async (token: string): Promise<void> => {
       const available = getSession().prepareCurrentStorage(token);
       if (available.state !== "available") throw new ProfileSessionRefusedError(available.code);
       const selected = captureSelectedProfileStorage(machine);
