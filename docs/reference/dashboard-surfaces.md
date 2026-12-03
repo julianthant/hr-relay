@@ -678,8 +678,9 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
 - The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
-- Every model call offers every plugin tool from `src/backend/assistant/plugins/` in one strict `relay` namespace.
-  A response carries at most one call; an unknown tool or malformed arguments end the turn as a typed refusal.
+- Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
+  A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
+  A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
 - At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
@@ -699,7 +700,13 @@ Inference runs under the selected profile's account and current model preference
 
 `src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
-`start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported dry runs when the turn and profile allow Full access. Its chip links to the run and can send the eligible cancel command. The command effect hook checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
+`start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
+dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
+command. A Separations tracker cross-check reads up to 200 rows from the saved workbook version and starts up to 20
+UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
+lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+cancellation for active checks, skips later checks and returns the results already available. The command effect hook
+checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 
