@@ -34,6 +34,9 @@ export function declareUcpathReadEvidence({
       ...open(workflowInput("ucpath-check-emergency-contacts"), "checkKind"),
       ...open(workflowResult("ucpath-check-emergency-contacts"), "state"),
       ...["ucpath-check", "ucpath-check-emergency-contacts"].flatMap(id => privateHr(workflowResult(id), "contacts")),
+      ...privateHr(taskOutput("ucpath/read-contacts-with-other-phones"), "contacts.emplId", "contacts.displayedName", "contacts.rows"),
+      ...open(taskOutput("ucpath/read-contacts-with-other-phones"),
+        "contacts.pageStateId", "contacts.observation", "contacts.viewAll", "contacts.rowCount", "contacts.observedAt"),
     ],
     search: ["ucpath/search-person-org", "ucpath/search-person-org-assignments"].map(taskOutput).flatMap(scope => [
       ...population(scope, "results", "selection.candidateEids"),

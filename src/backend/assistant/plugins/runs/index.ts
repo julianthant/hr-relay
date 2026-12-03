@@ -66,7 +66,8 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" },
-        ...["name", "relationship", "phone.number", "address.fields.address1", "address.fields.address2", "address.fields.city",
+        ...["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
+          "address.fields.address1", "address.fields.address2", "address.fields.city",
           "address.fields.state", "address.fields.postalCode", "address.fields.country"].map(path => ({
           path: `ucpathCheck.contacts[].${path}`, origin: "captured-hr-value" as const,
         }))],
