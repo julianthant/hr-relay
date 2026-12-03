@@ -1,4 +1,4 @@
-import { ActivitySnapshotTokenSchema } from "./activity-selection.js";
+import { ActivitySnapshotTokenSchema, ActivityReportWireSchema } from "./activity.js";
 /** Operator XLSX export: a strict complete selection document; full run, trace and retry ids prove the authority selection and are retained. */
 import { z } from "zod";
 import { ArtifactRefSchema } from "../artifacts/artifacts.js";
@@ -16,7 +16,6 @@ import {
   CrossDateSearchSnapshotTokenSchema,
   SearchCoverageSchema,
 } from "./search.js";
-import { ActivityReportWireSchema } from "./activity.js";
 
 export const OPERATOR_XLSX_MEDIA_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" as const;

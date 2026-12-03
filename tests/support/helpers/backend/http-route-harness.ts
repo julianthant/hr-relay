@@ -54,7 +54,7 @@ import { createDashboardApp,type DashboardAppDeps } from "../../../../src/backen
 import { createDashboardStreamHub,type DashboardStreamHub, type DashboardStreamHubDeps } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
 import { initialSettingsFileRecord,settingsRuntimeIdentity } from "../../../../src/models/config/settings.js";
-import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity-selection.js";
+import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { type PreflightDeadlineScheduler } from "../../../../src/models/preflight/preflight.js";
 import { RunRecordSchema,type RunRecord } from "../../../../src/models/run/record.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
