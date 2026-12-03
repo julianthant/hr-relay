@@ -1,7 +1,8 @@
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import type { ActionWriteTargetSchema } from "../../../models/dashboard/actions.js";
 import type { z } from "zod";
-import { CommandRequestSchema, type CommandRequest } from "../../../rules/commands/commands.js";
+import { type CommandRequest } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -49,7 +50,7 @@ export function resolveWriteCommandTarget(request: CommandRequest, repositories:
     || target.occurrenceKeyDigest !== expected.occurrenceKeyDigest) {
     rejectCommandRequest(request, "invalid-state", "The write occurrence changed. Reload before deciding.");
   }
-  return CommandRequestSchema.parse(request.family === "worker-browser"
+  return parseCommand(request.family === "worker-browser"
     ? { ...request, target: { ...request.target, occurrenceKeyDigest: intent.idempotencyKeyDigest } }
     : { ...request, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest,
       ...(request.family === "run" && request.type === "recheck-write" && request.payload.transactionId !== undefined
