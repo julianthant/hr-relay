@@ -3,10 +3,9 @@ import { emergencyContactReadDocumentDefinition } from "./steps/read-document/st
 import { emergencyContactMembersDefinition } from "./steps/members/step.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { emergencyContactWorkflow } from "./workflow.js";
-import { emergencyContactStore } from "./task-registry.js";
 export const registration = deepFreeze({
   definition: emergencyContactWorkflow,
-  store: emergencyContactStore,
+  loadStore: async () => (await import("./task-registry.js")).emergencyContactStore,
   proofs: [
     defineStepProof(emergencyContactWorkflow, emergencyContactReadDocumentDefinition),
     defineStepProof(emergencyContactWorkflow, emergencyContactMembersDefinition),
