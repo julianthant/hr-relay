@@ -77,10 +77,10 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
   const retain = (transfer: Transfer, failure: unknown): void => {
     (transfer.mount?.failures ?? unownedFailures).push(failure);
   };
-  /** Report to the local observer; an unobserved failure and a throwing observer stay owed until close, and an unproved cleanup stays owed by its mount. */
-  const settleFailure = (transfer: Transfer, failure: Error, proved: boolean): void => {
+  /** Report the fault and retain it for shutdown when the observer or the transfer's owner still owes closure. */
+  const settleFailure = (transfer: Transfer, failure: Error, retainAfterObservation: "mount" | "owner" | "never" = "mount"): void => {
     if (deps.onTransferError === undefined) {
-      if (!proved) retain(transfer, new AggregateError([failure], "dashboard transfer failure had no local observer", { cause: failure }));
+      if (retainAfterObservation !== "never") retain(transfer, new AggregateError([failure], "dashboard transfer failure had no local observer", { cause: failure }));
       return;
     }
     try {
@@ -89,7 +89,7 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
       retain(transfer, primaryFirstAggregate(failure, observerFailure, "dashboard transfer and local failure observation both failed"));
       return;
     }
-    if (!proved) transfer.mount?.failures.push(failure);
+    if (retainAfterObservation === "owner" || (retainAfterObservation === "mount" && transfer.mount !== undefined)) retain(transfer, failure);
   };
 
   /** Own the response body: client disconnect and shutdown cancel the source and settle only when that cancellation does. */
@@ -105,10 +105,10 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
           await source.cancel(reason ?? request.signal.reason);
         } catch (cleanup: unknown) {
           if (transfer.reason === "shutdown") retain(transfer, cleanup);
-          else settleFailure(transfer, primaryFirstAggregate(closed, cleanup, "dashboard response transfer and cancellation both failed"), false);
+          else settleFailure(transfer, primaryFirstAggregate(closed, cleanup, "dashboard response transfer and cancellation both failed"), "owner");
           return settle();
         }
-        if (transfer.reason === "client") settleFailure(transfer, closed, true);
+        if (transfer.reason === "client") settleFailure(transfer, closed, "never");
         settle();
       })();
       return cancelling;
@@ -134,7 +134,7 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
           }
         } catch (error: unknown) {
           if (cancelling === undefined) {
-            settleFailure(transfer, asError(error), false);
+            settleFailure(transfer, asError(error));
             finish();
             // @hono/node-server ends a rejected pre-headers read as a finished body.
             if (!transfer.response.headersSent) transfer.response.destroy();
@@ -184,7 +184,7 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
             method: request.method, route, status, durationMs });
           if (status >= 200 && status < 300) emitOptionalDiagnostic(emitTiming);
           else emitTiming();
-        } catch (error: unknown) { settleFailure(transfer, asError(error), false); }
+        } catch (error: unknown) { settleFailure(transfer, asError(error)); }
         finally { outgoing.off("close", onClose); timing.resolve(); }
       };
       outgoing.once("finish", onFinish);
@@ -206,7 +206,7 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
       isEventStream = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream";
       if (abort.signal.aborted) {
         // The client left before handoff: release the body quietly; nobody receives this response.
-        try { await response.body?.cancel(abort.signal.reason); } catch (cleanup: unknown) { settleFailure(transfer, asError(cleanup), false); }
+        try { await response.body?.cancel(abort.signal.reason); } catch (cleanup: unknown) { settleFailure(transfer, asError(cleanup), "owner"); }
         finished.resolve();
         return new Response(null, { status: 499 });
       }
@@ -217,7 +217,7 @@ export async function startDashboardHttpServer(deps: DashboardHttpServerDeps): P
       handedOff = true;
       return ownBody(response, transfer, routed, finished.resolve);
     } catch (error: unknown) {
-      if (!abort.signal.aborted) settleFailure(transfer, asError(error), false);
+      if (!abort.signal.aborted) settleFailure(transfer, asError(error));
       finished.resolve();
       throw error;
     }

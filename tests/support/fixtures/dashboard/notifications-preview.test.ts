@@ -1,6 +1,6 @@
 import { describe,expect,it } from "vitest";
 import { notificationDestinationRefusal,notificationPreviewState } from "./notifications-preview.js";
-import { applyNotificationReads,notificationView } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { applyNotificationReads } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY,FIXTURE_NOW } from "../../helpers/dashboard/mock-world/fixture-identity.js";
 import { FIXTURE_DAY_WIRE,FIXTURE_IDS } from "../../helpers/dashboard/mock-world/fixture-queue.js";
@@ -15,7 +15,7 @@ describe("interactive notification destinations", () => {
     const state = ready();
     expect(state.items).toHaveLength(8);
     expect(state.items.some(item => item.id === "sample-archive")).toBe(false);
-    expect(notificationView(state, "all").unread).toBe(2);
+    expect(state.items.filter(item => !item.read).length).toBe(2);
     const failed = state.items.find(item => item.destination.kind === "run" && item.destination.runId === FIXTURE_IDS.failedRun)!;
     expect(failed).toMatchObject({ subject: "EID 10555001", title: "Run failed", destination: { kind: "run", runId: FIXTURE_IDS.failedRun, day: FIXTURE_DAY } });
     const waiting = state.items.find(item => item.destination.kind === "run" && item.destination.runId === FIXTURE_IDS.openGateRun)!;
@@ -49,7 +49,7 @@ describe("interactive notification destinations", () => {
     const rows = [...input.rows].reverse().map(row => row.runId === FIXTURE_IDS.partialRun ? QueueSurfaceWireSchema.parse({ ...row, status: "done" }) : row);
     const after = ready(notificationPreviewState("normal", { ...input, rows }));
     expect(new Set(after.items.map(item => item.id))).toEqual(new Set(before.items.map(item => item.id)));
-    expect(notificationView(applyNotificationReads(after, reads), "unread").shown).toEqual([]);
+    expect(ready(applyNotificationReads(after, reads)).items.every(item => item.read)).toBe(true);
   });
   it("refuses deleted, stale-day and invalid records destinations instead of opening another run", () => {
     const state = ready();
@@ -78,10 +78,13 @@ describe("interactive notification destinations", () => {
     const before = ready();
     const reads = Object.fromEntries(before.items.map(item => [item.id, true]));
     const nextDay = ready(notificationPreviewState("normal", { ...input, day: "2026-08-02" }));
-    expect(notificationView(applyNotificationReads(nextDay, reads), "all").unread).toBe(2);
+    expect(ready(applyNotificationReads(nextDay, reads)).items.filter(item => !item.read)).toEqual(nextDay.items.filter(item => !item.read));
+    expect(nextDay.items.filter(item => !item.read)).toHaveLength(2);
     const failed = input.rows.find(row => row.runId === FIXTURE_IDS.failedRun)!;
     const anotherRun = QueueSurfaceWireSchema.parse({ ...failed, runId: "00000000-9904-4000-8000-000000009904", title: "Another failed run" });
     const changed = ready(notificationPreviewState("normal", { ...input, rows: input.rows.map(row => row === failed ? anotherRun : row) }));
-    expect(notificationView(applyNotificationReads(changed, reads), "unread").shown.map(item => item.subject)).toEqual(["Another failed run"]);
+    expect(ready(applyNotificationReads(changed, reads)).items.filter(item => !item.read)).toMatchObject([
+      { subject: "Another failed run", destination: { kind: "run", runId: anotherRun.runId, day: FIXTURE_DAY } },
+    ]);
   });
 });

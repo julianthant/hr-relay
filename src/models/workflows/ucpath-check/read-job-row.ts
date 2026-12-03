@@ -11,10 +11,13 @@ const observedDate = z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/u).refine(date => {
   return z.iso.date().safeParse(`${year}-${month}-${day}`).success;
 });
 export const UcpathCheckTerminationDate = z.union([observedDate, z.literal("None")]);
-export const UcpathCheckResultSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("found"), jobStatus: UcpathCandidateSchema.shape.employeeStatus, terminationDate: UcpathCheckTerminationDate }),
+export const UcpathCheckUnresolvedPerson = [
   z.strictObject({ state: z.literal("not-found") }),
   z.strictObject({ state: z.literal("multiple-matches") }),
+] as const;
+export const UcpathCheckResultSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("found"), jobStatus: UcpathCandidateSchema.shape.employeeStatus, terminationDate: UcpathCheckTerminationDate }),
+  ...UcpathCheckUnresolvedPerson,
 ]);
 
 export const ReadUcpathCheckJobRow = defineTaskContract({

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { syncBuiltinESMExports } from 'node:module';
 import { AuthorityDatabase } from '../../../../src/backend/storage/sqlite/authority-database.js';
-import { composeStorageCommand } from '../../../../src/backend/app/composition/storage-compose.js';
+import { composeStorageCommand } from '../../../../src/backend/transports/cli/storage-command.js';
 import { rebuildRuntimeIsolation } from '../../../../src/backend/app/config/runtime-isolation.js';
 import { systemClock, capturedInstantClock } from "../../../../src/rules/time/clock.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";

@@ -90,15 +90,9 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
       if (result && result.state !== 'confirmed' && latest) toast({ tone: 'danger', title: "Couldn't save the columns", description: result.reason });
     });
   };
-  const add = async (draft: string, document: EditableWorkbook, tags: readonly string[]) => {
-    const outcome = await importWorkbook(adapter, draft, document);
+  const add = async (importId: string, document: EditableWorkbook, tags: readonly string[]) => {
+    const outcome = await importWorkbook(adapter, importId, document, tags);
     if (outcome.state === 'added') {
-      const created = outcome.libraryId;
-      if (tags.length && created) {
-        await adapter.loadCatalog();
-        const entry = adapter.snapshot().catalog.find(item => item.libraryId === created);
-        if (!entry || !await settled(adapter.changeLibrary(entry, { kind: 'set-tags', tags: [...tags] }))) toast({ tone: 'danger', title: `Added ${outcome.name} without its tags`, description: 'Add them with + on its row.' });
-      }
       toast({ tone: 'success', title: `Added ${outcome.name}`, description: unusableRowsNote(outcome.rowsWithoutEid) });
       return true;
     }

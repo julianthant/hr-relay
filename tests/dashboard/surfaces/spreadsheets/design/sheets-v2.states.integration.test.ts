@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
-import { WorkbookLibraryEntrySchema } from '../../../../../src/models/dashboard/workbook-library.js';
+import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { createDashboardClient, type DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
-const wiring = vi.hoisted(() => ({ adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook } | undefined,
+const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook } | undefined,
   compatibility: undefined as unknown, read: (): Promise<EditableWorkbook> => new Promise<never>(() => {}) }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const version = (id: string, n: number) => ({ id, name: `v${n}`, snapshotId: id, version: n, savedAt: `2026-11-0${n}T00:00:00Z`, source: 'operator' });
@@ -15,10 +18,14 @@ const make = (libraryId: string, name: string, options: { pinned?: boolean; link
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: options.linked ? { url: LINK, verifiedAt: '2026-11-01T00:00:00Z' } : null },
   type: { id: 't', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
   state: { libraryId, revision: 1, selectedVersionId: 'v2', removed: false, origin: { kind: 'local' }, pinned: options.pinned ?? false, tags: [], versions: [version('v1', 1), version('v2', 2)] } });
-vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', () => ({
-  useSpreadsheetWiringAdapter: () => ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
+vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js')>();
+  return { useSpreadsheetWiringAdapter: (...args: Parameters<typeof actual.useSpreadsheetWiringAdapter>) => wiring.live
+    ? actual.useSpreadsheetWiringAdapter(...args)
+    : ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
     catalogError: wiring.error, openError: undefined, draft: wiring.draft, pendingLibraries: wiring.pending }),
-}));
+  };
+});
 vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: () => wiring.read() }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
 
@@ -26,6 +33,7 @@ Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLElement;
 beforeEach(() => {
+  wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ pendingLibraries: [] })) };
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
@@ -34,7 +42,11 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
-const render = () => act(async () => root?.render(createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)))));
+afterEach(disposeHttpRouteHarness);
+const render = (client?: DashboardClient) => act(async () => {
+  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
+});
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
 
 it('draws nothing while the list is first read: a busy region, no guessed search bar, table or rows', async () => {
@@ -82,6 +94,58 @@ const pick = async (name: string) => {
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
 
+it('saves the prepared workbook and tags with one Add to library write and replays that import after a lost receipt', async () => {
+  const { app } = await harness();
+  const writes: { path: string; body: unknown }[] = [];
+  const client = createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    const isWrite = init?.method === 'POST';
+    if (isWrite) {
+      assert.ok(typeof init.body === 'string');
+      writes.push({ path, body: JSON.parse(init.body) });
+    }
+    const response = await app.request(String(url), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), host: 'localhost', origin: 'http://localhost' } });
+    if (isWrite && writes.length === 1 && response.ok) throw new Error('Lost import response after commit');
+    return response;
+  } });
+  wiring.live = true;
+  wiring.read = async () => ({ name: 'August.csv', themes: [], hasFormulas: false, sheets: [{
+    id: 'people', name: 'People', width: 1, hidden: [],
+    rows: [{ id: 'h', cells: [{ value: 'Employee ID' }] }, { id: 'r', cells: [{ value: '10000001' }] }],
+  }] });
+  await render(client);
+  await pick('August.csv');
+  await click(host.querySelector('button[aria-label="Add a tag to August"]'));
+  const tag = document.body.querySelector('input[aria-label="Find or create a tag"]');
+  assert.ok(tag);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(tag, 'Quarterly');
+    tag.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click([...document.body.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Create “Quarterly”'));
+  await click(button('Add to library'));
+  assert.deepEqual(writes.map(write => write.path), ['/api/v1/workbooks/import']);
+  const request = WorkbookLocalImportRequestSchema.parse(writes[0].body);
+  assert.ok(request.importId);
+  assert.deepEqual(request.tags, ['Quarterly']);
+  assert.match(document.body.textContent ?? '', /Still confirming August/u);
+  const [saved] = await client.workbookCatalog();
+  assert.ok(saved);
+  assert.deepEqual(saved.state.tags, ['Quarterly']);
+  const opened = await client.workbookOpen(saved.libraryId);
+  assert.equal(opened.workbook.name, 'August');
+  assert.equal(opened.workbook.sheets[0].rows[1].cells[0].value, '10000001');
+  assert.equal(opened.workbook.sheets[0].columnBindings?.[0]?.fieldId, 'eid');
+
+  await click(button('Add to library'));
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.deepEqual((await client.workbookCatalog()).map(entry => [entry.libraryId, entry.state.tags]), [[saved.libraryId, ['Quarterly']]]);
+  const row = host.querySelector('li[aria-label="August"]');
+  assert.match(row?.textContent ?? '', /Quarterly/u);
+  assert.match(document.body.textContent ?? '', /Added August/u);
+});
+
 it('opens a picked file as a draft page whose grid waits for the read, with Add to library off until then', async () => {
   await render();
   await pick('Large roster.csv');
@@ -98,9 +162,7 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   const sheet = (id: string, name: string) => ({ id, name, width: 2, hidden: [], rows: [{ id: `${id}:h`, cells: [{ value: 'Contact' }, { value: 'Note' }] }, { id: `${id}:r`, cells: [{ value: 'avery@example.test' }, { value: 'x' }] }] });
   wiring.read = async () => ({ name: 'July.xlsx', themes: [], hasFormulas: false, sheets: [sheet('july', 'July'), sheet('august', 'August')] });
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
-  wiring.adapter.create = vi.fn(() => 'draft-key');
-  wiring.adapter.save = vi.fn(async () => ({ state: 'confirmed' }));
-  wiring.adapter.draft = vi.fn(() => ({ opened: { libraryId: 'added' } }));
+  wiring.adapter.importLocal = vi.fn(async () => ({ state: 'confirmed' }));
   await render();
   await pick('July.xlsx');
   const panel = host.querySelector('aside[aria-label="Columns"]');
@@ -114,7 +176,7 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   await click(host.querySelector('button[aria-label="Worksheet"]'));
   assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['July1 of 1', 'August1 of 1']);
   await click(button('Add to library'));
-  const saved = wiring.adapter.save.mock.calls.at(-1)?.[1] as EditableWorkbook;
+  const saved = wiring.adapter.importLocal.mock.calls.at(-1)?.[1] as EditableWorkbook;
   assert.deepEqual(saved.sheets.map(item => item.columnBindings?.[0]?.fieldId), ['email', 'email']);
   assert.equal(saved.name, 'July');
   assert.ok(host.querySelector('li[aria-label="Roster.xlsx"]'), 'back on the library');
@@ -213,24 +275,22 @@ it('brings a mapped column outside a wide preview window into view', async () =>
 it('locks Discard while Add saves, and adds the next file as itself after an unconfirmed add was discarded', async () => {
   const sheet = { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] };
   wiring.read = async () => ({ name: 'file', themes: [], hasFormulas: false, sheets: [sheet] });
-  let release!: (result: { state: string; reason?: string }) => void;
-  wiring.adapter.create = vi.fn((document: EditableWorkbook) => document.name);
-  wiring.adapter.save = vi.fn(() => new Promise(resolve => { release = resolve; }));
-  wiring.adapter.draft = vi.fn(() => ({ opened: { libraryId: 'added' } }));
-  wiring.adapter.close = vi.fn();
+  let release!: (result: { state: string; message?: string }) => void;
+  wiring.adapter.importLocal = vi.fn(() => new Promise(resolve => { release = resolve; }));
   await render();
   await pick('A.csv');
   await click(button('Add to library'));
   assert.equal(button('Discard')?.disabled, true, 'a discarded draft cannot still join the library');
   assert.equal(button('Spreadsheets') === undefined, true, 'nor leave through the breadcrumb');
-  await act(async () => { release({ state: 'uncertain', reason: 'lost' }); });
+  await act(async () => { release({ state: 'uncertain', message: 'lost' }); });
   assert.match(document.body.textContent ?? '', /Still confirming A/u);
   await click(button('Discard'));
-  assert.deepEqual(wiring.adapter.close.mock.calls, [['A']]);
+  assert.equal(wiring.adapter.refreshCatalog.mock.calls.length, 1);
   await pick('B.csv');
   await click(button('Add to library'));
   await act(async () => { release({ state: 'confirmed' }); });
-  assert.deepEqual(wiring.adapter.create.mock.calls.map(([document]) => (document as EditableWorkbook).name), ['A', 'B']);
+  assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
+  assert.notEqual(wiring.adapter.importLocal.mock.calls[0][0], wiring.adapter.importLocal.mock.calls[1][0]);
   assert.match(document.body.textContent ?? '', /Added B/u);
   assert.doesNotMatch(document.body.textContent ?? '', /Added A/u);
 });
@@ -238,10 +298,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
 it('retains an unconfirmed import when reopened and adds the next file after Discard', async () => {
   const sheet = { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] };
   wiring.read = async () => ({ name: 'file', themes: [], hasFormulas: false, sheets: [sheet] });
-  wiring.adapter.create = vi.fn((document: EditableWorkbook) => document.name);
-  wiring.adapter.save = vi.fn().mockResolvedValueOnce({ state: 'uncertain', reason: 'lost' }).mockResolvedValue({ state: 'confirmed' });
-  wiring.adapter.draft = vi.fn(() => ({ opened: { libraryId: 'added' } }));
-  wiring.adapter.close = vi.fn();
+  wiring.adapter.importLocal = vi.fn().mockResolvedValueOnce({ state: 'uncertain', message: 'lost' }).mockResolvedValue({ state: 'confirmed' });
   await render();
   await pick('A.csv');
   await click(button('Add to library'));
@@ -251,7 +308,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
   await click(button('Discard'));
   await pick('B.csv');
   await click(button('Add to library'));
-  assert.deepEqual(wiring.adapter.create.mock.calls.map(([document]) => (document as EditableWorkbook).name), ['A', 'B']);
+  assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
   assert.match(document.body.textContent ?? '', /Added B/u);
 });
 

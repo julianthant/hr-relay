@@ -17,7 +17,7 @@ import { workbookKey } from "./master-changes.js";
 import { projectWorkbookCompatibility, workbookFieldCoverage, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryVersionViewSchema, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES, MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue } from "../../rules/spreadsheets/workbook-size.js";
 import type { EditableWorkbookWire } from "../../models/dashboard/workbooks.js";
-import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema } from "../../models/dashboard/workbook-library.js";
+import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
 import type { WorkbookCompatibilitySource } from "../../models/dashboard/workbook-library.js";
 
 export interface WorkbookLibraryRepository {
@@ -320,17 +320,27 @@ function assertNameAvailable(repository: WorkbookLibraryRepository, name: string
     throw new WorkbookLibraryError('WORKBOOK_NAME_EXISTS');
 }
 function importLocalWorkbook({ repository, clock }: { repository: WorkbookLibraryRepository; clock: Clock },
-  workbook: z.infer<typeof EditableWorkbookSchema>, tags: readonly string[] = [], libraryId = randomUUID()) {
+  workbook: z.infer<typeof EditableWorkbookSchema>, tags: readonly string[] = [], libraryId: string = randomUUID(), importId?: string) {
   if (workbook.libraryId !== undefined) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-  const now = clock.now().toISOString();
+  const document = { ...workbook, libraryId };
   const write = () => {
+    const original = importId === undefined ? undefined : repository.creation(libraryId);
+    if (original && importId !== undefined) {
+      const saved = encodeSavedWorkbook(original);
+      const tagChange = repository.libraryActionRecord(libraryId, importId)?.action.change;
+      const originalTags = tagChange?.kind === 'set-tags' ? tagChange.tags : [];
+      if (canonicalJsonStringify(saved.workbook) !== canonicalJsonStringify(encodeEditableWorkbook(document))
+        || canonicalJsonStringify(originalTags) !== canonicalJsonStringify(tags)) throw new WorkbookLibraryError('WORKBOOK_VERSION_CONFLICT');
+      return WorkbookImportResultSchema.parse({ workbook: saved });
+    }
+    const now = clock.now().toISOString();
     const record = repository.create(input(SavedWorkbookSchema, { libraryId, version: 1, createdAt: now, savedAt: now,
-      workbook: { ...workbook, libraryId } }), { kind: 'local' });
-    if (tags.length > 0) repository.libraryAction(libraryId, { operationId: randomUUID(), expectedVersion: 1, expectedRevision: 1,
+      workbook: document }), { kind: 'local' });
+    if (tags.length > 0) repository.libraryAction(libraryId, { operationId: importId ?? randomUUID(), expectedVersion: 1, expectedRevision: 1,
       change: { kind: 'set-tags', tags } }, now);
     return WorkbookImportResultSchema.parse({ workbook: encodeSavedWorkbook(record) });
   };
-  return tags.length > 0 ? repository.atomically(write) : write();
+  return importId !== undefined || tags.length > 0 ? repository.atomically(write) : write();
 }
 export function createWorkbookLibraryService(deps: Readonly<{ repository: WorkbookLibraryRepository; clock: Clock; sync: WorkbookSyncDownload }>) {
   const encoded = new WeakMap<SavedWorkbook, ReturnType<typeof encodeSavedWorkbook>>();
@@ -399,7 +409,7 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
     },
     importWorkbook(value: unknown) {
       const request = input(WorkbookLocalImportRequestSchema, value), workbook = decodeEditableWorkbook(request.workbook);
-      return importLocalWorkbook(deps, workbook, request.tags);
+      return importLocalWorkbook(deps, workbook, request.tags, request.importId && workbookLocalImportLibraryId(request.importId), request.importId);
     },
     async importSharePoint(value: unknown, signal: AbortSignal) {
       const request = input(WorkbookSharePointImportRequestSchema, value);

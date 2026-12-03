@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { transitionBrowserRootLaunch, type BrowserRootLaunchCallback, type BrowserRootLaunchEvent } from "../../rules/sessions/browser-root-transition.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { BrowserSystemIdSchema, PositiveIntSchema, type BrowserSystemId } from "../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "./admission/admission.js";
@@ -134,6 +135,14 @@ type BrowserRegistryDraft = (Omit<BrowserRootsDocument, "roots"> | Omit<z.infer<
 const encode = (value: unknown) => Buffer.from(canonicalJsonStringify(value));
 const digest = (value: unknown) => createHash("sha256").update(encode(value)).digest("hex");
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
+function advanceLaunch(launch: BrowserRoot["launch"], event: BrowserRootLaunchEvent): BrowserRoot["launch"] {
+  const transition = transitionBrowserRootLaunch(launch.state, event);
+  if ("refused" in transition) throw new BrowserRootUnavailableError({ cause: transition });
+  return { ...launch, state: transition.state };
+}
+function recoverLaunch({ launch, native }: Pick<BrowserRoot, "launch" | "native">): BrowserRoot["launch"] {
+  return advanceLaunch(launch, { type: "recover", launchDigest: digest(launch), observation: native });
+}
 function increment(value: number): number {
   return Generation.parse(value + 1);
 }
@@ -277,19 +286,19 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
     let captured = allocated.row;
     const recovery = createBrowserSourceRecovery();
     if (captured.owner.kind === "signup") signupRecoveries.set(captured.launch.launchId, recovery);
-    function transition(state: BrowserRoot["launch"]["state"], requireCurrent: boolean): void {
-      if (requireCurrent) assertCurrent(); else assertHeld();
+    function transition(type: BrowserRootLaunchCallback): void {
+      const guard = type === "opened" ? assertCurrent : assertHeld; guard();
       captured = mutate(document => {
         assertRow(document, captured);
-        if (captured.native !== undefined || captured.launch.state === "unknown" || captured.launch.state === "closed") throw new BrowserRootUnavailableError();
-        const row = BrowserRootSchema.parse({ ...captured, launch: { ...captured.launch, state } });
+        if (captured.native !== undefined) throw new BrowserRootUnavailableError();
+        const row = BrowserRootSchema.parse({ ...captured, launch: advanceLaunch(captured.launch, { type }) });
         return { document: replaceRow(document, captured, row), result: row };
-      }, () => { if (requireCurrent) assertCurrent(); else assertHeld(); });
+      }, guard);
     }
     return Object.freeze({ input: Object.freeze(allocated.input), launchId: captured.launch.launchId, generation: captured.launch.generation,
-      opened() { transition("open", true); }, closing() { transition("closing", false); }, closed() { transition("closed", false); },
+      opened() { transition("opened"); }, closing() { transition("closing"); }, closed() { transition("closed"); },
       uncertain(error: unknown): never {
-        try { transition("unknown", false); }
+        try { transition("uncertain"); }
         catch (publication) {
           const failure = retainAuthoritySourceClosure([error, publication], { admission, directory: { path, captured, lifetime } });
           recovery.retain(failure);
@@ -308,7 +317,7 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
           assertCurrent(); assertHeld();
           const rows = read().roots;
           const row = rows.find(row => row.directory === captured.directory);
-          if (row !== undefined && (row.launch.launchId !== captured.launch.launchId || !same(row.owner, captured.owner))) throw new BrowserRootUnavailableError();
+          if (row !== undefined && (row.launch.launchId !== captured.launch.launchId || row.launch.generation !== captured.launch.generation || !same(row.owner, captured.owner))) throw new BrowserRootUnavailableError();
           await proof(); assertCurrent();
           if (read().roots.some(row => row.directory === captured.directory)) throw new BrowserRootUnavailableError();
         });
@@ -405,7 +414,7 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
         const { native: _native, ...prior } = captured;
         if (owner !== undefined && expectedOwner !== undefined
           && owner.credentialFingerprint !== null && owner.credentialFingerprint !== prior.credentialFingerprint) throw new BrowserRootUnavailableError();
-        const row = parseRow({ ...prior, launch: { ...prior.launch, state: "closed" } });
+        const row = parseRow({ ...prior, launch: recoverLaunch(captured) });
         if (expectedOwner !== undefined) { row.owner = expectedOwner; row.sessionGeneration = binding.sessionGeneration; }
         return { document: replaceRow(document, captured, row), result: undefined };
       }, assertOwner);
@@ -537,15 +546,16 @@ export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmissio
       if (profileReservations.has(path)) throw new ProfileCustodyUnavailableError();
       profileReservations.add(path);
       try {
-        const probing = { ...row, native: { ...row.native, phase: "probing" } };
+        const probing = { ...row, native: { ...row.native, priorLaunchDigest: digest(row.launch), phase: "probing" as const } };
         const intended = parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision), roots: plan.roots.map(value => value.directory === directory ? probing : value) });
         source.publishBrowserPlan(plan, intended); plan = intended;
         current();
         await runNativeBrowserProbe(join(source.machineRoot, row.profileRoot), path, options);
         current(); const after = fileStatus(path);
         if (after.dev !== before.dev || after.ino !== before.ino) throw new BrowserRootUnavailableError();
-        const observed = { ...probing, launch: { ...probing.launch, state: "closed" }, native: { ...probing.native, phase: "observed" } };
-        source.publishBrowserPlan(plan, parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision), roots: plan.roots.map(value => value.directory === directory ? observed : value) }));
+        const observed = { ...probing, native: { ...probing.native, phase: "observed" as const } };
+        const closed = { ...observed, launch: recoverLaunch(observed) };
+        source.publishBrowserPlan(plan, parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision), roots: plan.roots.map(value => value.directory === directory ? closed : value) }));
       } finally { profileReservations.delete(path); }
     }
     current();

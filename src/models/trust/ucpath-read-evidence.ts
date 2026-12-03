@@ -4,11 +4,12 @@ type PathDeclaration = (scope: EvidenceValueScope, ...paths: readonly string[]) 
 type ScopeDeclaration = (id: string) => EvidenceValueScope;
 
 export function declareUcpathReadEvidence({
-  open, person, population, workflowInput, workflowResult, taskOutput,
+  open, person, population, privateHr, workflowInput, workflowResult, taskOutput,
 }: {
   open: PathDeclaration;
   person: PathDeclaration;
   population: PathDeclaration;
+  privateHr: PathDeclaration;
   workflowInput: ScopeDeclaration;
   workflowResult: ScopeDeclaration;
   taskOutput: ScopeDeclaration;
@@ -29,6 +30,10 @@ export function declareUcpathReadEvidence({
       ...open(workflowInput("ucpath-check-transaction"), "checkKind"),
       ...open(workflowResult("ucpath-check-transaction"), "state"),
       ...open(taskOutput("ucpath/read-exact-transaction"), "state", "status", "savedDate"),
+      ...person(workflowInput("ucpath-check-emergency-contacts"), "emplId"),
+      ...open(workflowInput("ucpath-check-emergency-contacts"), "checkKind"),
+      ...open(workflowResult("ucpath-check-emergency-contacts"), "state"),
+      ...["ucpath-check", "ucpath-check-emergency-contacts"].flatMap(id => privateHr(workflowResult(id), "contacts")),
     ],
     search: ["ucpath/search-person-org", "ucpath/search-person-org-assignments"].map(taskOutput).flatMap(scope => [
       ...population(scope, "results", "selection.candidateEids"),

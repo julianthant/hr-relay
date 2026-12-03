@@ -16,6 +16,27 @@ describe("exact person names", () => {
       assert.equal(matchesExactPersonName(observed, "Quillan, Petra Mira"), false);
     }
   });
+
+  it("accepts canonically equivalent spellings in display order", () => {
+    assert.equal(matchesExactPersonName("MIRÁ 林", "林, Mira\u0301"), true);
+  });
+});
+
+describe("Unicode name tokens", () => {
+  it("treats canonically equivalent letters as exact tokens", () => {
+    assert.deepEqual(scoreNameMatch("MIRÁ 林", "林, Mira\u0301"), { score: 1, reason: "exact" });
+    assert.equal(classifyNameSimilarity("MIRÁ 林", "林, Mira\u0301"), "same");
+  });
+
+  it("keeps distinct non-Latin surnames in mixed-script names", () => {
+    assert.deepEqual(scoreNameMatch("Mira 林", "Mira 森"), { score: 0.7, reason: "fuzzy" });
+    assert.equal(classifyNameSimilarity("Mira 林", "Mira 森"), "similar");
+  });
+
+  it("keeps combining marks that distinguish name spellings", () => {
+    assert.deepEqual(scoreNameMatch("Mira नीला", "Mira नाला"), { score: 0.7, reason: "fuzzy" });
+    assert.equal(classifyNameSimilarity("Mira नीला", "Mira नाला"), "similar");
+  });
 });
 
 describe("scoreNameMatch — the ported five-tier scorer", () => {

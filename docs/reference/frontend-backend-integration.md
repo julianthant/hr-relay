@@ -4,9 +4,10 @@ The mounted dashboard uses a typed client facade for served data and commands. A
 
 Run and item Pause/Resume, exact-membership Pause all, and confirmed Pause all and quit use the
 canonical typed command facade. The application lifecycle query supplies runtime generation,
-current target versions and update availability. Application pause commands refresh every affected
-run in the served projection before quit notification. Queue producers retain the orthogonal pause
-state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
+current target versions and update availability. Application pause commands attempt to refresh every
+affected Queue run before handing off a committed quit. The backend reports refresh faults and the
+quit observer still checks the active quit hold and run readiness. Queue producers retain the
+orthogonal pause state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
 An interrupted source opens the Rerun dialog with unfinished steps selected. The Start plan
 authenticates the retained work and refuses uncertain writes. Readback verifies the new attempt.
 The command journal can still read recorded Recover outcomes. Host updater installation has no
@@ -114,7 +115,7 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
 | Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
-| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalog and worksheet reads bind library, version and row/column identity. Imports preserve source coordinates and selected data. Mapping saves, copy, download and Sync stay under the corresponding library authority. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
+| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalog and worksheet reads bind library, version and row/column identity. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
@@ -314,8 +315,9 @@ adds more. The start command consumes the accepted plan without a worker field.
 Pool admission and replay follow [execution and sessions](execution-and-sessions.md#113-capacity-for-a-submitted-start).
 
 Bulk commands preserve a parent request and per-run child outcomes rather than claiming all-or-none
-success. A refused or unknown child cannot become an applied count. Deletion uses the actual
-parent boundary and exact target revision; confirmed deletion clears selection before readback.
+success. A refused or unknown child cannot become an applied count. Queue publication faults after
+commit are reported separately and the response retains the recorded child outcome. Deletion uses
+the actual parent boundary and exact target revision; confirmed deletion clears selection before readback.
 
 Settings distinguishes persisted and active revisions. Ordinary saves debounce 700 ms, credentials
 1200 ms, or flush when focus leaves the whole field. Pending attempts lock controls. Only matching

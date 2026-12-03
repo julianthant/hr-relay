@@ -65,16 +65,25 @@ export function createNominatimService(input: Readonly<{
   clock?: Clock;
 }>) {
   const clock = input.clock ?? systemClock;
-  const controllers = new Set<AbortController>();
+  const waiting = new Map<AbortController, () => Promise<void>>();
   const detachments = new Set<() => void>();
   let nextStart: number | undefined;
-  let tail = Promise.resolve();
+  let active: { controller: AbortController; done: Promise<void> } | undefined;
   let state: OwnerState = { phase: "running" };
   let adapter: ProviderAdapter<"geocode.nominatim"> | undefined;
   const requestQueued = (): boolean => {
     const cell = transitionNominatimOwner(state.phase, { type: "request" });
     return "state" in cell && cell.state === "running";
   };
+  function startNext(): void {
+    if (active || !requestQueued()) return;
+    const next = waiting.entries().next();
+    if (next.done) return;
+    const [controller, run] = next.value;
+    waiting.delete(controller);
+    // Shutdown must still wait for an active fetch after its caller has left.
+    active = { controller, done: Promise.resolve().then(run) };
+  }
 
   async function invoke(requestInput: unknown, options: ProviderCallOptions): Promise<ProviderAdapterOutcome> {
     const request = ProviderRequestEnvelopeSchema.parse(requestInput);
@@ -83,12 +92,11 @@ export function createNominatimService(input: Readonly<{
     const remaining = options.deadlineMonotonicMs - clock.monotonicMs();
     if (remaining <= 0 || remaining > 2_147_483_647) return unavailable(clock, "timeout");
     const controller = new AbortController();
-    controllers.add(controller);
     const abort = () => controller.abort();
     options.signal.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, remaining);
     const cancelled = () => unavailable(clock, requestQueued() ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable");
-    const work = tail.then(async () => {
+    const work = async (): Promise<ProviderAdapterOutcome> => {
       for (;;) {
         if (controller.signal.aborted || !requestQueued() || clock.monotonicMs() >= options.deadlineMonotonicMs) return cancelled();
         nextStart ??= machineMonotonicMs() + 1000;
@@ -107,18 +115,23 @@ export function createNominatimService(input: Readonly<{
         });
         return ProviderAdapterOutcomeSchema.parse(await adapter.invoke(request, { ...options, signal: controller.signal }));
       } catch { return unavailable(clock, controller.signal.aborted ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable"); }
-    });
-    // The queue retains unfinished fetches even when their callers have cancelled.
-    const releaseController = () => { controllers.delete(controller); };
-    tail = work.then(releaseController, releaseController);
+    };
+    const { promise, resolve, reject } = Promise.withResolvers<ProviderAdapterOutcome>();
+    const cancel = () => {
+      waiting.delete(controller);
+      resolve(cancelled());
+    };
+    controller.signal.addEventListener("abort", cancel, { once: true });
+    waiting.set(controller, () => work().finally(() => {
+      active = undefined;
+      startNext();
+    }).then(resolve, reject));
     try {
-      return await new Promise<ProviderAdapterOutcome>((done, reject) => {
-        const cancel = () => done(cancelled());
-        controller.signal.addEventListener("abort", cancel, { once: true });
-        void work.then(done, reject).finally(() => controller.signal.removeEventListener("abort", cancel));
-        if (controller.signal.aborted) cancel();
-      });
+      if (options.signal.aborted) abort();
+      startNext();
+      return await promise;
     } finally {
+      controller.signal.removeEventListener("abort", cancel);
       clearTimeout(timer);
       options.signal.removeEventListener("abort", abort);
     }
@@ -184,10 +197,11 @@ export function createNominatimService(input: Readonly<{
       };
       void (async () => {
         try {
-          for (const controller of controllers) controller.abort();
+          active?.controller.abort();
+          for (const controller of waiting.keys()) controller.abort();
           const deadline = clock.monotonicMs() + 5000;
           let drained = false;
-          void tail.then(() => { drained = true; });
+          void (active?.done ?? Promise.resolve()).then(() => { drained = true; });
           while (!drained) {
             if (clock.monotonicMs() >= deadline) {
               const timeout = transitionNominatimOwner(state.phase, { type: "drain-timeout" });

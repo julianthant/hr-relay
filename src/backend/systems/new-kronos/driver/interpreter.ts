@@ -521,7 +521,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     return text.replace(/\s+/gu, " ").trim();
   };
 
-  // Scroll the body, bind columns by header name, and prove every applied day before returning rows.
   const readGrid = async (applied: TimecardDateRange): Promise<{
     rows: TimecardGridRow[];
     headers: string[];
@@ -537,7 +536,7 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
         if (dateViewport === undefined || dataViewport === undefined || viewports.length < 2) {
           return {
             dateRows: [], dataRows: [], headers: [], viewportCount: viewports.length,
-            scrollTop: 0, scrollHeight: 0, clientHeight: 0,
+            scrollTop: 0, scrollHeight: 0, clientHeight: 0, renderedThroughEnd: false,
           };
         }
         const angular = "angular" in window ? window.angular : undefined;
@@ -563,20 +562,24 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
         const headers = (container === null ? [] : [...container.querySelectorAll(".ui-grid-header-cell")])
           .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())
           .filter((text) => text.length > 0 && text !== ".");
+        const dataRows = [...dataViewport.querySelectorAll("[role=row]")];
+        const { scrollTop, scrollHeight, clientHeight, clientTop } = dataViewport;
+        const bottom = dataViewport.getBoundingClientRect().top + clientTop + clientHeight;
+        // Scroll position updates before virtualized rows repaint.
+        const renderedThroughEnd = clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 1
+          && (scrollHeight <= clientHeight || dataRows.some(row => row.getBoundingClientRect().bottom >= bottom - 1));
         return {
           dateRows: [...dateViewport.querySelectorAll("[role=row]")].map(row => ({
             key: rowIdentity.key(row), label: row.textContent,
           })),
-          dataRows: [...dataViewport.querySelectorAll("[role=row]")].map(row => ({
+          dataRows: dataRows.map(row => ({
             key: rowIdentity.key(row),
             cells: [...row.querySelectorAll("[role=gridcell]")]
               .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim()),
           })),
           headers,
           viewportCount: viewports.length,
-          scrollTop: dataViewport.scrollTop,
-          scrollHeight: dataViewport.scrollHeight,
-          clientHeight: dataViewport.clientHeight,
+          scrollTop, scrollHeight, clientHeight, renderedThroughEnd,
         };
       });
       assertCurrent();
@@ -610,14 +613,7 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
           month = Number(match[2]);
           day = Number(match[3]);
         }
-        if (month === 0) continue;
-        rows.push({ month, day, rawDateCell: match === null ? "" : label, cells });
-      }
-      if (rows.length !== dateRows.length) {
-        throw new NewKronosDriverError(
-          `the timecard grid has ${String(rows.length)} dated row(s) for ${String(dateRows.length)} date rows `
-          + "— refusing an incomplete row window",
-        );
+        rows.push({ key, month, day, rawDateCell: match === null ? "" : label, cells });
       }
       return { ...windowState, rows };
     };

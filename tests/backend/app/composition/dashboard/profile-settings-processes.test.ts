@@ -80,6 +80,54 @@ it("admits no save waiting for worker startup once the profile starts closing", 
   await closing;
 });
 
+it("bounds a missing save reply while keeping the queue behind its late settlement", async () => {
+  const f = fixture();
+  const kill = vi.spyOn(f.child, "kill");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const first = command(), second = command();
+    const onSettled = vi.fn();
+    const outcome = f.settings.execute(first, onSettled).then(result => result.state, (error: unknown) => String(error));
+    const observed = vi.fn();
+    void outcome.then(observed);
+    await setImmediate();
+    f.child.emit("message", { kind: "ready" });
+    await setImmediate();
+    const [firstRequest] = f.send.mock.calls[0] ?? [];
+    assert.ok(firstRequest && typeof firstRequest === "object" && "id" in firstRequest);
+    assert.deepEqual(firstRequest, { kind: "apply", id: firstRequest.id, command: first, hostFacts: { primaryDisplay: null } });
+    assert.equal(f.send.mock.calls.length, 1);
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    assert.equal(observed.mock.calls.length, 0);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.deepEqual(observed.mock.calls, [["Error: settings-save-reply-unsettled"]]);
+
+    const secondResult = f.settings.execute(second);
+    await vi.advanceTimersByTimeAsync(10_000);
+    assert.equal(f.send.mock.calls.length, 1);
+    assert.equal(kill.mock.calls.length, 0);
+    assert.equal(onSettled.mock.calls.length, 0);
+    const result = { state: "applied", commandId: first.commandId, affectedTargets: [{ family: "settings", revision: 2 }],
+      restartRequired: false, settingsRevision: 2, settingsFingerprint: "a".repeat(64) };
+    f.child.emit("message", { kind: "command", id: firstRequest.id, result, committed: true });
+    await setImmediate();
+    assert.deepEqual(onSettled.mock.calls, [[result]]);
+    const [secondRequest] = f.send.mock.calls[1] ?? [];
+    assert.ok(secondRequest && typeof secondRequest === "object" && "id" in secondRequest);
+    assert.deepEqual(secondRequest, { kind: "apply", id: secondRequest.id, command: second, hostFacts: { primaryDisplay: null } });
+    assert.equal(f.send.mock.calls.length, 2);
+    assert.equal(vi.mocked(fork).mock.calls.length, 1);
+    assert.equal(kill.mock.calls.length, 0);
+    const next = { state: "conflict", commandId: second.commandId, currentVersion: 2, message: "Settings revision changed" };
+    f.child.emit("message", { kind: "command", id: secondRequest.id, result: next, committed: false });
+    assert.deepEqual(await secondResult, next);
+  } finally {
+    f.closeChild(0);
+    vi.useRealTimers();
+  }
+});
+
 it("waits for the command worker to install its stop handler when shutdown starts during startup", async () => {
   const f = fixture();
   const starting = assert.rejects(f.settings.execute(command()), /profile-settings-worker-unavailable/);

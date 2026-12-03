@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ActivityPopulationRangeSchema, ActivityPopulationTokenSchema, ActivityPopulationBrowseSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../models/dashboard/activity-population.js";
+import { ActivityPopulationRangeSchema, ActivityPopulationTokenSchema, ActivityPopulationBrowseSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../models/dashboard/activity.js";
 import { ActivityPopulationError } from "../../../runs/queries/activity-population.js";
 import { ActivitySnapshotError } from "../../../runs/queries/activity-selection.js";
 import { DashboardReadFailedError } from "../../../runs/commands/refusals.js";
