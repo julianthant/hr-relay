@@ -32,11 +32,15 @@ const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["
 async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
   const fixtureStarted = performance.now();
   const f = await owner.fixture(options);
-  process.stdout.write(`reference-proof i9-check-start fixture ${Math.round(performance.now() - fixtureStarted)} ms\n`);
+  const timing = { authority: f.harness.authoritySetupMs, fixture: Math.round(performance.now() - fixtureStarted), execution: [] as number[] };
+  process.stdout.write(`reference-proof i9-check-start fixture ${timing.fixture} ms\n`);
   const execute = async () => {
     const started = performance.now();
     try { return await f.canonical.execute(f.run, new AbortController().signal); }
-    finally { process.stdout.write(`reference-proof i9-check-start composed execution ${Math.round(performance.now() - started)} ms\n`); }
+    finally {
+      timing.execution.push(Math.round(performance.now() - started));
+      process.stdout.write(`reference-proof i9-check-start composed execution ${timing.execution.at(-1)} ms\n`);
+    }
   };
   const approvePdfs = async () => {
     await execute();
@@ -77,7 +81,7 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision.context;
   };
-  return { ...f, execute, approvePdfs, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
+  return { ...f, timing, execute, approvePdfs, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
 }
 
 describe("I-9 Check reference spreadsheet check", () => {
@@ -182,6 +186,8 @@ describe("I-9 Check reference spreadsheet check", () => {
         assert.deepEqual(f.database.authority.gateResults.listByRun(child.envelope.runId), []);
       }
       assert.deepEqual(f.fieldReads, []);
+      const documents = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "ocr");
+      assert.equal(documents.length, 1, `one approved PDF supplies both people to the reference proof (timings in ms ${JSON.stringify(f.timing)})`);
     },
   );
 

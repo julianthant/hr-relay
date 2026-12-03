@@ -70,7 +70,8 @@ export function createEmergencyContactReferenceWorld() {
       assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: person.emplId } }).state, "applied");
     }
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
-    process.stdout.write(`reference-proof emergency-contact fixture-through-approval ${Math.round(performance.now() - fixtureStarted)} ms\n`);
+    const timing = { authority: f.harness.authoritySetupMs, fixtureThroughApproval: Math.round(performance.now() - fixtureStarted), execution: [] as number[] };
+    process.stdout.write(`reference-proof emergency-contact fixture-through-approval ${timing.fixtureThroughApproval} ms\n`);
     const signal = () => new AbortController().signal;
     const current = (run: RunRecord) => { const stored = f.database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
     /** Each member run, by the Employee ID its record names. */
@@ -80,7 +81,10 @@ export function createEmergencyContactReferenceWorld() {
     const execute = async () => {
       const started = performance.now();
       try { return (await f.canonical.execute(f.parentRun, signal())).run; }
-      finally { process.stdout.write(`reference-proof emergency-contact member execution ${Math.round(performance.now() - started)} ms\n`); }
+      finally {
+        timing.execution.push(Math.round(performance.now() - started));
+        process.stdout.write(`reference-proof emergency-contact member execution ${timing.execution.at(-1)} ms\n`);
+      }
     };
     const events = (run: RunRecord) => f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
@@ -107,6 +111,6 @@ export function createEmergencyContactReferenceWorld() {
     };
     const cancel = (run: RunRecord) => f.canonical.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
       requestedBy: "local-operator", source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } }));
-    return { ...f, current, members, member, execute, events, checkLines, nodeSpans, saves, card, continueAnyway, cancel };
+    return { ...f, timing, current, members, member, execute, events, checkLines, nodeSpans, saves, card, continueAnyway, cancel };
   } };
 }
