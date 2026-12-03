@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, it } from "vitest";
+import { afterEach, it } from "vitest";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
-afterAll(world.releaseTemplates);
 const signal = () => new AbortController().signal;
 
 it("withdraws a pause on a running accounting parent and keeps its acknowledged member retry, so the parent completes", async () => {
-  const f = await world.fixture({ failures: 1 });
+  const started = performance.now();
+  const f = await world.startAfterMemberFailure();
+  const fixtureReady = performance.now();
   await f.canonical.execute(f.parentRun, signal());
   const failed = f.children().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed"); assert.ok(failed);
   assert.equal(f.canonical.kernel.execute(f.runCommand("retry", failed)).state, "applied");
@@ -32,10 +33,14 @@ it("withdraws a pause on a running accounting parent and keeps its acknowledged 
     assert.equal(f.current().pause, undefined);
     withdrawn = true;
   };
+  const accountingStarted = performance.now();
   const completed = await f.canonical.step(f.parentRun, signal());
+  const accounted = performance.now();
   assert.ok(withdrawn, "the parent reached its accounting read-result step");
   assert.equal(completed.outcome.state, "done");
   const parent = f.current();
   assert.ok(parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done");
   assert.deepEqual(f.database.authority.lifecycleJournal.findRunResume(parentId)?.request.commandId, acknowledged.request.commandId);
+  console.info("EC pause-withdrawal phases (ms)", { fixture: Math.round(fixtureReady - started),
+    initialAccountingAndRetry: Math.round(accountingStarted - fixtureReady), accounting: Math.round(accounted - accountingStarted) });
 });
