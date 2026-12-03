@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
+import { afterAll, afterEach, beforeAll, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
@@ -15,7 +15,13 @@ import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 
 const world = createEmergencyContactRetryWorld();
+beforeAll(async () => {
+  const started = performance.now();
+  await world.prepareStartProfile();
+  console.info("EC omission shared profile setup", { milliseconds: Math.round(performance.now() - started) });
+});
 afterEach(world.cleanup);
+afterAll(world.releaseTemplates);
 const { descriptor } = workflowModuleOf("emergency-contact");
 const allSteps = projectStartSteps(descriptor).map(({ key }) => key);
 
@@ -77,9 +83,11 @@ it.each([
 });
 
 it.each(["contact-preview", "onbase-filing"])("accounts for both members after Retry and Resume with %s omitted", async step => {
+  const started = performance.now();
   const omission = { step, facts: {} };
   const f = await world.startWithSteps({ selectedStepKeys: allSteps,
     stepOmissions: [{ workflow: "emergency-contact-member", ...omission }] }, { failApprovedRecordOnce: true });
+  const fixtureReady = performance.now();
   const { canonical, database, parentRun } = f;
   const { runId } = parentRun.envelope;
   const signal = new AbortController().signal;
@@ -103,7 +111,9 @@ it.each(["contact-preview", "onbase-filing"])("accounts for both members after R
 
   const resume = canonical.kernel.execute(f.runCommand("resume", f.current()));
   assert.equal(resume.state, "applied", JSON.stringify(resume));
+  const accountingStarted = performance.now();
   const resumed = await canonical.step(parentRun, signal);
+  const accounted = performance.now();
   assert.equal(resumed.run.envelope.runId, runId);
   assert.equal(resumed.outcome.state, "done", JSON.stringify(resumed.outcome));
   assert.partialDeepStrictEqual(f.current().lifecycle, { state: "terminal", outcome: "done" });
@@ -111,6 +121,8 @@ it.each(["contact-preview", "onbase-filing"])("accounts for both members after R
     [member.state === "failed" ? replacement.run.envelope.runId : member.runId, "done"]));
   assert.equal([...f.persistence.values()].flatMap(({ submissions }) => submissions).length, step === "contact-preview" ? 0 : 2);
   assert.equal(f.filing.imports(), step === "onbase-filing" ? 0 : 2);
+  console.info("EC omission Retry/Resume phases (ms)", { omission: step, fixture: Math.round(fixtureReady - started),
+    initialRunAndRetry: Math.round(accountingStarted - fixtureReady), accounting: Math.round(accounted - accountingStarted) });
 });
 
 it.each([false, true])("stops before starting any members when reading existing contacts is off (dry run %s)", async dryRun => {
