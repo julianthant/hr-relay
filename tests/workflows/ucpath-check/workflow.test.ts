@@ -242,7 +242,11 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
   }
 });
 
-it("ucpath-check/transaction — admits an exact transaction and projects its recorded status and date to Logs", async () => {
+it.each([
+  ["denied", "Denied", "Denied"],
+  ["not-saved", "Error", "Not saved"],
+  ["not-saved", "Pushed Back", "Not saved"],
+] as const)("ucpath-check/transaction — projects %s (%s) to Logs and the run outcome", async (state, status, label) => {
   const module = workflowModuleOf("ucpath-check");
   const { descriptor } = module;
   const input = { checkKind: "transaction", emplId: "10000001", transactionNumber: "T1234567" };
@@ -276,7 +280,7 @@ it("ucpath-check/transaction — admits an exact transaction and projects its re
     recordData: collector.recordData, captureScreenshot: async () => {},
     fail(_code: string, message: string): never { throw new Error(message); },
     driver: { ...createDeterministicUcpathPersonOrgDriver(),
-      readExactTransaction: async () => ({ state: "denied", status: "Denied", savedDate: "06/10/26 9:12:34.123456AM" }),
+      readExactTransaction: async () => UcpathReadExactTransaction.output.parse({ state, status, savedDate: "06/10/26 9:12:34.123456AM" }),
     },
   } });
   const event = SpanEventWireSchema.parse({
@@ -288,5 +292,7 @@ it("ucpath-check/transaction — admits an exact transaction and projects its re
   const origin = dataOriginViewsOf(module).find(view => view.nodeId === event.nodeId && view.taskId === event.taskId);
   assert.ok(origin);
   assert.deepEqual(projectObservedOperatorFields(event, origin.operatorFields).map(field => [field.label, field.value]),
-    [["Lookup result", "Denied"], ["Transaction status", "Denied"], ["Saved date (Requested)", "06/10/26 9:12:34.123456AM"]]);
+    [["Lookup result", label], ["Transaction status", status], ["Saved date (Requested)", "06/10/26 9:12:34.123456AM"]]);
+  assert.deepEqual(descriptor.outcomeProjection?.cases.find(entry => entry.value === result.state),
+    { value: state, label, tone: "warning" });
 });

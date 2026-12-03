@@ -585,7 +585,8 @@ export async function readExactTransactionOnPage(
     const detail = await openFindingDetail(assertCurrent, page, match);
     const { status, requested } = await readTransactionDisplay(assertCurrent, page);
     await detail.assertIdentity();
-    const state = status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
+    const state = status === "Error" || status === "Pushed Back" ? "not-saved"
+      : status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
     return UcpathExactTransactionResult.parse({ state, status, savedDate: requested });
   } catch {
     assertCurrent();

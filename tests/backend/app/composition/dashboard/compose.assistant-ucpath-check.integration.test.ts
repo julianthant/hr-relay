@@ -28,6 +28,7 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers
 
 const job = { state: 'found', jobStatus: 'terminated', terminationDate: '09/01/2026' } as const;
 const transaction = { state: 'withdrawn', status: 'Withdrawn', savedDate: '06/10/26 9:12:34.123456AM' } as const;
+const notSavedTransaction = { ...transaction, state: 'not-saved', status: 'Pushed Back' } as const;
 const contact = { name: 'Example Contact', relationship: 'Parent', primary: true, phone: '2025550100',
   address: { kind: 'explicit', fields: { address1: '1 Example Street', address2: null, city: 'Example', state: 'CA', postalCode: '90000', country: null } } };
 const [personExample] = SearchPersonOrg.example.results; assert.ok(personExample);
@@ -117,6 +118,8 @@ it.each([
   ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', { 'job-row': job }, job],
   ['transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
     'read-transaction', { 'read-transaction': transaction }, transaction],
+  ['not-saved transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    'read-transaction', { 'read-transaction': notSavedTransaction }, notSavedTransaction],
   ['emergency contacts', { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
     'read-emergency-contacts', { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
     { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,

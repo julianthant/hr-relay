@@ -41,6 +41,7 @@ export const ucpathCheckWorkflow = defineWorkflow({
     { value: "not-found", label: "Person not found", tone: "neutral" },
     { value: "multiple-matches", label: "Multiple matches", tone: "warning" },
     { value: "saved", label: "Saved", tone: "success" },
+    { value: "not-saved", label: "Not saved", tone: "warning" },
     { value: "transaction-not-found", label: "Transaction not found", tone: "neutral" },
     { value: "withdrawn", label: "Withdrawn", tone: "neutral" },
     { value: "denied", label: "Denied", tone: "warning" },

@@ -12,6 +12,10 @@ const assertCurrent = () => undefined;
 
 it.each([
   ["Approved", "saved"],
+  ["Pending", "saved"],
+  ["Manually Processed", "saved"],
+  ["Error", "not-saved"],
+  ["Pushed Back", "not-saved"],
   ["Withdrawn", "withdrawn"],
   ["Denied", "denied"],
 ] as const)("reports %s from the exact detail and only opens that transaction", async (status, state) => {

@@ -10,10 +10,12 @@ export const UcpathExactTransactionInput = z.strictObject({
 });
 export type UcpathExactTransactionInput = z.output<typeof UcpathExactTransactionInput>;
 
-const savedStatuses = UcpathApprovalStatusSchema.exclude(["Denied"]);
+const savedStatuses = UcpathApprovalStatusSchema.extract(["Approved", "Pending", "Manually Processed"]);
+const notSavedStatuses = UcpathApprovalStatusSchema.extract(["Error", "Pushed Back"]);
 const savedDate = UcpathSubmittedAtDisplaySchema;
 export const UcpathExactTransactionResult = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("saved"), status: savedStatuses, savedDate }),
+  z.strictObject({ state: z.literal("not-saved"), status: notSavedStatuses, savedDate }),
   z.strictObject({ state: z.literal("withdrawn"), status: z.literal("Withdrawn"), savedDate }),
   z.strictObject({ state: z.literal("denied"), status: z.literal("Denied"), savedDate }),
   z.strictObject({ state: z.literal("transaction-not-found") }),
