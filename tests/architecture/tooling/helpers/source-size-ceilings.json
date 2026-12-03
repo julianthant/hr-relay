@@ -39,7 +39,6 @@
     "src/models/dashboard/run-detail.ts": 1153,
     "src/models/fields/registry.ts": 810,
     "src/models/trust/evidence-classification.ts": 1288,
-    "src/rules/commands/commands.ts": 1077,
     "src/workflow-kit/workflow-definition.ts": 1769,
     "src/workflow-kit/workflow.ts": 1247,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
