@@ -172,6 +172,26 @@ it('retains the exact loaded library during a shared pending revisit and ends re
   assert.equal(adapter.snapshot().files, files); assert.equal(adapter.snapshot().error, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
 });
 
+it('reopens a clean workbook at the current version after read-authority replacement', async () => {
+  const { client, adapter } = setup();
+  await adapter.open('saved');
+  assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  const current = saved(4, { ...book(), name: 'Current.xlsx' });
+  client.workbookOpen.mockResolvedValue(current);
+  client.workbookList.mockResolvedValue([summaryOf(current)]);
+
+  adapter.setReadAuthority({});
+  await adapter.list();
+  await adapter.open('saved');
+
+  assert.equal(adapter.draft('saved')?.opened?.version, 4);
+  assert.deepEqual(adapter.draft('saved')?.document, current.workbook);
+  assert.deepEqual(adapter.snapshot().files.map(file => file.version), [4]);
+  assert.deepEqual(client.workbookOpen.mock.calls, [['saved'], ['saved']]);
+  assert.equal(client.workbookSave.mock.calls.length, 0);
+  assert.equal(client.workbookCreate.mock.calls.length, 0);
+});
+
 for (const operation of ['save', 'create'] as const) it(`keeps the exact UNKNOWN ${operation} reservation across read-authority replacement and refresh without redispatch`, async () => {
   const { client, adapter } = setup();
   const document = operation === 'save' ? book() : newEditableWorkbook();
@@ -183,14 +203,23 @@ for (const operation of ['save', 'create'] as const) it(`keeps the exact UNKNOWN
   const writes = client.workbookSave.mock.calls.length + client.workbookCreate.mock.calls.length;
   adapter.setReadAuthority({}); assert.equal(adapter.snapshot().files.length, 0); assert.equal(adapter.draft(key), draft); assert.equal(adapter.draft(key)?.intent, intent);
   await adapter.list(); assert.equal(adapter.draft(key), draft); assert.equal(adapter.draft(key)?.intent, intent);
+  await adapter.open(key); assert.equal(adapter.draft(key), draft);
   assert.equal((await adapter.save(key, document)).state, 'uncertain');
   assert.equal(client.workbookSave.mock.calls.length + client.workbookCreate.mock.calls.length, writes);
   assert.equal(adapter.draft(key)?.intent, intent);
 });
 it('blocks a new save after read-authority replacement until current library data is read', async () => {
   const { client, adapter } = setup(); await adapter.open('saved');
-  adapter.setReadAuthority({}); assert.equal((await adapter.save('saved', book())).state, 'refused'); assert.equal(client.workbookSave.mock.calls.length, 0);
-  await adapter.list(); client.workbookOpen.mockResolvedValueOnce(saved(4)); assert.equal((await adapter.save('saved', book())).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
+  const document = { ...book(), name: 'Edited.xlsx' };
+  adapter.change('saved', document, true);
+  const draft = adapter.draft('saved');
+  adapter.setReadAuthority({}); assert.equal((await adapter.save('saved', document)).state, 'refused'); assert.equal(client.workbookSave.mock.calls.length, 0);
+  await adapter.list();
+  await adapter.open('saved');
+  assert.equal(adapter.draft('saved'), draft);
+  assert.equal(adapter.draft('saved')?.document, document);
+  assert.equal(client.workbookOpen.mock.calls.length, 1);
+  client.workbookOpen.mockResolvedValueOnce(saved(4, document)); assert.equal((await adapter.save('saved', document)).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
 });
 
 describe('named library actions', () => {

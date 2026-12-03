@@ -274,6 +274,50 @@ describe("two workers, one credential, one ceremony at a time", () => {
     gateB.dispose();
   });
 
+  it("cancels sign-in and cleans up when the expiry diagnostic writer throws", async () => {
+    const clock = manualClock(T0);
+    const scheduler = new ManualScheduler(clock);
+    const database = await sharedAuthority(clock);
+    const writerFailure = new Error("expiry writer unavailable");
+    const leaseSessionAcquireMs = 20_000;
+    const graceMs = 10_000;
+    const gates = createDuoCeremonyGateFactory({
+      leases: database.authority.duoCeremonyLeases, credentialKey: FIXTURE_DUO_CREDENTIAL_KEY, clock, scheduler,
+      sessionAcquireMs: leaseSessionAcquireMs, graceMs, pollIntervalMs: POLL_MS,
+      onDebug(_workerId, event) { if (event.phase === "expired") throw writerFailure; },
+    });
+    const hold = deferred();
+    const browser = recipeFactory(WORKER_A, {
+      onCeremony: async (_token, { signal }) => {
+        await hold.promise;
+        signal.throwIfAborted();
+      },
+    });
+    const manager = managerFor(WORKER_A, browser.factory, clock, scheduler, gates);
+    let usedDriver = false;
+    const result = manager.withDriver(NEED, "prod", new AbortController().signal, async () => {
+      usedDriver = true;
+    }).catch((error: unknown) => error);
+    try {
+      await flush();
+      assert.equal(leaseRow(database).state, "held");
+      // The lease timer fires before the independent worker acquisition deadline.
+      await advance(clock, scheduler, leaseSessionAcquireMs + graceMs);
+      hold.resolve();
+      const failure = await result;
+      assert.ok(failure instanceof DuoCeremonyLeaseExpiredError);
+      assert.equal(failure.cause, writerFailure);
+      await flush();
+      assert.equal(leaseRow(database).state, "released");
+      assert.equal(browser.closes(), 1);
+      assert.equal(usedDriver, false);
+    } finally {
+      hold.resolve();
+      await result;
+      await manager.closeAll("worker-stop");
+    }
+  });
+
   it("lets an ordinary login failure through untouched: no discard, no retry, lease released", async () => {
     const clock = manualClock(T0);
     const scheduler = new ManualScheduler(clock);

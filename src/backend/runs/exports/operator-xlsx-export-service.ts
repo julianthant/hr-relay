@@ -1,4 +1,6 @@
-import { ActivityReportSelectionSchema, type ActivityReportSelection } from "../../../models/dashboard/activity-selection.js";
+import {
+  ActivityReportSelectionSchema, ActivityReportWireSchema, type ActivityReportSelection,
+} from "../../../models/dashboard/activity.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
@@ -24,7 +26,6 @@ import {
   compareCrossDateSearchResults,
   type CrossDateSearchResult,
 } from "../../../models/dashboard/search.js";
-import { ActivityReportWireSchema } from "../../../models/dashboard/activity.js";
 import type { OperatorXlsxExportRepository } from "../../storage/sqlite/authority-repositories.js";
 import type { CrossDateSearchQueryService } from "../queries/search.js";
 import { composeOperatorXlsxWorkbook } from "./operator-xlsx-workbook.js";

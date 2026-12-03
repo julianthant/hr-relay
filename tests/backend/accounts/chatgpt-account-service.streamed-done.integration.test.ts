@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import type { AssistantInferenceRequest } from "../../../src/models/dashboard/assistant.js";
-import { chatGptFixture } from "../../support/helpers/chatgpt-account-fixtures.js";
+import { chatGptFixture, createChatGptFixtureSigningKeys } from "../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { syntheticAssistantTools } from "../../support/helpers/assistant-function-fixtures.js";
 import { ChatGptStreamEventTypeSchema } from "../../../src/models/events/timeline.js";
+import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 
 const model = "gpt-6.1-sol", text = "x".repeat(211);
 const image = { model, instruction: "Read the synthetic form", input: { kind: "image" as const, mediaType: "image/png" as const, base64: "YQ==" } };
@@ -33,24 +34,59 @@ function event(input: StreamEvent[], type: string): StreamEvent {
 }
 function wire(input: readonly StreamEvent[]): string { return input.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""); }
 
+let providerSigningKeys: ReturnType<typeof createChatGptFixtureSigningKeys> | undefined;
+
 for (const operation of ["ocr", "assistant"] as const) {
   for (const contentType of [undefined, "text/event-stream"]) it(`${operation} assembles fragmented done items (${contentType ?? "missing MIME"}) and checks a repeated completed output`, async () => {
-    const f = await chatGptFixture();
+    const profileStart = performance.now();
+    let profileMs = 0, rsaMs = 0;
+    const f = await chatGptFixture(undefined, async () => {
+      const profile = await createBoundProfileFixture();
+      profileMs = performance.now() - profileStart;
+      return profile;
+    }, () => {
+      const start = performance.now();
+      providerSigningKeys ??= createChatGptFixtureSigningKeys();
+      rsaMs = performance.now() - start;
+      return providerSigningKeys;
+    });
+    let chunks = 0;
     try {
+      console.info("Fragmented completion fixture timings", { profileMs, rsaMs });
       await f.connected();
       let repeatedOutput = false;
       f.setResponse(() => new Response(new ReadableStream<Uint8Array>({ start(controller) {
         const input = events();
         if (repeatedOutput) { const completed = event(input, "response.completed"); completed.response = { ...completed.response, output: [item] }; }
-        const bytes = new TextEncoder().encode(wire(input));
-        for (let offset = 0; offset < bytes.length; offset += 17) controller.enqueue(bytes.slice(offset, offset + 17));
+        const payload = wire(input);
+        const encoder = new TextEncoder();
+        // Split the SSE prefix, one JSON frame of each event type, and the terminal separator.
+        const boundaries = [...new Set(input.map(event => event.type))].map(type => {
+          const marker = `"type":"${type}"`;
+          const offset = payload.indexOf(marker);
+          assert.ok(offset >= 0);
+          return offset + marker.length - 2;
+        });
+        let offset = 0;
+        for (const boundary of [3, ...boundaries, payload.length - 1, payload.length]) {
+          controller.enqueue(encoder.encode(payload.slice(offset, boundary)));
+          chunks++;
+          offset = boundary;
+        }
         controller.close();
       } }), { headers: contentType === undefined ? {} : { "content-type": contentType } }));
+      const firstStart = performance.now();
       if (operation === "ocr") assert.deepEqual(await f.service.extractText(image), { text, model, responseId: "resp_synthetic" });
       else assert.deepEqual((await f.service.inferAssistant(assistant)).output, [item]);
+      console.info("Fragmented completion first response", { ms: performance.now() - firstStart, chunks });
       repeatedOutput = true;
+      const secondStart = performance.now();
+      const firstChunks = chunks;
       if (operation === "ocr") assert.deepEqual(await f.service.extractText(image), { text, model, responseId: "resp_synthetic" });
       else assert.deepEqual((await f.service.inferAssistant(assistant)).output, [item]);
+      console.info("Fragmented completion repeated response", { ms: performance.now() - secondStart, chunks: chunks - firstChunks });
+      assert.equal(firstChunks, 13);
+      assert.equal(chunks - firstChunks, 13);
       assert.equal(f.calls.filter(call => call.url.endsWith("/responses")).length, 2);
       assert.equal(ChatGptStreamEventTypeSchema.parse("response.output_text.annotation.added"), "response.output_text.annotation.added");
     } finally { await f.cleanup(); }

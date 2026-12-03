@@ -1,4 +1,5 @@
-import { open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./shared.js";
+import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 function onbaseTargetLeaves(scope: EvidenceValueScope): unknown[] {
@@ -20,7 +21,7 @@ function onbaseSavedLeaves(scope: EvidenceValueScope, prefix = ""): unknown[] {
   ];
 }
 
-export const onbaseRows: readonly unknown[] = [
+export const onbaseRows: readonly unknown[] = deepFreeze([
   ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => onbaseTargetLeaves(workflowInput(id))),
   ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => person(workflowInput(id), "referenceName")),
   ...onbaseTargetLeaves(taskOutput("onbase/read-source-page")),
@@ -42,4 +43,4 @@ export const onbaseRows: readonly unknown[] = [
       scope, path, classification: "direct-identifier", transform: "drop",
     })),
   ]),
-];
+]);
