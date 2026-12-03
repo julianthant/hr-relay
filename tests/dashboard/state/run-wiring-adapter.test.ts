@@ -6,7 +6,8 @@ import { TooltipProvider } from "../../../src/dashboard/ds/ui.js";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
-import { readRunLogs, projectRunLogs, useRunWiring, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs, useRunWiring, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { LogPreview } from "../../support/fixtures/dashboard/log-preview/log-preview.js";
@@ -37,7 +38,6 @@ import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/co
 import { createRowStore, type RowStore, type RowStoreWriter } from "../../../src/dashboard/client/index.js";
 import type { RunPanel } from "../../../src/models/dashboard/subscription.js";
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
-
 const RUN = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
 const GATE_NODE = "identity-approval";

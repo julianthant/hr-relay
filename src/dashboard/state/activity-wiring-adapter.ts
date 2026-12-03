@@ -14,7 +14,8 @@ import type { ActivityBrowse, ActivityDrilldownData, ActivityRunRecord } from ".
 import type { ActivitySummary, ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
-import { readRunLogs, projectRunLogs } from "./run-wiring-adapter.js";
+import { readRunLogs } from "./run-log-adapter.js";
+import { projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
