@@ -9,7 +9,7 @@ Read the [root instructions](../AGENTS.md) for task rules. Use the [repository o
 | Path | Contents |
 | --- | --- |
 | `reference/` | Current contracts, codebase map, and store catalog. |
-| `guides/` | Workflow authoring guide. |
+| `guides/` | Workflow authoring and Windows launcher guides. |
 | `guard-inventory.json` | Registered guards and their owners. |
 | `images/` | Images used by the repository README. |
 
@@ -28,6 +28,7 @@ Read the [root instructions](../AGENTS.md) for task rules. Use the [repository o
 
 ## Generated documents
 
+The workflow compiler derives descriptors and manifests from the registered definitions. See [Workflow authoring](guides/workflow-authoring.md#1--what-you-author-and-what-is-derived).
 
 ## Repository policy
 
@@ -35,4 +36,4 @@ Read the [root instructions](../AGENTS.md) for task rules. Use the [repository o
 
 ## Evidence
 
-The [task instructions](../AGENTS.md#what-to-build) own evidence placement, and the [Git instructions](../AGENTS.md#git) own worktree naming. Selector manifests used by semantic registry tests live under [`tests/support/fixtures/ui/`](../tests/support/fixtures/ui/).
+The [task instructions](../AGENTS.md#project-overview) own evidence placement, and the [Git instructions](../AGENTS.md#pr-instructions) own worktree naming. Selector manifests used by semantic registry tests live under [`tests/support/fixtures/ui/`](../tests/support/fixtures/ui/).

@@ -1,5 +1,6 @@
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
+import type { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../systems/ucpath/read-exact-transaction.js";
 /** The ONE `ucpath` driver surface every task in the store binds; a sibling task family EXTENDS it rather than minting a second declaration. */
 import type { SystemDriver } from "./driver.js";
 import type { UcpathContactObservations, UcpathEmergencyContactDriver } from "./ucpath-emergency-contact.js";
@@ -30,6 +31,7 @@ export type UcpathStoreDriver =
   & UcpathNavigationDriver
   & Pick<UcpathPersonOrgDriver, "searchPersonOrg" | "searchPersonMatch" | "readJobSummary">
   & UcpathSmartHrTerminationDriver
+  & { readExactTransaction(input: UcpathExactTransactionInput): Promise<UcpathExactTransactionResult | Readonly<{ state: "unreadable" }>> }
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
   & UcpathPayPathDriver;

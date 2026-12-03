@@ -531,7 +531,7 @@ export async function namedAndFocusable({ page, recordTabStop }: StateRuleContex
     for (const { index, label } of controls) {
       const ring = rings.get(index);
       if (ring === undefined) found.push(`${label} cannot be reached with the keyboard`);
-      // The dashboard marks keyboard focus with its focus fill (DESIGN.md); an outline, shadow or edge change also counts.
+      // The dashboard marks keyboard focus with its focus fill (root DESIGN.md); an outline, shadow or edge change also counts.
       else if (!ring) found.push(`${label} shows no focus ring`);
     }
   } finally {
