@@ -98,11 +98,6 @@ export async function readVirtualizedGrid(
       seen.set(row.key, previous);
     }
     coverage = timecardRangeCoverage([...seen.values()], applied);
-    if (coverage.complete && (harvest.renderedThroughEnd || harvest.rows.some(
-      row => row.month === followingDay.getMonth() + 1 && row.day === followingDay.getDate(),
-    ))) {
-      return Object.freeze({ rows: Object.freeze([...seen.values()]), scrollSteps });
-    }
     // A row outside the applied period is a range failure; scrolling cannot repair it.
     if (coverage.outside.length > 0) {
       throw port.refuse(
@@ -110,6 +105,14 @@ export async function readVirtualizedGrid(
         + `${String(seen.size)} row(s) accumulated after ${String(scrollSteps)} scroll step(s); refusing to `
         + "read a grid that changed period mid-read",
       );
+    }
+    if (before > 0 && seen.size > before && seen.size - before === harvest.rows.length) {
+      throw port.refuse("the timecard grid lost overlap between rendered windows — this read is PARTIAL");
+    }
+    if (coverage.complete && (harvest.renderedThroughEnd || harvest.rows.some(
+      row => row.month === followingDay.getMonth() + 1 && row.day === followingDay.getDate(),
+    ))) {
+      return Object.freeze({ rows: Object.freeze([...seen.values()]), scrollSteps });
     }
 
     stalled = seen.size === before ? stalled + 1 : 0;

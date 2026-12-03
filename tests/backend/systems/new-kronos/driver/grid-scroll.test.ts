@@ -43,6 +43,7 @@ interface FakeGridOptions {
   /** When true the body viewport ignores writes, as a wedged grid would. */
   readonly frozen?: boolean;
   readonly frozenPaint?: boolean;
+  readonly paintAfterScrollTop?: number;
 
   readonly stale?: Readonly<{ rows: readonly RawTimecardGridRow[]; harvests: number }>;
 }
@@ -62,7 +63,8 @@ function fakeGrid(options: FakeGridOptions) {
       if (options.stale !== undefined && harvests <= options.stale.harvests) {
         return Promise.resolve<GridHarvest>({ ...geometry(), rows: options.stale.rows, renderedThroughEnd: false });
       }
-      const first = options.frozenPaint === true ? 0 : Math.floor(scrollTop / ROW_HEIGHT);
+      const paintStuck = options.frozenPaint === true || scrollTop < (options.paintAfterScrollTop ?? 0);
+      const first = paintStuck ? 0 : Math.floor(scrollTop / ROW_HEIGHT);
       return Promise.resolve<GridHarvest>({
         ...geometry(),
         rows: options.rows.slice(first, first + VIEWPORT_ROWS),
@@ -168,6 +170,17 @@ describe("new-kronos virtualized grid read", () => {
     const grid = fakeGrid({ rows: continuedRows, frozenPaint: true });
     await assert.rejects(readVirtualizedGrid(grid.port, continuationRange), /PARTIAL/u);
     assert.equal(grid.position(), ROW_HEIGHT);
+  });
+
+  it("refuses when a delayed repaint skips rows between the last date and the following day", async () => {
+    const grid = fakeGrid({
+      rows: [
+        ...continuedRows, { ...lastDayPunch, key: "second-punch" },
+        ...dayRows(new Date(2026, 6, 20), VIEWPORT_ROWS + 1),
+      ],
+      paintAfterScrollTop: ROW_HEIGHT * 16,
+    });
+    await assert.rejects(readVirtualizedGrid(grid.port, continuationRange), /lost overlap.*PARTIAL/u);
   });
 
 
