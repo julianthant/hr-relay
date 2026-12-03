@@ -19,6 +19,21 @@
       "frozenImports": []
     },
     {
+      "folder": "src/rules/commands",
+      "interfaces": [
+        "src/rules/commands/commands.ts",
+        "src/rules/commands/command-groups.ts",
+        "src/rules/commands/command-lifecycle.ts",
+        "src/rules/commands/lifecycle-command-id.ts"
+      ],
+      "private": [
+        "src/rules/commands/command-effects.ts",
+        "src/rules/commands/command-records.ts",
+        "src/rules/commands/families/*.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/assistant.ts"],
       "private": ["src/models/dashboard/assistant/*.ts"],
