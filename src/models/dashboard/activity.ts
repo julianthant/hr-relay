@@ -3,16 +3,20 @@ import { z } from "zod";
 import {
   BrowserSystemIdSchema,
   ErrorCodeSchema,
+  FingerprintSchema,
   IsoInstantSchema,
   NodeIdSchema,
+  NonNegativeIntSchema,
   RunIdSchema,
   WorkflowIdSchema,
 } from "../../rules/identity/ids.js";
 import { WorkflowCodeSchema } from "../workflow/presentation.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
 import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "./projection.js";
-import { ActivityVolumeSchema } from "./activity-volume.js";
-import { chooseActivityVolumeGranularity } from "../../rules/activity/activity-volume.js";
+import { isValidActivityTimeZone } from "../../rules/activity/activity-time-zone.js";
+import { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ActivityVolumeInstantSchema, chooseActivityVolumeGranularity } from "../../rules/activity/activity-volume.js";
+
+export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, ActivityVolumeInstantSchema } from "../../rules/activity/activity-volume.js";
 
 /** How many exemplar run ids an aggregate row may carry; one bound for every sample on this wire, because two caps would be two promises. */
 export const ACTIVITY_SAMPLE_LIMIT = 5;
@@ -289,6 +293,62 @@ export const ActivityAssistantUsageSchema = z.strictObject({
 });
 export type ActivityAssistantUsage = z.infer<typeof ActivityAssistantUsageSchema>;
 
+export const ActivityVolumeGranularitySchema = z.enum([
+  "hourly", "daily", "weekly", "monthly", "yearly",
+]);
+export type ActivityVolumeGranularity = z.infer<typeof ActivityVolumeGranularitySchema>;
+
+export const ActivityTimeZoneSchema = z.string().min(1).refine(isValidActivityTimeZone, "must be a valid IANA time zone");
+const ActivityVolumeIntervalSchema = z.strictObject({
+  start: ActivityVolumeInstantSchema,
+  endExclusive: ActivityVolumeInstantSchema,
+});
+const ActivityVolumeBucketSchema = z.strictObject({
+  start: ActivityVolumeInstantSchema,
+  endExclusive: ActivityVolumeInstantSchema,
+  runs: z.number().int().nonnegative(),
+});
+
+export const ActivityVolumeSchema = z.strictObject({
+  state: z.literal("complete"),
+  timeZone: ActivityTimeZoneSchema,
+  granularity: ActivityVolumeGranularitySchema,
+  interval: ActivityVolumeIntervalSchema,
+  coveredRuns: z.number().int().nonnegative(),
+  buckets: z.array(ActivityVolumeBucketSchema).min(1).max(ACTIVITY_VOLUME_MAX_YEAR_BUCKETS),
+}).superRefine(function validateActivityVolume(volume, context) {
+  const intervalStart = Date.parse(volume.interval.start);
+  const intervalEnd = Date.parse(volume.interval.endExclusive);
+  if (intervalStart >= intervalEnd) {
+    context.addIssue({ code: "custom", path: ["interval"], message: "volume interval must have positive duration" });
+  }
+
+  let expectedStart = intervalStart;
+  let bucketTotal = 0;
+  for (const [index, bucket] of volume.buckets.entries()) {
+    const start = Date.parse(bucket.start);
+    const end = Date.parse(bucket.endExclusive);
+    if (start >= end) {
+      context.addIssue({ code: "custom", path: ["buckets", index], message: "bucket interval must have positive duration" });
+    }
+    if (start !== expectedStart) {
+      context.addIssue({ code: "custom", path: ["buckets", index, "start"], message: "buckets must be ordered, contiguous, and clipped to the overall interval" });
+    }
+    if (start < intervalStart || end > intervalEnd) {
+      context.addIssue({ code: "custom", path: ["buckets", index], message: "bucket interval must be contained by the overall interval" });
+    }
+    expectedStart = end;
+    bucketTotal += bucket.runs;
+  }
+  if (expectedStart !== intervalEnd) {
+    context.addIssue({ code: "custom", path: ["buckets"], message: "buckets must cover the overall interval without gaps or overlap" });
+  }
+  if (bucketTotal !== volume.coveredRuns) {
+    context.addIssue({ code: "custom", path: ["coveredRuns"], message: `bucket counts sum to ${String(bucketTotal)} but volume covers ${String(volume.coveredRuns)} runs` });
+  }
+});
+export type ActivityVolume = z.infer<typeof ActivityVolumeSchema>;
+
 export const ActivityReportWireSchema = z.strictObject({
   wireVersion: DashboardWireVersionSchema,
   from: z.iso.date(),
@@ -551,3 +611,62 @@ export const ActivityReportWireSchema = z.strictObject({
   }
 });
 export type ActivityReportWire = z.infer<typeof ActivityReportWireSchema>;
+
+export const ActivitySnapshotTokenSchema = z.string().regex(/^as1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u).max(4096);
+export const ActivitySnapshotIdentitySchema = z.strictObject({
+  from: z.iso.date(), to: z.iso.date(), generatedAt: IsoInstantSchema, expiresAt: IsoInstantSchema,
+  sourceIdentity: FingerprintSchema, authorityGeneration: NonNegativeIntSchema, reportDigest: FingerprintSchema,
+});
+export const ActivityReportSelectionSchema = ActivityReportWireSchema.safeExtend({
+  volume: ActivityVolumeSchema,
+  snapshot: ActivitySnapshotIdentitySchema.safeExtend({token:ActivitySnapshotTokenSchema}),
+}).superRefine((report, context) => {
+  if (report.from !== report.snapshot.from || report.to !== report.snapshot.to || report.generatedAt !== report.snapshot.generatedAt)
+    context.addIssue({code:"custom",message:"Activity report must belong to its exact snapshot"});
+});
+export type ActivityReportSelection = z.infer<typeof ActivityReportSelectionSchema>;
+
+export const ActivityPopulationRangeSchema = z.strictObject({ from: z.iso.date(), to: z.iso.date() }).refine(range => range.from <= range.to);
+export const ActivityPopulationRunSchema = z.strictObject({
+  runId: RunIdSchema, workflowId: z.string().min(1), title: z.string().min(1), attempt: z.number().int().positive(),
+  parentRunId: RunIdSchema.nullable(), shape: z.enum(["single", "preview", "operation"]),
+  day: z.iso.date(), status: QueueStatusSchema, terminal: z.boolean(), durationMs: z.number().nonnegative().nullable(),
+  readback: z.boolean().nullable(), receiptResult: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(), warningCount: z.number().int().nonnegative().nullable(),
+});
+export const ActivitySuccessfulTimingSchema = z.strictObject({ workflowId: z.string().min(1), totalMs: z.number().nonnegative().nullable(), measured: z.number().int().nonnegative(), unmeasured: z.number().int().nonnegative() });
+export const ActivityPopulationTokenSchema = z.string().regex(/^ap1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u).max(4096);
+export const ActivityPopulationIdentitySchema = ActivitySnapshotIdentitySchema.extend({ reportToken: ActivitySnapshotTokenSchema, populationDigest: FingerprintSchema });
+export const ActivityPopulationSelectionSchema = z.strictObject({
+  report: ActivityReportSelectionSchema, population: z.array(ActivityPopulationRunSchema), successfulTiming: z.array(ActivitySuccessfulTimingSchema),
+  snapshot: ActivityPopulationIdentitySchema.extend({ token: ActivityPopulationTokenSchema }),
+}).superRefine((selection, context) => {
+  const { token, ...reportIdentity } = selection.report.snapshot;
+  if (token !== selection.snapshot.reportToken || Object.entries(reportIdentity).some(([key, value]) => selection.snapshot[key as keyof typeof reportIdentity] !== value))
+    context.addIssue({ code: "custom", message: "Analytics population must belong to its exact report snapshot" });
+  if (selection.population.length !== selection.report.totalRuns || new Set(selection.population.map(row => row.runId)).size !== selection.population.length)
+    context.addIssue({ code: "custom", message: "Analytics population must contain every selected run exactly once" });
+});
+export const ActivityPopulationBrowseSchema = z.strictObject({
+  metric: z.enum(["completed", "outstanding", "failed", "timed"]), workflow: z.string().min(1).optional(),
+  query: z.string().optional(), sort: z.strictObject({ column: z.enum(["name", "duration"]), direction: z.enum(["ascending", "descending"]) }).optional(),
+  page: z.number().int().nonnegative(), run: RunIdSchema.optional(),
+});
+export const ActivityPopulationBrowseResultSchema = z.strictObject({
+  identity: z.strictObject({ from: z.iso.date(), to: z.iso.date(), token: ActivityPopulationTokenSchema, browse: ActivityPopulationBrowseSchema, digest: FingerprintSchema }),
+  total: z.number().int().nonnegative(), totalMatches: z.number().int().nonnegative(), start: z.number().int().nonnegative(),
+  rows: z.array(ActivityPopulationRunSchema), run: ActivityPopulationRunSchema.nullable(),
+});
+export const ActivityPopulationSelectedRequestSchema = ActivityPopulationRangeSchema.safeExtend({
+  snapshot: ActivityPopulationTokenSchema, browse: ActivityPopulationBrowseSchema.optional(),
+});
+export const ActivityPopulationSelectedReadSchema = z.strictObject({ selection: ActivityPopulationSelectionSchema, browse: ActivityPopulationBrowseResultSchema.nullable() });
+export const ActivityPopulationExportSchema = z.strictObject({ selection: ActivityPopulationSelectionSchema, filename: z.string(), mediaType: z.literal("text/csv; charset=utf-8"), csv: z.string() });
+
+export type ActivityPopulationRange = z.infer<typeof ActivityPopulationRangeSchema>;
+export type ActivityPopulationRun = z.infer<typeof ActivityPopulationRunSchema>;
+export type ActivityPopulationSelection = z.infer<typeof ActivityPopulationSelectionSchema>;
+export type ActivityPopulationBrowse = z.infer<typeof ActivityPopulationBrowseSchema>;
+export type ActivityPopulationBrowseResult = z.infer<typeof ActivityPopulationBrowseResultSchema>;
+export type ActivityPopulationSelectedRead = z.infer<typeof ActivityPopulationSelectedReadSchema>;
+export type ActivityPopulationExport = z.infer<typeof ActivityPopulationExportSchema>;
+export type ActivitySuccessfulTiming = z.infer<typeof ActivitySuccessfulTimingSchema>;

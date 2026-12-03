@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useViewState } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import type { ActivityReportHook } from "../../../../src/dashboard/surfaces/activity/activity.js";
 import { successfulWorkflowTimings } from "../../../../src/dashboard/surfaces/activity/activity-timing-model.js";
-import { ActivityVolumeSchema } from "../../../../src/models/dashboard/activity-volume.js";
+import { ActivityVolumeSchema } from "../../../../src/models/dashboard/activity.js";
 import { buildActivityVolumeBoundarySkeleton } from "../../../../src/rules/activity/activity-volume.js";
 import type { ActivityDateRange } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
 import type { ActivityViewState } from "../../../../src/dashboard/surfaces/activity/activity-view-model.js";

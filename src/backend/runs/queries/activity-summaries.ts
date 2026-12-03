@@ -5,8 +5,7 @@ import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js"
 import { deriveRunStatus } from "../../../rules/runs/run-status.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
-import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
+import type { ActivityReportWire, ActivityPopulationRun } from "../../../models/dashboard/activity.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../rules/activity/activity-volume.js";
