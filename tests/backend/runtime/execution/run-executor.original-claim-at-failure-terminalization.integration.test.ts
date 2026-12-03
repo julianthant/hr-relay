@@ -9,7 +9,7 @@ import { afterEach, describe, it } from "vitest";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
 import { RUN_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
+import { personLookupQueuedRun, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -19,7 +19,7 @@ afterEach(cleanup);
 
 
 describe("original claim at failure terminalization", () => {
-  it("cannot borrow a replacement worker claim after awaiting diagnostic capture", async () => {
+  it.each([false, true])("abandons a replaced claim after awaiting diagnostic capture (capture failed=%s)", async captureFailed => {
     const h = await executorHarness();
     const { database, clock } = h.authority;
     const invalid = RunRecordSchema.parse(personLookupQueuedRun());
@@ -27,7 +27,8 @@ describe("original claim at failure terminalization", () => {
       ...invalid.input, parsed: { protectedBindings: [], schemaHash: "a".repeat(64), value: {} },
     } }, clock.now().toISOString());
     const lifecycle = h.deps.lifecycle;
-    const deps: RunExecutorDependencies = { ...h.deps, diagnostics: {
+    const logger = recordingLogger();
+    const deps: RunExecutorDependencies = { ...h.deps, log: logger.log, diagnostics: {
       captureForFailure: async (context) => {
         const current = database.authority.runs.get(RUN_ID);
         assert.ok(current);
@@ -37,6 +38,7 @@ describe("original claim at failure terminalization", () => {
           workflow: WORKFLOW_ID, poolIndex: 2, browserSystems: ["ucpath", "crm"] });
         const replacement = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId, now: clock.now().toISOString() });
         assert.equal(replacement.state, "claimed");
+        if (captureFailed) throw new Error("synthetic diagnostic capture failure");
         return DiagnosticBundleSchema.parse({ bundleId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
           runId: RUN_ID, origin: { kind: "failure", failureId: context.failure.failureId },
           createdAt: clock.now().toISOString(), contentDigest: "a".repeat(64),
@@ -54,5 +56,6 @@ describe("original claim at failure terminalization", () => {
     assert.deepEqual(database.authority.failures.listByRun(RUN_ID), []);
     assert.equal(database.authority.runs.get(RUN_ID)?.completion, undefined);
     assert.equal(h.emitter.events().filter((event) => event.t === "span.ended" && event.kind === "run").length, 0);
+    assert.equal(logger.entries().includes("warn:Failure diagnostic capture failed."), false);
   });
 });

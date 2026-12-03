@@ -2214,7 +2214,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         });
         const recordCommitFinish = startTaskStep(context, "commit");
         let fencedRecord: WriteIntentRecord;
-        const lost: { refusal?: RunLifecycleRefusedError } = {};
         try {
           // A failed log channel may still settle authority, but cannot admit a new external click.
           if (deps.flushDiagnostics !== undefined) await deps.flushDiagnostics();
@@ -2230,9 +2229,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
               ? writeIntents.fenceAttempt(fence)
               : writeIntents.refenceRetryable({ ...fence, expectedVersion: refenceExpectedVersion });
             if (result.state === "refused" && result.refusal.reason === "lost") {
-              // A lost owner fenced nothing: unwind as the owner check's refusal, so the transaction does no commit-side work.
-              lost.refusal = new RunLifecycleRefusedError(result);
-              throw new WorkerControlRefusal("worker-execution-lost");
+              throw new RunLifecycleRefusedError(result, { cause: new WorkerControlRefusal("worker-execution-lost") });
             }
             assertProbeFresh();
             return result;
@@ -2246,7 +2243,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           }
           fencedRecord = resolution.intent;
         } catch (error) {
-          if (lost.refusal !== undefined) throw lost.refusal;
+          rethrowIfOwnerLost(error);
           throw preserveTaskFailure(context, "commit", error, outcome => {
             const end = recordCommitFinish(outcome);
             try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
