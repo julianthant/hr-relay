@@ -624,13 +624,13 @@ export function LoadedApp({
       && attempt.request.target.runId === target.runId && attempt.request.type === action.command);
     if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return Promise.resolve(); }
     const composed = composeCommandRequest(action, target, { actorId: commandScope.actorId, source: answers.source ?? "queue",
-      commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(),
-      ...(answers.renameAnswer === undefined ? {} : { renameAnswer: answers.renameAnswer }) });
+      commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(), renameAnswer: answers.renameAnswer,
+      queueMemberRetry: action.key === "retry-member" ? dayWire?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
     if (composed.state === "refused") { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})).text }); return Promise.resolve(); }
     const request = safeParseCommand(composed.request);
     if (!request.success) { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_DISPATCH_FAILED", {})).text }); return Promise.resolve(); }
     return executeShell(request.data, action.label);
-  }, [commandScope.actorId, clock, executor, executeShell, toast]);
+  }, [commandScope.actorId, clock, dayWire, executor, executeShell, toast]);
 
   const runAction = useCallback(
     (action: ActionDescriptorWire, target: ActionTarget, source: "queue" | "run-detail" = "queue"): Promise<void | boolean> | void => {
