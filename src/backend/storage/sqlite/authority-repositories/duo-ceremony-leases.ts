@@ -6,39 +6,39 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { DuoCeremonyLeaseRepository, DuoCeremonyLeaseAcquireOutcome } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createDuoCeremonyLeaseRepository(connection: AuthorityConnection): DuoCeremonyLeaseRepository {
-  function readDuoCeremonyLease(credentialKey: string): DuoCeremonyLeaseRecord | undefined {
-    return connection.readRecord("auth_leases", credentialKey, DuoCeremonyLeaseRecordSchema);
-  }
-
-  function writeDuoCeremonyLease(record: DuoCeremonyLeaseRecord, mode: "insert" | "update"): void {
-    const json = canonicalJsonStringify(record);
-    connection.authorityWrite("auth_leases", () => {
-      const result = mode === "insert"
-        ? connection.prepare(`
+export function writeDuoCeremonyLease(connection: AuthorityConnection, record: DuoCeremonyLeaseRecord, mode: "insert" | "update"): void {
+  const json = canonicalJsonStringify(record);
+  connection.authorityWrite("auth_leases", () => {
+    const result = mode === "insert"
+      ? connection.prepare(`
           INSERT INTO auth_leases (
             credential_key, generation, holder_worker_id, holder_system, state, expires_at,
             version, payload_json, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          record.credentialKey, record.generation, record.holder.workerId ?? null, record.holder.system,
-          record.state, record.expiresAt, record.version, json, record.updatedAt,
-        )
-        : connection.prepare(`
+        record.credentialKey, record.generation, record.holder.workerId ?? null, record.holder.system,
+        record.state, record.expiresAt, record.version, json, record.updatedAt,
+      )
+      : connection.prepare(`
           UPDATE auth_leases SET
             generation = ?, holder_worker_id = ?, holder_system = ?, state = ?, expires_at = ?,
             version = ?, payload_json = ?, updated_at = ?
           WHERE credential_key = ? AND version = ?
         `).run(
-          record.generation, record.holder.workerId ?? null, record.holder.system, record.state,
-          record.expiresAt, record.version, json, record.updatedAt, record.credentialKey, record.version - 1,
-        );
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) {
-        throw new Error(`Duo ceremony lease generation ${String(record.generation)} ${mode} affected ${String(changes)} rows`);
-      }
-      return { result: undefined, changes };
-    });
+        record.generation, record.holder.workerId ?? null, record.holder.system, record.state,
+        record.expiresAt, record.version, json, record.updatedAt, record.credentialKey, record.version - 1,
+      );
+    const changes = sqliteChanges(result.changes);
+    if (changes !== 1) {
+      throw new Error(`Duo ceremony lease generation ${String(record.generation)} ${mode} affected ${String(changes)} rows`);
+    }
+    return { result: undefined, changes };
+  });
+}
+
+export function createDuoCeremonyLeaseRepository(connection: AuthorityConnection): DuoCeremonyLeaseRepository {
+  function readDuoCeremonyLease(credentialKey: string): DuoCeremonyLeaseRecord | undefined {
+    return connection.readRecord("auth_leases", credentialKey, DuoCeremonyLeaseRecordSchema);
   }
 
   return Object.freeze({
@@ -64,7 +64,7 @@ export function createDuoCeremonyLeaseRepository(connection: AuthorityConnection
           createdAt: existing?.createdAt ?? request.now,
           updatedAt: request.now,
         });
-        writeDuoCeremonyLease(lease, existing === undefined ? "insert" : "update");
+        writeDuoCeremonyLease(connection, lease, existing === undefined ? "insert" : "update");
         const token = connection.mintCeremonyToken({
           credentialKey: lease.credentialKey,
           generation: lease.generation,
@@ -98,7 +98,7 @@ export function createDuoCeremonyLeaseRepository(connection: AuthorityConnection
           version: current.version + 1,
           updatedAt: now,
         });
-        writeDuoCeremonyLease(released, "update");
+        writeDuoCeremonyLease(connection, released, "update");
         return DuoCeremonyLeaseReleaseOutcomeSchema.parse({ state: "released", lease: released });
       });
     },

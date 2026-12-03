@@ -2,7 +2,7 @@ import type { AuthorityConnection } from "./authority-repositories/connection.js
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
 import { createStartPlanRepository } from "./authority-repositories/start-plans.js";
-import { createDuoCeremonyLeaseRepository } from "./authority-repositories/duo-ceremony-leases.js";
+import { createDuoCeremonyLeaseRepository, writeDuoCeremonyLease } from "./authority-repositories/duo-ceremony-leases.js";
 import { createWorkerPoolRepository } from "./authority-repositories/worker-pools.js";
 import { createRunSessionRepository } from "./authority-repositories/run-sessions.js";
 import { readStartupFile, type StartupFile } from "./startup-file-proof.js";
@@ -2765,7 +2765,7 @@ export class AuthorityDatabase implements Disposable {
         : this.#database.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId);
       for (const row of duo) {
         const current = this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema);
-        this.#writeDuoCeremonyLease(DuoCeremonyLeaseRecordSchema.parse({ ...current, state: "released", releasedAt: now,
+        writeDuoCeremonyLease(this.#repositoryConnection, DuoCeremonyLeaseRecordSchema.parse({ ...current, state: "released", releasedAt: now,
           version: current.version + 1, updatedAt: now }), "update");
         released.push({ kind: "duo", id: current.credentialKey, generation: current.generation });
       }
