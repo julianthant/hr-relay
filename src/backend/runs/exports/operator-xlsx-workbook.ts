@@ -6,7 +6,7 @@ import {
   operatorXlsxActivityCaveats,
   operatorXlsxSearchCaveats,
 } from "../../../models/dashboard/xlsx-export.js";
-import { activityErrorRatePercent } from "../../../models/dashboard/activity.js";
+import { activityErrorRatePercent } from "../../../rules/activity/activity-stats.js";
 import type {
   OperatorXlsxActivityDocument,
   OperatorXlsxSearchDocument,
