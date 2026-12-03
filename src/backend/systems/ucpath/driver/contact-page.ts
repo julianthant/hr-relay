@@ -2,6 +2,7 @@ import { clickWithMutationCapability } from "../../browser-shared/mutation-click
 import { assertContactSubject } from "../../../../rules/ucpath/emergency-contact.js";
 import type { Locator, Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
+import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { UcpathContactAddressFieldsSchema, UcpathContactRefusedError } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import type { UcpathEmergencyContactInput } from "../../../../models/systems/ucpath/emergency-contacts.js";
@@ -253,7 +254,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     async readContactsWithOtherPhones(input) {
       const contacts = await operations.readEmergencyContacts(input);
       const result = await readContactOtherPhones(page, current, settle, input, contacts);
-      return { ...result, observedAt: clock.now().toISOString() };
+      return { ...result, observedAt: IsoInstantSchema.parse(clock.now().toISOString()) };
     },
   };
 }

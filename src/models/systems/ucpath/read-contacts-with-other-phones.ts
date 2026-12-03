@@ -10,5 +10,6 @@ export const UcpathReadContactsWithOtherPhones = defineTaskContract({
   output: z.strictObject({ contacts: UcpathContactsWithOtherPhonesSchema }),
   errorCodes: UCPATH_CONTACT_REFUSAL_CODES,
   subject: { ...subject, requiredAt: "before-subject-read" }, freshness, provenance,
-  scenarios: ["ucpath-check/emergency-contacts"], example,
+  scenarios: ["ucpath-check/emergency-contacts"],
+  example: { contacts: UcpathContactsWithOtherPhonesSchema.parse(example.contacts) },
 });
