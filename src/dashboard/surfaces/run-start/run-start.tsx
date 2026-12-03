@@ -11,12 +11,11 @@ import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.j
 import "./launch-presentation.css";
 import { useRunChecks, type RunCheckRow } from "./run-checks-model.js";
 import { useKeepFocusInDialog } from "./run-dialog-focus.js";
-import { runDialogControls, type RunDialogPrimaryInput } from "./run-dialog-model.js";
+import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RERUN_INPUT_GONE, useRunStartLifecycle } from "./run-start-lifecycle-model.js";
-import { planRefusalNotice } from "./run-start-model.js";
 import { pdfRunRequiresOcr } from "./run-start-pdfs.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
 import { runStartGates, runStartPlanRequest, useRunStartInputPreview } from "./run-start-request-model.js";
@@ -104,12 +103,12 @@ export function RunStartDialog({
     spreadsheets, customizeSteps, setCustomizeSteps, captureBrowserScreenshots, workflow, inputRun, pdfSurface, typedDeclaration,
     declaredInput, typedValues, defaultStepKeys, steps, selectedStepKeys, savedRows, supportsDryRun, dryRunDescription, dryRun,
     launchStages, forcedByStep, handOffByStep, rows, inputDriven, openRowDrafts, setRequestProblem, authority, send,
-    fingerprint, view, plan, expiredPlan, recovery, recoveryError, readback, snapshot, sourceError, warning, acknowledgment,
+    fingerprint, view, plan, recovery, recoveryError, readback, snapshot, sourceError, acknowledgment,
     busy, error, sending, drawn, draftKept, closeAndReset, pickWorkflow } = useRunStartLifecycle({
     open, onOpenChange, hidden, catalog, panelWorkflowId, actorId, onApplied, rerunSource, rerunInputText, rerunInOneClick,
   }, submitRef);
   const { manualRows, priority: priorityChoice, browserMode, referenceSelections, copiedOmissions } = draft;
-  const { library, compatibilityMissing } = spreadsheets;
+  const { library } = spreadsheets;
 
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const ocrChoicePending = !isRerun && customizeSteps && currentStage === "Start" && rows.some(offersOcrReadings);
@@ -151,15 +150,24 @@ export function RunStartDialog({
   const handOff = [...handOffByStep.keys()].map(key => rows.find(row => row.stepKey === key)?.label ?? steps.find(step => step.key === key)?.label ?? key);
   const handOffReason = draft.interruptedRerun || handOff.length === 0 ? null : `Turn off ${handOff.join(", ")} if done by hand.`;
   const { gates, blockedReason, launchFields, optionsBlockedReason, multiSubject, stepsFailure, stepsBlockedReason,
-    sentOmittedSteps, planOmittedSteps, omissionMismatch, onLastStage, rerunInputGone, dryRunGone } = runStartGates(
+    sentOmittedSteps, planOmittedSteps, rerunInputGone, dryRunGone } = runStartGates(
     draft, spreadsheets, savedRows, spreadsheetReadiness, { workflowId, inputRun, pdfSurface, pdfInput, preview, declaredInput,
       openRows, customizeSteps, stepOmissions, handOffReason, plan, snapshot, supportsDryRun, dryRun, checks, launchStages, currentStage });
 
   const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
   const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
 
+  const dialogView = runDialogView(view, gates, fingerprint, {
+    input: { workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, typedInputRef, preview, busy, sending,
+      recovery, spreadsheets, savedRows },
+    stepsView: { snapshot, rows, selectedStepKeys, manualRows, forcedByStep, handOffByStep, openRows, multiSubject,
+      inputDriven, stepsFailure, copiedOmissions },
+    isRerun, workflows, steps, customizeSteps, defaultStepKeys, priority, typedOcr, browserMode, supportsDryRun,
+    dryRunDescription, dryRun, launchFields, checks: checks.state, typedDeclaration, sourceError, recoveryError, readback, error,
+    sentOmittedSteps, planOmittedSteps, blockedReason, stepsBlockedReason, optionsBlockedReason,
+  });
+  const { onLastStage, planRefusal, primary } = dialogView;
   /** The one thing that stops the operator, in the slot pinned under the stage tabs: a refused plan, unavailable checks or a failed PDF. */
-  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, preview.entries, isRerun) : null;
   const notice: { sentence: string; action?: { label: string; onClick: () => void; icon?: ReactNode } } | null = planRefusal !== null
     ? { sentence: planRefusal.sentence, ...(planRefusal.goesToQueue ? { action: { label: "Go to queue", icon: <ListChecks aria-hidden className={dsIcon.md} />, onClick: () => closeAndReset(false) } } : {}) }
     : rerunInputGone ? { sentence: RERUN_INPUT_GONE }
@@ -170,10 +178,9 @@ export function RunStartDialog({
     : null;
   // A blocked Start on Steps stays pressable: pressing it shows the facts still missing.
   useKeepFocusInDialog(drawn);
-  const controls = runDialogControls(view, gates, fingerprint);
   const primaryInput: RunDialogPrimaryInput = { gates, authority: authority(), planRequest: buildPlanRequest, prepare: target => launchService.prepareFinal(target) };
-  const submit = !controls.primary.enabled ? null : () => {
-    try { send(controls.primary.event(primaryInput)); }
+  const submit = !primary.enabled ? null : () => {
+    try { send(primary.event(primaryInput)); }
     catch (caught) { setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
@@ -232,28 +239,12 @@ export function RunStartDialog({
             {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
             <RunStartSections
-              input={{ workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, typedInputRef, preview, busy, sending,
-                recovery, update, spreadsheets, savedRows }}
-              stepsView={{ snapshot, rows, selectedStepKeys, manualRows, forcedByStep, handOffByStep, openRows, multiSubject,
-                inputDriven, stepsFailure, copiedOmissions }}
-              currentStage={currentStage} isRerun={isRerun} workflows={workflows} steps={steps}
-              customizeSteps={customizeSteps} setCustomizeSteps={setCustomizeSteps} defaultStepKeys={defaultStepKeys}
-              priority={priority} browserMode={browserMode} supportsDryRun={supportsDryRun} dryRunDescription={dryRunDescription} dryRun={dryRun}
-              launchFields={launchFields} checks={checks} fixCheck={fixCheck} typedDeclaration={typedDeclaration}
-              sourceError={sourceError} recoveryError={recoveryError} readback={readback} error={error}
-              replay={() => send({ type: "replay", authority: authority() })}
-              onLastStage={onLastStage} warning={warning} plan={plan} expiredPlan={expiredPlan} omissionMismatch={omissionMismatch}
-              sentOmittedSteps={sentOmittedSteps} planOmittedSteps={planOmittedSteps}
+              view={dialogView}
+              actions={{ update, setCustomizeSteps, fixCheck, recheck: checks.recheck, replay: () => send({ type: "replay", authority: authority() }) }}
             />
           </div>
 
-          <RunStartFooter
-            currentStage={currentStage} onLastStage={onLastStage} planRefusal={planRefusal} preview={preview}
-            compatibilityMissing={compatibilityMissing} blockedReason={blockedReason} stepsBlockedReason={stepsBlockedReason}
-            optionsBlockedReason={optionsBlockedReason} checks={checks.state} workflow={workflow}
-            rows={rows} selectedStepKeys={selectedStepKeys} manualRows={manualRows} snapshot={snapshot}
-            typedOcr={typedOcr} pdfSurface={pdfSurface} pdfInput={pdfInput} priority={priority} primary={controls.primary} submit={submit}
-          />
+          <RunStartFooter view={dialogView} submit={submit} />
         </>}
       </DialogContent>
     </Dialog>
