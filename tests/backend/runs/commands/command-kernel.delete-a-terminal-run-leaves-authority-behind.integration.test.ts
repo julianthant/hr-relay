@@ -95,6 +95,10 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
     assert.ok(harness.database.authority.commands.get(command.commandId) !== undefined, "the delete is journaled");
     assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 2);
 
+    const replay = harness.kernel.execute(command);
+    assert.deepEqual(replay, { state: "already-applied", commandId: command.commandId, affectedTargets: [{ family: "run", runId }] });
+    assert.deepEqual(harness.database.authority.deletedRuns.get(runId), tombstone);
+
     const again = harness.kernel.execute(runCommand("delete", runId, version));
     assert.equal(again.state, "rejected");
     if (again.state === "rejected") assert.equal(again.code, "target-deleted");

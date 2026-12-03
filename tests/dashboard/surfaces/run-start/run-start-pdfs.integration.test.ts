@@ -131,6 +131,9 @@ it("uploads both original PDFs through the typed client and plans one parent wit
   const dialog = await h.openDialog(served, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   expect(dialog.disabled("Next")).toBe(true);
   expect(document.querySelector("textarea")).toBeNull();
+  const pdfPicker = document.querySelector('[role="region"][aria-label="PDF documents"]');
+  expect(pdfPicker?.querySelector("h4")?.textContent).toBe("PDF documents");
+  expect(pdfPicker?.querySelector("button")?.textContent).toBe("Add PDFs");
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
   expect(uploads).toEqual(["first.pdf", "second.pdf"]);
   expect(dialog.text()).toContain("2 PDFs selected");

@@ -5,7 +5,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityWriterBusyError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";

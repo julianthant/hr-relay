@@ -306,7 +306,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         if (reference.version !== undefined && reference.version !== run.version) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
         return { submission: JsonValueSchema.parse(run.input.raw) };
       }
-      const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, context.references.expandArgument(entry, ["E", "P"]));
+      const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, context.references.expandArgument(entry, ["E", "P", "X"]));
       if (parsed === undefined || rest.length > 0) refuse();
       return { submission: JsonValueSchema.parse(toRawSubmission(parsed)) };
     });

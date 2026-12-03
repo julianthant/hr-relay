@@ -11,7 +11,7 @@ import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/a
 import { composeDashboardApplication, type DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { storageTree } from "../../../../support/helpers/integration/storage-recovery-fixture.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { spawnSync } from "node:child_process";

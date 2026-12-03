@@ -91,18 +91,21 @@ export function renderTextTemplate(
 /** Closed patterns prevent operator input from reaching arbitrary regex execution. */
 export const ENTRY_PATTERNS = Object.freeze({
   eid: /^10\d{6}$/,
+  "ucpath-transaction": /^(10\d{6})[ \t]+(T\d{6,})$/u,
   digits: /^\d+$/,
     /* A Kuali Build document number — `KualiDocumentNumberSchema`'s own three-to-eight-digit rule, pinned equal by a guard so the box cannot accept a shape the workflow refuses. */
   "document-number": /^\d{3,8}$/,
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
   "non-empty": /\S/,
 });
-export const EntryPatternNameSchema = z.enum(["eid", "digits", "document-number", "email", "non-empty"]);
+export const EntryPatternNameSchema = z.enum(["eid", "ucpath-transaction", "digits", "document-number", "email", "non-empty"]);
 export type EntryPatternName = z.infer<typeof EntryPatternNameSchema>;
 
 /** The operator's words for each pattern, declared beside the regex so words and rule move together and a guard pins the two key sets equal. */
 const ENTRY_PATTERN_PROSE = Object.freeze({
   eid: { one: "an employee ID", many: "employee IDs", shape: "eight digits beginning 10" },
+  "ucpath-transaction": { one: "a UCPath transaction lookup", many: "UCPath transaction lookups",
+    shape: "an employee ID followed by a space and a transaction number beginning with T" },
   digits: { one: "a number", many: "numbers", shape: "digits only" },
   "document-number": {
     one: "a Kuali document number",
@@ -131,8 +134,20 @@ export const EntryRuleSchema = z.strictObject({
   ]),
   /** The input field this entry's text becomes. */
   emit: InputFieldNameSchema,
+  /** One named pattern supplies two captures instead of emitting the whole text. */
+  secondCapture: InputFieldNameSchema.optional(),
+  constants: z.array(SurfaceFieldSchema).optional(),
+}).refine(rule => (rule.when.kind === "pattern" && rule.when.pattern === "ucpath-transaction")
+  ? rule.secondCapture !== undefined && rule.secondCapture !== rule.emit
+  : rule.secondCapture === undefined, {
+  message: "Only the UCPath transaction pattern requires a second output field.",
+  path: ["secondCapture"],
 });
 export type EntryRule = z.infer<typeof EntryRuleSchema>;
+
+export function entryRuleFields(rule: EntryRule): readonly string[] {
+  return rule.secondCapture === undefined ? [rule.emit] : [rule.emit, rule.secondCapture];
+}
 
 export const InputParserSpecSchema = z.strictObject({
   split: z.discriminatedUnion("kind", [
@@ -184,16 +199,25 @@ export function parseInputRunText(
   if (entries.length === 0) {
     throw new Error("input-run text contained no entries to run");
   }
-  const constants = spec.constants ?? [];
   return Object.freeze(entries.map((sourceText, index) => {
     const rule = matchRule(spec, sourceText);
     if (rule === undefined) {
       throw new Error(spec.unmatched ?? `input-run entry ${String(index)} ("${sourceText}") matched no parser rule`);
     }
-    const fields = [
-      { field: rule.emit, value: { kind: "text", text: sourceText } },
-      ...constants.filter((constant) => constant.field !== rule.emit),
-    ];
+    const values = new Map<string, SurfaceValue>();
+    if (rule.secondCapture === undefined) {
+      values.set(rule.emit, { kind: "text", text: sourceText });
+    } else {
+      const [, first, second] = ENTRY_PATTERNS["ucpath-transaction"].exec(sourceText) ?? [];
+      if (first === undefined || second === undefined) throw new Error("UCPath transaction lookup is missing an employee ID or a transaction number.");
+      values.set(rule.emit, { kind: "text", text: first });
+      values.set(rule.secondCapture, { kind: "text", text: second });
+    }
+    const captured = new Set(values.keys());
+    for (const constant of [...spec.constants ?? [], ...rule.constants ?? []]) {
+      if (!captured.has(constant.field)) values.set(constant.field, constant.value);
+    }
+    const fields = Array.from(values, ([field, value]) => ({ field, value }));
     return ParsedInputEntrySchema.parse({ index, sourceText, fields });
   }));
 }

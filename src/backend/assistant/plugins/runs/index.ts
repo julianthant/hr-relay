@@ -4,7 +4,7 @@ import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
 import { SpanNotRunReasonSchema } from "../../../../models/events/types.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
-import { UcpathCheckResultSchema } from "../../../../models/workflows/ucpath-check/read-job-row.js";
+import { UcpathCheckResult } from "../../../../models/workflows/ucpath-check/input.js";
 import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
@@ -38,7 +38,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
     outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(),
       dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
     failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
-    ucpathCheck: UcpathCheckResultSchema.nullable(),
+    ucpathCheck: UcpathCheckResult.nullable(),
   });
   const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
     at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]),
@@ -62,7 +62,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
       } },
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns the lookup outcome, job status and termination date.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns the lookup outcome and, when present, job status and termination date or transaction status and saved date.",
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" }],
