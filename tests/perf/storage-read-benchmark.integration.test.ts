@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { createActivityPopulationService } from "../../src/backend/runs/queries/activity-population.js";
 import { createTransactionHistory } from "../../src/backend/storage/sqlite/transaction-history.js";
 import { manualClock, systemClock } from "../../src/rules/time/clock.js";
+import { testRunService } from "../support/fixtures/run-lifecycle-fixtures.js";
+import { enqueueRun } from "./dashboard-fixture.js";
 import { growth, measureStorageRead, STORAGE_READS, storeCheck, type StorageReadId } from "./storage-read-benchmark.js";
 import { seedStorageReadFixture, type StorageReadFixture } from "./storage-read-fixture.js";
 import { traceSqliteStatements } from "./sqlite-statement-counter.js";
@@ -42,6 +45,31 @@ describe("the storage read benchmark at 10,000 runs", () => {
     const warm = traceSqliteStatements(() => fixture.reader.summaryWorkflows());
     assert.throws(() => storeCheck(warm.statements), /ran the store check 0 times/u);
   });
+});
+
+it("continues workflow run numbering across live and deleted runs", async () => {
+  const fixture = await seedStorageReadFixture(2);
+  try {
+    const runs = fixture.writer.authority.runs;
+    const workflow = "person-lookup";
+    const highest = runs.listByWorkflow(workflow).find(run => run.runNumber === 2);
+    assert.ok(highest);
+    assert.equal(runs.nextWorkflowRunNumber(workflow), 3);
+
+    const { runId } = highest.envelope;
+    const lifecycle = testRunService(fixture.writer, fixture.clock);
+    const discarded = lifecycle.transition({ commandId: randomUUID(), runId, expectedVersion: highest.version,
+      lifecycle: { state: "terminal", outcome: "discarded", endedAt: fixture.clock.now().toISOString() } });
+    assert.equal(discarded.state, "applied");
+    const deletion = lifecycle.delete({ commandId: randomUUID(), runId, expectedVersion: discarded.run.version });
+    assert.equal(deletion.state, "deleted");
+    assert.equal(runs.get(runId), undefined);
+    assert.equal(runs.nextWorkflowRunNumber(workflow), 3);
+
+    const next = enqueueRun(fixture.writerContext, { seed: 3, day: "2026-08-14", title: "Synthetic lookup" });
+    assert.equal(next.runNumber, 3);
+    assert.equal(runs.nextWorkflowRunNumber(workflow), 4);
+  } finally { await fixture.close(); }
 });
 
 it("reads uncached 30- and 90-day Activity populations within budget with 10,000 older runs", async () => {
