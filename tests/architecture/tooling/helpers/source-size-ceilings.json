@@ -3,7 +3,6 @@
     "src/backend/accounts/chatgpt-account-service.ts": 1367,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts": 587,
     "src/backend/app/composition/dashboard/profile-session-routes.ts": 672,
-    "src/backend/app/composition/storage-compose.ts": 412,
     "src/backend/app/composition/worker-compose.ts": 828,
     "src/backend/assistant/typed-proposals.ts": 856,
     "src/backend/profiles/profile-session.ts": 1430,
