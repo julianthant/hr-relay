@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-slim
     outputs:
       plan: ${{ steps.select.outputs.plan }}
+      ubuntu-matrix: ${{ steps.select.outputs.ubuntu-matrix }}
       smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
@@ -140,9 +141,15 @@ jobs:
               draft: context.payload.pull_request?.draft ?? false, filters: JSON.parse(process.env.FILTERS),
               ...(process.env.AFFECTED ? { affected: JSON.parse(process.env.AFFECTED) } : {}),
             };
-            core.setOutput('plan', execFileSync('node', [
+            const plan = JSON.parse(execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', 'plan', JSON.stringify(input),
-            ], { encoding: 'utf8' }).trim());
+            ], { encoding: 'utf8' }));
+            const wslSuites = ['unit', 'integration'];
+            const ubuntu = plan.ubuntu.include.map(row => ({ ...row,
+              wsl: wslSuites.includes(row.suite) && (row.suite !== 'integration' || row.shard > Math.floor(row.shards / 2)),
+            }));
+            core.setOutput('plan', JSON.stringify(plan));
+            core.setOutput('ubuntu-matrix', JSON.stringify({ include: ubuntu }));
 
   lint:
     name: lint
@@ -213,13 +220,13 @@ jobs:
     needs: changes
     name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
     if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RELAY_WSL_RUNNERS == 'true' && github.repository == 'julianthant/hr-relay' && github.event_name == 'push' && ((inputs.kind == 'fast' && startsWith(github.ref, 'refs/heads/task/')) || (inputs.kind == 'feasibility' && startsWith(github.ref, 'refs/heads/feasibility/'))) && matrix.wsl && fromJSON('["self-hosted","wsl"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
       COVERAGE_FLAGS: ${{ inputs.kind == 'full' && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
+      matrix: ${{ fromJSON(needs.changes.outputs.ubuntu-matrix) }}
     steps:
       - uses: actions/checkout@v7
       - name: Select the source-size baseline

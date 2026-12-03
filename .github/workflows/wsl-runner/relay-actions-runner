@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode=$1 index=$2
+[[ "$index" =~ ^[1-4]$ ]] || { echo "Invalid Relay Actions slot: $index" >&2; exit 1; }
+slot="/var/lib/relay-actions/slot-$index"
+runner="$slot/runner"
+user="relay-actions-$index"
+
+case "$mode" in
+  prepare)
+    repo=julianthant/hr-relay
+    name="relay-wsl-$index"
+    operator=$(cat /etc/relay-actions-operator)
+    operator_home=$(getent passwd "$operator" | cut -d: -f6)
+    [[ -n "$operator_home" && "$operator" != root && "$operator" != relay-actions-* ]]
+    github() {
+      /usr/sbin/runuser -u "$operator" -- env -i HOME="$operator_home" PATH=/usr/bin:/bin GH_PROMPT_DISABLED=1 /usr/bin/gh api "$@"
+    }
+
+    approval=$(github -H 'Cache-Control: no-cache' "repos/$repo/actions/permissions/fork-pr-contributor-approval" --jq .approval_policy)
+    if [[ "$approval" != all_external_contributors ]]; then
+      echo "Relay Actions runner requires approval for all external contributors." >&2
+      exit 1
+    fi
+    old=$(github --method GET "repos/$repo/actions/runners" -f name="$name" --jq '.runners[] | [.id, .status, .busy] | @tsv')
+    if [[ -n "$old" ]]; then
+      IFS=$'\t' read -r id status busy <<< "$old"
+      [[ "$old" != *$'\n'* && "$id" =~ ^[0-9]+$ && "$status" == offline && "$busy" == false ]]
+      github --method DELETE "repos/$repo/actions/runners/$id"
+    fi
+
+    install -d -o root -g "$user" -m 0750 "$slot"
+    rm -rf -- "$runner" "$slot/home"
+    install -d -m 0700 "$runner" "$slot/home"
+    tar --extract --file /opt/relay-actions/actions-runner.tar.gz --directory "$runner" --no-same-owner
+
+    umask 0077
+    github --method POST "repos/$repo/actions/runners/generate-jitconfig" \
+      -f name="$name" -F runner_group_id=1 -f 'labels[]=self-hosted' -f 'labels[]=linux' -f 'labels[]=wsl' \
+      --jq .encoded_jit_config > "$runner/.jit-config"
+    test -s "$runner/.jit-config"
+    chown -R --no-dereference "$user:$user" "$runner" "$slot/home"
+    ;;
+  run)
+    cd "$runner"
+    config=$(< .jit-config)
+    rm .jit-config
+    exec ./run.sh --jitconfig "$config"
+    ;;
+  *)
+    echo "Invalid Relay Actions runner command: $mode" >&2
+    exit 1
+    ;;
+esac

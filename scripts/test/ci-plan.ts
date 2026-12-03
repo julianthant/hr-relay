@@ -147,8 +147,8 @@ export function publishTimings(input: unknown, outcomes: unknown): boolean {
 
 const workflowsSchema = z.array(z.object({ id: z.number().int().positive(), path: z.string() }));
 export function registeredTimingWorkflows(input: unknown): number[] {
-  return workflowsSchema.parse(input).filter(workflow =>
-    [".github/workflows/staging.yml", ".github/workflows/production.yml"].includes(workflow.path)).map(workflow => workflow.id);
+  const sources = [".github/workflows/full.yml", ".github/workflows/staging.yml", ".github/workflows/production.yml"];
+  return workflowsSchema.parse(input).filter(workflow => sources.includes(workflow.path)).map(workflow => workflow.id);
 }
 
 const historySchema = z.object({ currentRunId: z.number().int().positive(), runs: z.array(z.object({

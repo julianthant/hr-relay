@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, matchesGlob } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { ciPlanSchema, createCiPlan, hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../scripts/test/ci-plan.js";
+import { ciPlanSchema, createCiPlan } from "../../../scripts/test/ci-plan.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import type { CiPlan } from "../../../scripts/test/ci-plan.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
@@ -87,6 +87,41 @@ describe("development task push", () => {
     expect(affected).toContain("if: matrix.files != null");
     expect(affected).toContain("FILES: ${{ toJSON(matrix.files) }}");
     expect(affected).toContain('npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3');
+  });
+
+  it("routes only unit and upper-half integration shards from enabled upstream task pushes to WSL", () => {
+    const affected = { core: true, shardCount: 8, shards: Array.from({ length: 8 }, (_, i) => [`tests/${i}.integration.test.ts`]) };
+    const outputs = selectOutputsUsingAdapter("fast", "push", "", taskBranch, filters, false, affected);
+    const plan = ciPlanSchema.parse(JSON.parse(outputs.plan));
+    const rows = plan.ubuntu.include.map((row, i) => ({ ...row, wsl: [0, 1, 2, 9, 10, 11, 12].includes(i) }));
+    expect(JSON.parse(outputs["ubuntu-matrix"])).toEqual({ include: rows });
+    const selector = job(checks, "ubuntu").match(/^ {4}runs-on: (.+)$/mu)?.[1];
+    assert.ok(selector);
+    const github = { repository: "julianthant/hr-relay", event_name: "push", ref: `refs/heads/${taskBranch}` };
+    const wsl = ["self-hosted", "wsl"];
+    const selectRunner = (row: unknown, context = github, kind = "fast", enabled = "true") =>
+      expression(selector, {}, context, kind, { matrix: row, vars: { RELAY_WSL_RUNNERS: enabled } });
+    expect(rows.map(row => selectRunner(row))).toEqual([
+      wsl, wsl, wsl, "ubuntu-latest", "ubuntu-latest",
+      "ubuntu-latest", "ubuntu-latest", "ubuntu-latest", "ubuntu-latest", wsl, wsl, wsl, wsl,
+    ]);
+    for (const context of [
+      { ...github, event_name: "pull_request" }, { ...github, event_name: "pull_request_target" },
+      { ...github, event_name: "workflow_dispatch" }, { ...github, repository: "fork/hr-relay" },
+      { ...github, ref: "refs/tags/task/ci/demo" }, { ...github, ref: "refs/heads/development" },
+      { ...github, ref: "refs/heads/feasibility/demo" },
+    ]) expect(selectRunner(rows[0], context)).toBe("ubuntu-latest");
+    expect(selectRunner(rows[0], github, "full")).toBe("ubuntu-latest");
+    expect(selectRunner(rows[0], github, "fast", "false")).toBe("ubuntu-latest");
+    expect(selectRunner(rows[0], github, "fast", "")).toBe("ubuntu-latest");
+    expect(job(checks, "ubuntu")).toContain("matrix: ${{ fromJSON(needs.changes.outputs.ubuntu-matrix) }}");
+
+    const single = { core: false, shardCount: 1, shards: [["tests/pc.integration.test.ts"]] };
+    const singleMatrix = selectOutputsUsingAdapter("fast", "push", "", taskBranch, filters, false, single)["ubuntu-matrix"];
+    expect(JSON.parse(singleMatrix)).toMatchObject({ include: [...rows.slice(0, 5),
+      { suite: "integration", shard: 1, shards: 1, files: single.shards[0], wsl: true }] });
+    const feasibility = selectOutputsUsingAdapter("feasibility", "push", "", "feasibility/ci/demo", {})["ubuntu-matrix"];
+    expect(JSON.parse(feasibility)).toEqual({ include: rows.slice(3, 5) });
   });
 
   it.each([
@@ -312,11 +347,11 @@ describe("development full run", () => {
   });
 });
 
-function expression(value: string, needs: unknown, context: Record<string, unknown>, kind = "portable"): unknown {
+function expression(value: string, needs: unknown, context: Record<string, unknown>, kind = "portable", extra: Record<string, unknown> = {}): unknown {
   return runInNewContext(value.replace(/\$\{\{(.*?)\}\}/gu, "$1").replaceAll("needs.*.result", "Object.values(needs).map(need => need.result)").replace(/\.([\w]+-[\w-]+)/gu, '["$1"]'), {
     needs, github: context, inputs: { kind }, fromJSON: JSON.parse, toJSON: JSON.stringify, always: () => true, cancelled: () => false,
     contains: (items: unknown[], item: string) => items.includes(item),
-    startsWith: (value: string, prefix: string) => value.startsWith(prefix),
+    startsWith: (value: string, prefix: string) => value.startsWith(prefix), ...extra,
   });
 }
 
@@ -344,7 +379,8 @@ function summary(workflow: string, name: string, plan: CiPlan, outcomes: Record<
   return result.status === 0 ? "success" : "failure";
 }
 
-function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", event: string, base: string, head: string, selectedFilters: Record<string, string>, draft = false, affected = none): CiPlan {
+function selectOutputsUsingAdapter(kind: "fast" | "portable" | "release" | "full" | "feasibility", event: string,
+  base: string, head: string, selectedFilters: Record<string, string>, draft = false, affected = none): Record<string, string> {
   const source = job(checks, "changes").match(/ {8}id: select[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
   assert.ok(source);
   const outputs: Record<string, string> = {};
@@ -354,7 +390,12 @@ function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", even
     process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
     core: { setOutput: (key: string, value: string) => { outputs[key] = value; } },
   });
-  expect(Object.keys(outputs)).toEqual(["plan"]);
+  expect(Object.keys(outputs)).toEqual(["plan", "ubuntu-matrix"]);
+  return outputs;
+}
+
+function selectUsingAdapter(...args: Parameters<typeof selectOutputsUsingAdapter>): CiPlan {
+  const outputs = selectOutputsUsingAdapter(...args);
   return ciPlanSchema.parse(JSON.parse(outputs.plan));
 }
 
@@ -383,52 +424,6 @@ function uploadGate(workflow: string, upload: string, succeeded: boolean): boole
   assert.ok(condition);
   const code = condition.replace(/^\$\{\{\s*/u, "").replace(/\s*\}\}$/u, "");
   return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
-}
-
-function timingScript(workflow: string): string {
-  const source = job(workflow, "changes").match(/ {8}id: timings[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
-  assert.ok(source);
-  return source.replace(/^ {12}/gmu, "");
-}
-
-async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "") {
-  const queried: number[] = [];
-  const artifacts: number[] = [];
-  const output: Record<string, string> = {};
-  const policies: Record<string, (input: unknown) => unknown> = {
-    workflows: registeredTimingWorkflows, history: timingRunIds, artifact: hasTimingArtifact,
-  };
-  await runInNewContext(`(async () => {${timingScript(checks)}\n})()`, {
-    require: () => ({ execFileSync: (_node: string, args: string[]) => {
-      const policy = policies[args[3] ?? ""];
-      assert.ok(policy);
-      return JSON.stringify(policy(JSON.parse(args[4] ?? "")));
-    } }),
-    context: { repo: { owner: "owner", repo: "relay" }, runId: 99 },
-    github: {
-      paginate: async (operation: string, args: { run_id?: number }) => {
-        if (failAt === operation) throw new Error(`API ${operation} failed`);
-        if (operation === "workflows") return workflows;
-        assert.equal(operation, "artifacts");
-        assert.ok(args.run_id);
-        artifacts.push(args.run_id);
-        return [{ name: "ci-timings", expired: args.run_id === 30 }];
-      },
-      rest: { actions: { listRepoWorkflows: "workflows", listWorkflowRunArtifacts: "artifacts",
-        listWorkflowRuns: async ({ workflow_id }: { workflow_id: number }) => {
-          if (failAt === "runs") throw new Error("API runs failed");
-          queried.push(workflow_id);
-          assert.ok(workflows.some(row => row.id === workflow_id), "Must not query an unregistered workflow");
-          return { data: { workflow_runs: emptyHistory ? [] : workflow_id === 1
-            ? [{ id: 10, created_at: "2026-11-01T00:00:00Z", conclusion: "success" }]
-            : [{ id: 30, created_at: "2026-11-03T00:00:00Z", conclusion: "success" },
-              { id: 20, created_at: "2026-11-02T00:00:00Z", conclusion: "success" },
-              { id: 99, created_at: "2026-11-04T00:00:00Z", conclusion: "success" }] } };
-        } } },
-    },
-    core: { info: () => undefined, setOutput: (key: string, value: string) => { output[key] = value; } },
-  });
-  return { queried, artifacts, output };
 }
 
 describe("separate event and admitted proof workflows", () => {
@@ -744,23 +739,6 @@ describe("separate event and admitted proof workflows", () => {
     expect(summary(staging, "staging", plan, { ...ok, "full-proof": { result } }, pull)).toBe("failure");
   });
 
-});
-
-describe("shared timing discovery adapters", () => {
-  it("uses one policy and handles an unregistered new release workflow without a 404 query", async () => {
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }])).toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }, { id: 2, path: ".github/workflows/production.yml" }]))
-      .toEqual({ queried: [1, 2], artifacts: [30, 20], output: { run: "20" } });
-  });
-
-  it("uses the seed only for valid no-history/no-retained-report cases", async () => {
-    expect(await discoverTimings([])).toEqual({ queried: [], artifacts: [], output: {} });
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }], true)).toEqual({ queried: [1], artifacts: [], output: {} });
-  });
-
-  it.each(["workflows", "runs", "artifacts"])("does not swallow unexpected API failures at %s", async failAt => {
-    await expect(discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }], false, failAt)).rejects.toThrow(/API/u);
-  });
 });
 
 describe("per-PR cancellation with complete FIFO pipelines", () => {

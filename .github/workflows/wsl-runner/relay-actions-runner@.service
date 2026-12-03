@@ -1,0 +1,38 @@
+[Unit]
+Description=Relay ephemeral Actions runner slot %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=relay-actions-%i
+Group=relay-actions-%i
+UMask=0022
+Environment=HOME=/var/lib/relay-actions/slot-%i/home
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=RUNNER_TOOL_CACHE=/var/lib/relay-actions/slot-%i/home/tool-cache
+UnsetEnvironment=WSL_INTEROP WSLENV
+ExecStartPre=+/usr/local/libexec/relay-actions-runner prepare %i
+ExecStart=/usr/local/libexec/relay-actions-runner run %i
+Restart=always
+RestartSec=30s
+CPUQuota=300%
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateDevices=true
+PrivateTmp=true
+TemporaryFileSystem=/dev/shm:rw,nosuid,nodev,mode=1777
+TemporaryFileSystem=/mnt:ro
+BindReadOnlyPaths=-/mnt/wsl/resolv.conf
+InaccessiblePaths=-/media -/run/user -/run/WSL -/init
+ReadWritePaths=-/var/lib/relay-actions/slot-%i
+
+[Install]
+WantedBy=multi-user.target

@@ -269,6 +269,7 @@ describe("registered CI timing history", () => {
   it("queries only registered eligible workflow IDs, including before release registration", () => {
     expect(registeredTimingWorkflows([{ id: 1, path: ".github/workflows/staging.yml" }, { id: 3, path: ".github/workflows/other.yml" }])).toEqual([1]);
     expect(registeredTimingWorkflows([{ id: 1, path: ".github/workflows/staging.yml" }, { id: 2, path: ".github/workflows/production.yml" }])).toEqual([1, 2]);
+    expect(registeredTimingWorkflows([{ id: 4, path: ".github/workflows/full.yml" }])).toEqual([4]);
     expect(registeredTimingWorkflows([])).toEqual([]);
     expect(timingRunIds({ currentRunId: 9, runs: [] })).toEqual([]);
     expect(hasTimingArtifact([])).toBe(false);
