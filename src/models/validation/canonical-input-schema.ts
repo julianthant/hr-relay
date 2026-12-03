@@ -37,6 +37,9 @@ export function auditCanonicalInputSchema(
       issues.push(`${path} coerces, so a stored value of the wrong type would be silently accepted`);
       return;
     }
+    if (current._zod.def.checks?.some(check => check._zod.def.check === "overwrite")) {
+      issues.push(`${path} uses overwrite, which can rewrite a stored value`);
+    }
     if (type === "object") {
       for (const [key, child] of Object.entries(definition.shape as Readonly<Record<string, z.core.$ZodType>>)) {
         visit(child, `${path}.${key}`);

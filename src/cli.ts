@@ -18,7 +18,7 @@ import { composeExplainRuntime } from "./backend/app/composition/explain-compose
 import { composeOcrCommand } from "./backend/transports/cli/ocr.js";
 import { composeTransactionExportCommand } from "./backend/transports/cli/transactions.js";
 import { detachedShutdownBackup } from "./backend/app/composition/shutdown-backup.js";
-import { composeStorageCommand } from "./backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "./backend/transports/cli/storage-command.js";
 import { productionWorkerLaunch } from "./backend/app/composition/dashboard/worker-process.js";
 import { composeWorkerRuntime } from "./backend/app/composition/worker-compose.js";
 import type { RuntimeAdmission } from "./backend/storage/admission/admission.js";
