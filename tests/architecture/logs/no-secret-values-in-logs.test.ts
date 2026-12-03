@@ -550,13 +550,20 @@ function diagnosticSinkAliases(
   bindings: readonly AliasBinding[],
   staticText: (expression: ts.Expression) => string | undefined,
   debugFactories: ReadonlySet<string>,
-): {
-  readonly aliases: ReadonlyMap<string, DiagnosticSinkKind>;
-  readonly containers: ReadonlySet<string>;
-  readonly kindOf: (expression: ts.Expression) => DiagnosticSinkKind | undefined;
-} {
-  const aliases = new Map<string, DiagnosticSinkKind>();
+): (expression: ts.Expression) => DiagnosticSinkKind | undefined {
+  const aliases = new Map<ts.Symbol | string, DiagnosticSinkKind>();
   const containers = new Set(["log", "console", "logger"]);
+  let checker: ts.TypeChecker | undefined;
+  const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [] };
+  const bindingKey = (name: ts.Identifier): ts.Symbol | string => {
+    const sourceChecker = checker ??= ts.createProgram([source.fileName], options, {
+      ...ts.createCompilerHost(options),
+      getSourceFile: (file) => normalizePath(file) === normalizePath(source.fileName) ? source : undefined,
+    }).getTypeChecker();
+    const symbol = ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+      ? sourceChecker.getShorthandAssignmentValueSymbol(name.parent) : sourceChecker.getSymbolAtLocation(name);
+    return symbol ?? name.text;
+  };
   const unpackedValues = (
     raw: ts.Expression,
     property: string | undefined,
@@ -641,7 +648,7 @@ function diagnosticSinkAliases(
     if (resolvingExpressions.has(expression)) return undefined;
     const resolving = new Set([...resolvingExpressions, expression]);
     const direct = directDiagnosticSinkKind(expression, contextAliases, containers, debugFactories)
-      ?? (ts.isIdentifier(expression) ? aliases.get(expression.text) : undefined);
+      ?? (ts.isIdentifier(expression) && aliases.size > 0 ? aliases.get(bindingKey(expression)) : undefined);
     if (direct !== undefined) return direct;
     if ((ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression))
       && DIAGNOSTIC_SINK_WRAPPERS.has(sinkMemberName(expression) ?? "")) {
@@ -680,6 +687,14 @@ function diagnosticSinkAliases(
     return undefined;
   };
   let changed = true;
+  const remember = (name: ts.Identifier, kind: DiagnosticSinkKind | undefined): void => {
+    if (kind === undefined) return;
+    const key = bindingKey(name);
+    const previous = aliases.get(key);
+    if (previous === kind || previous === "all-arguments") return;
+    aliases.set(key, kind);
+    changed = true;
+  };
   while (changed) {
     changed = false;
     function visit(node: ts.Node): void {
@@ -696,11 +711,7 @@ function diagnosticSinkAliases(
           containers.add(node.name.text);
           changed = true;
         }
-        const kind = resolveKind(node.initializer);
-        if (kind !== undefined && aliases.get(node.name.text) !== kind) {
-          aliases.set(node.name.text, kind);
-          changed = true;
-        }
+        remember(node.name, resolveKind(node.initializer));
       }
       if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)
         && node.initializer !== undefined) {
@@ -718,28 +729,21 @@ function diagnosticSinkAliases(
                 unpackedValues(node.initializer, property, new Set()),
                 new Set(),
               );
-          if (kind !== undefined && aliases.get(element.name.text) !== kind) {
-            aliases.set(element.name.text, kind);
-            changed = true;
-          }
+          remember(element.name, kind);
         }
       }
       if (ts.isVariableDeclaration(node) && ts.isArrayBindingPattern(node.name)
         && node.initializer !== undefined) {
         for (const [index, element] of node.name.elements.entries()) {
           if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue;
-          const kind = mergeKinds(
+          remember(element.name, mergeKinds(
             unpackedValues(
               node.initializer,
               element.dotDotDotToken === undefined ? String(index) : undefined,
               new Set(),
             ),
             new Set(),
-          );
-          if (kind !== undefined && aliases.get(element.name.text) !== kind) {
-            aliases.set(element.name.text, kind);
-            changed = true;
-          }
+          ));
         }
       }
       if (ts.isBinaryExpression(node)
@@ -751,17 +755,13 @@ function diagnosticSinkAliases(
           containers.add(node.left.text);
           changed = true;
         }
-        const kind = resolveKind(node.right);
-        if (kind !== undefined && aliases.get(node.left.text) !== kind) {
-          aliases.set(node.left.text, kind);
-          changed = true;
-        }
+        remember(node.left, resolveKind(node.right));
       }
       ts.forEachChild(node, visit);
     }
     visit(source);
   }
-  return { aliases, containers, kindOf: resolveKind };
+  return resolveKind;
 }
 
 function propertyNameText(
@@ -1031,7 +1031,7 @@ export function findSecretInterpolations(path: string, content: string): readonl
     return false;
   };
   const contextAliases = diagnosticContextAliases(source);
-  const sinkResolution = diagnosticSinkAliases(
+  const sinkKindOf = diagnosticSinkAliases(
     source,
     contextAliases,
     bindings,
@@ -1061,7 +1061,7 @@ export function findSecretInterpolations(path: string, content: string): readonl
       }
     }
     if (ts.isCallExpression(node)) {
-      const sinkKind = sinkResolution.kindOf(node.expression);
+      const sinkKind = sinkKindOf(node.expression);
       const diagnosticArguments = sinkKind === "second-argument"
         ? node.arguments.slice(1, 2)
         : sinkKind === "all-arguments" ? node.arguments : [];
@@ -1079,7 +1079,7 @@ export function findSecretInterpolations(path: string, content: string): readonl
       }
     }
     if (ts.isNewExpression(node)
-      && sinkResolution.kindOf(node.expression) === "all-arguments") {
+      && sinkKindOf(node.expression) === "all-arguments") {
       for (const argument of node.arguments ?? []) {
         const name = sensitiveBindingInExpression(
           argument,
