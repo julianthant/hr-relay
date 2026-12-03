@@ -1,6 +1,21 @@
 {
   "modules": [
     {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-repositories/*.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",
+        "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts",
+        "src/backend/storage/sqlite/authority-repositories/notifications.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
+        "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
+        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
       "private": ["src/backend/profiles/profile-runtime-logout.ts"],
