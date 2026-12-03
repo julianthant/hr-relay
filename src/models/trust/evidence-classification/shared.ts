@@ -41,7 +41,7 @@ export const gateResult = (workflowId: string, gateId: string): EvidenceValueSco
 export const writeProof = (id: string): EvidenceValueScope =>
   ({ kind: "write-proof", taskId: TaskIdSchema.parse(id) });
 
-export const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, workflowInput, workflowResult, taskOutput });
+export const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, privateHr: ocrPrivateLeaves, workflowInput, workflowResult, taskOutput });
 export const OCR_FORM_PAGE = taskOutput("ocr/extract-form-page");
 
 export function onboardingPrivateLeaves(scope: EvidenceValueScope, ...paths: readonly string[]): unknown[] {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it, vi } from "vitest";
 import { z } from "zod";
-import { composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";

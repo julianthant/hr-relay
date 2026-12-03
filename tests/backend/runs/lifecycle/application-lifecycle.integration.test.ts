@@ -7,6 +7,7 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";
 import { ApplicationAdmissionRefusedError } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
@@ -181,7 +182,7 @@ it("refuses Pause all when a scalar terminal state conceals a queued run", async
 });
 
 /** A Pause all and quit accepted over one claimed run that has not reached its step boundary and one queued run. */
-async function pendingQuitWorld() {
+async function pendingQuitWorld(queueError?: Error) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   cleanups.push(() => { vi.useRealTimers(); });
   const f = await settingsFixture(); cleanups.push(f.close);
@@ -195,20 +196,29 @@ async function pendingQuitWorld() {
   const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() { quits += 1; }, onFailure: error => { throw error; } });
   cleanups.push(lifecycle.dispose);
   const targets = lifecycle.snapshot().targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
+  const reported: unknown[] = [];
+  const commands = createDashboardCommandService({ kernel, quitAccepted: lifecycle.quitAccepted,
+    projection: { ingestAuthority() { assert.fail("Pause all and quit refreshes its runs"); }, refreshRun(runId) {
+      if (queueError !== undefined && runId === targets[0]?.runId) throw queueError;
+    } },
+    reportProjectionFailure: error => { reported.push(error); } });
+  const request = { commandId: "a1000000-0000-4000-8000-000000000010", family: "application", type: "pause-all-and-quit",
+    requestedBy: "local-operator", source: "dashboard", requestedAt: f.clock.now().toISOString(), target: { runtimeGeneration: runtime.generation },
+    payload: { confirmed: true, targets } };
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   cleanups.push(() => { prepare.mockRestore(); });
-  const quit = kernel.execute({ commandId: "a1000000-0000-4000-8000-000000000010", family: "application", type: "pause-all-and-quit",
-    requestedBy: "local-operator", source: "dashboard", requestedAt: f.clock.now().toISOString(), target: { runtimeGeneration: runtime.generation },
-    payload: { confirmed: true, targets } });
+  const quit = await commands.submit(request);
   const usedHistory = prepare.mock.calls.some(([sql]) => sql.includes("canonical_run_page"));
   prepare.mockRestore();
   assert.equal(quit.state, "applied");
-  lifecycle.quitAccepted();
+  assert.deepEqual(reported, queueError === undefined ? [] : [queueError]);
+  assert.equal(f.database.authority.runs.quitAdmission(), request.commandId);
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits, 0);
   const acknowledgeStuck = (commandId: string) => f.service.acknowledgePause({ commandId, runId: stuck.envelope.runId,
     claim: { workerId: member.workerId, claimGeneration: claim.run.claimGeneration } }).state;
-  return { f, lifecycle, runtime, stuck, waiting, acknowledgeStuck, usedHistory, quits: () => quits };
+  return { f, lifecycle, runtime, stuck, waiting, acknowledgeStuck, usedHistory, quits: () => quits,
+    replayQuit: () => commands.submit(request), reported };
 }
 
 it("refuses to quit when a claimed run has a terminal scalar state", async () => {
@@ -250,8 +260,16 @@ it("quits once the last claimed run of a Pause all and quit reaches its boundary
   assert.equal(quits(), 1);
 });
 
+it("still quits once the claimed run pauses when committed Queue publication fails", async () => {
+  const { acknowledgeStuck, quits } = await pendingQuitWorld(new Error("injected Queue refresh failure"));
+  assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
+  await vi.advanceTimersByTimeAsync(200);
+  assert.equal(quits(), 1);
+});
+
 it("does not quit for a released Pause all and quit when a logout hold takes admission before the next poll", async () => {
-  const { f, lifecycle, runtime, waiting, acknowledgeStuck, quits } = await pendingQuitWorld();
+  const queueError = new Error("injected Queue refresh failure");
+  const { f, lifecycle, runtime, waiting, acknowledgeStuck, quits, replayQuit, reported } = await pendingQuitWorld(queueError);
   const paused = f.database.authority.runs.get(waiting.envelope.runId); assert.ok(paused?.pause?.state === "paused");
   assert.equal(f.service.resumePaused({ commandId: "a1000000-0000-4000-8000-000000000011", runId: waiting.envelope.runId, expectedVersion: paused.version }).state, "applied");
 
@@ -261,6 +279,11 @@ it("does not quit for a released Pause all and quit when a logout hold takes adm
   assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000013", runId: waiting.envelope.runId, expectedVersion: resumed.version }).state, "applied");
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
   assert.equal(lifecycle.snapshot().state, "pausing");
+  await vi.advanceTimersByTimeAsync(200);
+  assert.equal(quits(), 0);
+  assert.equal((await replayQuit()).state, "already-applied");
+  assert.equal(f.database.authority.runs.quitAdmission(), undefined);
+  assert.deepEqual(reported, [queueError]);
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits(), 0);
 });

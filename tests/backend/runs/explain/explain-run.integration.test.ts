@@ -18,6 +18,32 @@ const {STEP, TYPED_FACT, omittedStepFixture, cleanup } = createStepOmissionTestW
 
 afterEach(cleanup);
 
+describe("explain terminal outcomes", () => {
+  function terminalRun(outcome: "cancelled" | "discarded" | "interrupted" | "superseded") {
+    return RunRecordSchema.parse({ ...QUEUED_RUN,
+      lifecycle: { state: "terminal", outcome, endedAt: QUEUED_RUN.updatedAt } });
+  }
+
+  it.each(["cancelled", "discarded", "superseded"] as const)("offers a new run after %s", (outcome) => {
+    const view = buildExplainRunView({ run: terminalRun(outcome), checkpoints: [], writes: [],
+      nodeIds: [], dependencies: [] });
+    assert.equal(view.nextSafeAction, `This run ended ${outcome}. Start a new run if the work still needs doing.`);
+  });
+
+  it("leaves interrupted runs to write-safety recovery", () => {
+    const view = buildExplainRunView({ run: terminalRun("interrupted"), checkpoints: [], writes: [],
+      nodeIds: [], dependencies: [] });
+    assert.match(view.nextSafeAction, /write-safety recovery will requeue or settle this run/u);
+  });
+
+  it("refuses to give next-step advice for an unhandled terminal outcome", () => {
+    const run = terminalRun("cancelled");
+    assert.ok(Reflect.set(run.lifecycle, "outcome", "future-outcome"));
+    assert.throws(() => buildExplainRunView({ run, checkpoints: [], writes: [], nodeIds: [], dependencies: [] }),
+      /explain-unhandled-terminal-outcome: future-outcome/u);
+  });
+});
+
 describe("explain run checkpoint attribution", () => {
   function checkpointEvidence() {
     const run = RunRecordSchema.parse({ ...QUEUED_RUN,

@@ -174,6 +174,7 @@ function emptyFrameRoot() {
 interface Script {
   readonly startField: FakeField;
   readonly endField: FakeField;
+  readonly virtualizedGrid?: boolean;
   readonly gridHarvests?: readonly Readonly<{
     debugInfoEnabled?: boolean;
     headers: readonly string[];
@@ -187,6 +188,7 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
   script.endField.bindClock(clock);
   let selectionRegistered = false;
   let harvestIndex = 0;
+  let scrollTop = 0;
 
   const fieldFor = (key: string): FakeField | undefined => {
     if (key === "css:#startDateTimeInput") return script.startField;
@@ -281,7 +283,11 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
     frameLocator: () => emptyFrameRoot(),
     url: () => "https://ucsd-sso.prd.mykronos.com/wfd/timekeeping#/timecard",
     evaluate: (fn: () => unknown, position?: number) => {
-      if (position !== undefined) return Promise.resolve({ scrollTop: position, scrollHeight: 60, clientHeight: 60 });
+      const scrollHeight = script.virtualizedGrid === true ? 90 : 60;
+      if (position !== undefined) {
+        scrollTop = Math.min(position, scrollHeight - 60);
+        return Promise.resolve({ scrollTop, scrollHeight, clientHeight: 60 });
+      }
       const harvest = script.gridHarvests?.[Math.min(harvestIndex++, script.gridHarvests.length - 1)];
       if (harvest === undefined) throw new Error("unscripted grid harvest");
       document.body.innerHTML = `
@@ -296,6 +302,15 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
             </div>`).join("")}
           </div>
         </div>`;
+      const viewport = document.querySelectorAll(".ui-grid-viewport")[1];
+      assert.ok(viewport);
+      Object.defineProperties(viewport, {
+        clientHeight: { value: 60 }, scrollHeight: { value: scrollHeight }, scrollTop: { value: scrollTop },
+      });
+      const lastRow = viewport.querySelector("[role=row]:last-child");
+      if (lastRow !== null) {
+        lastRow.getBoundingClientRect = () => new DOMRect(0, 0, 100, harvest.dataRows.length * 30 - scrollTop);
+      }
       vi.stubGlobal("angular", {
         element: (element: Element) => ({
           isolateScope: () => harvest.debugInfoEnabled === false
@@ -342,17 +357,22 @@ describe("timecard grid structural completeness", () => {
     await assert.rejects(readGrid({ headers, dateRows, dataRows }), /unpaired timecard row keys/u);
   });
 
-  it("keeps a continuation punch with its date when the keyed data pane rotates by one row on repaint", async () => {
-    const continuedDates = [...dateRows, { key: "day-2-continuation", label: "" }];
-    const first = { key: "day-1", cells: empty };
-    const second = { key: "day-2", cells: empty };
+  it.each([false, true])("keeps a last-day punch when the data pane rotates (virtualized: %s)", async virtualizedGrid => {
+    const dataRows = dateRows.map(({ key }) => ({ key, cells: empty }));
+    const opening = { headers, dateRows, dataRows };
     const continuation = { key: "day-2-continuation", cells: punches };
-    const read = await readGrid(
-      { headers, dateRows: continuedDates, dataRows: [first, second, continuation] },
-      { headers, dateRows: continuedDates, dataRows: [continuation, first, second] },
-    );
+    const ordered = {
+      headers, dateRows: [...dateRows, { key: continuation.key, label: "" }], dataRows: [...dataRows, continuation],
+    };
+    const rotated = { ...ordered, dataRows: [continuation, ...dataRows] };
+    const read = await driveTimecardRead({
+      startField: new FakeField("08/27/2026"), endField: new FakeField("08/27/2026"),
+      virtualizedGrid,
+      gridHarvests: virtualizedGrid ? [opening, opening, opening, rotated] : [ordered, rotated],
+    });
     assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
     assert.equal(read.grid.lastPunchDate, "06/02/2026");
+    assert.equal(read.grid.populatedRows, 1);
   });
 
   it("projects manual-date guidance for a protected run when aligned panes lack row keys", async () => {

@@ -1,5 +1,4 @@
-import type { ActivitySuccessfulTiming } from "../../../models/dashboard/activity-population.js";
-import type { ActivityWorkflowTotal } from "../../../models/dashboard/activity.js";
+import type { ActivitySuccessfulTiming, ActivityWorkflowTotal } from "../../../models/dashboard/activity.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";

@@ -24,6 +24,24 @@ describe("Person Lookup identity evidence", () => {
   for (const date of ["06/23/2026", "07/09/2026", "invalid", ""]) assert.equal(resolve([person, other], [{ ...record, firstDayOfService: date }]).state, "multiple-matches");
   assert.equal(resolve([{ ...person, startDate: "" }, other]).state, "multiple-matches");
  });
+ it("matches seven calendar days across the fall clock change and rejects eight", () => {
+  const candidates = [{ ...person, startDate: "10/28/2026" }, other];
+  const identity = resolve(candidates, [{ ...record, firstDayOfService: "11/4/2026" }]);
+  assert.equal(identity.selected?.emplId, person.emplId);
+  assert.equal(identity.method, "date-match");
+  assert.equal(resolve(candidates, [{ ...record, firstDayOfService: "11/5/2026" }]).state, "multiple-matches");
+ });
+ it("ignores the clock time when CRM includes one with the employment date", () => {
+  const identity = resolve([{ ...person, startDate: "2026-07-01" }, other], [{ ...record, firstDayOfService: "7/8/2026 3:15 PM" }]);
+  assert.equal(identity.selected?.emplId, person.emplId);
+  assert.equal(identity.method, "date-match");
+ });
+ it("discards impossible calendar dates from either system", () => {
+  const marchHire = { ...person, startDate: "03/02/2026" };
+  const marchRecord = { ...record, firstDayOfService: "3/2/2026" };
+  assert.equal(resolve([marchHire, other], [{ ...record, firstDayOfService: "2/30/2026" }]).state, "multiple-matches");
+  assert.equal(resolve([{ ...person, startDate: "02/30/2026" }, other], [marchRecord]).state, "multiple-matches");
+ });
  it("collects every date person and prefers the active appointment for the resolved EID", () => {
   const inactive = { ...person, employeeStatus: "inactive" as const, hrStatus: "Inactive" };
   const identity = resolve([inactive, person, other]);

@@ -437,7 +437,7 @@ flowchart TB
   end
   subgraph backups["Verified backups"]
     session["In-session backup<br/>newest kept"]
-    shutdown["Shutdown backups<br/>last three kept"]
+    shutdown["Shutdown backups<br/>at least three kept when available"]
     upgrade["Upgrade backup"]
   end
   dbA -->|"every hour while running"| session

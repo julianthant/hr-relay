@@ -242,7 +242,7 @@ async function runAdmittedEnvironmentBootstrap(
     const admission = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, rootLifetime());
     let retainCustody = false;
     try {
-      const { composeStorageCommand } = await import("../composition/storage-compose.js");
+      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
       const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, workspace, admission);
       process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
       if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;

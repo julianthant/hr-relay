@@ -1,6 +1,7 @@
 import { operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
-import { ActivityReportWireSchema, type ActivityReportWire } from "../../../../src/models/dashboard/activity.js";
-import { ActivityVolumeSchema } from "../../../../src/models/dashboard/activity-volume.js";
+import {
+  ActivityReportWireSchema, ActivityVolumeSchema, type ActivityReportWire,
+} from "../../../../src/models/dashboard/activity.js";
 import { buildActivityVolumeBoundarySkeleton, createActivityDatePartReader } from "../../../../src/rules/activity/activity-volume.js";
 import { FIXTURE_DAY, uuidOf } from "./fixture-identity.js";
 const ACTIVITY_SAMPLE_RUN_ID = "aa11bb22-0001-4000-8000-aa11bb220001";
