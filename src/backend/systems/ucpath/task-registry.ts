@@ -1,4 +1,5 @@
 import { readEmergencyContactsTask } from "./tasks/read-emergency-contacts.js";
+import { readContactsWithOtherPhonesTask } from "./tasks/read-contacts-with-other-phones.js";
 import { stageEmergencyContactTask } from "./tasks/stage-emergency-contact.js";
 import { probeEmergencyContactTask } from "./tasks/match-emergency-contact-plan.js";
 import { verifyEmergencyContactTask } from "./tasks/verify-emergency-contact-plan.js";
@@ -39,6 +40,7 @@ export const ucpathStore = defineBrowserStore(
   ucpathDriver,
   ucpathSession,
   {
+    readContactsWithOtherPhones: readContactsWithOtherPhonesTask,
     readEmergencyContacts: readEmergencyContactsTask, stageEmergencyContact: stageEmergencyContactTask,
     probeEmergencyContact: probeEmergencyContactTask, verifyEmergencyContact: verifyEmergencyContactTask, saveEmergencyContact: saveEmergencyContactTask,
     readHireReceipt: readHireReceiptTask, readHireFindings: readHireFindingsTask, matchHire: matchHireTask, verifyHire: verifyHireTask,

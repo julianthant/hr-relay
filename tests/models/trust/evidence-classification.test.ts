@@ -2,6 +2,7 @@ import { ReadApprovedOcrRecord } from "../../../src/models/processing/ocr/read-a
 import { ReadApprovedOcrSnapshot } from "../../../src/models/processing/ocr/read-approved-snapshot.js";
 import { UcpathProbeEmergencyContact } from "../../../src/models/systems/ucpath/match-emergency-contact-plan.js";
 import { UcpathReadEmergencyContacts } from "../../../src/models/systems/ucpath/read-emergency-contacts.js";
+import { UcpathReadContactsWithOtherPhones } from "../../../src/models/systems/ucpath/read-contacts-with-other-phones.js";
 import { UcpathSaveEmergencyContact } from "../../../src/models/systems/ucpath/save-emergency-contact.js";
 import { UcpathStageEmergencyContact } from "../../../src/models/systems/ucpath/stage-emergency-contact.js";
 import { UcpathVerifyEmergencyContact } from "../../../src/models/systems/ucpath/verify-emergency-contact-plan.js";
@@ -175,5 +176,14 @@ describe("approved snapshot and contact plan evidence", () => {
     }
     assert.throws(() => classifyEvidenceLeaf(scope, "snapshot.records.raw"), /no declared evidence classification/u);
     assert.throws(() => classifyEvidenceLeaf({ kind: "task-output", taskId: UcpathReadEmergencyContacts.id }, "snapshot.records"), /no declared evidence classification/u);
+  });
+
+  it("keeps the additional phone values inside private contact rows", () => {
+    const { id, output, example } = UcpathReadContactsWithOtherPhones;
+    const scope = { kind: "task-output" as const, taskId: id };
+    for (const leaf of evidenceLeaves(output.parse(example))) classifyEvidenceLeaf(scope, leaf.path);
+    const rows = classifyEvidenceLeaf(scope, "contacts.rows");
+    assert.equal(rows.classification, "sensitive-hr");
+    assert.equal(rows.transform, "drop");
   });
 });

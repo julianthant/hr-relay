@@ -1,12 +1,12 @@
 import type { z } from "zod";
-import { UcpathReadEmergencyContacts } from "../../../../models/systems/ucpath/read-emergency-contacts.js";
+import { UcpathReadContactsWithOtherPhones } from "../../../../models/systems/ucpath/read-contacts-with-other-phones.js";
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import { defineCanonicalInput } from "../../../../models/workflow/canonical-input.js";
 import {
   UcpathCheckEmergencyContactsInput, UcpathCheckEmergencyContactsResult, UcpathCheckInput, UcpathCheckResult,
   ucpathCheckEmergencyContactsExample, ucpathCheckEmergencyContactsSurface,
 } from "../../../../models/workflows/ucpath-check/input.js";
-import { assertContactSubject, contactEffects } from "../../../../rules/ucpath/emergency-contact.js";
+import { assertContactSubject } from "../../../../rules/ucpath/emergency-contact.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, inheritStepProof } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
@@ -16,7 +16,7 @@ const readId = "read-emergency-contacts";
 
 const group = {
   ...defineWorkflowStep({ key: "emergency-contacts", label: "Read emergency contacts" }),
-  description: "Find the employee by ID, then read the contacts, relationships, primary phone numbers and addresses on file.",
+  description: "Find the employee by ID, then read the contacts, relationships, phone numbers and addresses on file.",
   system: "ucpath",
   operatorFields: [
     {
@@ -30,6 +30,8 @@ const group = {
     },
     ...([
       ["Contact name", "name"], ["Relationship", "relationship"], ["Primary phone", "phone"],
+      ["Other phone type", "otherPhones.type"], ["Other phone number", "otherPhones.number"],
+      ["Other phone extension", "otherPhones.extension"],
       ["Address line 1", "address.fields.address1"], ["Address line 2", "address.fields.address2"],
       ["City", "address.fields.city"], ["State", "address.fields.state"],
       ["Postal code", "address.fields.postalCode"], ["Country", "address.fields.country"],
@@ -59,6 +61,16 @@ const group = {
         text: "Reads the complete saved contact list for the resolved employee.", nodeIds: [readId],
       }],
       fields: [],
+    }, {
+      id: "other-phone-numbers",
+      title: "Other Phone Numbers",
+      mode: "Read only",
+      nodeIds: [readId],
+      lines: [{
+        id: "read-other-phone-numbers", kind: "read",
+        text: "Reads the additional phone numbers for each saved contact.", nodeIds: [readId],
+      }],
+      fields: [],
     }],
     branchLabels: [],
   },
@@ -77,12 +89,13 @@ function contactResult(emplId: ContactInput["emplId"], outputs: Readonly<Record<
   const search = SearchPersonOrg.output.parse(outputs[searchId]);
   if (search.selection.status === "not-found") return { state: "not-found" };
   if (search.selection.status === "ambiguous") return { state: "multiple-matches" };
-  const { contacts: set } = UcpathReadEmergencyContacts.output.parse(outputs[readId]);
+  const { contacts: set } = UcpathReadContactsWithOtherPhones.output.parse(outputs[readId]);
   assertContactSubject({ pageStateId: set.pageStateId, displayedEid: set.emplId, displayedName: set.displayedName },
     contactSubject(emplId, search));
-  if (set.observation !== "persisted") throw new Error("UCPath check expected persisted emergency contacts");
-  const contacts = contactEffects(set).map(({ name, relationship, phone, address }) => ({
-    name, relationship, phone: phone === null ? null : { type: "Primary" as const, number: phone }, address,
+  const contacts = set.rows.filter(row => row.kind === "contact").map(({ effect }) => ({
+    name: effect.name, relationship: effect.relationship,
+    phone: effect.phone === null ? null : { type: "Primary" as const, number: effect.phone },
+    otherPhones: effect.otherPhones, address: effect.address,
   }));
   return contacts.length === 0 ? { state: "no-contacts" } : { state: "contacts-on-file", contacts };
 }
@@ -93,7 +106,7 @@ function build<Input extends typeof UcpathCheckInput | typeof UcpathCheckEmergen
     when: { kind: "equals", of: { from: "input", path: "checkKind" }, value: "emergency-contacts" },
   }, [], ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }));
   const read = author.task({
-    id: readId, step: group, contract: UcpathReadEmergencyContacts, replay: "always-rerun",
+    id: readId, step: group, contract: UcpathReadContactsWithOtherPhones, replay: "always-rerun",
     when: { kind: "is-present", of: { from: "node", nodeId: searchId, path: "selection.selected" } },
   }, [search], ({ input, outputs }) => contactSubject(input.emplId, requireFact(outputs[searchId], searchId, "selection")));
   return { steps: [[group, [search, read]]] as const, search, read, result: contactResult };

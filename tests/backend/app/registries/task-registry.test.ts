@@ -65,6 +65,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/match-hire",
         "ucpath/match-paypath-work-study",
         "ucpath/match-pending-terminations",
+        "ucpath/read-contacts-with-other-phones",
         "ucpath/read-emergency-contacts",
         "ucpath/read-exact-transaction",
         "ucpath/read-hire-findings",

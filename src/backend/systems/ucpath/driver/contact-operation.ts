@@ -168,7 +168,7 @@ export interface UcpathContactSavePort {
 export function createContactOperations(
   open: (input: Pick<UcpathEmergencyContactInput, "emplId" | "expectedName">) => Promise<UcpathContactPagePort>,
   savePort?: UcpathContactSavePort,
-): UcpathEmergencyContactDriver {
+): Omit<UcpathEmergencyContactDriver, "readContactsWithOtherPhones"> {
   let prepared: { port: UcpathContactPagePort; input: UcpathEmergencyContactInput; plan: UcpathContactPlan } | undefined;
   return {
     async readEmergencyContacts(input) {

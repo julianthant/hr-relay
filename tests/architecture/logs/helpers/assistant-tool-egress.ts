@@ -11,7 +11,8 @@ export const ASSISTANT_PLUGIN_MODULES: readonly string[] = Object.freeze([chainM
 const unused = () => { throw new Error("assistant tool egress audit reads schemas only"); };
 
 const readRun = "egress/assistant-tool/read_run";
-const contactPaths = ["name", "relationship", "phone.number", "address.fields.address1", "address.fields.address2",
+const contactPaths = ["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
+  "address.fields.address1", "address.fields.address2",
   "address.fields.city", "address.fields.state", "address.fields.postalCode", "address.fields.country"]
   .map(path => `ucpathCheck.contacts[].${path}`);
 
