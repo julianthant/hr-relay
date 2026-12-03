@@ -1,7 +1,8 @@
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsReadbackSchema } from "../../../models/config/protected-settings.js";
 import { EditableSettingsOverrideSchema } from "../../../models/config/schema.js";
 import { SettingsApplyRefusalSchema, type SettingsFileRecord } from "../../../models/config/settings.js";
-import { CommandIdentityConflictError, type CommandRequest, CommandRequestSchema, type CommandResult, CommandResultSchema, deriveSettingsCommandFingerprint, markSettingsCommand } from "../../../rules/commands/commands.js";
+import { CommandIdentityConflictError, type CommandRequest, type CommandResult, CommandResultSchema, deriveSettingsCommandFingerprint, markSettingsCommand } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { readSettings } from "../../runtime/settings/settings-runtime.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -112,7 +113,7 @@ export function executeSettingsCommand(
   dependencies: Pick<CommandKernelDependencies, "authority" | "clock" | "ids" | "settings" | "settingsCommitted">,
   input: unknown,
 ): CommandResult {
-  const request = CommandRequestSchema.parse(input);
+  const request = parseCommand(input);
   if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
   if (request.family !== "settings") throw new Error("settings command required");
   const executor = dependencies.settings;
