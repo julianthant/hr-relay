@@ -3,6 +3,7 @@ import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
+import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
@@ -103,7 +104,7 @@ export async function executeClaimedRun(
   const requireOriginalClaim = (current: RunRecord): void => {
     const held = runClaim(current);
     if (held === undefined || held.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration) {
-      throw new RunAbandonedError("lost original execution claim");
+      throw new RunOriginalClaimLostError("lost original execution claim");
     }
   };
 
@@ -242,19 +243,19 @@ export async function executeClaimedRun(
           descriptorFingerprint: descriptor.contractFingerprint,
         });
       } catch (cause) {
+        if (confirmedOwnerLoss(cause)) throw cause;
         captureFailure = { cause };
       }
     }
     let disposed = false;
     try {
-    const bound = prepared === undefined
-      ? failure
+    const bound = prepared === undefined ? failure
       : FailureRecordSchema.parse({ ...failure, diagnosticBundleId: prepared.bundleId });
     // The member-Retry hold check and failure admission share one transaction so no Retry or Pause commits between them.
     const settle = (repositories?: AuthorityRepositories): "held" | "settled" => {
       const current = getRun();
-      checkCancellation(current);
       requireOriginalClaim(current);
+      checkCancellation(current);
       if (repositories !== undefined && pendingInterruptOf(current) === "pause-requested"
         && authenticateDelegationRetryPause(repositories, descriptor, current, initial.version)) {
         finishTaskStep("cancelled");
@@ -281,9 +282,7 @@ export async function executeClaimedRun(
       return "settled";
     };
     if (prepared !== undefined && deps.authority.withAuthorityTransaction === undefined) {
-      throw new Error(
-        `run ${runId} has a diagnostic capture port but no authority transaction to settle its bundle with the failure`,
-      );
+      throw new Error(`run ${runId} has a diagnostic capture port but no authority transaction to settle its bundle with the failure`);
     }
     const settled = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(settle);
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
@@ -298,10 +297,12 @@ export async function executeClaimedRun(
       code: bound.code, correlationId: bound.failureId }, { kind: "run", runId }, envelope.workflow), deps.log);
     return RunExecutionOutcomeSchema.parse({ state: "failed", runId, failureId: bound.failureId });
     } catch (error) {
+      const claimLost = confirmedOwnerLoss(error);
+      if (claimLost) captureFailure = undefined;
       if (!disposed && prepared !== undefined && capture !== undefined) {
         try { capture.discard(prepared); } catch (cleanup) {
           // The capture service keeps the undiscarded bundle; a lost owner's refusal still goes on unchanged.
-          if (confirmedOwnerLoss(error)) throw error;
+          if (claimLost) throw error;
           throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup });
         }
       }
@@ -450,7 +451,7 @@ export async function executeClaimedRun(
         const current = getRun();
         requireOriginalClaim(current);
         checkCancellation(current);
-        // Resume can withdraw Pause between a lost terminal admission and this read.
+        // Resume can withdraw Pause between stale terminal admission and this read.
         if (!(failure instanceof RunTerminalAdmissionLostError) || current.version > failure.admissionVersion) {
           const released = await settleControl(() => requireLifecycleApplied(deps.lifecycle.acknowledgePause({
             commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, ...(current.pause === undefined ? {} : { commandId: current.pause.commandId }) }),
@@ -504,7 +505,10 @@ export async function executeClaimedRun(
   }
 }
 
-/** Terminal admission also refuses a stale version while this worker still holds the claim, so only other lost refusals prove owner loss. */
-function confirmedOwnerLoss(error: unknown): error is RunLifecycleRefusedError {
-  return isOwnerLost(error) && !(error instanceof RunTerminalAdmissionLostError);
+class RunOriginalClaimLostError extends RunAbandonedError {
+  override readonly cause = new WorkerControlRefusal("worker-execution-lost");
+}
+
+function confirmedOwnerLoss(error: unknown): error is RunLifecycleRefusedError | RunOriginalClaimLostError {
+  return error instanceof RunOriginalClaimLostError || (isOwnerLost(error) && !(error instanceof RunTerminalAdmissionLostError));
 }

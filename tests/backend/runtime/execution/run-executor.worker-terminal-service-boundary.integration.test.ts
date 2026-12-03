@@ -100,25 +100,58 @@ describe("worker terminal service boundary", () => {
     });
   }
 
-  it("settles a Stop that raced terminal admission while this worker still holds the claim", async () => {
+  it.each(["stale-version", "replacement-claim"] as const)("rereads after terminal admission only for a stale version (%s)", async race => {
     const h = await executorHarness();
     const { database, clock } = h.authority;
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+    const runs = database.authority.runs;
+    let admissionFinished = false;
     let terminalizeCalls = 0;
-    const deps: RunExecutorDependencies = { ...h.deps, lifecycle: { ...h.deps.lifecycle, terminalize: (...args) => {
-      terminalizeCalls += 1;
-      if (terminalizeCalls === 1) {
-        // Stop commits between the last boundary read and success admission, so admission sees only a stale version.
-        const current = database.authority.runs.get(RUN_ID);
-        assert.ok(current);
-        assert.equal(database.authority.runs.requestCancellation({ runId: RUN_ID, expectedVersion: current.version, now: clock.now().toISOString() }).state, "applied");
+    let readsAfterAdmission = 0;
+    const authority = { ...database.authority, runs: { ...runs, get: (runId: string) => {
+      if (admissionFinished) {
+        readsAfterAdmission += 1;
+        if (race === "replacement-claim") throw new Error("run read after terminal admission lost the claim");
       }
-      return h.deps.lifecycle.terminalize(...args);
+      return runs.get(runId);
     } } };
+    const deps: RunExecutorDependencies = { ...h.deps,
+      authority: new Proxy(database, { get: (target, key) => {
+        if (key === "authority") return authority;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) as unknown : value;
+      } }),
+      lifecycle: { ...h.deps.lifecycle, terminalize: (...args) => {
+        terminalizeCalls += 1;
+        if (terminalizeCalls === 1) {
+          const current = runs.get(RUN_ID);
+          assert.ok(current);
+          const now = clock.now().toISOString();
+          if (race === "stale-version") {
+            assert.equal(runs.requestCancellation({ runId: RUN_ID, expectedVersion: current.version, now }).state, "applied");
+          } else {
+            assert.equal(runs.requeue({ runId: RUN_ID, expectedVersion: current.version, claim: claimed.claim, cause: "recovery", now }).state, "applied");
+            const replacement = runs.claimNext({ workflow: current.envelope.workflow, workerId: claimed.claim.workerId, now });
+            assert.ok(replacement.state === "claimed" && replacement.run.claimGeneration > claimed.claim.claimGeneration);
+          }
+        }
+        try { return h.deps.lifecycle.terminalize(...args); }
+        finally { admissionFinished = true; }
+      } },
+    };
     const outcome = await executeClaimedRun(deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "abandoned");
+    const settled = runs.get(RUN_ID);
+    if (race === "replacement-claim") {
+      assert.equal(outcome.reason, "run lifecycle lost");
+      assert.equal(terminalizeCalls, 1);
+      assert.equal(readsAfterAdmission, 0);
+      assert.equal(settled?.lifecycle.state, "claimed");
+      assert.equal(settled?.completion, undefined);
+      return;
+    }
     assert.equal(terminalizeCalls, 2, "the stale admission is followed by the Stop settlement");
-    const settled = database.authority.runs.get(RUN_ID);
+    assert.ok(readsAfterAdmission > 0);
     assert.ok(settled?.lifecycle.state === "terminal");
     assert.equal(settled.lifecycle.outcome, "cancelled");
   });
