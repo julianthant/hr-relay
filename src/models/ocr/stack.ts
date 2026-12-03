@@ -31,12 +31,12 @@ export const ClassifiedStackSchema = z.strictObject({
 });
 export type ClassifiedStack = z.infer<typeof ClassifiedStackSchema>;
 
-/** A person's identity for matching: lowercased alphabetic tokens, sorted, with single letters dropped. */
+/** A person's identity for matching: sorted, lowercase Unicode letter tokens with their marks, omitting initials. */
 export function personMatchKey(name: string): string | null {
-  const tokens = displayPersonName(name)
+  const tokens = name.normalize("NFC")
     .toLowerCase()
-    .split(/[^a-z]+/)
-    .filter((token) => token.length > 1);
+    .normalize("NFC")
+    .match(/(?:\p{L}\p{M}*){2,}/gu) ?? [];
   if (tokens.length < 2) return null;
   return [...new Set(tokens)].sort().join(" ");
 }

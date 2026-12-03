@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { initialOcrReviewRecords, ocrIdentityHolds, rebuildOcrReviewRecords } from "../../../src/models/ocr/review.js";
+import { initialOcrReviewRecords, OcrReviewRevisionSchema, ocrIdentityHolds, rebuildOcrReviewRecords } from "../../../src/models/ocr/review.js";
 import { OcrResultSchema } from "../../../src/models/workflows/ocr/result.js";
 import { buildOcrReviewSeed } from "../../../src/models/workflows/ocr/review-seed.js";
 import { accountOcrPages, bindOcrPageReading, ocrExtractionItemId, OcrPageOutcomeSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
@@ -45,6 +45,19 @@ it("holds a resolved lookup whose name conflicts with or cannot corroborate the 
   assert.equal(initialOcrReviewRecords(seed)[0]?.assertedEid, null);
   identity.outcome.output.activeStatus.details.name = null;
   assert.equal(initialOcrReviewRecords(seed)[0]?.assertedEid, null);
+});
+it.each([
+  ["Avery Mañe", "Maše, Avery", null],
+  ["Avery Māne", "Ma\u0304ne, Avery", "10800000"],
+  ["किरण शर्मा", "शर्मा, किरण", "10800000"],
+] as const)("compares the document name %s with the observed name %s", (documentName, observedName, assertedEid) => {
+  const seed = result(undefined, documentName);
+  const identity = seed.identities[0]; assert.ok(identity && identity.outcome.state === "done" && "activeStatus" in identity.outcome.output);
+  identity.outcome.output.activeStatus.details.name = observedName;
+  const records = initialOcrReviewRecords(seed);
+  assert.equal(records[0]?.assertedEid, assertedEid);
+  assert.deepEqual(ocrIdentityHolds({ seed, records }).map(hold => hold.reason),
+    assertedEid === null ? ["name-differs"] : []);
 });
 it("holds a conflicting document identity and an unresolved lookup for explicit operator review", () => {
   assert.equal(initialOcrReviewRecords(result("10800001"))[0]?.assertedEid, null);
@@ -91,13 +104,26 @@ it("names why each record has no asserted identity", () => {
   assert.deepEqual(ocrIdentityHolds({ seed, records: cleared }).map(entry => entry.reason), ["awaiting-assertion"]);
 });
 
-function correctedReview() {
-  const seed = result();
+function correctedReview(seed = result()) {
   const page = seed.review.accounting.outcomes[0]; assert.ok(page?.state === "done");
   const records = initialOcrReviewRecords(seed).map(record => ({ ...record, assertedEid: EidSchema.parse("10800001"), discarded: true,
     fields: correctOcrField(page.output.extraction, "contact.name", "Corrected, Taylor") }));
   return { seed, records, revision: PositiveIntSchema.parse(2) };
 }
+
+it("loads saved review decisions with an older grouping key", () => {
+  const { seed, records } = correctedReview(result(undefined, "Avery Mañe"));
+  const subject = seed.review.grouping.subjects[0]; assert.ok(subject);
+  const sourceRunId = "00000000-0000-4000-8000-000000000102";
+  const revision = {
+    id: `${sourceRunId}#2`, sourceRunId, revision: 2, actorId: "local-operator", createdAt: "2026-08-07T09:00:00.000Z",
+    origin: { kind: "command", commandId: "00000000-0000-4000-8000-000000000103" },
+    seed: { ...seed, review: { ...seed.review, grouping: { ...seed.review.grouping, subjects: [{ ...subject, matchKey: "avery ma" }] } } },
+    records,
+  };
+
+  assert.deepEqual(OcrReviewRevisionSchema.parse(JSON.parse(JSON.stringify(revision))), revision);
+});
 
 it("retains corrected fields, discard and asserted identity when a new review has the same record evidence", () => {
   const previous = correctedReview();
