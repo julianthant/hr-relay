@@ -52,6 +52,31 @@ describe("ref data-intake-and-edit-data §5 manifest invariants", () => {
     );
   });
 
+  it("binds current rejections to their source rows while preserving earlier history", () => {
+    const current = validate([
+      ["10456712", "", "HDH"],
+      ["10000002", "", "HDH"],
+      ["TBD", "", "HDH"],
+      ["10-4567", "", "HDH"],
+    ]);
+    const rejectionHistory = [...result.rejected, ...current.rejected];
+    const manifest = manifestFrom(current, 4, { rejectionHistory });
+    assert.deepEqual(manifest.rejectedRows, rejectionHistory);
+    const [first, second] = current.rejected;
+
+    const swapped = IntakePlanManifestSchema.safeParse({
+      ...manifest,
+      sourceRowDispositions: manifest.sourceRowDispositions.map((row) => {
+        if (row.sourceRow === first.sourceRow) return { ...row, currentRejectIds: [second.rejectId] };
+        if (row.sourceRow === second.sourceRow) return { ...row, currentRejectIds: [first.rejectId] };
+        return row;
+      }),
+    });
+    assert.equal(swapped.success, false);
+    assert.match(swapped.error.message, /source row 3 cites rejection .*, which belongs to source row 4/u);
+    assert.match(swapped.error.message, /source row 4 cites rejection .*, which belongs to source row 3/u);
+  });
+
   it("requires both membership vectors on a changed rerun wire", () => {
     assert.throws(
       () => RerunDiffSchema.parse({
