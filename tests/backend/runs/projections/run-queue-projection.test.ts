@@ -5,7 +5,7 @@ import { lookupBatchId, queueBatches, queueItemKey } from "../../../../src/dashb
 import { RunSessionRecordSchema } from "../../../../src/models/run/session.js";
 import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";
-import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
+
 
 describe("session origin projection", () => {
   it.each([
@@ -83,7 +83,7 @@ describe("session origin projection", () => {
 
 describe("batch presentation publication", () => {
   it.each(["command", "span"] as const)("keeps every rendered batch consistent when a %s update beats the poll", async (trigger) => {
-    const w = await makeLogFoldedWorld();
+    const w = await makeWorld();
     try {
       const batch = RunSessionRecordSchema.parse({ sessionId: runUuidOf(70), workflow: "person-lookup",
         origin: { kind: "start-plan", startPlanId: runUuidOf(71), actorId: "local-operator" },

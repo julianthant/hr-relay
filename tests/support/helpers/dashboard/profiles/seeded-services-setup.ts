@@ -52,7 +52,6 @@ import { createReceiptService } from "../../../../../src/backend/runs/trust/rece
 import { createProtectedSettingsRuntimeReader, readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import type { TimelineRepository } from "../../../../../src/models/events/timeline.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../../../src/backend/transports/http/request-identity.js";
 import type { DashboardAppDeps } from "../../../../../src/backend/transports/http/routes/api-types.js";
@@ -72,7 +71,7 @@ import { createCredentialStore } from "../../synthetic-storage-admission.js";
 export function createSeededServicesSetup({ createFixtureDashboardApp }: {
 createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">, after: Pick<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">) => ReturnType<typeof createDashboardApp>;
 }) {
-  function composeSeededServices({ database, timeline, clock, stateRoot, root, projection, spans, descriptors, runIds, selectionServices, productWorkflows, scripting, liveSettings }: {
+  function composeSeededServices({ database, clock, stateRoot, root, projection, spans, descriptors, runIds, selectionServices, productWorkflows, scripting, liveSettings }: {
    /** Opt-in: ordinary settings save through the production executor, the editor reads the store, and each commit rides the stream. */
    liveSettings?: boolean;
    /** Opt-in: run Work-Study through the real executor on a script the test holds (needs productWorkflows). */
@@ -81,8 +80,6 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
    productWorkflows?: boolean;
    selectionServices?: Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports">;
    database: AuthorityDatabase; clock: TestClock; stateRoot: string; root: string;
-   /** Reads the log files the seeded database publishes to. */
-   timeline: TimelineRepository;
    projection: ReturnType<typeof createRunQueueProjection>; spans: ReturnType<typeof createTimelineEmitter>;
    descriptors: {resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined}; runIds: Record<string,string>;
   }) {
@@ -103,7 +100,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       return descriptor === undefined ? undefined : { ...descriptor, gateNodes: gateNodeViewsOf(descriptor),
         writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
     };
-    const runDetailDeps = { runReader, timeline,
+    const runDetailDeps = { runReader, timeline: database.authority.timelineEvents,
       itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {
         resolve: (workflowId: string) => workflowId === personLookupDescriptor.id ? personLookupDescriptor
           : scripting === undefined ? undefined : scriptedDescriptorOf(workflowId),

@@ -5,9 +5,8 @@ import { z } from "zod";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
-const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "run_evidence", "commands", "command_audits"] as const;
-/** A stopped predecessor store, such as one migration 24 reads, keeps its run evidence in `timeline_events`. */
-type FenceTable = typeof Tables[number] | "timeline_events" | "exclusive_session_leases";
+const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "timeline_events", "commands", "command_audits"] as const;
+type FenceTable = typeof Tables[number] | "exclusive_session_leases";
 type RestoreWriteFences = Readonly<{ unresolved: readonly string[]; tables: readonly Readonly<{ name: FenceTable; rows: readonly string[] }>[] }>;
 
 type FenceReader = Readonly<{ prepare(sql: string): Readonly<{ all(): readonly unknown[] }> }>;
@@ -69,12 +68,8 @@ function hasTransaction(value: unknown): boolean {
   return typeof object.t === "string" && object.t.startsWith("transaction.") || Object.values(object).some(hasTransaction);
 }
 
-function evidenceTable(rows: ReadRows): "run_evidence" | "timeline_events" {
-  return Array.from(rows("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_evidence'")).length === 1 ? "run_evidence" : "timeline_events";
-}
-
-function hasSpanFence(rows: ReadRows, evidence: "run_evidence" | "timeline_events"): boolean {
-  for (const raw of rows(`SELECT operation_id, payload_json FROM ${evidence} ORDER BY cursor`)) {
+function hasSpanFence(rows: ReadRows): boolean {
+  for (const raw of rows("SELECT operation_id, payload_json FROM timeline_events ORDER BY cursor")) {
     const row = SpanRow.parse(raw);
     if (row.operation_id !== null || hasTransaction(JSON.parse(row.payload_json))) return true;
   }
@@ -83,8 +78,7 @@ function hasSpanFence(rows: ReadRows, evidence: "run_evidence" | "timeline_event
 
 function readFenceSummary(rows: ReadRows): FenceSummary {
   const { unresolved, hasWriteEvidence } = readWriteState(rows);
-  const evidence = evidenceTable(rows);
-  const spanFence = hasSpanFence(rows, evidence);
+  const spanFence = hasSpanFence(rows);
   const hasTombstones = Array.from(rows("SELECT 1 FROM deleted_runs LIMIT 1")).length !== 0;
   const hasOutputs = Array.from(rows("SELECT 1 FROM artifacts WHERE kind='generated' LIMIT 1")).length !== 0;
   const hasSessionLeases = Array.from(rows("SELECT name FROM sqlite_schema WHERE type='table' AND name='exclusive_session_leases'")).length === 1;
@@ -93,8 +87,7 @@ function readFenceSummary(rows: ReadRows): FenceSummary {
     if (exclusiveSessionLeaseFromRow(raw).releasedAt === null) hasHeldLease = true;
   }
   const preserve = hasWriteEvidence || spanFence || hasTombstones || hasOutputs || hasHeldLease;
-  const tables = Tables.map((table): FenceTable => table === "run_evidence" ? evidence : table);
-  return { unresolved, tables: preserve ? [...tables, ...(hasHeldLease ? ["exclusive_session_leases" as const] : [])] : [] };
+  return { unresolved, tables: preserve ? [...Tables, ...(hasHeldLease ? ["exclusive_session_leases" as const] : [])] : [] };
 }
 
 function fenceTableSelection(table: FenceTable): string {
@@ -179,11 +172,8 @@ function compareFenceRows(
   database: FenceSource, witnesses: readonly WitnessTable[], current: FenceSummary,
   rows: FenceIndex["orderedRows"], changed?: string,
 ): void {
-  const isEvidence = (table: FenceTable) => table === "run_evidence" || table === "timeline_events";
-  for (const [index, { name: witness, key, columns, rowCount }] of witnesses.entries()) {
-    const refusal = changed ?? `restore-would-weaken-write-evidence:${witness}`;
-    // Across the log cutover the same evidence rows live in `run_evidence` or a predecessor's `timeline_events`, matched by cursor.
-    const name = isEvidence(witness) ? current.tables.find(isEvidence) ?? witness : witness;
+  for (const [index, { name, key, columns, rowCount }] of witnesses.entries()) {
+    const refusal = changed ?? `restore-would-weaken-write-evidence:${name}`;
     if (changed !== undefined) {
       const count = database.prepare(`SELECT count(*) AS n FROM ${name}${fenceTableSelection(name)}`).get()?.n;
       if (count !== rowCount) throw new Error(refusal);

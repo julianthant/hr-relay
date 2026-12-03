@@ -1,6 +1,5 @@
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
-import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -16,16 +15,19 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
 const personLookupOnly = { resolve: (workflow: string) => workflow === "person-lookup" ? personLookupDescriptor : undefined };
-const {world, runRecordOf, queuedEventOf, CLAIM, appendOther, seedWorld, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
-const folded = createLogFoldedProjectionWorld(profileFixtures.create);
+const {world, runRecordOf, queuedEventOf, CLAIM, otherConnection, appendOther, seedWorld, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 
 function corruptLatest(w: DashboardWorld): void {
-  using raw = new DatabaseSync(join(w.stateRoot, "timeline.db"));
-  assert.equal(raw.prepare("UPDATE timeline_events SET payload_json='{}' WHERE cursor=(SELECT MAX(cursor) FROM timeline_events)").run().changes, 1);
+  using raw = new DatabaseSync(join(w.stateRoot, "state.db"));
+  const sql = raw.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='timeline_events_immutable'").get()?.sql;
+  assert.equal(typeof sql, "string");
+  if (typeof sql !== "string") throw new Error("missing timeline immutable guard");
+  raw.exec("DROP TRIGGER timeline_events_immutable; PRAGMA ignore_check_constraints=ON");
+  try { assert.equal(raw.prepare("UPDATE timeline_events SET payload_json='{}' WHERE cursor=(SELECT MAX(cursor) FROM timeline_events)").run().changes, 1); }
+  finally { raw.exec(sql); }
 }
 
 afterEach(cleanup);
-afterEach(folded.cleanup);
 
 describe("THE run/queue projection", () => {
   it("shows the seven owning Separations steps in the queue pipeline", async () => {
@@ -287,7 +289,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("stays loudly degraded when a stored timeline row is corrupt", async () => {
-    const w = await folded.world();
+    const w = await world();
     queuedEventOf(w, { seed: 1 });
     corruptLatest(w);
     w.projection.rebuildFromTimeline();
@@ -330,8 +332,8 @@ describe("THE run/queue projection", () => {
   });
 
   it("does not observe another connection's uncommitted event, then sees it once after commit", async () => {
-    const w = await folded.world(); queuedEventOf(w, { seed: 1 });
-    const other = folded.otherConnection(w);
+    const w = await world(); queuedEventOf(w, { seed: 1 });
+    const other = otherConnection(w);
     try {
       other.database.withAuthorityTransaction(() => {
       other.writer.emit({ workflow: "person-lookup", runId: uuidOf(1), attempt: 1,
@@ -371,9 +373,9 @@ describe("THE run/queue projection", () => {
   });
 
   it("degrades on a corrupt newly ingested record and the guarded rebuild refuses it", async () => {
-    const w = await folded.world({ collectRebuilds: true });
+    const w = await world({ collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
-    folded.appendOther(w, { t: "span.started", kind: "worker", workflow: "person-lookup", workerId: "other-worker",
+    appendOther(w, { t: "span.started", kind: "worker", workflow: "person-lookup", workerId: "other-worker",
       spanPath: "worker/other-worker", ts: w.clock.now().toISOString(), name: "Worker" });
     corruptLatest(w);
     w.projection.ingestFromTimeline();
@@ -390,7 +392,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("a rebuild resets the tail cursors, so replayed history is never refolded", async () => {
-    const w = await folded.world();
+    const w = await world();
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
     w.projection.rebuildFromTimeline();
@@ -408,7 +410,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("emits count-neutral patches and count-bearing snapshots on the right events", async () => {
-    const w = await folded.world();
+    const w = await world();
     queuedEventOf(w, { seed: 1 }); // new run: snapshot
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
     claimEventOf(w, 1); // canonical queued -> running: snapshot

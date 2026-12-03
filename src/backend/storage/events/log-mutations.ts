@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DebugEventSchema, TimelineDiagnosticBudgetError, TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
+import { DebugEventSchema, TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
@@ -7,12 +7,14 @@ export const LOG_DATABASE_NAMES = Object.freeze(["timeline", "dashboard"] as con
 export const PROFILE_LOG_FILES = Object.freeze(LOG_DATABASE_NAMES.flatMap(name =>
   ["", "-wal", "-shm", "-journal"].map(suffix => `${name}.db${suffix}`)));
 
-const LogDateSchema = z.iso.date();
-/** One request to the log writer; it assigns each appended row its log cursor. */
+export const MirrorLogRecordSchema = TimelineEventRecordSchema.refine(
+  record => record.payload.kind !== "operation-confirmed",
+  { message: "operation-confirmed is state evidence" },
+);
 export const LogMutationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("append"), record: TimelineAppendSchema.refine(
-    record => record.payload.kind !== "operation-confirmed", { message: "operation-confirmed is state evidence" }) }),
-  z.strictObject({ kind: z.literal("prune"), timelineBefore: LogDateSchema.optional(), debugBefore: LogDateSchema.optional() }),
+  z.strictObject({ kind: z.literal("append"), row: MirrorLogRecordSchema }),
+  z.strictObject({ kind: z.literal("remove"), table: z.enum(["timeline_events", "debug_events"]),
+    cursors: z.array(z.number().int().positive()).min(1) }),
   z.strictObject({ kind: z.literal("purge-runs"), runIds: z.array(RunIdSchema).min(1) }),
 ]);
 export type LogMutation = z.infer<typeof LogMutationSchema>;
@@ -34,18 +36,15 @@ export function assertSameClientDebugReport(record: DebugTimelineAppend, existin
   if (existing.workflow !== record.workflow || canonicalJsonStringify(existing.scope) !== canonicalJsonStringify(record.scope)
     || canonicalJsonStringify(existing.payload) !== canonicalJsonStringify(record.payload)) throw new Error("debug-report-identity-conflict");
 }
-export const LogAppendResultSchema = z.enum([
+const DebugLogMutationSchema = z.strictObject({ kind: z.literal("append-debug"), record: DebugTimelineAppendSchema });
+const WriterLogMutationSchema = z.union([LogMutationSchema, DebugLogMutationSchema]);
+export type WriterLogMutation = z.infer<typeof WriterLogMutationSchema>;
+export const DebugAppendResultSchema = z.enum([
   "inserted", "existing", "budget-full", "debug-report-identity-conflict", "timeline-event-identity-conflict",
   "timeline-event-owner-missing", "timeline-event-owner-mismatch",
 ]);
-export type LogAppendResult = z.infer<typeof LogAppendResultSchema>;
-export const LogAppendRefusalSchema = LogAppendResultSchema.exclude(["inserted", "existing", "budget-full"]);
-export type LogAppendSuccess = "inserted" | "existing";
-
-export function logAppendError(result: LogAppendResult): Error | undefined {
-  if (result === "inserted" || result === "existing") return undefined;
-  return result === "budget-full" ? new TimelineDiagnosticBudgetError() : new Error(result);
-}
+export type DebugAppendResult = z.infer<typeof DebugAppendResultSchema>;
+export const DebugAppendRefusalSchema = DebugAppendResultSchema.exclude(["inserted", "existing", "budget-full"]);
 
 export class WorkerLogChannelError extends Error {
   constructor(cause: unknown) {
@@ -55,10 +54,8 @@ export class WorkerLogChannelError extends Error {
 }
 
 const sequence = z.number().int().positive();
-export const LogAppendReceiptSchema = z.strictObject({ sequence, eventId: z.uuid(), result: LogAppendResultSchema });
-export type LogAppendReceipt = z.infer<typeof LogAppendReceiptSchema>;
 export const LogWriterRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("append"), sequence, mutation: LogMutationSchema }),
+  z.strictObject({ kind: z.literal("append"), sequence, mutation: WriterLogMutationSchema }),
   z.strictObject({ kind: z.enum(["flush", "reconcile", "close"]), sequence }),
   z.strictObject({ kind: z.literal("state-version"), id: sequence }),
 ]);
@@ -67,7 +64,7 @@ export const LogWriterReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
   z.strictObject({ kind: z.literal("state-version"), id: sequence, version: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("committed"), through: sequence,
-    rows: z.array(LogAppendReceiptSchema),
+    debug: z.array(z.strictObject({ sequence, eventId: z.uuid(), result: DebugAppendResultSchema })),
     notes: z.array(TimelineEventRecordSchema.refine(isLiveRunNote)).max(LOG_BATCH_SIZE) }),
 ]);
 export const LogWriterStartSchema = z.strictObject({ statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive(), through: z.number().int().nonnegative() });
