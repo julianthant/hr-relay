@@ -944,7 +944,7 @@ export function LoadedApp({
       });
     });
     return;
-  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, selectRun, workflowComposition]);
+  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, workflowComposition]);
 
   const onInboxNotification = useCallback((destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => {
     openNotification(destination, opened, refused);
