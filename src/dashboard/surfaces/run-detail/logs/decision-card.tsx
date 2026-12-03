@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { Ban, Check, CircleHelp, RotateCcw, X } from "lucide-react";
-import { Badge, Button, Card, ChoicePicker, dsFocus } from "../../../ds/ui.js";
+import { Badge, Button, Panel, ChoicePicker, dsFocus } from "../../../ds/ui.js";
 import { cn } from "../../../lib/utils.js";
 
 export type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by: string; evidenceHref?: string }>;
@@ -43,7 +43,7 @@ export function DecisionCard({ title, context, tone, confirmLabel = "Confirm", c
     </p>
     {actions}
   </form>;
-  return <Card className="gap-3 p-4">
+  return <Panel variant="card" className="gap-3 p-4">
     <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", tone === "danger" && "text-ui-danger")}>{title}</h4>{badge && <Badge tone="warning">{badge}</Badge>}</div>
@@ -52,7 +52,7 @@ export function DecisionCard({ title, context, tone, confirmLabel = "Confirm", c
       {children}
       {actions}
     </form>
-  </Card>;
+  </Panel>;
 }
 
 /** A short choice list as a dropdown at a fixed narrow width; an option may carry a one-line hint, and the recommended one comes preselected. */

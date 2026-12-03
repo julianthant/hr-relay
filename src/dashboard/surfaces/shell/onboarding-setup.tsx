@@ -1,7 +1,7 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { useEffect, useRef, useState } from "react";
 import { Check, KeyRound, LoaderCircle } from "lucide-react";
-import { Button, Card, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
+import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoSummary, useServedDuoSetup, useWaitStage, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
@@ -80,7 +80,7 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
         const state = draft?.methods[method].state ?? (setup.methods[method] ? "complete" : setup.listening && setup.method === method ? "pending" : "idle");
         const complete = state === "complete";
         const selected = setup.method === method && !complete;
-        return <li key={method}><Card selected={selected} tone={state === "unknown" || state === "unavailable" ? "danger" : "default"}>
+        return <li key={method}><Panel variant="card" selected={selected} tone={state === "unknown" || state === "unavailable" ? "danger" : "default"}>
           <button type="button" className="method-head" aria-pressed={selected} disabled={selectionDisabled || complete} onClick={() => { setup.cancel(); setup.setMethod(method); }}>
             <KeyRound className="icon" aria-hidden /><span className="method-name"><strong>{label}</strong><span>{help}</span></span>
             <span className="method-status" data-state={state}>{complete && <Check className="icon" aria-hidden />}{statusLabels[state]}</span>
@@ -93,7 +93,7 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
               else if (setup.listening) setup.cancel(); else setup.open(true);
             }}>{setup.listening && !duo ? "Stop" : "Add this device"}</Button>
           </div>}
-        </Card></li>;
+        </Panel></li>;
       })}</ul>
       {statusReadFailed && <p role="alert" className="setup-notice" data-tone="failure">{status}</p>}
       {!statusReadFailed && browserNotice !== undefined && <p role={canReopen ? "alert" : "status"} className="setup-notice" data-tone={canReopen ? "failure" : "info"}>{browserNotice}</p>}

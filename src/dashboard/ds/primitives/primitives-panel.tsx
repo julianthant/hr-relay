@@ -4,8 +4,6 @@ import { cn } from "../../lib/utils.js";
 import { ShadcnCard, ShadcnCardContent, ShadcnCardFooter, ShadcnCardHeader } from "./shadcn-card.js";
 import { dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
-/** Panel — the primary region container (queue, log, settings, inbox…) */
-
 type PanelHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 const PANEL_HEADING_TAG: Readonly<Record<PanelHeadingLevel, "h1" | "h2" | "h3" | "h4" | "h5" | "h6">> = {
@@ -17,11 +15,44 @@ const PANEL_HEADING_TAG: Readonly<Record<PanelHeadingLevel, "h1" | "h2" | "h3" |
   6: "h6",
 };
 
-export function Panel({
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLElement> & { children: ReactNode }) {
+/** A primary region or a card for an individual item. */
+export function Panel(props:
+  | (HTMLAttributes<HTMLElement> & { variant?: "default"; children: ReactNode })
+  | (HTMLAttributes<HTMLDivElement> & {
+    variant: "card";
+    children?: ReactNode;
+    /** hover/press affordance — only when the whole card is clickable */
+    interactive?: boolean;
+    selected?: boolean;
+    /** `attention` draws the left rail in amber; use it for gated rows only */
+    tone?: "default" | "attention" | "danger";
+  })
+) {
+  if (props.variant === "card") {
+    const { variant: _variant, interactive, selected, tone = "default", className, children, ...attrs } = props;
+    return (
+      <HeroCard
+        className={cn(
+          "relative flex min-w-0 flex-col gap-0 border bg-[var(--ds-surface-1)] p-0 shadow-none",
+          dsRadius.lg,
+          dsMotion.base,
+          "border-[color:var(--ds-border)]",
+          tone === "attention" &&
+            "border-l-[length:var(--ds-border-w-rail)] border-l-[color:var(--ds-status-waiting-mark)]",
+          tone === "danger" &&
+            "border-l-[length:var(--ds-border-w-rail)] border-l-[color:var(--ds-status-failed-fg)]",
+          interactive && cn("cursor-pointer hover:border-[color:var(--ds-border-strong)] hover:bg-[var(--ds-surface-2)]"),
+          selected && "border-[color:var(--ds-border-loud)] bg-[var(--ds-surface-selected)]",
+          className,
+        )}
+        {...attrs}
+      >
+        {children}
+      </HeroCard>
+    );
+  }
+
+  const { variant: _variant, className, children, ...attrs } = props;
   return (
     <ShadcnCard asChild
       className={cn(
@@ -30,31 +61,37 @@ export function Panel({
         dsRadius.lg,
         className,
       )}
-      {...props}
+      {...attrs}
     >
       <section>{children}</section>
     </ShadcnCard>
   );
 }
 
-export function PanelHeader({
-  title,
-  headingLevel,
-  subtitle,
-  icon,
-  meta,
-  actions,
-  className,
-}: {
-  title: ReactNode;
-  /** Semantic level for a product panel title; omitted only by non-product specimens. */
-  headingLevel?: PanelHeadingLevel;
-  subtitle?: ReactNode;
-  icon?: ReactNode;
-  meta?: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-}) {
+export function PanelHeader(props:
+  | {
+    variant?: "default";
+    title: ReactNode;
+    /** Semantic level for a product panel title; omitted only by non-product specimens. */
+    headingLevel?: PanelHeadingLevel;
+    subtitle?: ReactNode;
+    icon?: ReactNode;
+    meta?: ReactNode;
+    actions?: ReactNode;
+    className?: string;
+  }
+  | { variant: "card"; className?: string; children: ReactNode }
+) {
+  if (props.variant === "card") {
+    const { className, children } = props;
+    return (
+      <HeroCard.Header className={cn("flex flex-row items-center gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-base)]", className)}>
+        {children}
+      </HeroCard.Header>
+    );
+  }
+
+  const { title, headingLevel, subtitle, icon, meta, actions, className } = props;
   const Title = headingLevel === undefined ? "span" : PANEL_HEADING_TAG[headingLevel];
 
   return (
@@ -122,12 +159,49 @@ export function PanelToolbar({
   );
 }
 
-/** The scrolling region of a Panel. Exactly one per Panel. */
-export function PanelBody({ className, children }: { className?: string; children: ReactNode }) {
+/** The scrolling region for a default Panel or content region for a card. */
+export function PanelBody({ variant, grow, className, children }: {
+  className?: string;
+  children: ReactNode;
+} & (
+  | { variant?: "default"; grow?: never }
+  | { variant: "card"; grow?: boolean }
+)) {
+  if (variant === "card") {
+    return (
+      <HeroCard.Content className={cn("block min-w-0 flex-none gap-0 px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]", grow && "grow", className)}>
+        {children}
+      </HeroCard.Content>
+    );
+  }
+
   return <ShadcnCardContent className={cn("min-h-0 flex-1 overflow-y-auto", className)}>{children}</ShadcnCardContent>;
 }
 
-export function PanelFooter({ className, children }: { className?: string; children: ReactNode }) {
+/** Pins a trailing control to the bottom of a growing card body. */
+export function PanelBase({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cn("mt-auto flex min-w-0 flex-col", className)}>{children}</div>;
+}
+
+export function PanelFooter({ variant, className, children }: {
+  variant?: "default" | "card";
+  className?: string;
+  children: ReactNode;
+}) {
+  if (variant === "card") {
+    return (
+      <HeroCard.Footer
+        className={cn(
+          "flex items-center gap-[var(--ds-space-tight)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-snug)]",
+          "border-[color:var(--ds-border-subtle)]",
+          className,
+        )}
+      >
+        {children}
+      </HeroCard.Footer>
+    );
+  }
+
   return (
     <ShadcnCardFooter asChild
       className={cn(
@@ -141,73 +215,6 @@ export function PanelFooter({ className, children }: { className?: string; child
       <footer>{children}</footer>
     </ShadcnCardFooter>
   );
-}
-
-/** Card — a single object inside a Panel (a run, a session, a receipt) */
-
-export function Card({
-  interactive,
-  selected,
-  tone = "default",
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLDivElement> & {
-  /** hover/press affordance — only when the whole card is clickable */
-  interactive?: boolean;
-  selected?: boolean;
-  /** `attention` draws the left rail in amber; use it for gated rows only */
-  tone?: "default" | "attention" | "danger";
-}) {
-  return (
-    <HeroCard
-      className={cn(
-        "relative flex min-w-0 flex-col gap-0 border bg-[var(--ds-surface-1)] p-0 shadow-none",
-        dsRadius.lg,
-        dsMotion.base,
-        "border-[color:var(--ds-border)]",
-        tone === "attention" &&
-          "border-l-[length:var(--ds-border-w-rail)] border-l-[color:var(--ds-status-waiting-mark)]",
-        tone === "danger" &&
-          "border-l-[length:var(--ds-border-w-rail)] border-l-[color:var(--ds-status-failed-fg)]",
-        interactive && cn("cursor-pointer hover:border-[color:var(--ds-border-strong)] hover:bg-[var(--ds-surface-2)]"),
-        selected && "border-[color:var(--ds-border-loud)] bg-[var(--ds-surface-selected)]",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </HeroCard>
-  );
-}
-
-export function CardHeader({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <HeroCard.Header className={cn("flex flex-row items-center gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-base)]", className)}>
-      {children}
-    </HeroCard.Header>
-  );
-}
-
-export function CardBody({
-  grow,
-  className,
-  children,
-}: {
-  /** claim the card's leftover height — required for anything to sit on the bottom edge */
-  grow?: boolean;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <HeroCard.Content className={cn("block min-w-0 flex-none gap-0 px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]", grow && "grow", className)}>
-      {children}
-    </HeroCard.Content>
-  );
-}
-
-export function CardBase({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("mt-auto flex min-w-0 flex-col", className)}>{children}</div>;
 }
 
 /** CompareGrid / CompareCard — cards that are read ACROSS, not down */
@@ -267,19 +274,5 @@ export function CompareCard({
     >
       {children}
     </div>
-  );
-}
-
-export function CardFooter({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <HeroCard.Footer
-      className={cn(
-        "flex items-center gap-[var(--ds-space-tight)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-snug)]",
-        "border-[color:var(--ds-border-subtle)]",
-        className,
-      )}
-    >
-      {children}
-    </HeroCard.Footer>
   );
 }

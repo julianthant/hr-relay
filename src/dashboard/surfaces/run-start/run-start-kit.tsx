@@ -6,14 +6,14 @@ import { cn } from "../../lib/utils.js";
 import {
   Badge,
   Button,
-  Card,
-  CardBody,
   Checkbox,
   DateInput,
   Field,
   Input,
   IconButton,
   MetaLine,
+  Panel,
+  PanelBody,
   Select,
   Switch,
   Textarea,
@@ -148,8 +148,8 @@ export function PlanPreview({
 /** Render only planned fields; absent role, containment and status facts must not be invented. */
 function PlanRowCard({ row }: { row: StartPlanResponse["planned"][number] }) {
   return (
-    <Card>
-      <CardBody className="flex flex-col gap-[var(--ds-space-tight)] py-[var(--ds-space-snug)]">
+    <Panel variant="card">
+      <PanelBody variant="card" className="flex flex-col gap-[var(--ds-space-tight)] py-[var(--ds-space-snug)]">
         <div className="flex min-w-0 flex-wrap items-center gap-[var(--ds-space-base)]">
           <span className={cn(dsText.ui, "min-w-0 flex-1 truncate font-medium", dsFg.base)}>{row.title}</span>
         </div>
@@ -160,8 +160,8 @@ function PlanRowCard({ row }: { row: StartPlanResponse["planned"][number] }) {
             `match key ${row.matchKey}`,
           ]}
         />
-      </CardBody>
-    </Card>
+      </PanelBody>
+    </Panel>
   );
 }
 
