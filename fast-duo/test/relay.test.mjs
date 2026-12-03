@@ -6,6 +6,13 @@ const { ProfileOnboardingDuoEventSchema } = await tsImport('../../src/models/pro
 import { test } from 'node:test';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { createRelayWorker, relayFailureEvent } from '../src/relay-background.js';
+import testPackage from '../package.json' with { type: 'json' };
+
+test('the Relay tests declare and resolve tsx from the Fast Duo package', () => {
+  assert.ok(testPackage.devDependencies.tsx, 'Fast Duo must declare its tsx loader');
+  const localTsx = new URL('../node_modules/tsx/', import.meta.url);
+  assert.ok(import.meta.resolve('tsx/esm/api').startsWith(localTsx.href), 'Fast Duo must load its own tsx installation');
+});
 
 const ORIGIN = 'https://test.duosecurity.com';
 const ACCOUNT = '00000000-0000-4000-8000-000000000001';
