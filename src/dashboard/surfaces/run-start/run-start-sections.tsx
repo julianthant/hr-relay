@@ -1,60 +1,34 @@
-import type { ComponentProps, Dispatch, SetStateAction } from "react";
-import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
-import type { StartPlanResponse } from "../../client/commands/start-commands.js";
+import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Banner, Button, DialogBody, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
-import type { RunCheckRow, useRunChecks } from "./run-checks-model.js";
+import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
-import type { shownRepeatWarning, RunStartStage } from "./run-dialog-model.js";
+import type { RunDialogView } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import { RunChoice, RunOptionsLayout } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-model.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
-import type { runStartGates } from "./run-start-request-model.js";
 import { RunStartSteps } from "./run-start-steps.js";
-import type { RunStartWorkflow } from "./run-start.js";
 
-export function RunStartSections({
-  input, stepsView, currentStage, isRerun, workflows, steps, customizeSteps, setCustomizeSteps, defaultStepKeys,
-  priority, browserMode, supportsDryRun, dryRunDescription, dryRun, launchFields, checks, fixCheck, typedDeclaration,
-  sourceError, recoveryError, readback, error, replay, onLastStage, warning, plan, expiredPlan, omissionMismatch,
-  sentOmittedSteps, planOmittedSteps,
-}: {
-  input: Omit<ComponentProps<typeof RunStartInput>, "referencesOnly">;
-  stepsView: Omit<ComponentProps<typeof RunStartSteps>, "workflow" | "isRerun" | "sending" | "stepLabel" | "update">;
-  currentStage: RunStartStage;
-  isRerun: boolean;
-  workflows: readonly RunStartWorkflow[];
-  steps: RunStartWorkflow["steps"];
-  customizeSteps: boolean;
-  setCustomizeSteps: Dispatch<SetStateAction<boolean>>;
-  defaultStepKeys: readonly string[];
-  priority: ComponentProps<typeof RunOptionsLayout>["priority"];
-  browserMode: ComponentProps<typeof RunOptionsLayout>["browserMode"];
-  supportsDryRun: boolean;
-  dryRunDescription: string;
-  dryRun: boolean;
-  launchFields: ReturnType<typeof runStartGates>["launchFields"];
-  checks: ReturnType<typeof useRunChecks>;
-  fixCheck: (item: RunCheckRow) => void;
-  typedDeclaration: TypedInputSurface | undefined;
-  sourceError: string | null;
-  recoveryError: string | null;
-  readback: boolean;
-  error: string | null;
-  replay: () => void;
-  onLastStage: boolean;
-  warning: NonNullable<ReturnType<typeof shownRepeatWarning>> | null;
-  plan: StartPlanResponse | null;
-  expiredPlan: boolean;
-  omissionMismatch: boolean;
-  sentOmittedSteps: readonly string[];
-  planOmittedSteps: readonly string[];
+export function RunStartSections({ view, actions }: {
+  view: RunDialogView;
+  actions: {
+    update: ComponentProps<typeof RunStartInput>["update"];
+    setCustomizeSteps: (next: boolean) => void;
+    fixCheck: (item: RunCheckRow) => void;
+    recheck: () => void;
+    replay: () => void;
+  };
 }) {
-  const { workflow, workflowId, pdfSurface, pdfInput, draft, typedValues, busy, sending, recovery, update, spreadsheets } = input;
+  const { input, stepsView, currentStage, isRerun, workflows, steps, customizeSteps, defaultStepKeys,
+    priority, browserMode, supportsDryRun, dryRunDescription, dryRun, launchFields, checks, typedDeclaration,
+    sourceError, recoveryError, readback, error, onLastStage, warning, plan, expiredPlan, omissionMismatch,
+    sentOmittedSteps, planOmittedSteps, showInput, showSteps, showChecks } = view;
+  const { update, setCustomizeSteps, fixCheck, recheck, replay } = actions;
+  const { workflow, workflowId, pdfSurface, pdfInput, draft, typedValues, busy, sending, recovery, spreadsheets } = input;
   const { snapshot, selectedStepKeys } = stepsView;
   const { referenceSelections } = draft;
   const { library, requiredTypes } = spreadsheets;
@@ -64,8 +38,6 @@ export function RunStartSections({
     if (step === undefined) throw new Error(`the Steps screen named step "${key}", which this workflow does not declare`);
     return step.label;
   };
-  const stepsShown = currentStage === "Steps" && (isRerun ? snapshot !== null : customizeSteps);
-
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
     update(current => ({ ...(next ? current : launchDraft.leaveCustomization(current, workflow)),
@@ -104,8 +76,8 @@ export function RunStartSections({
       )}
 
       <div className="launch-sections">
-        {(!isRerun && currentStage === "Input" || isRerun && stepsShown && Object.keys(referenceSelections).length > 0) && (
-          <RunStartInput {...input} referencesOnly={isRerun} />
+        {showInput && (
+          <RunStartInput {...input} referencesOnly={isRerun} update={update} />
         )}
 
         {onLastStage && warning !== null && (
@@ -142,11 +114,11 @@ export function RunStartSections({
             </>} />
         )}
 
-        {stepsShown && workflow !== undefined && (
+        {showSteps && workflow !== undefined && (
           <RunStartSteps {...stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />
         )}
 
-        {currentStage === "Start" && <RunChecksStage checks={checks.state} onFix={fixCheck} onRecheck={checks.recheck} />}
+        {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
 
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
 
