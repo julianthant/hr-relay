@@ -62,7 +62,7 @@ interface ProfileRuntimeDependencies extends ProfileStorageDependencies {
 function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock): void {
   try {
     const token = reason();
-    appendEmergencyFault({ stateRoot, build: buildVersion(), code: "RUNTIME_CUSTODY_UNCERTAIN", error: new Error(token), now: clock.now(), area: "profile-work-drain", reason: token });
+    appendEmergencyFault({ stateRoot, build: buildVersion(), code: "RUNTIME_CUSTODY_UNCERTAIN", now: clock.now(), area: "profile-work-drain", reason: token });
   } catch { /* the drain refusal still reaches the caller */ }
 }
 
