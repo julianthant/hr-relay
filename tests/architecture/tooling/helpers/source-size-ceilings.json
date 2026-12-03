@@ -41,7 +41,6 @@
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 506,
     "src/dashboard/surfaces/run-start/run-start.tsx": 741,
     "src/models/dashboard/projection.ts": 877,
-    "src/models/dashboard/run-detail.ts": 1153,
     "src/models/fields/registry.ts": 810,
     "src/models/trust/evidence-classification.ts": 1288,
     "src/rules/commands/commands.ts": 1077,
