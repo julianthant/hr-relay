@@ -119,6 +119,47 @@ it("polls the current saved preference and stops polling before authority closes
   }
 });
 
+it("coalesces off, on, and off polls while the old sleep assertion closes", async () => {
+  const f = await settingsFixture();
+  f.create();
+  const first = new ChildProcess();
+  Object.defineProperty(first, "pid", { value: 456 });
+  let starts = 0, kills = 0;
+  first.kill = () => { kills++; return true; };
+  const snapshots = vi.spyOn(f.database, "withAuthorityReadSnapshot");
+  vi.useFakeTimers();
+  const observer = startSettingsKeepAwake({ database: f.database, platform: "darwin",
+    startProcess: () => {
+      starts++;
+      if (starts === 1) return first;
+      const replacement = new ChildProcess();
+      Object.defineProperty(replacement, "pid", { value: 457 });
+      replacement.kill = () => { replacement.emit("close", 0, "SIGTERM"); return true; };
+      return replacement;
+    }, debugEvents: { emit: () => { throw new Error("unexpected-debug-event"); } } });
+  try {
+    await observer.observe();
+    assert.equal(starts, 1);
+    const reads = snapshots.mock.calls.length;
+    for (const [index, enabled] of [false, true, false].entries()) {
+      assert.equal(f.save({ "preferences.preventSleepWhileRunning": { set: enabled } }).state, "applied");
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(snapshots.mock.calls.length, reads + index + 1);
+      assert.equal(starts, 1);
+      assert.equal(kills, 1);
+    }
+    first.emit("close", 0, "SIGTERM");
+    await observer.observe();
+    assert.equal(starts, 1);
+  } finally {
+    first.emit("close", 0, "SIGTERM");
+    await observer.awaitCancellation();
+    snapshots.mockRestore();
+    vi.useRealTimers();
+    await f.close();
+  }
+});
+
 it("keeps awake for live work without decoding terminal runs and rereads after peer commits", async () => {
   const f = await settingsFixture();
   const queued = f.create({ matchKey: "terminal" });
