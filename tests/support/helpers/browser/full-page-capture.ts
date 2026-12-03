@@ -3,6 +3,18 @@ import type { Page } from "playwright";
 import { PNG } from "pngjs";
 import { captureFullPage } from "../../../../src/backend/runtime/browser/full-page-capture.js";
 
+export const content = '<div style="height:1000px;background:rgb(210,20,30)"></div><div style="height:1000px;background:rgb(20,210,30)"></div><div style="height:1000px;background:rgb(20,30,210)"></div>';
+export const html = (body: string) => `<style>html,body{margin:0}*{box-sizing:border-box}</style>${body}`;
+export const pixel = (png: PNG, x: number, y: number) => [...png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3)];
+// The I-9 app keeps a closed change-password form in every page (live probe, onboarding-served-switch-05).
+export const hiddenPasswordForm = '<div id="change-password" style="display:none"><input type="password" id="OldPassword"><input type="password" id="WebPassword"><input type="password" id="ConfirmWebPassword"></div>';
+
+export function readCapturePng(capture: Readonly<{ bytes: Uint8Array; width: number; height: number }>): PNG {
+  const png = PNG.sync.read(Buffer.from(capture.bytes));
+  assert.deepEqual({ width: capture.width, height: capture.height }, { width: png.width, height: png.height });
+  return png;
+}
+
 export async function assertChildFrameCaptureMasks(page: Page): Promise<void> {
   assert.equal(page.viewportSize(), null);
   const mainOrigin = "https://capture.invalid";

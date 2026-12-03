@@ -47,7 +47,6 @@
     "tests/backend/runs/lifecycle/run-record-service.test.ts": 824,
     "tests/backend/runs/start/rerun-values.integration.test.ts": 965,
     "tests/backend/runs/start/rerun.transaction-continuation.integration.test.ts": 958,
-    "tests/backend/runtime/browser/browser-session-factory.full-page.integration.test.ts": 891,
     "tests/backend/runtime/browser/browser-session-factory.integration.test.ts": 890,
     "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts": 857,
     "tests/backend/runtime/browser/onboarding-duo-provider.test.ts": 1317,
