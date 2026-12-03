@@ -6,7 +6,7 @@ import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import { authenticateRootRun, authenticateRunPriority, type RootRunProof } from "./delegation-root-authority.js";
 import { z } from "zod";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { DependencyRecord } from "../../../rules/workflow/dependencies.js";
+import { canTransitionMemberDependency } from "./member-dependency-transitions.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { ChildTerminalDependencySchema, RunResultRecordSchema, readRunPreviewResult, terminalEvidenceResult, DelegationTerminalDependencySchema, DelegationTerminalEvidenceSchema, delegationDependencyRecord } from "../../../models/run/result.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -17,7 +17,7 @@ import { canonicalJsonStringify, type JsonValue } from "../../../rules/validatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { delegationInvocationCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { delegationReadiness, type DelegationManifest, type DelegationReadiness } from "../../../rules/workflow/dependencies.js";
+import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationRetryRequestSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
@@ -986,7 +986,7 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
         readDelegationEvidence(repositories, parent.envelope.runId, selectedChild.group.invocation.nodeId))))) throw new Error("delegation-retry-source-unavailable");
   }
   const terminal = childTerminalSettlement(run, repositories);
-  if (terminal === undefined || terminal.state === "satisfied" || selectedChild.child.dependency.state !== terminal.state
+  if (terminal === undefined || !canTransitionMemberDependency(selectedChild.child.dependency.state, "active") || selectedChild.child.dependency.state !== terminal.state
     || repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "attempting" || intent.status === "parked")) throw new Error("delegation-retry-terminal-proof-unavailable");
   return { ...selectedChild, parent, source, terminal, ...(refresh ? { refreshAuthorization: request.refreshAuthorization } : {}),
     ...(accountingMember ? { accountingAuthorization: request.refreshAuthorization } : {}) };
