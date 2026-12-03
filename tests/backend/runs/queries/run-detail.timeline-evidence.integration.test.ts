@@ -611,16 +611,16 @@ afterEach(cleanup);
     executeOnce(w, 4242, 4_000);
     executeOnce(w, 4243, 9_000, 2);
     let queuedIdReads = 0;
-    let wrongAttemptFor: string | undefined;
-    const timeline: DashboardWorld["timeline"] = { ...w.timeline, page: request => w.timeline.page(request).map(record => {
-      if (record.payload.kind !== "span") return record;
-      const { event } = record.payload;
-      if (event.t === "span.started" && "runId" in event && record.eventId === wrongAttemptFor) {
-        return { ...record, payload: { ...record.payload, event: { ...event, attempt: 2 } } };
-      }
-      return event.t !== "run.queued" ? record : { ...record, get eventId() { queuedIdReads++; return record.eventId; } };
-    }) };
-    const read = () => buildRunDetail({ ...deps(w), timeline, descriptors: {
+    const read = (wrongAttemptFor?: string) => buildRunDetail({ ...deps(w), timeline: {
+      ...w.timeline, page: request => w.timeline.page(request).map(record => {
+        if (record.payload.kind !== "span") return record;
+        const { event } = record.payload;
+        if (event.t === "span.started" && "runId" in event && record.eventId === wrongAttemptFor) {
+          return { ...record, payload: { ...record.payload, event: { ...event, attempt: 2 } } };
+        }
+        return event.t !== "run.queued" ? record : { ...record, get eventId() { queuedIdReads++; return record.eventId; } };
+      }),
+    }, descriptors: {
       resolve: () => ({ version: 1, contractFingerprint: HASH_A }),
     } }, runId);
     const { events } = read().timeline;
@@ -628,8 +628,8 @@ afterEach(cleanup);
     const [first, second] = events;
     assert.ok(first.native && second.native && first.native.order < second.native.order);
     assert.equal(queuedIdReads, 1);
-    wrongAttemptFor = first.native.eventId;
-    assert.throws(read, LogIdentityRefusedError);
+    const { eventId } = first.native;
+    assert.throws(() => read(eventId), LogIdentityRefusedError);
   });
 
   it("gives the two executions DISTINCT note ids", async () => {
