@@ -27,9 +27,10 @@ import { createActivityQueries } from "../../../../../src/dashboard/client/queri
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
 import { ActivityPopulationError } from "../../../../../src/backend/runs/queries/activity-population.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
-import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../../src/models/dashboard/activity-population.js";
-import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
-import type { ActivityReportWire } from "../../../../../src/models/dashboard/activity.js";
+import {
+  ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
+  type ActivityReportWire,
+} from "../../../../../src/models/dashboard/activity.js";
 import { CrossDateSearchResultSchema } from "../../../../../src/models/dashboard/search.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";

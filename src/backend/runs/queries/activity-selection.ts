@@ -2,8 +2,10 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
-import { ActivityReportSelectionSchema, ActivitySnapshotIdentitySchema, type ActivityReportSelection } from "../../../models/dashboard/activity-selection.js";
+import {
+  ActivityReportSelectionSchema, ActivitySnapshotIdentitySchema,
+  type ActivityReportWire, type ActivityReportSelection,
+} from "../../../models/dashboard/activity.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";

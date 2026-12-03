@@ -2,10 +2,11 @@ import { debugEventLevel } from "../../../../../src/models/events/timeline.js";
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
-import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../../src/models/dashboard/activity-population.js";
+import {
+  ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
+  ACTIVITY_MEDIAN_ABSENT_REASON,
+} from "../../../../../src/models/dashboard/activity.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
-import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
-import { ACTIVITY_MEDIAN_ABSENT_REASON } from "../../../../../src/models/dashboard/activity.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
 
