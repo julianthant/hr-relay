@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { afterEach, it, vi } from "vitest";
 import { createDebugEventWriter, emitFaultWithCauses } from "../../../../src/backend/logs/debug-events.js";
+import { createNominatimGeocodeAdapter } from "../../../../src/backend/processing/providers/geocode-adapters.js";
 import { createNominatimService } from "../../../../src/backend/processing/providers/nominatim-owner.js";
 import { ProviderRequestEnvelopeSchema } from "../../../../src/models/providers/providers.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -56,7 +57,7 @@ it("does not replay a failed adapter construction and permits a new invocation",
   await service.invoke(request, options()); assert.equal(calls, 2);
 });
 
-it("retains pending and rejected stop while an injected fetch remains unsettled", async () => {
+it("releases ended waiters while retaining pending and rejected stop for an unsettled fetch", async () => {
   const entering = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), drained = Promise.withResolvers<void>();
   const clock = manualClock(new Date("2026-01-01T00:00:00.000Z"));
   let fetches = 0;
@@ -72,9 +73,26 @@ it("retains pending and rejected stop while an injected fetch remains unsettled"
     void entering.promise.then(() => { entered = true; });
     await vi.advanceTimersByTimeAsync(1000);
     assert.equal(entered, true, "nominatim owner did not enter its first paced fetch");
+    for (let index = 0; index < 3; index++) {
+      const controller = new AbortController();
+      const cancelled = service.invoke(request, { ...options(clock), signal: controller.signal });
+      const expired = service.invoke(request, { ...options(clock), deadlineMonotonicMs: clock.monotonicMs() + 10 });
+      controller.abort();
+      const cancelledResult = await cancelled;
+      assert.equal(cancelledResult.response.state === "unavailable" && cancelledResult.response.reason.code, "aborted");
+      clock.advanceMonotonic(10);
+      await vi.advanceTimersByTimeAsync(10);
+      const expiredResult = await expired;
+      assert.equal(expiredResult.response.state === "unavailable" && expiredResult.response.reason.code, "timeout");
+    }
     const queued = service.invoke(request, options(clock));
-    const first = service.stop(); const second = service.stop(); assert.equal(first, second);
+    const abort = vi.spyOn(AbortController.prototype, "abort");
+    const first = service.stop();
     let settled = false; void first.then(() => { settled = true; }, () => { settled = true; });
+    try {
+      assert.equal(abort.mock.calls.length, 2, "stop should only see the active fetch and the live waiter");
+    } finally { abort.mockRestore(); }
+    const second = service.stop(); assert.equal(first, second);
     assert.equal((await pending).response.state, "unavailable"); assert.equal((await queued).response.state, "unavailable");
     assert.equal(settled, false);
     clock.advanceMonotonic(5_000);
@@ -94,6 +112,44 @@ it("retains pending and rejected stop while an injected fetch remains unsettled"
     } finally { vi.useRealTimers(); }
   }
 }, scaledMs(10_000));
+
+it("keeps the next live fetch paced after a waiter cancels behind a held fetch", async () => {
+  const release = Promise.withResolvers<void>();
+  const starts: number[] = [];
+  const owner = createNominatimGeocodeAdapter({ clock: systemClock, fetchFn: async () => {
+    starts.push(machineMonotonicMs());
+    if (starts.length === 1) await release.promise;
+    return Response.json([]);
+  } });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "hrtime", "performance"] });
+  try {
+    const first = owner.invoke(request, options());
+    await vi.advanceTimersByTimeAsync(1000);
+    assert.deepEqual(starts, [1000]);
+
+    const controller = new AbortController();
+    const cancelled = owner.invoke(request, { ...options(), signal: controller.signal });
+    const next = owner.invoke(request, options());
+    controller.abort();
+    const result = await cancelled;
+    assert.equal(result.response.state === "unavailable" && result.response.reason.code, "aborted");
+    release.resolve();
+    assert.equal((await first).response.state, "produced");
+
+    await vi.advanceTimersByTimeAsync(999);
+    assert.deepEqual(starts, [1000]);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.deepEqual(starts, [1000, 2000]);
+    assert.equal((await next).response.state, "produced");
+  } finally {
+    release.resolve();
+    const stopped = owner.stop();
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      await stopped;
+    } finally { vi.useRealTimers(); }
+  }
+});
 
 it("fails a child's in-flight request in the owner on a malformed Nominatim message and never replies to it", async () => {
   const entering = Promise.withResolvers<AbortSignal>(), release = Promise.withResolvers<void>();
