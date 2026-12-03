@@ -219,6 +219,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/separations/` | Import `write-plan.ts` for the pure termination plan or `identity-evidence.ts` for identity matching. |
 | `src/rules/separations/separation-dates.ts` | Separation planning, timecard windows, and date reconciliation. |
 | `src/rules/time/separation-calendar.ts` | Separation date format validation, UTC calendar arithmetic, and Pacific calendar days. |
+| `src/rules/write-safety/` | `negative-settlement.ts` evaluates recovery probe evidence and owns the settlement schemas. `write-safety.ts` owns binding proofs, digests, and intent and attempt records. |
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
