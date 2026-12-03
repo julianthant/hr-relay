@@ -53,7 +53,7 @@ describe("PC test selection", () => {
       expect(envAt - at, marker).toBeGreaterThan(0);
       expect(envAt - at, marker).toBeLessThan(280);
     };
-    carries('vitest.mjs", "list"');
+    carries('vitestCli, "list"');
     carries('"vitest", "run"');
     expect(source.match(/pcVitestEnv\(process\.env\)/g)).toHaveLength(2);
   });

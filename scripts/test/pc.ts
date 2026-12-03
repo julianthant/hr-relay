@@ -210,10 +210,14 @@ async function mac(patterns: string[]): Promise<number> {
   process.stdout.write(`test:pc result: ${join(run, "result.json")}\n`);
   try {
     const listed = await measurePcPhase("listing", record, async () => {
+      const vitestRoot = join(root, "node_modules", "vitest");
+      const manifest = z.object({ bin: z.union([z.string().min(1), z.object({ vitest: z.string().min(1) })]) })
+        .parse(JSON.parse(readFileSync(join(vitestRoot, "package.json"), "utf8")));
+      const vitestCli = join(vitestRoot, typeof manifest.bin === "string" ? manifest.bin : manifest.bin.vitest);
       const files: string[] = [];
       for (const [index, args] of pcListingArgs(patterns).entries()) {
         const listing = join(run, `listed-${index}.json`);
-        await checked(process.execPath, ["node_modules/vitest/vitest.mjs", "list", ...args, "--filesOnly", `--json=${listing}`], root, log, undefined, pcVitestEnv(process.env));
+        await checked(process.execPath, [vitestCli, "list", ...args, "--filesOnly", `--json=${listing}`], root, log, undefined, pcVitestEnv(process.env));
         files.push(...readVitestListing(listing, root));
       }
       return files;
