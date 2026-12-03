@@ -17,6 +17,7 @@ const group = {
       sources: [{ nodeId: "read-transaction", kind: "output", fieldPath: "state" }],
       display: { cases: [
         { value: "saved", text: "Saved" },
+        { value: "not-saved", text: "Not saved" },
         { value: "transaction-not-found", text: "Transaction not found" },
         { value: "withdrawn", text: "Withdrawn" },
         { value: "denied", text: "Denied" },
