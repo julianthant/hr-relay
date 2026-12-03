@@ -4,7 +4,7 @@ import { taskId } from "../../../rules/identity/ids.js";
 import {
   TerminationClassificationSchema,
   UcpathTerminationTemplateSchema,
-} from "../../../rules/separations/termination-type.js";
+} from "../../../rules/separations/index.js";
 import { KualiOptionFieldSchema } from "../../ui/kuali-separation-document.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 

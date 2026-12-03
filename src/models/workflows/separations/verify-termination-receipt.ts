@@ -4,7 +4,7 @@ import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import {
   TERMINATION_RECEIPT_REFUSAL_CODES,
   TerminationReceiptSchema,
-} from "../../../rules/separations/termination-receipt.js";
+} from "../../../rules/separations/index.js";
 import {
   UcpathTerminationProofSchema,
   UcpathUsDateSchema,

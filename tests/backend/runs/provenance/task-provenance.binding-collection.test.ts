@@ -32,10 +32,10 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
 import { SeparationsVerifyIdentityApproval } from "../../../../src/models/workflows/separations/verify-identity-approval.js";
 import {
-buildIdentityEvidencePacket,
-deriveIdentityEvidenceDigest,
-} from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../../src/rules/separations/index.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
