@@ -103,10 +103,10 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   file and the `/var/lib/relay-actions` parent must be root-owned, with parent mode `0755`.
   The runner services receive separate working directories and homes, `umask 0022` and just-in-time
   registration for one job.
-- Reload systemd and enable and start `relay-actions-runner@{1,2,3,4}.service`. Confirm all four
-  are online before enabling `RELAY_WSL_RUNNERS`. The cap is four jobs and three Vitest workers
-  per job. Disable slot 4 if available Windows memory falls below `windows_floor_gb`. Change
-  the per-job worker cap in both Ubuntu test steps in `checks.yml` and the CPU quota in the service.
+- Reload systemd and enable and start `relay-actions-runner@{1,2,3}.service`. Confirm all three
+  are online before enabling `RELAY_WSL_RUNNERS`. The cap is three jobs and three Vitest workers
+  per job. Leave slot 4 disabled because four jobs breached `windows_floor_gb`. Change the per-job
+  worker cap in both Ubuntu test steps in `checks.yml` and the CPU quota in the service.
 - If the pool goes offline, set the `RELAY_WSL_RUNNERS` repository variable to `false`, cancel any
   affected queued run and use the next task push. To remove the pool, leave the variable off,
   drain and disable the four services, remove their registrations in GitHub Actions settings,
