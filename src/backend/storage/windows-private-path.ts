@@ -334,8 +334,8 @@ export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
 
 function loadWindowsFileLock() {
-  const { koffi, kernel, system } = loadWindowsKernel();
-  const fileHandle = koffi.load(win32.join(system, "ucrtbase.dll")).func("intptr_t _get_osfhandle(int fd)");
+  const { koffi, kernel } = loadWindowsKernel();
+  const fileHandle = koffi.load(null).func("intptr_t uv_get_osfhandle(int fd)");
   const lock = kernel.func("int __stdcall LockFileEx(intptr_t file, uint32 flags, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
   const unlock = kernel.func("int __stdcall UnlockFileEx(intptr_t file, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
   const exclusive = 2;

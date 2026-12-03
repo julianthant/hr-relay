@@ -97,6 +97,7 @@ export function appendLocalDebug(input: { stateRoot: string; build: string; now:
   const logs = fileStatus(directory);
   if (!logs.isDirectory() || privatePathRejects(directory, logs, "private")) throw new Error("boot-log-path-unsafe");
   const write = process.platform === "win32" ? constants.O_RDWR : constants.O_WRONLY;
+  let rotated = false;
   for (;;) {
     if (!sameFile(logs, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
     const current = fileStatus(path, true);
@@ -113,11 +114,12 @@ export function appendLocalDebug(input: { stateRoot: string; build: string; now:
         if (fileStatus(archive, true) !== undefined) throw new Error("boot-log-path-unsafe");
         replacePrivateFile(path, archive);
         fsyncPath(directory);
+        rotated = true;
         return false;
       }
       appendFileSync(fd, line);
       fsyncSync(fd);
-      if (!sameFile(file, current)) fsyncPath(directory);
+      if (rotated) fsyncPath(directory);
       return true;
     });
     if (appended) break;
