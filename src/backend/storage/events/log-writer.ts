@@ -71,6 +71,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   const fail = (error: Error) => {
     if (failure !== undefined) return;
     failure = error;
+    clearTimeout(startupDeadline);
     clearTimeout(replyDeadline);
     stop?.(error);
     faulted.resolve();
@@ -97,7 +98,6 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
         workerData: { statePath: input.statePath, root: input.root, maxWaitMs, through },
       });
     ownedWorker = worker;
-    replyDeadline = setTimeout(() => fail(new Error("log-writer-startup-timeout")), REPLY_DEADLINE_MS);
     let fault: unknown;
     let readySeen = false;
     const recordFault = (error: unknown) => { fault ??= error; post = undefined; };
@@ -115,7 +115,6 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
     worker.on("error", recordFault);
     worker.on("messageerror", interrupt);
     worker.on("exit", code => {
-      clearTimeout(replyDeadline);
       ownedWorker = undefined;
       post = undefined;
       stop = undefined;
@@ -140,7 +139,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
           if (readySeen) throw new Error("log-writer-duplicate-ready");
           readySeen = true;
           post = send;
-          watchCommits();
+          clearTimeout(startupDeadline);
           for (const entry of pending.values()) {
             if (fault !== undefined) break;
             send(entry.request);
@@ -175,11 +174,12 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
     });
   }
   launch();
+  const startupDeadline = setTimeout(() => fail(new Error("log-writer-startup-timeout")), REPLY_DEADLINE_MS);
 
   const enqueue = (entry: Pending) => {
     sent = entry.request.sequence;
     pending.set(sent, entry);
-    if (post !== undefined && pending.size === 1) watchCommits();
+    if (pending.size === 1) watchCommits();
     post?.(entry.request);
   };
   const request = (kind: "flush" | "reconcile"): Promise<void> => {
