@@ -828,7 +828,7 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
       let live: ReturnType<typeof liveCandidates>;
       try { live = liveCandidates(repositories, chosen.value, binding.rowKey.email, onboardingChoiceMode(group, chosen.value.snapshot.libraryId)); }
       catch (cause) {
-        if (!(cause instanceof WorkbookLibraryError)) throw cause;
+        if (!expectedSourceChange(cause)) throw cause;
         rejectCommandRequest(command, "invalid-state", cause.message);
       }
       const selected = live.candidates.find(candidate => candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
