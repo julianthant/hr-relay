@@ -1,7 +1,7 @@
 import { WorkbookCheckRequirementSchema, WorkbookFieldRequirementSchema, WorkbookRequirementDeclarationSchema } from "./workbook-library.js";
 import { z } from "zod";
 import { StorageAuthoritySummarySchema } from "../storage/storage-status.js";
-import { ActivityTimeZoneSchema } from "./activity-volume.js";
+import { ActivityTimeZoneSchema } from "./activity.js";
 import { CapabilityAvailabilitySchema } from "../../rules/validation/absence.js";
 import {
   BrowserSystemIdSchema,
