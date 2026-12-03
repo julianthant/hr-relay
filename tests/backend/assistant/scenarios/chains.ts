@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { it, vi } from "vitest";
+import { createAssistantChains } from "../../../../src/backend/assistant/chains.js";
+import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
+import { typedProposalFixture } from "../../../support/helpers/assistant-typed-proposals.js";
 
 type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
 const lookup = (query: string) => ({ kind: "lookup", query });
@@ -21,6 +30,56 @@ function states(observation: Observation) {
 }
 const first = "First synthetic lookup", second = "Second synthetic lookup";
 const completedPdf = "%PDF-1.7\nCompleted fixture\n%%EOF", refusedPdf = "%PDF-1.7\nRefused fixture\n%%EOF";
+
+it.each(["failed", "done"] as const)("Retry checks every claimed read when the second read is %s", async outcome => {
+  const at = "2026-10-12T12:00:00.000Z";
+  const history = assistantM1HistoryFixture({ now: at, acceptedAt: at });
+  using database = history.database;
+  const { sessions } = history.proposals();
+  for (const statement of [...ASSISTANT_CHAIN_STATEMENTS, ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements]) database.exec(statement);
+  const store = createAssistantChainRepository({ database, profileId: history.profileId, read: history.outer,
+    mutate: (_table, work) => history.outer(work).result });
+  const { clock, owner, ports, run } = typedProposalFixture(history, at);
+  const conversationId = history.create(), id = randomUUID(), stepId = randomUUID(), actionId = randomUUID();
+  const accepted = history.history.accept(history.input(conversationId));
+  assert.ok(accepted.state === "accepted");
+  const plan = ports.plans.plan({ workflowId: "person-lookup", dryRun: false, browserMode: "headless", captureBrowserScreenshots: true,
+    submissions: [{ emplId: SCENARIO_PERSON.eid }, { emplId: SCENARIO_PERSON.eid }] });
+  assert.equal(sessions.claim({ actionId, acceptedTurn: accepted.acceptedTurn, approvalMode: "ask", dryRun: false,
+    contractFingerprint: plan.fingerprints.descriptorFingerprint, requestDigest: plan.fingerprints.inputFingerprint, claimedAt: at,
+    command: { commandId: randomUUID(), requestedAt: at, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "assistant", family: "start", type: "start-run",
+      target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints } }), true);
+  const records = (["done", outcome] as const).map(kind => {
+    const queued = run(false);
+    const result = kind === "done" ? { kind, resultDigest: "a".repeat(64) } : { kind, failureId: randomUUID() };
+    return RunRecordSchema.parse({ ...queued, version: 2, claimGeneration: 1, updatedAt: at,
+      lifecycle: { state: "terminal", outcome: kind, endedAt: at, ...(result.kind === "failed" ? { failureId: result.failureId } : {}) },
+      completion: { ...result, schemaVersion: 1, expectedVersion: 1, authorizedAt: at, claim: { workerId: "scenario-worker", claimGeneration: 1 } } });
+  });
+  const runIds = records.map(record => record.envelope.runId);
+  sessions.settle(actionId, { state: "started", runIds });
+  const chain = store.create({ id, conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at, steps: [{ id: stepId, kind: "read-only",
+    operation: { kind: "session", workflow: "person-lookup", entries: [[SCENARIO_PERSON.eid]] } }] });
+  const started = store.recordProgress({ id, expectedRevision: chain.revision, at, state: "running",
+    step: { id: stepId, state: "running", event: { phase: "session", sessionClaimId: actionId } } });
+  const stopped = store.recordProgress({ id, expectedRevision: started.revision, at, state: "stopped",
+    step: { id: stepId, state: "stopped", event: { phase: "stopped" } } });
+  const start = vi.fn(async () => records);
+  const chains = createAssistantChains({ store, clock, proposals: owner, readClaim: sessions.byAction, session: { start },
+    runs: { read(runId) {
+      const record = records.find(record => record.envelope.runId === runId);
+      assert.ok(record);
+      return { state: "present", run: record, disposition: "live" };
+    } }, attachment: () => undefined, plugins: () => [], label: () => "Person Lookup", atomic: history.outer });
+  const result = await chains.retry(stopped, accepted, { signal: new AbortController().signal, conversationId, operatorText: "retry",
+    actorId: LOCAL_OPERATOR_ACTOR_ID, references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} });
+  assert.equal(start.mock.calls.length, 0);
+  const expected = outcome === "done" ? "done" : "failed";
+  assert.equal(store.read(id)?.state, expected);
+  assert.equal(store.read(id)?.steps[0]?.state, expected);
+  assert.equal(result.parts.find(part => part.kind === "plan")?.steps[0]?.state, expected);
+  assert.deepEqual(store.read(id)?.steps[0]?.events.findLast(event => event.phase === "runs")?.runIds, runIds);
+});
 
 export const chainScenarios: readonly AssistantScenario[] = [{
   name: "Two lookups precede a dry run approved with one yes",
