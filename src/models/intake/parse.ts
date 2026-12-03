@@ -49,7 +49,6 @@ export const IntakeParseRequestSchema = z.strictObject({
   /** Null asks discovery to settle it; a number is the operator's own choice. */
   headerRowIndex: z.number().int().nonnegative().nullable(),
 });
-export type IntakeParseRequest = z.infer<typeof IntakeParseRequestSchema>;
 
 /** The `inspect-intake` selection, resolved in ONE place; a sheet change discards the header row, because a row index means nothing on a different sheet. */
 export function resolveInspectSelection(

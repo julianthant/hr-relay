@@ -14,7 +14,7 @@ async function open(mount: (id: string) => Promise<unknown>, page: import("@play
 test("the Input form's sections sit one section gap apart", async ({ mount, page }) => {
   await open(mount, page, "pdfs-none-added");
   const gap = await page.evaluate(() => {
-    const pdf = document.querySelector('section[aria-label="PDF documents"]')?.getBoundingClientRect();
+    const pdf = document.querySelector('[role="region"][aria-label="PDF documents"]')?.getBoundingClientRect();
     const refs = document.querySelector('[role="region"][aria-label="References"]')?.getBoundingClientRect();
     if (pdf === undefined || refs === undefined) throw new Error("the form sections are missing");
     const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ds-space-body-section-gap"));

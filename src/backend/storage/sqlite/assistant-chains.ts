@@ -30,7 +30,7 @@ export const ASSISTANT_CHAIN_EXECUTION_MIGRATION = Object.freeze({ version: 51, 
 ]) });
 
 const ChainReferenceSchema = z.strictObject({
-  kind: z.enum(["E", "P", "R", "A"]), target: z.string().min(1).max(500), display: z.string().min(1).max(500),
+  kind: z.enum(["E", "P", "R", "A", "X"]), target: z.string().min(1).max(500), display: z.string().min(1).max(500),
   expand: z.string().min(1).max(500), version: PositiveIntSchema.optional(),
 });
 export const AssistantChainTextSchema = z.array(z.union([z.string().min(1).max(500), ChainReferenceSchema])).min(1).max(20);
