@@ -138,7 +138,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
             } else if (source.resolvedBy !== "operator" || command?.family !== "gate" || command.type !== "resolve-gate"
               || command.target.runId !== parent.envelope.runId || String(command.target.gateId) !== String(nodeId) || command.target.expectedVersion !== gate.expectedVersion
               || command.requestedBy !== gate.resolvedBy || canonicalJsonStringify(command.payload.result) !== canonicalJsonStringify(gate.result)
-              || audit?.result.state !== "applied" || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) throw new Error("delegation-approval-source-mismatch");
+              || audit?.result.state !== "applied" || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) throw new Error("delegation-approval-source-mismatch");
           }
           return { nodeId, gate };
         }

@@ -43,9 +43,12 @@ import { OperatorXlsxExportEvidenceSchema } from "../../../../src/models/dashboa
 import { RerunValuesResponseSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { ObservedDataPointWireSchema } from "../../../../src/models/events/types.js";
 import { IntakeSessionWireSchema } from "../../../../src/models/intake/wire.js";
+import { RedactedContactValueSchema } from "../../../../src/models/processing/normalization/normalize-contact.js";
 import { LedgerEntrySchema } from "../../../../src/rules/runs/ledger.js";
 import { NotificationProjectionSchema, NotificationTriggerEventSchema } from "../../../../src/rules/notifications/notification-triggers.js";
+import { RedactedFieldSchema, RedactedValueSchema } from "../../../../src/rules/redaction/redaction.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
@@ -164,17 +167,12 @@ function asNode(value: unknown): JsonSchemaNode | undefined {
     : undefined;
 }
 
-// Recognize redaction structurally so extended arms cannot escape through a different serialized schema.
-function isRedactionArmUnion(node: JsonSchemaNode): boolean {
-  const arms = node.anyOf ?? node.oneOf;
-  if (!Array.isArray(arms) || arms.length === 0) return false;
-  return arms.every((arm) => {
-    const properties = asNode(asNode(arm)?.properties);
-    if (properties === undefined) return false;
-    const keys = new Set(Object.keys(properties));
-    return keys.has("state") && keys.has("classification") && keys.has("transform");
-  });
-}
+// Capture declaration identity before JSON conversion erases it.
+const DECLARED_REDACTION_SCHEMAS = new Set<z.core.$ZodType>([
+  RedactedFieldSchema, RedactedValueSchema,
+  ObservedDataPointWireSchema.shape.values.element, RedactedContactValueSchema,
+]);
+const DECLARED_REDACTION = "x-relay-audit-declared-redaction";
 
 function collectLeaves(node: unknown, path: string, out: SurfaceLeaf[]): void {
   const schema = asNode(node);
@@ -183,7 +181,7 @@ function collectLeaves(node: unknown, path: string, out: SurfaceLeaf[]): void {
     out.push({ path, kind: "open-json" });
     return;
   }
-  if (isRedactionArmUnion(schema)) {
+  if (schema[DECLARED_REDACTION] === true) {
     out.push({ path, kind: "declared-redacted" });
     return;
   }
@@ -252,9 +250,14 @@ const LEAF_KIND_SEVERITY: Readonly<Record<SurfaceLeafKind, number>> = Object.fre
   "open-json": 2,
 });
 
-
 export function surfaceLeaves(schema: z.ZodType): readonly SurfaceLeaf[] {
-  const json = z.toJSONSchema(schema, { io: "output", unrepresentable: "any", cycles: "ref" });
+  const json = z.toJSONSchema(schema, {
+    io: "output", unrepresentable: "any", cycles: "ref",
+    override({ zodSchema, jsonSchema }) {
+      if (DECLARED_REDACTION_SCHEMAS.has(zodSchema)) jsonSchema[DECLARED_REDACTION] = true;
+      else if (Object.hasOwn(z.globalRegistry.get(zodSchema) ?? {}, DECLARED_REDACTION)) delete jsonSchema[DECLARED_REDACTION];
+    },
+  });
   const collected: SurfaceLeaf[] = [];
   collectLeaves(json, "", collected);
   const strongest = new Map<string, SurfaceLeaf>();
@@ -407,9 +410,6 @@ export function auditSurfaceOrigins(
   }
   return violations;
 }
-
-
-
 
 export const D331ServedValueClassSchema = z.enum(["closed-literal", "identifier-free"]);
 export type D331ServedValueClass = z.infer<typeof D331ServedValueClassSchema>;
