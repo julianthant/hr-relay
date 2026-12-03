@@ -6,8 +6,15 @@ import {
   KUALI_RRSS_DISPLAYED_TRANSACTION_NUMBER,
   KUALI_RRSS_FINALIZATION_STAGED,
 } from "../../../../models/ui/kuali-separation-finalization.js";
-import { FIXTURE_EVIDENCE, LIVE_EVIDENCE, KUALI_RRSS_SPACE_ID, verification } from "./rrss-identity-ui-registry.js";
-import { READ_FIXTURE_EVIDENCE, READ_LIVE_EVIDENCE, READ_VERIFIED_AT } from "./rrss-read-ui-registry.js";
+import {
+  FIXTURE_EVIDENCE,
+  KUALI_RRSS_SPACE_ID,
+  LIVE_EVIDENCE,
+  READ_FIXTURE_EVIDENCE,
+  READ_LIVE_EVIDENCE,
+  READ_VERIFIED_AT,
+  identityVerification,
+} from "./rrss-registry-evidence.js";
 
 const SHARED_FINALIZATION_CONTROLS_SCENARIO = "ui/kuali-rrss-shared-finalization-controls";
 
@@ -42,7 +49,7 @@ export const KUALI_RRSS_FINALIZATION_ROWS = deepFreeze({
       sensitivity: "hr",
       locator: { kind: "role-exact-name", role: "textbox", name: "Timekeeper Name:*", exact: true },
       requiredStates: [KUALI_RRSS_DOCUMENT_READY, KUALI_RRSS_FINALIZATION_STAGED],
-      verification: verification(SHARED_FINALIZATION_CONTROLS_SCENARIO, TIMEKEEPER_PORT_KEY),
+      verification: identityVerification(SHARED_FINALIZATION_CONTROLS_SCENARIO, TIMEKEEPER_PORT_KEY),
       selectorKey: TIMEKEEPER_PORT_KEY,
       supersedes: [],
     },
@@ -57,7 +64,7 @@ export const KUALI_RRSS_FINALIZATION_ROWS = deepFreeze({
       sensitivity: "restricted",
       locator: { kind: "role-exact-name", role: "button", name: "Save", exact: true },
       requiredStates: [KUALI_RRSS_FINALIZATION_STAGED],
-      verification: verification(SHARED_FINALIZATION_CONTROLS_SCENARIO, SAVE_PORT_KEY),
+      verification: identityVerification(SHARED_FINALIZATION_CONTROLS_SCENARIO, SAVE_PORT_KEY),
       selectorKey: SAVE_PORT_KEY,
       supersedes: [],
     },

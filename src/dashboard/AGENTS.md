@@ -37,7 +37,7 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
 ## Before a change
 
 Use `/ui`. Keep absent product features absent unless assigned; the dashboard contract owns that scope.
-Read [DESIGN.md](DESIGN.md) and open the specimen page (`npm run web`, then
+Read [DESIGN.md](../../DESIGN.md) and open the specimen page (`npm run web`, then
 `http://localhost:5174/kit.html`) before choosing primitives. Read [MOCKS.md](MOCKS.md) before
 judging a visual difference.
 

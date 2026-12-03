@@ -41,7 +41,7 @@ The completion union contains three kinds:
 - `save-verify` invokes its declared read verifier after the commit callback settles.
 - `upload-verify` invokes its declared read verifier. Its optional `unverifiableByPage` declaration requires `policy: "always-park"`, a reason, and an `operatorAttestationExample`. That path parks after the click instead of reporting automatic completion.
 
-`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. All current commit contracts use `save-verify`.
+`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. Registered commits use `save-verify` or, for OnBase Import, `upload-verify`.
 
 `idempotency` declares a read `probe`, a pure `key(input)`, and `recoveryAbsence`. Optional `retiredKeys` identify immutable keys that cannot be interpreted under the current contract. Before a real or dry-run probe, the sequencer rejects duplicate current/retired key material and refuses if any retired key has an intent. It does not rewrite the old row or use it as current proof.
 
@@ -84,16 +84,20 @@ Natural keys remain private authority data. Public projections use digest refere
 
 | Contract | Natural key | Probe | Saved-effect verifier | Negative recovery |
 | --- | --- | --- | --- | --- |
-| `ucpath/create-hire` | `ucpath:hire\|<email>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
+| `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts` and `src/models/systems/kuali/save-separation-finalization.ts`.
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+`src/models/systems/kuali/save-separation-finalization.ts`,
+`src/models/systems/onbase/upload-import.ts`, and
+`src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
@@ -201,11 +205,11 @@ The sequencer measures probe completion to fence with the injected monotonic clo
 
 `buildBindingProof` in `write-sequencer.ts` observes the subject after preparation on the retained lease. `SubjectProofSchema` binds run, attempt, lease, task, staged page state, observation, and matching expected/observed identity digests.
 
-Person binding normalizes the declared `eid` or `name` and requires exact equality. Both UCPath commits bind the independently resolved displayed name, since reading the typed EID back would echo input. Kuali finalization binds the displayed EID.
+Person binding normalizes the declared `eid` or `name` and requires exact equality. The commit contract selects the expected identity and observation. For example, UCPath termination binds the independently observed displayed name and Kuali finalization binds the displayed EID.
 
 An unscoped commit requires a reviewed reason and a valid `UnscopedBindingProof`. The task-contract declaration and `src/models/write-safety/unscoped-commit.ts` own its admitted reasons. Artifact subject binding currently refuses before fencing because its observation arm is not implemented.
 
-`mintMutationCapability` creates frozen objects registered in a module-private WeakSet. `assertMintedMutationCapability` rejects caller-created objects. The capability carries intent generation and binding digest. The UCPath and Kuali driver `commit` methods check membership before resolving their irreversible control. Only the sequencer mints capabilities.
+`mintMutationCapability` creates frozen objects registered in a module-private WeakSet. `assertMintedMutationCapability` rejects caller-created objects. The capability carries intent generation and binding digest. UCPath, Kuali, I-9, and OnBase check the minted capability before the protected action. Only the sequencer mints capabilities.
 
 ### Fenced callback lifetime and verification
 
@@ -266,16 +270,12 @@ matches a complete digit token, so an ordinary longer identifier containing the 
 
 ## 4. Crash recovery and UNKNOWN refusal
 
-Production worker startup parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
+Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
 
 Inline same-owner recovery accepts valid positive proof but parks negative uncertainty. Parked-write checks retain read evidence without granting retry or settlement; typed operator resolution controls the held generation.
 
-Worker Remove and Retry do not reconcile a write. Before profile release or replacement, native
-authority refuses held Duo, a current owned claim or an unattributable attempting write. Another
-worker's legitimately claimed write does not prevent an unrelated idle member's retirement. An
-exact safely released parked UNKNOWN may coexist with worker retirement or replacement; its
-intent, generation, attempt, run and resolution remain untouched. Final lifecycle settlement
-rechecks this authority and requires the actual supervisor's one-use exit or birth capability.
+Worker Remove and Retry control a worker process and its browser custody. Neither command supplies
+resolution evidence for a write. The parked-write commands retain that authority.
 
 An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
 
@@ -316,7 +316,7 @@ The transaction stores the committed intent and attempt, the schema-bound `Trans
 
 Confirmed-operation history is exempt from ordinary timeline expiry. Authorized deletion is governed by `native-run-deletion.ts` and database deletion triggers. Shared evidence remains while a retained consumer needs it; deleting a run cannot release an unresolved fence or manufacture retry authority.
 
-`createReceiptService` reads immutable terminal result or failure, authenticated checkpoints, intents and attempts, and durable gate results. `buildRunEvidenceReceipt` validates those authorities against the descriptor before composing a receipt. A settled transaction checkpoint without its required intent or current proof schema refuses derivation. A terminal label, browser success message, typed transaction number, or log event alone cannot prove a write.
+`createReceiptService` reads immutable terminal result or failure, authenticated checkpoints, intents and attempts, and durable gate results. `deriveRunEvidenceReceipt` validates those authorities against the descriptor before composing a receipt. A settled transaction checkpoint without its required intent or current proof schema refuses derivation. A terminal label, browser success message, typed transaction number, or log event alone cannot prove a write.
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
 
@@ -387,46 +387,18 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 - Artifact subject observation remains a refusal in `buildBindingProof`; the first artifact-writing workflow needs its implemented observation arm.
 - ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
-- Onboarding has no hire commit/probe contract; its workflow needs a stable pre-hire business identity and evidence-qualified duplicate probe.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
 
 ## Worker reset admission
 
-The native worker-control journal binds an admitted reset to the exact member and process lifetime,
-reserved revision, current run/claim/attempt and queued cascade. The SQLite claim boundary and common
-`#writeFenceRefusal` used by `fenceAttempt` and `refenceRetryable` respect this reservation. The
-fence also refuses while the run has a requested pause or cancellation, so each request lands either
-before the fence (no intent, the step restarts) or after it (the write finishes). An unsafe
-or foreign-owned cascade refuses before reservation. An unresolved historical Stop without reset
-identity remains authority-unavailable and blocks admission through its unknown effect.
-
-A reset admitted after a fence leaves the existing write intent, claim, callback and sequencer
-ownership intact. Its current-work signal cannot detach the fenced transaction callback, repeat
-the external submit, terminally cancel an attempting write, or overwrite UNKNOWN/parked evidence.
-Actual read-task callbacks are also tracked by run/claim/attempt across ordinary deadline races;
-reset retains the operation until owned settlement, including callbacks that reject or outlive their
-task deadline. After actual settlement, known committed evidence permits lawful residual-work
-cancellation without repeating the write. A released parked UNKNOWN may coexist with browserless
-idle; reset preserves its exact run, intent, attempt and resolution authority. Both lifecycle and final
-reset settlement authenticate parked run/intent generation, attempt, workflow, item and original
-parked attempt before releasing the barrier. Attempting writes or inconsistent parked identity retain
-the reservation. The dedicated authority transaction records idle, closure, exact success and audit
-atomically; no client acknowledgement or generic journal setter can supply those facts.
-
-
-Active claims retain the membership revision and lease generation supplied at genuine admission.
-Active transitions cannot rewrite or drop this identity. Historical absent or conflicting lifetime
-proof cannot become a current-run join or reset target by attaching a newer lease. Native standing
-recovery and failed Stop replacement hold claim and fence exclusion across the old and new
-lifetimes until their exact original audit is committed. Replacement never resolves, resumes,
-retries or cancels UNKNOWN to manufacture worker readiness.
-
-Failed-lifetime Stop can canonically cancel its exact safe pre-fence graph inside admission, before
-the full stopped-owner release check, in one synchronous authority transaction. Missing death,
-Duo, browser, graph or write proof rolls back the command, reservation and all provisional run and
-journal mutations. Attempting or foreign-owned work cannot use this ordering to become cancelled.
-Actual replacement is dispatched only after that transaction commits and rechecks release.
+Stop uses the canonical run Cancel command for the worker’s claimed and Pause-held runs.
+`src/backend/runs/commands/worker-pool-commands.ts` records the resulting audit and pauses the
+slot before requesting process stop. The SQLite fence checks the current claim, and refuses
+when a pause or cancellation has already been requested. A Stop that arrives after the fence
+leaves the retained callback and sequencer responsible for settlement. Known completion can
+settle once as the run is cancelled. An uncertain effect remains parked and cannot grant
+permission for another click.
 
 Profile credential keys use OS custody through `storage/configuration/credential-key-custody.ts`.
 Missing or mismatched entries refuse before decryption; ordinary reads and restores never generate

@@ -86,7 +86,7 @@ export function restoredState(view: AssistantM1ConversationWire): AssistantState
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
   return { draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
-    ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }) };
+    ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }), crossCheck: view.crossCheck };
 }
 
 type Client = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;

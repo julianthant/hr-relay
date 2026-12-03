@@ -267,6 +267,7 @@ describe("task contract sealing architecture", () => {
       "src/models/systems/ucpath/match-paypath-work-study.ts",
       "src/models/systems/ucpath/match-pending-terminations.ts",
       "src/models/systems/ucpath/read-emergency-contacts.ts",
+      "src/models/systems/ucpath/read-exact-transaction.ts",
       "src/models/systems/ucpath/read-hire-findings.ts",
       "src/models/systems/ucpath/read-hire-receipt.ts",
       "src/models/systems/ucpath/read-job-summary.ts",
