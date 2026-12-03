@@ -1,8 +1,11 @@
 import { ocrModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import fs from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
-import { describe,it } from "vitest";
+import { PNG } from "pngjs";
+import { describe,it,vi } from "vitest";
 import { extractPdfPagesTask,extractSpreadsheetTask } from "../../../../src/backend/processing/extraction/task-registry.js";
 import { redactObservedDataPoints } from "../../../../src/backend/logs/observed-data.js";
 import { ArtifactRefSchema } from "../../../../src/models/artifacts/artifacts.js";
@@ -83,19 +86,42 @@ function buildPdf(pageCount = 1): Buffer {
     objects[number] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
       + " /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>";
   }
+  return encodePdf(objects.slice(1));
+}
 
+function buildJbig2Pdf(): Buffer {
+  // An 8×8 bitmap with a black left half, encoded as a JBIG2 generic region using MMR.
+  const image = Buffer.from(
+    "000000013000010000001300000008000000080000000000000000000000"
+    + "000000022600010000001a00000008000000080000000000000000000126affffff0010010",
+    "hex",
+  );
+  const stream = "q 8 0 0 8 0 0 cm /Scan Do Q";
+  return encodePdf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8]"
+      + " /Resources << /XObject << /Scan 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${String(stream.length)} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1"
+      + ` /Filter /JBIG2Decode /Length ${String(image.length)} >>\nstream\n${image.toString("latin1")}\nendstream`,
+  ]);
+}
+
+function encodePdf(objects: readonly string[]): Buffer {
   let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  for (let number = 1; number < objects.length; number += 1) {
-    offsets[number] = pdf.length;
-    pdf += String(number) + " 0 obj\n" + objects[number] + "\nendobj\n";
-  }
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += String(index + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
   const xrefOffset = pdf.length;
-  pdf += "xref\n0 " + String(objects.length) + "\n0000000000 65535 f \n";
-  for (let number = 1; number < objects.length; number += 1) {
-    pdf += String(offsets[number]).padStart(10, "0") + " 00000 n \n";
+  const size = String(objects.length + 1);
+  pdf += "xref\n0 " + size + "\n0000000000 65535 f \n";
+  for (const offset of offsets) {
+    pdf += String(offset).padStart(10, "0") + " 00000 n \n";
   }
-  pdf += "trailer\n<< /Size " + String(objects.length) + " /Root 1 0 R >>\n"
+  pdf += "trailer\n<< /Size " + size + " /Root 1 0 R >>\n"
     + "startxref\n" + String(xrefOffset) + "\n%%EOF\n";
   return Buffer.from(pdf, "latin1");
 }
@@ -211,6 +237,29 @@ describe("extraction task wrappers", () => {
       { direction: "read", field: "pageCount", value: 1 },
       { direction: "read", field: "pages", value: rendered.output.pages },
     ]]);
+  });
+
+  it("loads the installed JBIG2 WASM and renders the scan pixels", async () => {
+    const readFile = vi.spyOn(fs, "readFile");
+    try {
+      const rendered = await runPdf(buildJbig2Pdf());
+      if (rendered.outcome !== "success") throw new Error(`expected rendered scan, received ${rendered.failure.code}`);
+
+      const wasmPaths = readFile.mock.calls.flatMap(([path]) =>
+        typeof path === "string" && path.endsWith("/jbig2.wasm") ? [path] : []);
+      assert.ok(wasmPaths.some(path => isAbsolute(path)), "expected JBIG2 WASM to be read from a filesystem path");
+
+      assert.equal(rendered.writes.length, 1);
+      const pngBytes = rendered.writes[0]?.bytes;
+      assert.ok(pngBytes);
+      const { width, height, data } = PNG.sync.read(pngBytes);
+      assert.deepEqual([width, height], [16, 16]);
+      const middleRow = 8 * width * 4;
+      assert.deepEqual([...data.subarray(middleRow + 4 * 4, middleRow + 5 * 4)], [0, 0, 0, 255]);
+      assert.deepEqual([...data.subarray(middleRow + 12 * 4, middleRow + 13 * 4)], [255, 255, 255, 255]);
+    } finally {
+      readFile.mockRestore();
+    }
   });
 
   it("refuses a page range past the PDF without writing bytes or recording facts", async () => {
