@@ -15,8 +15,7 @@ import type { BrowserProfileProbeFactory } from "../browser-roots.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly,openAuthorityBackupSourceReadOnly } from "../sqlite/backup-inspection.js";
-import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
-import { AuthorityBackupService,backupLogPaths,reconcileBackupsAfterBrowserClosure,verifyBackupManifestAtPath,verifyStoppedBackupManifestAtPath,type VerifiedBackup } from "../sqlite/backup-service.js";
+import { AuthorityBackupService,reconcileBackupsAfterBrowserClosure,verifyBackupManifestAtPath,verifyStoppedBackupManifestAtPath,type VerifiedBackup } from "../sqlite/backup-service.js";
 import { BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS, isUpgradeableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION,CURRENT_AUTHORITY_SCHEMA_VERSION,deriveAuthorityUpgradePlanDigest,WORKER_CUSTODY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { requireDatabaseSourcePath } from "../sqlite/recovery-admission.js";
@@ -177,15 +176,11 @@ function assertReadyUpgradeInventory(before: ReadyUpgradeInventory, after: Ready
       || added.backup.authorityGeneration !== backup.manifest.authorityGeneration) throw new Error("profile-stopped-upgrade-publication-unproved");
   }
   const sourcePaths = new Set([path, `${path}-wal`, `${path}-shm`]);
-  // An upgrade across the log cutover proves its log rows into the profile's log files, and its backup carries their snapshots.
-  const logPaths = publication.kind === "upgraded"
-    ? LOG_DATABASE_NAMES.flatMap(name => ["", "-wal", "-shm"].map(suffix => join(dirname(path), `${name}.db${suffix}`))) : [];
-  const allowed = new Set([...logPaths, ...(backup === undefined ? [] : [backup.backupPath, backup.manifestPath, ...backupLogPaths(backup.backupPath),
-    join(dirname(path), "backups"), join(dirname(path), "backups", "authority")])]);
+  const allowed = new Set(backup === undefined ? [] : [backup.backupPath, backup.manifestPath, join(dirname(path), "backups"), join(dirname(path), "backups", "authority")]);
   const publishedDirectories = new Set([dirname(path), join(dirname(path), "backups"), join(dirname(path), "backups", "authority")]);
   const directoryIdentity = (entry: ReadyUpgradeInventory["membership"]["identities"][number]) => ({ path: entry.path, device: entry.device, inode: entry.inode, mode: entry.mode });
   for (const entry of before.membership.identities) {
-    if (publication.kind === "upgraded" && (sourcePaths.has(entry.path) || logPaths.includes(entry.path))) continue;
+    if (publication.kind === "upgraded" && sourcePaths.has(entry.path)) continue;
     const current = after.membership.identities.find(value => value.path === entry.path);
     if (current === undefined || canonicalJsonStringify(entry.directory && publishedDirectories.has(entry.path) ? directoryIdentity(entry) : entry)
       !== canonicalJsonStringify(current.directory && publishedDirectories.has(current.path) ? directoryIdentity(current) : current)) throw new Error("profile-stopped-upgrade-copy-changed");

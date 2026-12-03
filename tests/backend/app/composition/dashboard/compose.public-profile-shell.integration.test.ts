@@ -13,7 +13,6 @@ import * as httpServer from "../../../../../src/backend/transports/http/http-ser
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../../src/backend/storage/source-closure.js";
 import * as profileStorage from "../../../../../src/backend/app/composition/storage-compose.js";
 import * as storageCompose from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
-import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", { spy: true });
@@ -66,9 +65,7 @@ it("leaves the machine boot spool untouched when the profile spool is corrupt an
     writeFileSync(profilePath, profileBytes);
     const recovery = openProfile(), recovered = await start(recovery);
     try {
-      const { stateRoot, profileBinding } = recovery.runtime.selectedContext(recovery.token).admission;
-      const reader = openDashboardLogReader(stateRoot, profileBinding, 500);
-      const rows = (() => { try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); } })();
+      const rows = recovery.runtime.selectedContext(recovery.token).database.authority.timelineEvents.debugPage({});
       assert.deepEqual(rows.map(row => row.eventId).filter(id => id === profileId || id === machineId), [profileId, machineId]);
       assert.equal(existsSync(profilePath), false);
       assert.equal(existsSync(machinePath), false);
@@ -374,13 +371,14 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   const f = await fixture(undefined, "shared"), drained = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const composeProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
   let context: ReturnType<ReturnType<typeof composeProfile>["selectedContext"]> | undefined;
-  let emittedSettlements: number | undefined;
+  let committedSettlements: number | undefined;
   const profileFactory = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const profile = composeProfile(input);
     return { ...profile, selectedContext(token) { context = profile.selectedContext(token); return context; },
       session: { ...profile.session, logOut(token, request) {
         assert.ok(context);
-        emittedSettlements = finalDiagnostics.length;
+        committedSettlements = context.database.authority.timelineEvents.debugPage({}).filter(({ payload }) =>
+          payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length;
         return profile.session.logOut(token, request);
       } },
     };
@@ -414,7 +412,6 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     assert.equal(PublicProfileStateSchema.parse(await signedUp.json()).state, "active");
     const credential = signedUp.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
     assert.ok(context);
-    const { stateRoot: profileStateRoot, profileBinding } = context.admission;
     const custody = context.database.readProfileResourceCustody();
     assert.deepEqual(custody.runs, []); assert.deepEqual(custody.slots, []);
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
@@ -433,17 +430,12 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     release.resolve();
     const result = await logout; assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { state: "signed-out", signUpRequired: false });
-    assert.equal(emittedSettlements, 2);
+    assert.equal(committedSettlements, 2);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 1);
     const after = await subscribe(); assert.equal(after.status, 401);
     assert.deepEqual(await after.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
     assert.deepEqual(finalDiagnostics, [epoch, epoch]);
     await runtime.stop(); runtime = undefined;
-    const reader = openDashboardLogReader(profileStateRoot, profileBinding, 500);
-    try {
-      assert.equal(reader.page({ after: 0, limit: 500 }).filter(({ payload }) =>
-        payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length, 2);
-    } finally { reader.close(); }
   } finally {
     release.resolve(); await logout;
     for (const reader of readers) {

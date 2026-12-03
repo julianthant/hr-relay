@@ -26,13 +26,11 @@ import { requiredPreflightChecks } from "../../../../src/models/preflight/prefli
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { createPreflightAdmission, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 
 const ocr = createOcrReviewWorld();
 afterEach(ocr.cleanup);
 
 const {loopHarness, cleanup } = createWorkerDirectiveTestWorld();
-const loggedSpans = (logs: ReturnType<typeof captureLogs>) => logs.timeline().flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []);
 
 afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
@@ -197,14 +195,13 @@ describe("worker run loop", () => {
 
   it("stops with a typed preflight refusal before sessions or execution and never repeats the claim", async () => {
     const h = await loopHarness(); let claims = 0;
-    const logs = captureLogs(h.authority.database);
     const report = await runWorkerLoop({ ...h.deps, claimNext: () => {
       claims++; return { state: "preflight-refused", code: "PREFLIGHT_OBSERVATION_CHANGED", runId: RunIdSchema.parse(RUN_ID) };
     } });
     assert.deepEqual(report, { workerId: h.deps.workerId, workflowId: h.deps.workflowId, outcomes: [], stopped: "preflight-refused",
       closure: "proved", preflightRefusal: { state: "preflight-refused", code: "PREFLIGHT_OBSERVATION_CHANGED", runId: RUN_ID } });
     assert.equal(claims, 1); assert.equal(h.sessions.opens("ucpath"), 0); assert.equal(h.sessions.opens("crm"), 0);
-    assert.ok(loggedSpans(logs).some(event => event.t === "span.ended" && event.kind === "worker" && event.outcome === "failed"));
+    assert.ok(h.emitter.events().some(event => event.t === "span.ended" && event.kind === "worker" && event.outcome === "failed"));
   });
   for (const code of ["PREFLIGHT_BLOCKED", "PREFLIGHT_OBSERVATION_CHANGED", "PREFLIGHT_TIMEOUT"] as const) it(`keeps a standing worker alive after ${code} and claims when readiness returns`, async () => {
     const h = await loopHarness();
@@ -247,8 +244,7 @@ describe("worker run loop", () => {
     const delays: number[] = [];
     let claims = 0;
     const timeline = h.authority.database.authority.timelineEvents;
-    const logs = captureLogs(h.authority.database);
-    const refusalRows = () => logs.debug().flatMap(row =>
+    const refusalRows = () => timeline.debugPage({}).flatMap(row =>
       row.payload.kind === "debug" && row.payload.event.area === "worker-admission" ? [row.payload.event] : []);
     const looping = runWorkerLoop({ ...h.deps, exitWhenIdle: false, idleRepollMs: base,
       debugEvents: createDebugEventWriter({ repository: timeline, clock: h.authority.clock, build: "test" }),
@@ -354,7 +350,6 @@ describe("worker run loop", () => {
   it("drains two queued items sequentially — one active item — and closes sessions at stop", async () => {
     const harness = await loopHarness();
     const { database } = harness.authority;
-    const logs = captureLogs(database);
     database.authority.runs.enqueue(personLookupQueuedRun());
     database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_5, itemId: UUID_7 }));
 
@@ -369,7 +364,7 @@ describe("worker run loop", () => {
     assert.equal(harness.sessions.opens("crm"), 1);
     assert.deepEqual(harness.sessions.closeReasons(), ["worker-stop", "worker-stop"]);
 
-    const events = loggedSpans(logs);
+    const events = harness.emitter.events();
     const claims = events.filter((event) => event.t === "run.claimed");
     assert.deepEqual(claims.map((event) => event.runId), [RUN_ID, UUID_5]);
     const worker = events.filter((event) => "workerId" in event && event.workerId === EXECUTOR_WORKER_ID
@@ -509,15 +504,12 @@ describe("worker run loop", () => {
     harness.authority.database.authority.runs.enqueue(personLookupQueuedRun());
     const transitions: [string, string, number][] = [];
     const writer = createDebugEventWriter({ clock: harness.authority.clock, repository: harness.authority.database.authority.timelineEvents, build: "test" });
-    const logs = captureLogs(harness.authority.database);
     let claims = 0;
     const looping = runWorkerLoop({ ...harness.deps, exitWhenIdle: false, descriptor: emergencyContactModule.descriptor,
       debugEvents: { emit: (...args) => {
-        const published = logs.debug().length;
         const written = writer.emit(...args);
-        const record = logs.debug()[published];
-        const { payload, occurredAt } = record ?? { payload: undefined, occurredAt: "" };
-        if (payload?.kind === "debug" && payload.event.area === "worker-lifecycle" && payload.event.reason !== undefined) {
+        const { payload, occurredAt } = written.record;
+        if (payload.kind === "debug" && payload.event.area === "worker-lifecycle" && payload.event.reason !== undefined) {
           transitions.push([payload.event.reason, occurredAt, harness.sessions.closeReasons().length]);
         }
         return written;
@@ -577,7 +569,6 @@ describe("worker run loop", () => {
 
   it("returns accumulated outcomes and a failed worker span when session closure is unproved", async () => {
     const harness = await loopHarness();
-    const logs = captureLogs(harness.authority.database);
     harness.authority.database.authority.runs.enqueue(personLookupQueuedRun());
     vi.spyOn(WorkerSessionManager.prototype, "closeAll").mockRejectedValue(
       new WorkerSessionClosureUnprovedError(EXECUTOR_WORKER_ID, [new Error("closure fixture")]),
@@ -585,7 +576,7 @@ describe("worker run loop", () => {
     const report = await runWorkerLoop(harness.deps);
     assert.equal(report.closure, "unproved");
     assert.deepEqual(report.outcomes.map(({ state }) => state), ["done"]);
-    assert.ok(loggedSpans(logs).some(event => event.t === "span.ended"
+    assert.ok(harness.emitter.events().some(event => event.t === "span.ended"
       && event.kind === "worker" && event.outcome === "failed"));
   });
 
