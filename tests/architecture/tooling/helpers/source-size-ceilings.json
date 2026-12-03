@@ -32,7 +32,6 @@
     "src/backend/systems/ucpath/driver/person-org-operation.ts": 904,
     "src/backend/systems/ucpath/driver/ui-registry.ts": 1534,
     "src/dashboard/app/loaded-app.tsx": 1178,
-    "src/dashboard/ds/primitives/primitives-layout.tsx": 1017,
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 889,
     "src/dashboard/kit/kit-page.tsx": 1473,
     "src/dashboard/state/run-wiring-adapter.ts": 1161,
