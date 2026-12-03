@@ -38,7 +38,7 @@
     "src/workflow-kit/workflow-definition.ts": 1769,
   "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
-    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2123,
+    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2120,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 1654,
     "tests/architecture/logs/redaction-surface-scan.test.ts": 818,
     "tests/architecture/runs/control-command-single-path.test.ts": 1026,
