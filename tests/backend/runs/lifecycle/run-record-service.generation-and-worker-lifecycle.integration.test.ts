@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
-import { RunLifecycleRefusedError, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { LATER, NOW, UUID_1, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -424,7 +424,7 @@ for (const finishingGeneration of [2, 3]) {
       running = requireLifecycleApplied(f.service.workerTransition({ commandId: id(), runId: claimed.envelope.runId,
         claim, lifecycle: { state: "running", workerId, claimedAt: NOW, heartbeatAt: NOW, currentNodeId: "crm-dates" } }));
       const before = f.database.getMeta();
-      assert.deepEqual(f.service.terminalize(stale, personLookupDescriptor), { state: "refused", refusal: { reason: "lost" } });
+      assert.throws(() => f.service.terminalize(stale, personLookupDescriptor), isOwnerLost);
       assert.deepEqual(f.database.getMeta(), before);
       assert.equal(f.database.authority.runs.get(running.envelope.runId)?.completion, undefined);
     }
@@ -479,7 +479,7 @@ it("competing connections cannot accept conflicting failure settlements", async 
     if (accepted.type !== "result") throw new Error("winning settlement missing");
     assert.equal(accepted.outcome.state, "applied");
     await second.release(); second.run();
-    assert.deepEqual(await second.next(), { type: "result", outcome: { state: "refused", refusal: { reason: "lost" } } });
+    assert.deepEqual(await second.next(), { type: "error", message: "run lifecycle lost" });
     assert.equal(f.database.authority.failures.listByRun(running.envelope.runId).length, 1);
     assert.equal(f.database.authority.failures.get(UUID_5), undefined);
     assert.equal(f.database.authority.lifecycleJournal.getCommand(secondRequest.commandId), undefined);

@@ -1,4 +1,4 @@
-import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { isOwnerLost, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { randomUUID } from "node:crypto";
 import { childPolicyModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
@@ -359,10 +359,10 @@ describe("canonical run-record service", () => {
       claim: zombieClaim,
       lifecycle: { state: "validating", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW },
     }), { state: "refused", refusal: { reason: "lost" } });
-    assert.deepEqual(service.terminalize(
+    assert.throws(() => service.terminalize(
       failureTerminalRequest(claim.run, "83000000-0000-4000-8000-000000000006"),
       personLookupDescriptor,
-    ), { state: "refused", refusal: { reason: "lost" } });
+    ), isOwnerLost);
   });
 
   it("re-enqueues a resolved gate at its durable continuation node", async () => {
