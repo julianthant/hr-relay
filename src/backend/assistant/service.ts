@@ -36,7 +36,7 @@ import { requestedWorkflows, workflowArgument, workflowQuestion } from "./workfl
 
 export interface AssistantServiceOptions {
   readonly activity?: { read(this: void, search?: string): AssistantActivityWire };
-  readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void };
+  readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void | Promise<void> };
   readonly readModelPreference?: () => AssistantModelPreferenceView;
   readonly account: Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
   /** Trusted composition currentness (selected profile and runtime); runs before and after every await. */
@@ -422,13 +422,13 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           envelope = settle(reason === undefined ? { uncertain: true } : { reason });
         } catch (unavailableError) { envelope = unavailable(closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : failure(unavailableError, signal)); }
       }
-      try { options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
+      try { await options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
       catch (error) {
         envelope = { ...envelope, diagnostic: { code: closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" } };
         if (envelope.kind === "result" && envelope.result.state === "no-reply") envelope = { ...envelope, result: { ...envelope.result, canRetry: false } };
       }
+      if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
       return AssistantM1RespondEnvelopeSchema.parse(envelope);
-
       /** A typed yes: Relay runs the answered proposal's rows itself; no model call. */
       async function chainTurn(kind: "answer" | "retry"): Promise<Turn> {
         effectful = true;
