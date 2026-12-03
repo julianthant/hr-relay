@@ -27,14 +27,17 @@ function freePort(): Promise<number> {
   });
 }
 
-it("emits one runnable bundle per entry that loads without tsx and keeps source locations", { timeout: 120_000 }, async () => {
+it("emits runnable entries and their shared chunks without tsx and keeps source locations", { timeout: 120_000 }, async () => {
   const id = await buildBackend(outdir);
   const generation = join(outdir, id);
   assert.equal(publishedGeneration(outdir), generation);
   const entries = Object.keys(BACKEND_ENTRIES).map(name => `${name}.js`).sort();
   assert.deepEqual(readdirSync(outdir).sort(), [id, "current", ".build.lock"].sort());
   assert.deepEqual(readdirSync(generation).sort(), [...entries, "app"].sort());
-  assert.deepEqual(readdirSync(join(generation, "app")).sort(), entries);
+  const applicationFiles = readdirSync(join(generation, "app")).sort();
+  assert.deepEqual(applicationFiles.filter(file => entries.includes(file)), entries);
+  assert.ok(applicationFiles.length > entries.length, "dynamic modules remain separate from the entry modules");
+  assert.ok(applicationFiles.every(file => entries.includes(file) || /^[\w-]+-[A-Z0-9]{8}\.js$/u.test(file)));
   assert.match(readFileSync(join(generation, "relay.js"), "utf8"), /enableCompileCache\([\s\S]*await import\("\.\/app\/relay\.js"\);/u);
   const bundle = readFileSync(join(generation, "app", "secure-env-bootstrap.js"), "utf8");
   assert.doesNotMatch(bundle, /import\.meta\.resolve\(\s*["']\./u, "relative resolves point at source");

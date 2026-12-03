@@ -426,7 +426,8 @@ Store task keys are camelCase. Task IDs belong to that store's namespace and can
 the registry corpus. Probe and verifier contracts must have effect `read`.
 
 `src/backend/app/registries/task-registry.ts` creates `browserStoreRegistry` from `BROWSER_STORES`
-and `taskStoreRegistry` from `TASK_STORES`. `corpusFor` projects IDs and effects from the stores.
+and `taskStoreRegistry` from `TASK_STORES`. `registryForTaskStores` projects IDs and effects from
+the selected stores for both the full catalog and worker execution.
 An implementation not exported by a registered store is absent from this executable index.
 The registry does not scan unregistered source files.
 

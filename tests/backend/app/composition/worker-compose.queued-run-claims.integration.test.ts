@@ -211,8 +211,10 @@ describe("composed worker runtime", () => {
     const clock = manualClock(new Date(NOW));
     seedQueuedRun(stateRoot, clock, personLookupQueuedRun());
     const reports = await concurrentWorkers(repoRoot, clock);
-    assert.equal(reports.flatMap(({ outcomes }) => outcomes).length, 1,
-      "one queued run is claimed once while other workers observe idle");
+    assert.deepEqual(reports.flatMap(({ outcomes }) => outcomes), ["done"],
+      "one queued run completes while the other workers observe idle");
+    assert.deepEqual(reports.flatMap(({ loadedParsers }) => loadedParsers), [],
+      "Person Lookup starts, polls, and executes without loading OCR or spreadsheet parsers");
     assert.equal(existsSync(join(stateRoot, "settings")), false, "boot and polling create no file authority or lock");
   });
 

@@ -7,10 +7,8 @@ import { createNominatimWorkerAdapter } from "../../processing/providers/nominat
 import { createNominatimGeocodeAdapter } from "../../processing/providers/geocode-adapters.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
-import { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
-import { createChatGptOcrAdapter, CHATGPT_OCR_MODEL } from "../../processing/providers/chatgpt-ocr-adapter.js";
-import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
+import type { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
+import { CHATGPT_OCR_PROVIDER_POLICY } from "../../processing/providers/chatgpt-ocr-policy.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
@@ -29,10 +27,10 @@ import type { RuntimePreflightRunnerFactory } from "../preflight/runtime-runners
 import { claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { createWorkerChildControls } from "../../runtime/workers/worker-browser-control.js";
-import { checkParkedWrite } from "../../runtime/writes/write-recovery.js";
+import { checkParkedWrite, requireParkedWriteCheckTarget } from "../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
-import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
+import { createRunResourcesFactory, type BrowserProfileAuthority, type WorkerOcrAdapter } from "./worker/run-resources.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
 import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
 import { createSlowOperationEvents } from "./storage-compose.js";
@@ -46,10 +44,9 @@ import { hostConfigFacts } from "../../../models/config/host-display.js";
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
-import { descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution } from "../../../workflow-kit/workflow.js";
-import { compileWorkflow, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
-import { childWorkflowModuleOf, DESCRIPTORS, SERVER_REGISTRY } from "../registries/workflow-registry.js";
+import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
 import type { WorkerBrowserSessionFactory, WorkerSessionManager } from "../../runtime/workers/worker-sessions.js";
@@ -73,7 +70,6 @@ import { createNoteTimelineWriter } from "../../storage/events/note-timeline-wri
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { taskStoreRegistry } from "../registries/task-registry.js";
 
 // Cadences are composition choices; the contracts constrain renewal and recovery ordering, not numeric defaults.
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
@@ -131,7 +127,7 @@ function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments 
   const [first, ...rest] = args;
   if (first === undefined) {
     throw new Error(
-      `the worker command needs a workflow id; registered: ${DESCRIPTORS.map(({ id }) => id).join(", ")}`,
+      `the worker command needs a workflow id; registered: ${workerDescriptors.map(({ id }) => id).join(", ")}`,
     );
   }
   const workflowId = WorkflowIdSchema.parse(first);
@@ -184,7 +180,7 @@ function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments 
 
 export function parseWorkerArguments(args: readonly string[]): WorkerCliArguments {
   const parsed = parseWorkerArgumentSyntax(args);
-  if (SERVER_REGISTRY[parsed.workflowId] === undefined) throw new Error(`workflow ${parsed.workflowId} is not registered`);
+  if (!workerDescriptors.some(({ id }) => id === parsed.workflowId)) throw new Error(`workflow ${parsed.workflowId} is not registered`);
   return parsed;
 }
 
@@ -195,11 +191,7 @@ export interface WorkerComposeInput {
   readonly isolation: RuntimeIsolation;
   /** Raw CLI args after `worker` — see `parseWorkerArguments`. */
   readonly args: readonly string[];
-  readonly executionRegistry?: Readonly<{
-    resolve(workflowId: string): WorkflowModule | undefined;
-    resolveChild?(parentId: string, workflowId: string): WorkflowModule | undefined;
-    stores: TaskStoreRegistry;
-  }>;
+  readonly executionRegistry?: WorkerExecutionRegistry;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;
   readonly ids?: IdFactory;
@@ -261,64 +253,8 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   assertNoMigratedEnvironmentKeys(env);
   const { workflowId, poolIndex, drain, launch } = input.executionRegistry === undefined
     ? parseWorkerArguments(input.args) : parseWorkerArgumentSyntax(input.args);
-  const stores = input.executionRegistry?.stores ?? taskStoreRegistry;
-  const selectedRegistry = input.executionRegistry ?? {
-    resolve: (id: string) => SERVER_REGISTRY[id], resolveChild: childWorkflowModuleOf, stores,
-  };
-  const modules = new Map<string, WorkflowModule>();
-  const parents = new Map<string, Set<string>>();
-  const resolveModule = (id: string, parentId?: string): WorkflowModule | undefined => {
-    const module = parentId === undefined || selectedRegistry.resolveChild === undefined
-      ? selectedRegistry.resolve(id) : selectedRegistry.resolveChild(parentId, id);
-    const previous = modules.get(id);
-    if (module === undefined) {
-      if (previous !== undefined) throw new Error("worker-execution-registry-changed");
-      return undefined;
-    }
-    if (module.descriptor.id !== id || previous !== undefined && previous !== module
-      || module.stores.some(store => !stores.stores.includes(store))) throw new Error("worker-execution-registry-mismatch");
-    if (compileWorkflow(module.definition).descriptor !== module.descriptor) {
-      throw new Error("worker-execution-compiled-descriptor-mismatch");
-    }
-    for (const node of descriptorRuntimeNodes(module.descriptor)) {
-      const contracts = node.kind === "task" ? [node.uses] : node.kind === "transaction" ? [node.prepare.uses, node.commit.uses] : [];
-      const required = contracts.map(contract => contract.id);
-      if (node.kind === "transaction") required.push(node.commit.uses.writeSafety.idempotency.probe.taskId);
-      for (const taskId of required) {
-        if (module.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.contract.id === taskId).length !== 1) {
-          throw new Error("worker-execution-task-store-mismatch");
-        }
-      }
-    }
-    modules.set(id, module);
-    return module;
-  };
-  const module = resolveModule(workflowId);
-  if (module === undefined) throw new Error(`workflow ${workflowId} is not registered`);
-  const descriptor = module.descriptor;
-  const systems = new Set(workflowProjections(descriptor).systems);
-  const qualify = (producer: WorkflowModule, ancestry: readonly string[]): void => {
-    if (ancestry.length >= 16 || ancestry.includes(producer.descriptor.id)) throw new Error("delegation-definition-cycle-or-depth");
-    for (const node of descriptorRuntimeNodes(producer.descriptor)) {
-      if (node.kind !== "child-run") continue;
-      const target = resolveModule(node.target.id, producer.descriptor.id);
-      if (target === undefined || deriveSchemaHash(target.descriptor.input, "input") !== deriveSchemaHash(node.target.input, "input")
-        || workflowTerminalResultExecution(target.descriptor).schemaHash !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-target-descriptor-unavailable");
-      for (const system of workflowProjections(target.descriptor).systems) systems.add(system);
-      const admitted = parents.get(node.target.id) ?? new Set<string>();
-      admitted.add(producer.descriptor.id);
-      parents.set(node.target.id, admitted);
-      qualify(target, [...ancestry, producer.descriptor.id]);
-    }
-  };
-  qualify(module, []);
-  const resolveDescriptor = (id: string) => {
-    if (id === workflowId) return resolveModule(id)?.descriptor;
-    const admitted = parents.get(id);
-    if (admitted === undefined) return undefined;
-    for (const parentId of admitted) resolveModule(id, parentId);
-    return modules.get(id)?.descriptor;
-  };
+  const execution = createWorkerExecution(workflowId, input.executionRegistry);
+  const { descriptor, systems, resolveDescriptor } = execution;
   const machine = requireRuntimeAdmission(input.admission);
   if (machine.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   const selected = captureSelectedProfileStorage(machine);
@@ -504,10 +440,28 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
 
-  ocrAccount = createChatGptAccountService({ admission, stateRoot, clock });
-  ocrAccount.setDebugEvents(debugEvents);
-  accountClosureProven = false;
-  const ocr = createChatGptOcrAdapter({ account: ocrAccount, artifacts, clock, model: CHATGPT_OCR_MODEL, assertCurrent });
+  let ocrAdapter: WorkerOcrAdapter | undefined;
+  const ocr = Object.freeze<WorkerOcrAdapter>({
+    capability: "ocr.extract",
+    policy: CHATGPT_OCR_PROVIDER_POLICY,
+    async invoke(request, options) {
+      options.signal.throwIfAborted();
+      if (ocrAdapter === undefined) {
+        const [{ createChatGptAccountService }, { createChatGptOcrAdapter, CHATGPT_OCR_MODEL }] = await Promise.all([
+          import("../../accounts/chatgpt-account-service.js"),
+          import("../../processing/providers/chatgpt-ocr-adapter.js"),
+        ]);
+        // The request can expire while its modules load.
+        options.signal.throwIfAborted();
+        assertCurrent();
+        ocrAccount ??= createChatGptAccountService({ admission, stateRoot, clock });
+        accountClosureProven = false;
+        ocrAccount.setDebugEvents(debugEvents);
+        ocrAdapter ??= createChatGptOcrAdapter({ account: ocrAccount, artifacts, clock, model: CHATGPT_OCR_MODEL, assertCurrent });
+      }
+      return await ocrAdapter.invoke(request, options);
+    },
+  });
   const workerNominatim = input.lifetimeLock instanceof RuntimeLifetimeLock ? undefined : createNominatimWorkerAdapter(clock);
   resources = createRunResourcesFactory({runReader:runRecordService,duo,ocr,nominatim:workerNominatim ?? createNominatimGeocodeAdapter({clock}),preflight:runtimePreflight,admission,database,authority:database.authority,artifacts,clock,ids,isolation:input.isolation,protectedSecrets,scheduler,environment:env,
     browserSessionsRequired: systems.size > 0,
@@ -602,7 +556,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
             const owner = database.getMeta();
             if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
               || owner.installationId !== request.target.installationId || owner.profileId !== request.target.profileId) throw new WorkerControlRefusal("parked-check-profile-changed");
-            return await checkParkedWrite({ repositories: database.authority, descriptor: executionDescriptor(request.target.workflowId),
+            const target = executionDescriptor(request.target.workflowId);
+            const { run } = requireParkedWriteCheckTarget(database.authority, request.target, target);
+            const stores = await execution.prepareStores(run.envelope.workflow);
+            return await checkParkedWrite({ repositories: database.authority, descriptor: target,
               target: request.target, commandId: request.commandId, requestedBy: request.requestedBy, signal: stopController.signal, sessions,
               configureRun: run => { assertCurrent(); sessions.configureExecution(run.envelope.workflow, stores);
                 const resources = ownedResources.forRun(run); sessions.configureRunResources(resources); return resources; },
@@ -636,11 +593,11 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         workflowId,
         workerId,
         descriptor,
-        stores,
+        stores: execution.initialStores,
         childRuns,
         resolveExecution: run => {
           const target = executionDescriptor(run.envelope.workflow);
-          return target === undefined ? undefined : { descriptor: target, stores };
+          return target === undefined ? undefined : { descriptor: target, stores: execution.storesForExecution(target.id) };
         },
         authority: database,
         lifecycle,
@@ -691,6 +648,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           prepareRun: async (run, signal) => {
             const target = executionDescriptor(run.envelope.workflow);
             if (target === undefined) throw new Error("worker-execution-descriptor-unavailable");
+            const stores = await execution.prepareStores(target.id);
             await sessions.parkForExecution(run.envelope.workflow, stores);
             sessions.configureExecution(run.envelope.workflow, stores);
             sessions.configureRunResources(ownedResources.forRun(run));
@@ -726,7 +684,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot }).config.daemon.idleRepollMs),
         artifacts,
         artifactProjector,
-        writeSequencerFor: (sessions, taskDeadlineMs) => createWriteSequencer({
+        writeSequencerFor: (sessions, taskDeadlineMs, stores) => createWriteSequencer({
           ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
           stores,
           authority: database,

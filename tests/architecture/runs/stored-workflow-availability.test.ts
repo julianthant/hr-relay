@@ -17,7 +17,7 @@ const commands = [
 ];
 const receiptService = "src/backend/runs/trust/receipt-service.ts";
 const workflowRegistry = "src/backend/app/registries/workflow-registry.ts";
-const workerCompose = "src/backend/app/composition/worker-compose.ts";
+const workerExecutionRegistry = "src/backend/app/composition/worker/execution-registry.ts";
 const storedRunReader = "src/backend/runs/queries/stored-run-read.ts";
 const activityReader = "src/backend/runs/queries/activity-summaries.ts";
 const timelineCompatibility = "src/backend/runs/queries/run-timeline-compatibility.ts";
@@ -33,10 +33,10 @@ const strictOwners = new Map<string, readonly string[]>([
   ["requireStoredRunWorkflow", [...commands, "src/backend/runs/commands/write-resolution-command.ts"]],
   ["requireDescriptorMatchesEnvelope", commands],
   ["workflowModuleOf", [workflowRegistry]],
-  ["childWorkflowModuleOf", [workflowRegistry, workerCompose]],
+  ["childWorkflowModuleOf", [workflowRegistry]],
   ["moduleOf", [workflowRegistry]],
   ["childModuleOf", [workflowRegistry]],
-  ["resolveChild", [workflowRegistry, workerCompose, "src/workflows/registry.ts"]],
+  ["resolveChild", [workflowRegistry, workerExecutionRegistry, "src/workflows/registry.ts"]],
   ["descriptorFor", [receiptService]],
   ["producerOf", ["src/backend/runs/queries/run-logs.ts"]],
   ["ensureReceipt", [

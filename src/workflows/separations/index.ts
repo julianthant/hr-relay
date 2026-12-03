@@ -6,12 +6,11 @@ import { separationsKualiReadDefinition } from "./steps/kuali-extraction/step.js
 import { separationsKualiFinalizationDefinition } from "./steps/kuali-finalization/step.js";
 import { separationsReferenceCheckDefinition } from "./steps/reference-check/step.js";
 import { separationsUcpathTerminationDefinition } from "./steps/ucpath-transaction/step.js";
-import { separationsStore } from "./task-registry.js";
 import { separationsWorkflow } from "./workflow.js";
 
 export const registration = deepFreeze({
   definition: separationsWorkflow,
-  store: separationsStore,
+  loadStore: async () => (await import("./task-registry.js")).separationsStore,
   proofs: [
     defineStepProof(separationsWorkflow, separationsKronosTimecardDefinition),
     defineStepProof(separationsWorkflow, separationsKualiReadDefinition),
