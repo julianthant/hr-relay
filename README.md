@@ -637,6 +637,7 @@ See the [Windows setup guide](docs/guides/windows.md).
 | `npm run web:build` | Build the dashboard bundle into `dist/` |
 | `npm run build:backend` | Bundle the backend into `dist/backend/` |
 | `npm run app` | Open the dashboard in the Electron shell |
+| `npm run app:package:mac` | Build ad-hoc-signed arm64 and x64 DMGs and ZIPs in `dist/mac-package/` |
 | `npm run cli` | The command-line entry, [`src/cli.ts`](src/cli.ts) |
 | `npm run typecheck` / `npm run lint` | Type and lint the whole repository |
 | `npm run test:unit` | Unit tests |

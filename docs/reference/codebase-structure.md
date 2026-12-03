@@ -15,6 +15,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/guides/windows.md` | Windows launcher steps. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
+| `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/` | Development, build, test, and release commands enter through the root `package.json` scripts. |
 | `scripts/bench/` | Local performance probes use `queue-day.ts`, `read-lanes.ts`, and the other entry scripts listed in `README.md`. |

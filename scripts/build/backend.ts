@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
+import { packagedFastDuoDigests } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
@@ -17,13 +18,16 @@ const SOURCE_META = /import\.meta\.(?:(url)\b|(dirname)\b|resolve\(\s*(["'])(\.{
 const UNHANDLED_META = /import\.meta(?!\.resolve\(\s*["'][^."'])/u;
 
 /** Bundled modules keep their source location, so repo-relative reads, worker entries and lane identities match a source run. */
-function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
+function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string | undefined): Plugin {
   return { name: "relay-source-location", setup(builder) {
     builder.onLoad({ filter: /\.ts$/ }, ({ path }) => {
       if (path.includes(`${sep}node_modules${sep}`)) return undefined;
       const text = patch(pathToFileURL(path).href, readFileSync(path, "utf8"));
       if (UNHANDLED_META.test(text.replace(SOURCE_META, ""))) throw new Error(`relay-backend-build-import-meta-unhandled: ${relative(ROOT, path)}`);
-      const fromBundle = (target: string) => JSON.stringify(relative(outdir, target).split(sep).join("/"));
+      const fromBundle = (target: string) => {
+        const location = packagedRoot === undefined ? target : join(packagedRoot, relative(ROOT, target));
+        return JSON.stringify(relative(outdir, location).split(sep).join("/"));
+      };
       const contents = text.replace(SOURCE_META, (_match, url: string | undefined, directory: string | undefined, _quote, specifier: string | undefined) => {
         if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
         if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
@@ -36,11 +40,17 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
   } };
 }
 
-// Each entry file only turns on Node's compile cache, so the bundle it then imports is parsed from cache.
-const entryStub = (outdir: string, name: string) => [
-  'import { enableCompileCache } from "node:module";',
-  'import { fileURLToPath } from "node:url";',
-  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
+// Packaged entries use the bundled browser and must leave the installed resource tree read-only.
+const entryStub = (outdir: string, name: string, packaged: boolean) => [
+  ...(packaged ? [
+    'process.env.PLAYWRIGHT_BROWSERS_PATH = "0";',
+    // Playwright can detect the physical Apple Silicon host even in an x64 process under Rosetta.
+    'process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = process.arch === "arm64" ? "mac14-arm64" : "mac14";',
+  ] : [
+    'import { enableCompileCache } from "node:module";',
+    'import { fileURLToPath } from "node:url";',
+    `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
+  ]),
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
@@ -75,8 +85,9 @@ const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
  * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
  * `pins` are processes the generation is pinned for under the lock; `onBlocked` runs once if another build holds the lock.
  */
-async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, pins = [], onBlocked }: {
+async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, pins = [], onBlocked }: {
   readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
+  readonly packagedRoot?: string;
   readonly pins?: readonly number[]; readonly onBlocked?: () => void;
 } = {}): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
@@ -90,13 +101,18 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     entryPoints: Object.entries(entries).map(([out, source]) => ({ in: source, out })),
     outdir: bundles, bundle: true, splitting: true, platform: "node", target: "node26", format: "esm", packages: "external",
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
-    define: { RELAY_BACKEND_BUNDLE: "true" },
+    define: {
+      RELAY_BACKEND_BUNDLE: "true",
+      ...(packagedRoot === undefined ? {} : {
+        RELAY_PACKAGED_FAST_DUO_DIGESTS: JSON.stringify(packagedFastDuoDigests(join(packagedRoot, "fast-duo"))),
+      }),
+    },
     banner: { js: `import { fileURLToPath as __relayFileURLToPath } from "node:url";\nconst RELAY_BUNDLE_ROOT = ${starts === undefined ? '__relayFileURLToPath(new URL("..", import.meta.url))' : JSON.stringify(starts)};` },
-    plugins: [sourceLocation(bundles, patch)],
+    plugins: [sourceLocation(bundles, patch, packagedRoot)],
   });
   const outputs = new Map<string, Uint8Array>([
     ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
-    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name))] as const),
+    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined))] as const),
   ].sort(([left], [right]) => left < right ? -1 : 1));
   const hash = createHash("sha256");
   for (const [name, contents] of outputs) hash.update(`${name}\0${createHash("sha256").update(contents).digest("hex")}\n`);
@@ -138,11 +154,12 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
 }
 
 /** Bundles into a private folder of the caller's own, whose physical path must neither be nor hold nor sit inside the shared dist/backend; only buildRelay builds that, under the profile bind. */
-export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch, starts?: string): Promise<string> {
+export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch, starts?: string,
+  packagedRoot?: string): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
-  return await publishBundles(outdir, { entries, patch, starts });
+  return await publishBundles(outdir, { entries, patch, starts, packagedRoot: packagedRoot === undefined ? undefined : physical(packagedRoot) });
 }
 
 export interface RelayBuildOptions {
