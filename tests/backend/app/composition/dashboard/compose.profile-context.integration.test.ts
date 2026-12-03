@@ -143,7 +143,7 @@ for (const failure of ["account", "database"] as const) it(`retains exact dashbo
   const createAccount = accounts.createChatGptAccountService;
   const factory = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(options => ({ ...createAccount(options) }));
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
-  let context: ReturnType<typeof f.runtime.selectedContext> | undefined;
+  let context: ReturnType<typeof f.runtime.storage.selectedContext> | undefined;
   try {
     dashboard = await composeDashboardRuntime(f.input);
     context = f.runtime.storage.selectedContext(f.active.token);

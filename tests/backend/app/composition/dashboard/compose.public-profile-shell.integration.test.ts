@@ -726,12 +726,12 @@ it("revokes retained selected producers before a genuine in-flight public transp
     assert.equal(PublicProfileStateSchema.parse(await signup.json()).state, "active");
     assert.ok(profile !== undefined && context !== undefined && token !== undefined);
     const owner = profile, selected = context, capturedToken = token;
-    owner.assertCurrent(capturedToken); selected.settings.read(); selected.protectedSecrets.read();
+    owner.storage.assertCurrent(capturedToken); selected.settings.read(); selected.protectedSecrets.read();
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
     held = fetch(`${base}/held-public-revocation`).catch((error: unknown) => error); await entered.promise;
     stopping = runtime.stop(); assert.equal(runtime.stop(), stopping);
     await aborted.promise;
-    assert.throws(() => owner.assertCurrent(capturedToken), ProfileSessionRefusedError);
+    assert.throws(() => owner.storage.assertCurrent(capturedToken), ProfileSessionRefusedError);
     assert.throws(() => selected.settings.read(), ProfileSessionRefusedError);
     assert.throws(() => selected.protectedSecrets.read(), ProfileSessionRefusedError);
     await assert.rejects(selected.accountAuthority.readAuthority(), ProfileSessionRefusedError);
