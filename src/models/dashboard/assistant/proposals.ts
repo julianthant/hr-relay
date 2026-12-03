@@ -12,19 +12,17 @@ import { ReplyLabelSchema } from "./shared.js";
 /** At most this many rows in one proposal or session. */
 export const ASSISTANT_START_ROWS_MAX = 20;
 /** What one planned row shows, derived on the server from the planned canonical input, never from model text. */
-export const AssistantRowDisplaySchema = z.discriminatedUnion("kind", [
+const AssistantRowDisplaySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("person"), name: z.string().min(1).max(160).optional(), employeeId: z.string().regex(/^\d{8}$/u).optional() }),
   z.strictObject({ kind: z.literal("document"), documentNumber: z.string().min(1).max(40) }),
   z.strictObject({ kind: z.literal("file"), fileName: z.string().min(1).max(255), formType: OcrFormTypeSchema }),
   z.strictObject({ kind: z.literal("request") }),
 ]);
-export const AssistantPlannedRowSchema = z.strictObject({ title: z.string().min(1), subtitle: z.string().min(1).optional(), display: AssistantRowDisplaySchema })
+const AssistantPlannedRowSchema = z.strictObject({ title: z.string().min(1), subtitle: z.string().min(1).optional(), display: AssistantRowDisplaySchema })
   .refine(row => row.display.kind !== "person" || row.display.name !== undefined || row.display.employeeId !== undefined, "a person row shows a name or an EID");
-export type AssistantPlannedRow = z.infer<typeof AssistantPlannedRowSchema>;
 
 /** What an offered tool's dispatch can do; the registry checks it against the tool kind. */
-export const AssistantToolTierSchema = z.enum(["read", "session", "write-local", "leaves-machine"]);
-export type AssistantToolTier = z.infer<typeof AssistantToolTierSchema>;
+export type AssistantToolTier = "read" | "session" | "write-local" | "leaves-machine";
 
 /** One accepted turn's claim on one session start; its command is the only one the claim admits. */
 export const AssistantSessionClaimSchema = z.strictObject({
@@ -52,10 +50,10 @@ export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
     reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),
 ]);
-export const AssistantProposalRowSchema = AssistantPlannedRowSchema.safeExtend({ id: z.uuid(), ordinal: PositiveIntSchema, operation: AssistantProposalOperationSchema });
+const AssistantProposalRowSchema = AssistantPlannedRowSchema.safeExtend({ id: z.uuid(), ordinal: PositiveIntSchema, operation: AssistantProposalOperationSchema });
 export type AssistantProposalRow = z.infer<typeof AssistantProposalRowSchema>;
 /** The reviewed start options every row's fresh plan must use and echo. */
-export const AssistantProposalOptionsSchema = z.strictObject({
+const AssistantProposalOptionsSchema = z.strictObject({
   browserMode: StartPlanRequestSchema.shape.browserMode,
   captureBrowserScreenshots: StartPlanRequestSchema.shape.captureBrowserScreenshots,
   priority: StartPlanWireSchema.shape.priority,
@@ -98,7 +96,6 @@ export const AssistantRowResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, commandId: CommandIdSchema.nullable() }),
   z.strictObject({ state: z.literal("unknown"), commandId: CommandIdSchema }),
 ]);
-export type AssistantRowResult = z.infer<typeof AssistantRowResultSchema>;
 export const AssistantProposalStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("open") }),
   z.strictObject({ state: z.literal("answered"), answerMessageId: z.uuid() }),

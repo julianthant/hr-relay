@@ -1,6 +1,5 @@
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
-import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
 
 import { createRunQueueProjection } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -17,7 +16,8 @@ import { applyDashboardDayPatch, createDashboardClient } from "../../../../../sr
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { WorkerBrowserObservationSchema } from "../../../../../src/models/run/worker-control.js";
-import { notificationWireOf, type DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
 import {
@@ -46,7 +46,7 @@ const VALIDATING_BACKFILL_GAPS = {
 };
 
 async function harness(nativeWorkers = false): Promise<{ w: DashboardWorld; hub: DashboardStreamHub }> {
-  const original = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
+  const original = await makeWorld({ profileFixture: profileFixtures.create });
   const projection = nativeWorkers ? createRunQueueProjection({
     timeline: original.timeline, reader: original.runReader, stateRoot: original.stateRoot, clock: original.clock,
     appVersion: "0.1.0", descriptorSetHash: original.projection.descriptorSetHash(),

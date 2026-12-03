@@ -1,3 +1,4 @@
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../models/processing/workbooks/reference-choice.js";
 import type { RunRecord } from "../models/run/record.js";
 import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
 import type { RuntimeFlowNode } from "../models/workflow/graph.js";
@@ -20,6 +21,14 @@ interface WorkflowDelegationState {
   readonly ownDryRun: WorkflowDryRunSupport;
   support: WorkflowDryRunSupport;
   targets?: ReadonlyMap<string, AnyWorkflowDescriptor>;
+}
+
+function upstreamNodeIds(nodes: readonly RuntimeFlowNode[], join: RuntimeFlowNode) {
+  const upstream = new Set(join.dependsOn);
+  for (const node of nodes.toReversed()) {
+    if (upstream.has(node.id)) for (const dependency of node.dependsOn) upstream.add(dependency);
+  }
+  return upstream;
 }
 
 /** Delegation target binding and refresh authorization over the descriptor factory's private state. */
@@ -159,8 +168,10 @@ export function createWorkflowDelegation(descriptorState: Readonly<{
 
   function delegationAccountingPlan(descriptor: AnyWorkflowDescriptor): DelegationAccountingPlan | undefined {
     const nodes = descriptorRuntimeNodes(descriptor), state = projectionStateOf(descriptor);
+    const worksheetChoice = nodes.find(node => node.kind === "gate" && node.id === WORKSHEET_ROW_CHOICE_GATE
+      && node.resolvedBy === "operator" && node.when?.of.from === "input" && node.result === WorksheetRowChoiceSchema);
     if ((descriptor.artifactProjections?.length ?? 0) > 0
-      || nodes.some(node => node.kind !== "child-run" && (node.kind !== "task" || node.uses.effect !== "read"))) return;
+      || nodes.some(node => node !== worksheetChoice && node.kind !== "child-run" && (node.kind !== "task" || node.uses.effect !== "read"))) return;
     const joins = nodes.flatMap(node => {
       if (node.kind !== "child-run" || node.await !== "terminal" || node.join !== "all-settled"
         || node.policy.afterChildRetry !== "manual-parent-resume") return [];
@@ -168,7 +179,7 @@ export function createWorkflowDelegation(descriptorState: Readonly<{
       return target !== undefined && workflowDryRunSupport(target).state === "supported" ? [{ node, target }] : [];
     });
     const join = joins.length === 1 ? joins[0] : undefined;
-    if (join === undefined) return;
+    if (join === undefined || worksheetChoice !== undefined && !upstreamNodeIds(nodes, join.node).has(worksheetChoice.id)) return;
     const affected = new Set<string>([join.node.id]);
     for (const node of nodes) if (node.dependsOn.some(id => affected.has(id))) affected.add(node.id);
     const accounting = nodes.filter(node => affected.has(node.id) && node.id !== join.node.id);

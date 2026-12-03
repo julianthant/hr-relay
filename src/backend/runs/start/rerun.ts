@@ -73,29 +73,25 @@ function boundNaturalKey(node: Extract<RuntimeFlowNode, { kind: "transaction" }>
 function recordedGateSkipLookup(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, run: RunRecord) {
   const { runId, traceId, workflow, descriptorVersion, contractFingerprint } = run.envelope;
   let records: ReturnType<typeof readTimelineRecords>["records"] | undefined;
-  let facts: ReturnType<AuthorityRepositories["runStateFacts"]["list"]> | undefined;
   return (node: RuntimeFlowNode | undefined, checkpoint?: RunCheckpointRecord): boolean => {
     if (node?.kind !== "gate" || node.resolvedBy !== "operator" || node.when === undefined
       || descriptorVersion !== descriptor.version || contractFingerprint !== descriptor.contractFingerprint) return false;
     records ??= readTimelineRecords(repositories.timelineEvents, 0, runId).records;
     const attempt = checkpoint?.attempt ?? run.envelope.attempt;
     const claimGeneration = checkpoint?.claimGeneration ?? run.claimGeneration;
+    let skipped = false;
     for (const { payload } of records) {
       if (payload.kind !== "span") continue;
       const { event } = payload;
       if (!("runId" in event) || event.runId !== runId || event.traceId !== traceId
         || event.workflow !== workflow || event.attempt !== attempt) continue;
       if (event.t === "gate.opened" && String(event.gate) === String(node.id)) return false;
-    }
-    // The skip is a step fact of the run; the task span that also records it is a log row.
-    facts ??= repositories.runStateFacts.list(runId);
-    let skipped = false;
-    for (const { fact } of facts) {
-      if (fact.kind !== "step-finished" || fact.attempt !== attempt || fact.outcome !== "skipped" || fact.notRunReason !== "condition-false") continue;
-      const generation = Number(fact.execution.split("#").at(-1)?.split(".")[0]);
+      if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "skipped"
+        || event.notRunReason !== "condition-false" || event.parentSpanPath !== traceId) continue;
+      const generation = Number(event.spanPath.split("#").at(-1)?.split(".")[0]);
       // Same-attempt resume can reuse a skip recorded by an earlier claim.
       if (Number.isSafeInteger(generation) && generation > 0 && generation <= claimGeneration
-        && fact.execution === taskSpanPath(traceId, node.id, 1, generation)) skipped = true;
+        && event.spanPath === taskSpanPath(traceId, node.id, 1, generation)) skipped = true;
     }
     return skipped;
   };

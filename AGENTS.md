@@ -55,6 +55,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   by topic. Keep architecture, mocks, perf and types in their own trees; shared fixtures and
   helpers belong in `tests/support/`.
 - CI plans:
+  - Pushes to `feasibility/**` run typecheck and both architecture shards only. These scratch-only
+    branches have no PR or merge gate. Delete them after use.
   - Task pushes and other development PRs run the fast Ubuntu plan: plan, lint, static, privacy,
     three unit shards, two architecture shards, the affected integration shards (at most eight),
     `proof` and the `development` gate. Drafts run
@@ -68,8 +70,10 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   - Staging PRs from `development` and staging-to-main releases run the portable Ubuntu suites plus
     static, privacy, perf and smoke, and pass only on the green full run of the head's exact
     content. The main-to-staging sync needs no full run.
-  - A red full run on `development` blocks every other merge into it until the failing task is
-    reverted or fixed forward.
+  - A red full run on `development` blocks tickets that change files under `src/` until the
+    failing task is reverted or fixed forward. During the hold, tickets with no changes under
+    `src/` may merge with green task CI and a PUSH verdict for the exact head, and fix-forward
+    repairs of the red run may merge with green fast CI and a PUSH verdict for the exact head.
   - Hotfix and manual release checks run the selected suites, including native proofs and
     CodeQL on hotfixes; ready pull requests also build the web bundle for perf and smoke, while
     manual releases skip those jobs. Only the operator starts full-release CI; agents never dispatch or
@@ -116,6 +120,18 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   in [repository governance](docs/repository-governance.md).
 - Refer repairs requiring workflow/CI configuration edits, HR write-path changes, weakened guards
   or expanded scope to the operator.
+- Deepening and move tickets may edit these implied owned paths without asking. List each implied
+  path used in the PR body.
+  - Register new files in guard enumerations such as `docs/guard-inventory.json`, the redaction
+    surface audit and scan, the sealing census, and the presentation inventory.
+  - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
+  - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
+  - Resolve import cycles caused by the move by moving an unchanged dependency with the code
+    that uses it or placing one shared function in a small file of its own. Both still count as
+    move-only.
+  - Add a folder guide if a guard requires it. Restate existing rules only.
+  - If the move requires loosening a guard, raising a source-size ceiling, or exceeding the brief's
+    interface cap, stop and close the ticket as not planned.
 - Open the milestone's `development` to `staging` PR when its Features are merged and the exact
   `development` head has a green full run. If the head changes, require a green full run for the
   new SHA. File a blocking Bug for a red full run and link its repair.

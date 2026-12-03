@@ -18,7 +18,7 @@ async function foundationFixture(){return await baseFoundationFixture({input:Run
   protectedBindings:[{kind:"test-data-local",inputPath:"emplId",name:"personLookupCanaryEid",sourceId:id(89)}],
 }})});}
 function rawState(path:string) {
-  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","run_evidence"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
+  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","timeline_events"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
 }
 function trust(db:AuthorityDatabase,f:Awaited<ReturnType<typeof foundationFixture>>){return createReceiptService({database:db,
   runReader:sqliteRunReader(db,f.clock),descriptors:[personLookupDescriptor]});}
