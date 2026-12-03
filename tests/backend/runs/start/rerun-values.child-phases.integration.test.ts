@@ -223,6 +223,40 @@ describe("child step facts over a transaction's phases and several child runs", 
     assert.deepEqual(facts(child?.steps[0]?.nodes ?? []), [["prepare", "completed", "prepared"], ["commit", "failed", "failure"]]);
   });
 
+  it("leaves a later child transaction unfinished when only an earlier node used their shared commit task", async () => {
+    const child = compileWorkflow(defineWorkflow({ ...common, id: "child-phases-shared-commit", code: "cpc", label: "Child phases shared commit",
+      scenarios: ["write-fixture/happy", "fixture-plan1/happy"], steps: ({ transaction, task, result }) => {
+        const write = { label: "Write", prepare: WriteFixturePrepare, commit: WriteFixtureCommit,
+          dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
+        const first = transaction({ ...write, id: "first" }, [], {
+          prepareBind: ({ input }) => input, commitBind: ({ input }) => input,
+        });
+        const stop = task({ id: "stop", contract: plan1Contract, replay: "checkpoint" }, [first],
+          ({ input }) => ({ emplId: input.eid, text: "stop", mode: "fail" as const }));
+        const second = transaction({ ...write, id: "second" }, [stop], {
+          prepareBind: () => ({ eid: EidSchema.parse(EID_B) }), commitBind: () => ({ eid: EidSchema.parse(EID_B) }),
+        });
+        return { steps: [[{ key: "first", label: "First write" }, [first]],
+          [{ key: "stop", label: "Read" }, [stop]], [{ key: "second", label: "Second write" }, [second]]],
+        result: result(Output, [second], ({ outputs }) => outputs.second.output) };
+      } })).descriptor;
+    const h = await harness(child, Output, [WRITE_FIXTURE_EID], [members,
+      { key: "first", label: "First write", members: [{ workflow: child.id, step: "first" }] },
+      { key: "second", label: "Second write", members: [{ workflow: child.id, step: "second" }] }]);
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    const run = await runThrough(h, false);
+    const [member] = h.database.authority.runs.listChildren(run.envelope.runId);
+    assert.ok(member?.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed", JSON.stringify(member?.lifecycle));
+    assert.deepEqual(h.database.authority.writeIntents.listByRun(member.envelope.runId).map(({ status }) => status), ["committed"]);
+    const [projected] = children(h, run) ?? [];
+    assert.deepEqual(projected?.steps.map(({ key, state }) => [key, state]), [
+      ["first", "completed"], ["stop", "failed"], ["second", "unfinished"],
+    ]);
+    assert.deepEqual(facts(projected?.steps[2]?.nodes ?? []), [
+      ["prepare", "unfinished", "not-recorded"], ["commit", "unfinished", "not-recorded"],
+    ]);
+  });
+
   it("takes each node from the least advanced child run, not the step from the least advanced run", async () => {
     const rows: readonly StartRowDeclaration[] = [members, { key: "pair", label: "Pair", members: [{ workflow: pairChild.id, step: "pair" }] }];
     const h = await harness(pairChild, Pair, [EID_A, EID_B], rows);
