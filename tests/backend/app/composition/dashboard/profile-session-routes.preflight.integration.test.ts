@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
@@ -149,15 +149,21 @@ it("T2c keeps the refusal and writes a fallback diagnostic when the spool reject
   try {
     listener = await occupy(FRONTEND);
     const cleanupFailure = new Error("fixture cancel refused");
-    cleanupFailure.stack = `Error: fixture cancel refused\n${"    at fixtureFrame (fixture.ts:1:1)\n".repeat(900)}`;
-    runtime = await compose(f, { frontendProbe: async () => ({ state: "not-owned", reason: "owner-endpoint-refused", cleanupFailure }) });
-    // Only the cleanup record is rejected; a spool that also rejects the refusal record turns it into LOGGING_UNAVAILABLE in debug-responses.
-    const logs = join(f.machine.stateRoot, "logs");
-    mkdirSync(logs, { recursive: true, mode: 0o700 });
-    writeFileSync(join(logs, "boot.jsonl"), "x".repeat(5 * 1024 * 1024 - 16 * 1024), { mode: 0o600 });
-    const state = await request(runtime.port, "/api/v1/profile/state", `127.0.0.1:${String(FRONTEND)}`);
+    let failCleanup = false;
+    runtime = await compose(f, { frontendProbe: async () => ({ state: "not-owned", reason: "owner-endpoint-refused",
+      ...(failCleanup ? { cleanupFailure } : {}) }) });
+    const host = `127.0.0.1:${String(FRONTEND)}`;
+    assert.equal((await request(runtime.port, "/api/v1/profile/state", host)).status, 403);
+    const spool = join(f.machine.stateRoot, "logs", "boot.jsonl"), cap = 5 * 1024 * 1024;
+    const refusal = readFileSync(spool, "utf8").trimEnd().split("\n").at(-1);
+    assert.ok(refusal);
+    // Leave room for the refusal record and its newline.
+    writeFileSync(spool, "x".repeat(cap - Buffer.byteLength(refusal) - 1), { mode: 0o600 });
+    failCleanup = true;
+    const state = await request(runtime.port, "/api/v1/profile/state", host);
     assert.equal(state.status, 403);
     assert.deepEqual(state.json, { state: "refused", code: "DASHBOARD_FRONTEND_NOT_OWNED" });
+    assert.equal(statSync(spool).size, cap);
     const fallback = stderr.mock.calls.map(([line]) => String(line)).filter(line => line.includes("frontend-probe-cleanup-failed"));
     assert.equal(fallback.length, 1);
     assert.match(fallback[0] ?? "", /boot-log-write-failed/u);
