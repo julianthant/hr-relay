@@ -3,8 +3,8 @@ import type { AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, Assi
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { AssistantReferenceKind, AssistantReferenceTable } from "../references.js";
 
-/** Where an output leaf's value comes from; only these origins may reach the model. */
-export type AssistantToolLeafOrigin = "repository-authored" | "declared-redacted";
+/** Where an output leaf's value comes from. Captured HR values require a leaf-specific egress decision. */
+export type AssistantToolLeafOrigin = "repository-authored" | "declared-redacted" | "captured-hr-value";
 export interface AssistantToolContext {
   readonly signal: AbortSignal;
   readonly references: AssistantReferenceTable;
