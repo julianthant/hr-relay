@@ -89,18 +89,37 @@ export function logEntryText(entry: LogEntry): string {
 /** Text no one can see: screen-reader copies, hidden or collapsed content, and form control values. */
 const UNSEARCHED = ".sr-only, [hidden], textarea, select, details:not([open]) > :not(summary)";
 
+function lowercaseSourceSpans(source: string): { start: number; end: number }[] {
+  const spans: { start: number; end: number }[] = [];
+  let start = 0;
+  for (const character of source) {
+    const end = start + character.length;
+    const width = character.toLowerCase().length;
+    for (let offset = 0; offset < width; offset++) spans.push({ start, end });
+    start = end;
+  }
+  return spans;
+}
+
 /** Every occurrence of `query` in the text drawn inside `container`, in document order. A match never spans two text nodes. */
 export function matchRanges(container: Element, query: string): Range[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim().toLowerCase();
   const ranges: Range[] = [];
   if (!needle) return ranges;
   const walker = container.ownerDocument.createTreeWalker(container, 4 /* NodeFilter.SHOW_TEXT */);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (node.parentElement?.closest(UNSEARCHED)) continue;
-    const text = (node.textContent ?? "").toLocaleLowerCase();
-    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    const source = node.textContent ?? "";
+    const text = source.toLowerCase();
+    let at = text.indexOf(needle);
+    if (at < 0) continue;
+    // Lowercase the whole string for contextual casing and map expanded characters back to the original.
+    const spans = text.length === source.length ? undefined : lowercaseSourceSpans(source);
+    for (; at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const end = at + needle.length;
       const range = container.ownerDocument.createRange();
-      range.setStart(node, at); range.setEnd(node, at + needle.length);
+      range.setStart(node, spans === undefined ? at : spans[at].start);
+      range.setEnd(node, spans === undefined ? end : spans[end - 1].end);
       ranges.push(range);
     }
   }
