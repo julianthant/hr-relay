@@ -213,7 +213,6 @@ function canonicalInputFingerprint(run: RunRecord) {
   ));
 }
 
-
 function provenanceFor(record: RunCheckpointRecord, lookupPath: string): FactProvenance | undefined {
   return record.provenance
     .filter((fact) => fact.path === lookupPath || lookupPath.startsWith(`${fact.path}.`))
@@ -227,6 +226,7 @@ function pickCheckpoint(
   dependency: TerminalDependencyRecord | undefined,
 ): RunCheckpointRecord | undefined {
   const candidates = records.filter(row => row.nodeId === nodeId && row.attempt <= envelope.attempt);
+  if (candidates.length === 0) return undefined;
   if (dependency?.state === "not-run") {
     const current = candidates.find(row => row.attempt === envelope.attempt);
     if (current?.assertion !== undefined) {
