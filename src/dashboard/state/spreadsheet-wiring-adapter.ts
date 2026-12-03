@@ -124,6 +124,8 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       readAuthority = authority; readReady = false; listed = false;
       listing++; opening++; pendingList = undefined;
       catalogRequest++; pendingCatalog = undefined; catalogRead = undefined;
+      for (const [key, draft] of drafts)
+        if (draft.phase === 'saved') drafts.delete(key);
       snapshot = { files: [], loading: true, refreshing: false, openError: '', error: '', catalog: [], types: [], typesError: '', catalogLoading: true, catalogRefreshing: false, catalogError: '', catalogReadFailed: false, pendingLibraries: pendingLibraryIds(), pendingTypes: [...typeIntents.values()] };
     },
     draft(id: string | null) { return id === null ? undefined : drafts.get(keyFor(id)); },
@@ -262,9 +264,7 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       const libraryId = draft?.opened?.libraryId ?? id;
       return client.workbookHistory(libraryId);
     },
-    async readVersion(libraryId: string, version: number) {
-      return client.workbookRevision(libraryId, version);
-    },
+    async readVersion(libraryId: string, version: number) { return client.workbookRevision(libraryId, version); },
     async readNamedVersion(libraryId: string, versionId: string) {
       return client.workbookLibraryVersion(libraryId, versionId);
     },
