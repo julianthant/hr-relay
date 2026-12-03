@@ -3,8 +3,8 @@ import { Keyboard } from "lucide-react";
 import { spreadsheetField } from "../../../models/fields/workbook-fields.js";
 import type { TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
-import { RunList, RunListSkeleton } from "../../ds/primitives/run-list.js";
-import { Banner, Button, Checkbox, EmptyState, Skeleton, Table, TBody, TD, TH, THead, TR, Well, dsIcon } from "../../ds/ui.js";
+import { RunList } from "../../ds/primitives/run-list.js";
+import { Banner, Button, Checkbox, EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well, dsIcon } from "../../ds/ui.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RunSpreadsheets, TypedInput } from "./run-start-kit.js";
@@ -52,13 +52,15 @@ export function RunStartInput({
     onRemove: (libraryId: string) => update(current => launchDraft.removeCheck(current, libraryId)),
   };
   const requiredLabelOf = (labels: readonly string[]) => labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}` : labels.join('');
-  const referenceLoading = (description: string) => <div role="status" aria-label="Loading reference data"><RunList title="References" description={description}><RunListSkeleton rows={2} /></RunList></div>;
+  const referenceLoading = (description?: string) => <RunList title="References" description={description}>
+    <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
+  </RunList>;
   /** The one Spreadsheets field: the reference spreadsheet a run looks people up in and, when the workflow allows, the extra spreadsheets it checks each person against. */
   const referenceControls = (types: readonly string[], withCheck: boolean) => {
     const check = withCheck && workbookCheck !== undefined ? { sheets: checkSheets, ...checkHandlers } : undefined;
     if (types.length === 0) return check === undefined ? undefined : library.catalogLoading ? referenceLoading("Optional.")
       : <RunSpreadsheets check={check} busy={checkBusy} locked={referencesLocked} catalogError={library.catalogError} onRefresh={() => void library.adapter.refreshCatalog()} />;
-    if (library.catalogLoading) return referenceLoading(`Needs ${requiredLabelOf(selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [])}.`);
+    if (library.catalogLoading) return referenceLoading();
     return <>{types.map(typeId => {
       const draft = referenceDrafts[typeId];
       const sheetOptions = versionSources.state === 'ready' ? versionSources.sources : [];
@@ -100,7 +102,7 @@ export function RunStartInput({
                       rowInput={rowCapability === undefined ? undefined : <>
                         {referenceControls([rowCapability.typeId], true)}
                         {library.catalogRefreshing && <p role="status">Refreshing reference data. Row selection is disabled.</p>}
-                        {workbookRows.state === "loading" && <div role="status" aria-label="Loading saved rows"><Skeleton className="h-9 w-full" /></div>}
+                        {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
                         {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}${rowVersion === undefined ? "" : ` (${rowVersion.name})`}: ${workbookRows.error}`} action={{ label: "Refresh reference data", disabled: sending, onClick: () => void library.adapter.refreshCatalog() }} />}
                         {!rowSelectionFresh && <Banner tone="warning" title="Previous row selection"><p>Selected rows are out of date.</p><Button variant="secondary" disabled={sending} onClick={() => update(launchDraft.clearWorkbookRows)}>Clear previous row selection</Button></Banner>}
                         {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This version has only headers." />}

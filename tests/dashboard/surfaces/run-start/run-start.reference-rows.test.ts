@@ -310,8 +310,10 @@ it("says None added in the References card until a spreadsheet is picked, and ag
   await h.settle();
   const card = () => document.body.querySelector('[role="region"][aria-label="References"]')?.textContent ?? "";
   assert.match(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await add("References", "Contact roster");
   assert.doesNotMatch(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await click("Remove Contact roster");
   assert.match(card(), /None added/u);
 });
