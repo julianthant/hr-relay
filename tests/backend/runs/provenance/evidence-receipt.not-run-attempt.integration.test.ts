@@ -16,6 +16,7 @@ import { PersonLookupCanonicalInput } from "../../../../src/workflows/person-loo
 import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { EXIT_EID, EXIT_TERMINAL_AT } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { closePersonLookupReceiptDatabase, openPersonLookupReceiptDatabase } from "../../../support/helpers/backend/person-lookup-receipt-database.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../../support/helpers/run-integration-world.js";
@@ -23,6 +24,7 @@ import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../.
 const employmentDate = "2026-07-15";
 const descriptor = personLookupDescriptor;
 const at = EXIT_TERMINAL_AT;
+const secondRunId = "18810000-0000-4000-8000-000000000002";
 
 function settleAttempt(database: AuthorityDatabase, runId: string, attempt: number, includeCrmDates: boolean) {
   const { runs, runCheckpoints, runtimeConfig, workerSlots } = database.authority;
@@ -86,7 +88,7 @@ it("reports CRM dates as not run when only an earlier attempt read them", async 
   const database = await openPersonLookupReceiptDatabase([], [], "receipt-not-run-", "receipt-not-run-test");
   try {
     const first = settleAttempt(database, QUEUED_RUN.envelope.runId, 1, true);
-    const second = settleAttempt(database, "18810000-0000-4000-8000-000000000002", 2, false);
+    const second = settleAttempt(database, secondRunId, 2, false);
     const { envelope } = second;
     const { runCheckpoints, runResults } = database.authority;
     const checkpoints = runCheckpoints.listByItem(envelope.workflow, envelope.itemId);
@@ -105,6 +107,37 @@ it("reports CRM dates as not run when only an earlier attempt read them", async 
       assert.ok(receipt.actions.every(action => action.taskId !== CrmReadOnboardingDates.id));
       assert.ok(!JSON.stringify(receipt).includes(employmentDate));
     }
+    const wiring = createCapabilityWiringTestWorld();
+    const revised = wiring.fixtureDescriptor(descriptor.id, descriptor.code, wiring.providersOnlyContract);
+    const historical = createReceiptService({ database, runReader: createTrustRunReader(database), descriptors: [revised] });
+    assert.deepEqual(historical.ensureReceipt(envelope.runId), stored);
+  } finally {
+    await closePersonLookupReceiptDatabase(database);
+  }
+});
+
+it("uses the cited checkpoint identity and refuses a checkpoint that contradicts a current skip", async () => {
+  const database = await openPersonLookupReceiptDatabase([], [], "receipt-not-run-", "receipt-not-run-test");
+  try {
+    settleAttempt(database, QUEUED_RUN.envelope.runId, 1, true);
+    const run = settleAttempt(database, secondRunId, 2, false);
+    const { envelope } = run;
+    const { runCheckpoints, runResults } = database.authority;
+    const checkpoints = runCheckpoints.listByItem(envelope.workflow, envelope.itemId);
+    const input = { descriptor, run, checkpoints, result: runResults.get(envelope.runId) };
+    const active = checkpoints.find(row => row.nodeId === "active-status" && row.runId === envelope.runId);
+    const earlierDates = checkpoints.find(row => row.nodeId === "crm-dates");
+    assert.ok(active && earlierDates);
+    const otherClaim = { ...active, claimGeneration: active.claimGeneration + 1 };
+    assert.deepEqual(deriveRunEvidenceReceipt({ ...input, checkpoints: [...checkpoints, otherClaim] }).receipt,
+      deriveRunEvidenceReceipt(input).receipt);
+    assert.throws(() => deriveRunEvidenceReceipt({
+      ...input, checkpoints: [...checkpoints.filter(row => row !== active), otherClaim],
+    }), /receipt-checkpoint-citation-mismatch: active-status/u);
+    assert.throws(() => deriveRunEvidenceReceipt({
+      ...input,
+      checkpoints: [...checkpoints, { ...earlierDates, runId: envelope.runId, attempt: envelope.attempt }],
+    }), /receipt-not-run-conflict: crm-dates/u);
   } finally {
     await closePersonLookupReceiptDatabase(database);
   }

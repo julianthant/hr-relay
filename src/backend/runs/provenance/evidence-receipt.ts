@@ -16,6 +16,7 @@ deriveTerminalFailureDigest,
 terminalEvidenceResult,
 type RunResultRecord,
 type RunPreviewResult,
+type TerminalDependencyRecord,
 type TerminalNotRunReason,
 } from "../../../models/run/result.js";
 import type { AnyCommitTaskContract,AnyTaskContract } from "../../../models/task/task-contract.js";
@@ -222,16 +223,36 @@ function provenanceFor(record: RunCheckpointRecord, lookupPath: string): FactPro
 function pickCheckpoint(
   records: readonly RunCheckpointRecord[],
   nodeId: string,
-  attempt: number,
+  envelope: RunRecord["envelope"],
+  dependency: TerminalDependencyRecord | undefined,
 ): RunCheckpointRecord | undefined {
+  const candidates = records.filter(row => row.nodeId === nodeId && row.attempt <= envelope.attempt);
+  if (dependency?.state === "not-run") {
+    const current = candidates.find(row => row.attempt === envelope.attempt);
+    if (current?.assertion !== undefined) {
+      throw new Error(
+        `run ${envelope.runId}'s terminal record cites node "${nodeId}" as not-run (${dependency.reason}), and its `
+        + `checkpoint is marked as an operator assertion for step "${current.assertion.step}"; a receipt may not call an `
+        + "asserted value a node that produced nothing",
+      );
+    }
+    if (current !== undefined) throw new Error(`receipt-not-run-conflict: ${nodeId}`);
+    return undefined;
+  }
+  if (dependency?.state === "resolved") {
+    const cited = dependency.checkpoint;
+    const record = candidates.find(row => row.runId === cited.runId && row.workflowId === cited.workflowId
+      && row.itemId === cited.itemId && row.attempt === cited.attempt && row.claimGeneration === cited.claimGeneration);
+    if (record === undefined || record.output.schemaHash !== dependency.outputSchemaHash
+      || record.descriptorVersion !== dependency.descriptorVersion || record.contractFingerprint !== dependency.contractFingerprint
+      || record.implFingerprint !== dependency.implFingerprint) throw new Error(`receipt-checkpoint-citation-mismatch: ${nodeId}`);
+    return record;
+  }
   // Select the latest execution within the latest attempt; a gate resume can re-execute a node.
-  return records
-    .filter((record) => record.nodeId === nodeId && record.attempt <= attempt)
-    .sort((left, right) =>
-      right.attempt - left.attempt
-      || (right.claimGeneration ?? 0) - (left.claimGeneration ?? 0))[0];
+  return candidates.filter(row => dependency?.state !== "asserted"
+    || (row.attempt === envelope.attempt && row.runId === envelope.runId))
+    .sort((left, right) => right.attempt - left.attempt || right.claimGeneration - left.claimGeneration)[0];
 }
-
 
 export type ReceiptComposition = RunEvidenceReceipt["composition"];
 export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
@@ -550,24 +571,11 @@ function deriveReceipt(
 
   /* ── node walk ─────────────────────────────────────────────────────────── */
 
-  const notRunByNode = new Map<string, TerminalNotRunReason>();
-
-  const assertedByNode = new Map<string, CitedAssertion>();
-  const resolvedByNode = new Set<string>();
-  for (const dependency of result?.dependencies ?? []) {
-    if (dependency.state === "not-run") notRunByNode.set(dependency.nodeId, dependency.reason);
-    if (dependency.state === "asserted") {
-      assertedByNode.set(dependency.nodeId, {
-        step: dependency.step,
-        assertedAt: dependency.assertedAt,
-        outputSchemaHash: dependency.outputSchemaHash,
-        outputDigest: dependency.outputDigest,
-      });
-    }
-    if (dependency.state === "resolved") resolvedByNode.add(String(dependency.nodeId));
-  }
-  for (const [nodeId, cited] of assertedByNode) {
-    const stored = pickCheckpoint(checkpoints, nodeId, envelope.attempt);
+  const terminalByNode = new Map(result.dependencies.map(dependency => [String(dependency.nodeId), dependency]));
+  for (const cited of result.dependencies) {
+    if (cited.state !== "asserted") continue;
+    const nodeId = cited.nodeId;
+    const stored = pickCheckpoint(checkpoints, nodeId, envelope, cited);
     if (stored?.assertion === undefined) {
       throw new Error(
         `run ${envelope.runId}'s terminal record cites node "${nodeId}" as asserted for step "${cited.step}", `
@@ -607,10 +615,11 @@ function deriveReceipt(
   const byNode = new Map<string, NodeEvidence>();
   for (const node of nodes) {
     const id = String(node.id);
+    const dependency = terminalByNode.get(id);
     byNode.set(id, {
       node,
-      record: pickCheckpoint(checkpoints, id, envelope.attempt),
-      notRun: notRunByNode.get(id),
+      record: pickCheckpoint(checkpoints, id, envelope, dependency),
+      notRun: dependency?.state === "not-run" ? dependency.reason : undefined,
       verificationId: entryId("verification", `node.${id}`),
       factIds: new Map(),
       values: new Map(),
@@ -628,7 +637,6 @@ function deriveReceipt(
     if (evidence === undefined) continue;
     const { record } = evidence;
     const contract = contractOf(node);
-
 
     if (node.kind === "gate") {
       const snapshotApproval = findSnapshotApprovalDecision(descriptor.id, id);
@@ -689,7 +697,6 @@ function deriveReceipt(
     if (record === undefined) {
       const reason = evidence.notRun;
       if (reason !== undefined) {
-
         const decisionId = entryId("decision", `not-run.${id}`);
         decisions.push({
           id: decisionId,
@@ -706,7 +713,6 @@ function deriveReceipt(
           evidence: [evidenceEntryRef(decisionId)],
         });
       } else {
-
         verification.push({
           id: evidence.verificationId,
           obligation: `node.${id}`,
@@ -720,8 +726,6 @@ function deriveReceipt(
     if (contract === undefined) {
       throw new Error(`node "${id}" stored a checkpoint but owns no task contract to interpret it`);
     }
-
-
     if (record.assertion !== undefined) {
       emitAssertedNodeEvidence({
         composition,
@@ -736,8 +740,7 @@ function deriveReceipt(
         evidence,
         omittedSteps,
         runId: envelope.runId,
-        ...(evidence.notRun === undefined ? {} : { citedNotRun: evidence.notRun }),
-        citedResolved: resolvedByNode.has(id),
+        citedResolved: terminalByNode.get(id)?.state === "resolved",
         observations,
         decisions,
         verification,
@@ -1207,6 +1210,7 @@ function checkHistoricalReceipt(input: {
   const leaves = terminalEvidenceResult(result) === undefined && preview === undefined ? evidenceLeaves(result.result.value) : [];
   if (leaves.length !== receipt.output.length) throw new Error("receipt-output-conflict");
   const id = (kind: Parameters<typeof deriveEvidenceEntryId>[1], key: string) => deriveEvidenceEntryId(receiptId, kind, key);
+  assertHistoricalNotRun(receipt, result, id);
   const outputRefs = result.dependencies.map(dep => evidenceEntryRef(id("verification", `node.${dep.nodeId}`)));
   const terminalCheck = receipt.verification.find(row => row.id === id("verification", "completion.terminal-result"));
   const previewWarning = receipt.warnings.find(row => row.id === id("warning", "dry-run-preview"));
@@ -1264,8 +1268,9 @@ function checkHistoricalReceipt(input: {
   const nodeOrder = new Map(receipt.verification.flatMap((row, index) =>
     row.obligation.startsWith("node.") && row.id === id("verification", row.obligation)
       ? [[evidenceEntryRef(row.id), { id: row.id, index }] as const] : []));
+  const terminalByNode = new Map(result.dependencies.map(dependency => [dependency.nodeId, dependency]));
   for (const nodeId of new Set(checkpoints.map(row => row.nodeId))) {
-    const record = pickCheckpoint(checkpoints, nodeId, envelope.attempt);
+    const record = pickCheckpoint(checkpoints, nodeId, envelope, terminalByNode.get(nodeId));
     if (record === undefined) continue;
     const read = actions.get(id("action", `${nodeId}.read`)), commit = actions.get(id("action", `${nodeId}.commit`));
     const marker = receipt.verification.find(row => row.id === id("verification", `node.${nodeId}`));
@@ -1368,6 +1373,19 @@ function checkHistoricalReceipt(input: {
   if (assertions.size !== 0) throw new Error("receipt-assertion-decision-conflict");
   if (writeDecisions.size !== 0) throw new Error("receipt-write-decision-conflict");
   if (observations.size || actions.size) throw new Error("receipt-evidence-owner-missing");
+}
+
+function assertHistoricalNotRun(receipt: RunEvidenceReceipt, result: RunResultRecord, id: GateEvidenceInput["entryId"]): void {
+  for (const { state, nodeId } of result.dependencies) {
+    if (state !== "not-run") continue;
+    const marker = receipt.verification.find(row => row.id === id("verification", `node.${nodeId}`));
+    const decision = receipt.decisions.find(row => row.id === id("decision", `not-run.${nodeId}`));
+    if (marker?.obligation !== `node.${nodeId}` || marker.verdict !== "absent" || marker.mandatory
+      || decision?.kind !== "branch" || decision.outcome !== "not-taken"
+      || marker.evidence.length !== 1 || marker.evidence[0] !== evidenceEntryRef(decision.id)) {
+      throw new Error(`receipt-not-run-conflict: ${nodeId}`);
+    }
+  }
 }
 
 /* ── persistence ─────────────────────────────────────────────────────────── */
@@ -1591,14 +1609,6 @@ function emitGateEvidence(input: GateEvidenceInput): void {
 
 
 
-// Reconcile both the asserted act and its schema-bound value against the checkpoint.
-interface CitedAssertion {
-  readonly step: string;
-  readonly assertedAt: string;
-  readonly outputSchemaHash: string;
-  readonly outputDigest: string;
-}
-
 interface AssertedEvidenceInput {
   readonly composition: ReceiptComposition;
   readonly assertion: NonNullable<RunCheckpointRecord["assertion"]>;
@@ -1612,8 +1622,6 @@ interface AssertedEvidenceInput {
   readonly evidence: NodeEvidence;
   readonly omittedSteps: readonly string[];
   readonly runId: string;
-  /** The terminal record's `not-run` reason for this node, when it cites one — a contradiction. */
-  readonly citedNotRun?: TerminalNotRunReason;
   /** True when the terminal record cites this node as RESOLVED — a contradiction. */
   readonly citedResolved: boolean;
   readonly observations: Fact[];
@@ -1654,14 +1662,6 @@ function emitAssertedNodeEvidence(input: AssertedEvidenceInput): void {
       + "value an observed one",
     );
   }
-  if (input.citedNotRun !== undefined) {
-    throw new Error(
-      `run ${input.runId}'s terminal record cites node "${nodeId}" as not-run (${input.citedNotRun}), and its `
-      + `checkpoint is marked as an operator assertion for step "${assertion.step}"; a receipt may not call an `
-      + "asserted value a node that produced nothing",
-    );
-  }
-
   if (!input.omittedSteps.includes(assertion.step)) {
     throw new Error(
       `run ${input.runId}'s checkpoint for node "${nodeId}" is asserted for step "${assertion.step}", `
