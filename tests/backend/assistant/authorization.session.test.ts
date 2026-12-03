@@ -4,6 +4,7 @@ import { it } from "vitest";
 import { AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
 import { assistantToolRegistry, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import { sessionsPlugin } from "../../../src/backend/assistant/plugins/sessions/index.js";
+import { createAssistantReferenceTable, maskOperatorText } from "../../../src/backend/assistant/references.js";
 import { AssistantAcceptedTurnSchema, AssistantSessionClaimSchema, type AssistantAcceptedTurn } from "../../../src/models/dashboard/assistant.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
 import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
@@ -41,6 +42,27 @@ it("starts a transaction-free registered workflow in real mode under the accepte
     acceptedMessageId: accepted.messageId, binding: { kind: "session", actionId: entry.claim.actionId } });
   assert.throws(() => s.authorization.assertEffect(sent.command.commandId, sent.command), /custody-unproved/u);
   assert.doesNotThrow(() => s.authorization.assertEffect(randomUUID()));
+});
+
+it("starts an exact UCPath read from opaque input references and refuses malformed numbers before planning", async () => {
+  const s = sessionAuthorizationFixture(), references = createAssistantReferenceTable(1);
+  const [tool] = sessionsPlugin().tools;
+  assert.ok(tool?.kind === "session");
+  const entered = "10000001 T009000001";
+  const masked = maskOperatorText(entered, references);
+  assert.equal(masked, "[[E1.g1]] [[X1.g1]]");
+  const context = {
+    references, signal: new AbortController().signal, actorId: "local-operator", conversationId: "fixture",
+    operatorText: masked, assertCurrent() {}, assertRetainedCurrent() {},
+  };
+  const request = tool.request({ workflow: "ucpath-check", entries: [masked] }, context);
+  assert.deepEqual(request.entries, [entered]);
+  await assert.rejects(s.start(turn(s.owner), "ucpath-check", ["10000001 T12"]), /UCPath transaction number/u);
+  assert.equal(s.plans.length + s.submitted.length, 0);
+
+  const started = await s.start(turn(s.owner), request.workflowId, request.entries);
+  assert.equal(started.length, 1);
+  assert.equal(s.plans[0]?.dryRun, false);
 });
 
 it("keeps saving workflows proposed in ask mode, even as a dry run, and outside full access unless Settings allows it", async () => {

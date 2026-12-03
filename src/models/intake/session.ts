@@ -21,7 +21,6 @@ export const IntakeSessionStateSchema = z.enum([
   "enqueued",
   "discarded",
 ]);
-export type IntakeSessionState = z.infer<typeof IntakeSessionStateSchema>;
 
 /** A value the operator typed once for the whole run (ref data-intake-and-edit-data step 2). */
 export const IntakeConstantSchema = z.strictObject({

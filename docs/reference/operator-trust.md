@@ -56,9 +56,9 @@ uses the workflow and gate identities because a gate owns no task contract.
 
 `evidenceLeaves` sorts object keys, recurses into populated objects, and treats an array or empty
 object as one leaf. `classifyEvidenceLeaf` refuses an undeclared leaf by its scope and path.
-`redactEvidenceLeaf` uses the declaration through `redactDiagnosticFields`, so its current local
-output retains the supplied value. The declaration remains mandatory even when local retention
-changes its output transform to `allow`.
+`redactEvidenceLeaf` normally retains the supplied value through `redactDiagnosticFields`. It
+applies the declared redaction to SSN leaves and workbook reference-comparison leaves marked
+`drop`. `redactObservedEvidenceLeaf` also masks OCR SSN answers in the observation copy.
 `run-logs.ts` resolves observations from exactly one descriptor data origin for the node/task pair; a service origin without a browser system stays absent, and missing or ambiguous origins refuse.
 
 `src/backend/logs/observed-data.ts` and `src/backend/runs/provenance/evidence-receipt.ts` share this
@@ -209,8 +209,8 @@ reason and no purge deadline.
 `createDiagnosticRetentionSweep` in `src/backend/logs/diagnostics/diagnostic-retention.ts` reads due
 records, re-evaluates their disposition at one instant, and delegates purge to the canonical
 lifecycle service. It reports purged records, vanished records, and artifact ids without a remaining
-diagnostic reference. No production caller schedules this sweep. A deadline alone does not prove
-that bytes were purged, and the sweep's report does not prove another evidence owner released them.
+diagnostic reference. Dashboard timeline composition sweeps at startup and every 24 hours. It
+keeps bundle associations while shared or pending attachment bytes still need them.
 
 `src/backend/storage/sqlite/migrations.ts` creates `diagnostic_snapshots`, `diagnostic_files`,
 `run_failures`, and `run_receipts`. The repository API retains names such as `diagnosticBundles` and
@@ -238,7 +238,7 @@ deterministic fact order.
 A stored receipt is immutable. `ensureRunEvidenceReceipt` re-derives it, evaluates compatibility
 through `src/backend/runtime/writes/receipt-derivation-binding.ts`, and uses the repository's immutable insert.
 A divergent derivation refuses instead of overwriting the record. Classification and obligation
-changes can change a receipt even when a descriptor's import fingerprint does not change.
+changes can change a receipt even when a descriptor’s contract fingerprint does not change.
 The compatibility checks compare workflow identity, descriptor version, canonical input, evidence
 graph, terminal dependency set, and declared evidence. Each reports `held`, `moved`, or
 `not-evaluated`; no waiver authorizes replacing an incompatible receipt.
@@ -322,8 +322,10 @@ selection and file, not independent proof that an HR transaction completed.
 
 ## Provider egress
 
-`ProviderCapabilityIdSchema` in `src/rules/identity/ids.ts` admits `ocr.extract`, `geocode.census`,
-and `geocode.nominatim`. The strict request and response envelopes live in
+`ProviderCapabilityIdSchema` in `src/rules/identity/ids.ts` admits `ocr.extract`,
+`ocr.approved-snapshot`, `ocr.review`, `geocode.census`, `geocode.nominatim`, and
+`workbooks.library`. The approved-snapshot, review, and workbook adapters use local run resources.
+The strict request and response envelopes live in
 `src/models/providers/providers.ts`; `src/workflow-kit/providers.ts` supplies the narrowed injected
 client interfaces. There is no failure-triage, run-summary, selector-suggestion, or other AI advisory
 capability in this implementation.
@@ -334,10 +336,11 @@ applies cancellation and a monotonic deadline. Adapter failure returns an unavai
 without retry. Invalid adapter results return `invalid-response`. These envelopes are not a generic
 PII filter over the payload.
 
-For `ocr.extract`, a configured adapter is refused with `OCR provider policy not connected`.
-Calls return `adapter-unavailable` with `OCR provider not connected`.
-`src/backend/processing/ocr/tasks/extract-form-page.ts` maps that result to
-`ocr-provider-not-connected`. No ChatGPT OAuth connection or Responses adapter is present.
+The worker composes `ocr.extract` with the ChatGPT OCR adapter. Its subscription policy
+sets a positive request timeout of up to 120,000 ms. The adapter sends the admitted
+page image and instructions to the ChatGPT Responses endpoint through the connected account.
+`src/backend/processing/ocr/tasks/extract-form-page.ts` maps an unavailable response to
+`provider-unavailable`.
 
 ### Address requests
 
@@ -354,7 +357,8 @@ parameters to `https://geocoding.geo.census.gov/geocoder/locations`. It sends No
 address query to `https://nominatim.openstreetmap.org/search`.
 
 The task tries Census first for a US-shaped address and Nominatim otherwise or after an unavailable
-Census answer. It records unavailable answers and proposed changes with source and confidence.
+or invalid Census response. It records unavailable answers and proposed changes with source and
+confidence.
 `no-match` is a produced answer. An unverified match does not apply provider suggestions.
 `src/backend/processing/providers/nominatim-owner.ts` owns the shared local channel and request
 queue; it does not make the external address query local evidence.
@@ -390,8 +394,9 @@ mutable.
 
 After durable publication, the inbox reports `suppressed-snoozed`, `no-channel`, or
 `not-requested-existing`. There is no OS delivery implementation, and a `ping` channel does not
-prove that a toast was sent or seen. The current notification renderer uses its own view model;
-its presence does not establish a connected desktop delivery path.
+prove that a toast was sent or seen. The dashboard rail receives served publications, filters
+alerts by the operator’s preferences and whether the list is open, then shows an in-app toast
+and plays the configured sound when enabled.
 
 ### Production observations
 
@@ -438,8 +443,7 @@ context and commit capability.
 There is no generated UI catalog, catalog endpoint, or selector-search command.
 `src/backend/runs/queries/explorer.ts` projects registered descriptors, compiled definitions,
 sealed contracts, source manifests, and semantic links. It reports unresolved
-source links explicitly and does not infer live run observations. Missing `tests/scenario` sources
-remain unresolved references rather than fabricated replacements.
+source links explicitly and does not infer live run observations.
 
 ## 5.4 Read-only Explorer
 
@@ -451,9 +455,5 @@ while foreign-key references from retained data refuse the migration transaction
 
 ## Not built yet
 
-- Settings must connect OCR through Sign in with ChatGPT, OAuth with PKCE and loopback redirect,
-  the Responses API, and tokens held in the local credential store.
-- Notification wiring must connect the approved drawer controls and silent desktop Pings with
-  explicit enablement, one same-origin tab owner, and no toast replay on startup or reconnect.
 - Workflow acceptance must prove real receipt, failure, capture, and notification behavior through
   the served dashboard and a dry run before operator sign-off.

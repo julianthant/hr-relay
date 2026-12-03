@@ -312,6 +312,32 @@ describe("module interface lock", () => {
     ]);
   });
 
+  it.each([
+    "action-list-ui-registry",
+    "rrss-finalization-ui-registry",
+    "rrss-identity-ui-registry",
+    "rrss-read-ui-registry",
+  ])("allows only the Kuali UI registry to import %s", (fragment) => {
+    const folder = "src/backend/systems/kuali/driver";
+    const registry = `${folder}/ui-registry.ts`;
+    const target = `${folder}/${fragment}.ts`;
+    const sibling = `${folder}/interpreter.ts`;
+    const outside = "tests/outside.ts";
+    const manifest = manifestSchema.parse(JSON.parse(readFileSync(MANIFEST_PATH, "utf8")));
+    const module = manifest.modules.find((entry) => entry.folder === folder);
+    assert.ok(module, "the Kuali UI registry module must be registered");
+    const sources = new Map([
+      [target, "export const rows = {};"],
+      [registry, `import "./${fragment}.js";`],
+      [sibling, `import "./${fragment}.js";`],
+      [outside, `import "../${folder}/${fragment}.js";`],
+    ]);
+    assert.deepEqual(auditSources({ modules: [module], frozenReexportFiles: [] }, sources), [
+      `${sibling}: imports private ${target}; import ${registry} instead.`,
+      `${outside}: imports private ${target}; import ${registry} instead.`,
+    ]);
+  });
+
   it("admits an exactly frozen outside import and rejects a stale one", () => {
     const frozen = { ...KIT, frozenImports: [{ importer: "src/outside.ts", target: "src/kit/helper.ts" }] };
     assert.deepEqual(fixture({ "src/outside.ts": fixtureText("outside-private") }, frozen), []);

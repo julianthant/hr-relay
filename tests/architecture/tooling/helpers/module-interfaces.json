@@ -1,6 +1,18 @@
 {
   "modules": [
     {
+      "folder": "src/backend/systems/kuali/driver",
+      "interfaces": ["src/backend/systems/kuali/driver/ui-registry.ts"],
+      "private": [
+        "src/backend/systems/kuali/driver/action-list-ui-registry.ts",
+        "src/backend/systems/kuali/driver/rrss-finalization-ui-registry.ts",
+        "src/backend/systems/kuali/driver/rrss-identity-ui-registry.ts",
+        "src/backend/systems/kuali/driver/rrss-read-ui-registry.ts"
+      ],
+      "privateImporters": ["src/backend/systems/kuali/driver/ui-registry.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/surfaces/intake",
       "interfaces": [
         "src/dashboard/surfaces/intake/intake.tsx",
@@ -97,6 +109,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/trust",
+      "interfaces": ["src/models/trust/evidence-classification.ts"],
+      "private": ["src/models/trust/evidence-classification/*.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
@@ -104,6 +122,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/run-detail.ts"],
+      "private": ["src/models/dashboard/run-detail/*.ts"],
       "frozenImports": []
     },
     {
