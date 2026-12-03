@@ -308,6 +308,25 @@ describe("module interface lock", () => {
     ]);
   });
 
+  it("allows only the evidence classification registry to import domain rows", () => {
+    const registry = "src/models/trust/evidence-classification.ts";
+    const folder = "src/models/trust/evidence-classification";
+    const target = `${folder}/onboarding.ts`;
+    const sibling = `${folder}/onbase.ts`;
+    const outside = "tests/outside.ts";
+    const manifest = manifestSchema.parse(JSON.parse(readFileSync(MANIFEST_PATH, "utf8")));
+    const sources = new Map([
+      [target, "export const onboardingRows = Object.freeze([]);"],
+      [registry, 'import "./evidence-classification/onboarding.js";'],
+      [sibling, 'import "./onboarding.js";'],
+      [outside, `import "../${folder}/onboarding.js";`],
+    ]);
+    assert.deepEqual(auditSources(manifest, sources), [
+      `${sibling}: imports private ${target}; import ${registry} instead.`,
+      `${outside}: imports private ${target}; import ${registry} instead.`,
+    ]);
+  });
+
   it("admits an exactly frozen outside import and rejects a stale one", () => {
     const frozen = { ...KIT, frozenImports: [{ importer: "src/outside.ts", target: "src/kit/helper.ts" }] };
     assert.deepEqual(fixture({ "src/outside.ts": fixtureText("outside-private") }, frozen), []);
