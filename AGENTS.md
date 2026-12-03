@@ -143,6 +143,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
     interface cap, stop and close the ticket as not planned.
 - A ticket that shrinks a file may lower its source-size ceiling entry to the measured size without
   asking. Any increase to a source-size ceiling requires asking the operator.
+- When a ticket changes a catch, it may re-pin that catch's fingerprint and explanation in
+  `reviewed-catch-defaults.ts` without asking. Preserve the guard, reason and occurrence count.
 - Open the milestone's `development` to `staging` PR when its Features are merged and the exact
   `development` head has a green full run. If the head changes, require a green full run for the
   new SHA.
