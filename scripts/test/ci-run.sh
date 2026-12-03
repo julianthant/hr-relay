@@ -18,5 +18,7 @@ if [ ${#files[@]} -eq 0 ]; then
   exit 0
 fi
 mkdir -p "$runner_temp/durations"
+report="$runner_temp/durations/$RUNNER_OS-$project-$runner-${slice%/*}.json"
 npm run "test:$project" -- "${files[@]}" --reporter=verbose --reporter=json \
-  --outputFile.json="$runner_temp/durations/$RUNNER_OS-$project-$runner-${slice%/*}.json" "$@"
+  --outputFile.json="$report" "$@"
+node --import tsx scripts/test/ci-files.ts compact-report "$report"
