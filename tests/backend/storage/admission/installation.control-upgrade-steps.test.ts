@@ -100,6 +100,7 @@ async function profileStoppedAtPublishing() {
 }
 
 type Stopped = Readonly<{ workspace: string; held: { lifetime: RuntimeLifetimeLock } }>;
+type Receipt = z.infer<typeof ReceiptSchema>;
 
 function admits(stopped: Stopped): void {
   const restore = stopped.held.lifetime.beginOfflineMaintenance(stopped.workspace);
@@ -133,6 +134,38 @@ describe("stopped control-upgrade receipt refusals", () => {
     const stopped = await stoppedAt("preparing");
     write(stopped.intent, { ...stopped.receipt, phase: "finished" });
     refuses(stopped, error => error instanceof z.ZodError);
+  });
+
+  it("refuses a receipt that vanishes between its presence check and its read", async () => {
+    const stopped = await stoppedAt("preparing"), lstat = fs.lstatSync;
+    let fired = false;
+    const vanish = vi.spyOn(fs, "lstatSync").mockImplementation(((path: fs.PathLike, options?: fs.StatSyncOptions) => {
+      if (!fired && String(path) === stopped.intent && options?.throwIfNoEntry === false) { fired = true; fs.unlinkSync(stopped.intent); }
+      return options === undefined ? lstat(path) : lstat(path, options);
+    }) as typeof fs.lstatSync);
+    syncBuiltinESMExports();
+    try { refuses(stopped, "profile-control-upgrade-evidence-missing"); }
+    finally { vanish.mockRestore(); syncBuiltinESMExports(); }
+    assert.equal(fired, true);
+  });
+
+  it.each([["is not JSON", "{", SyntaxError], ["is not UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), TypeError]] as const)("refuses a receipt that %s", async (_case, bytes, type) => {
+    const stopped = await stoppedAt("preparing");
+    writeFileSync(stopped.intent, bytes);
+    refuses(stopped, error => error instanceof type);
+  });
+
+  it.each([
+    ["installation", (receipt: Receipt) => ({ ...receipt, installationId: randomUUID() })],
+    ["converted registry", (receipt: Receipt) => {
+      const document = z.looseObject({ revision: z.number() }).parse(receipt.document);
+      return { ...receipt, document: { ...document, revision: document.revision + 1 } };
+    }],
+    ["converted control", (receipt: Receipt) => ({ ...receipt, current: { ...z.looseObject({}).parse(receipt.current), digest: "f".repeat(64) } })],
+  ] as const)("refuses a receipt whose recorded %s no longer matches its source", async (_case, change) => {
+    const stopped = await stoppedAt("preparing");
+    write(stopped.intent, change(stopped.receipt));
+    refuses(stopped, "profile-control-upgrade-source-changed");
   });
 
   it("refuses a receipt whose recorded source evidence no longer matches", async () => {
@@ -179,6 +212,18 @@ describe("stopped control-upgrade receipt refusals", () => {
     writeFileSync(path, bytes);
     write(stopped.intent, { ...stopped.receipt, registryBackup: { ...stopped.receipt.registryBackup, digest: sha256(Buffer.from(bytes)) } });
     refuses(stopped, "profile-control-upgrade-backup-diverged");
+  });
+
+  it("refuses published browser roots before backing up", async () => {
+    const stopped = await stoppedAt("preparing");
+    write(stopped.browsers, stopped.receipt.browsers);
+    refuses(stopped, "profile-control-upgrade-publication-uncertain");
+  });
+
+  it("refuses a registry stage that is not the recorded stage file", async () => {
+    const stopped = await stoppedAt("preparing");
+    write(stopped.intent, { ...stopped.receipt, registryStage: { ...stopped.receipt.registryStage, digest: "0".repeat(64) } });
+    refuses(stopped, "profile-control-upgrade-publication-uncertain");
   });
 
   it("refuses a staged browser document before backing up", async () => {
@@ -291,15 +336,19 @@ describe("stopped control-upgrade receipt refusals", () => {
     refuses(stopped, "profile-control-upgrade-backup-changed");
   });
 
-  it("refuses a planned browser root whose closure is unproved", async () => {
-    const stopped = await profileStoppedAtPublishing(), { profileId } = stopped.backup;
+  it.each([
+    ["whose closure is unproved", "registered", "receipt", "probing", "profile-control-upgrade-browser-closure-unproved"],
+    ["recorded by another operation", "registered", "other", "observed", "profile-control-upgrade-browser-membership"],
+    ["for an unregistered person", "unregistered", "receipt", "observed", "profile-control-upgrade-browser-membership"],
+  ] as const)("refuses a planned browser root %s", async (_case, person, operation, phase, code) => {
+    const stopped = await profileStoppedAtPublishing(), profileId = person === "registered" ? stopped.backup.profileId : randomUUID();
     const browsers = z.looseObject({ nextHandle: z.number(), nextGeneration: z.number(), roots: z.array(z.unknown()) }).parse(stopped.receipt.browsers);
     const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}/browser`, directory: `profiles/${profileId}/browser/commands/sharepoint`,
       owner: { kind: "command", commandId: randomUUID(), requestDigest: "0".repeat(64), system: "sharepoint" }, sessionGeneration: 0, credentialFingerprint: null,
       launch: { launchId: randomUUID(), generation: browsers.nextGeneration, state: "closed" },
-      native: { operationId: stopped.receipt.operationId, launchId: randomUUID(), generation: browsers.nextGeneration + 1, source: { device: 0, inode: 0 },
-        priorLaunchDigest: "0".repeat(64), phase: "probing" } };
+      native: { operationId: operation === "receipt" ? stopped.receipt.operationId : randomUUID(), launchId: randomUUID(), generation: browsers.nextGeneration + 1,
+        source: { device: 0, inode: 0 }, priorLaunchDigest: "0".repeat(64), phase } };
     write(stopped.intent, { ...stopped.receipt, browsers: { ...browsers, nextHandle: browsers.nextHandle + 1, nextGeneration: browsers.nextGeneration + 2, roots: [...browsers.roots, root] } });
-    refuses(stopped, "profile-control-upgrade-browser-closure-unproved");
+    refuses(stopped, code);
   });
 });
