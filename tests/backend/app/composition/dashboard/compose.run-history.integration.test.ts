@@ -143,7 +143,7 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     const snapshot = () => [aHistory, bHistory].map(history => {
       using raw = new DatabaseSync(history.databasePath, { readOnly: true });
       return { rows: ["runs", "diagnostic_snapshots", "diagnostic_files", "deleted_runs", "commands", "command_audits"].map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()),
-        logs: raw.prepare("SELECT * FROM timeline_events WHERE run_id IS NOT NULL ORDER BY cursor").all(), file: readFileSync(history.path) };
+        logs: raw.prepare("SELECT * FROM run_evidence WHERE run_id IS NOT NULL ORDER BY cursor").all(), file: readFileSync(history.path) };
     });
     const refuseWithoutEffects = async (command: unknown, code: string, status: number) => {
       const before = snapshot();
@@ -171,11 +171,11 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     assert.equal(existsSync(bHistory.path), false); assert.equal(existsSync(aHistory.path), true);
     using aDb = new DatabaseSync(aHistory.databasePath, { readOnly: true });
     assert.equal(aDb.prepare("SELECT count(*) AS n FROM runs WHERE id=?").get(aHistory.runId)?.n, 1);
-    assert.equal(aDb.prepare("SELECT count(*) AS n FROM timeline_events WHERE id=?").get(aHistory.eventId)?.n, 1);
+    assert.equal(aDb.prepare("SELECT count(*) AS n FROM run_evidence WHERE id=?").get(aHistory.eventId)?.n, 1);
     assert.deepEqual(readFileSync(aHistory.path), beforeA?.file);
     using bDb = new DatabaseSync(bHistory.databasePath, { readOnly: true });
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM runs WHERE id=?").get(bHistory.runId)?.n, 0);
-    assert.equal(bDb.prepare("SELECT count(*) AS n FROM timeline_events WHERE id=?").get(bHistory.eventId)?.n, 0);
+    assert.equal(bDb.prepare("SELECT count(*) AS n FROM run_evidence WHERE id=?").get(bHistory.eventId)?.n, 0);
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM diagnostic_snapshots WHERE id=?").get(bHistory.bundleId)?.n, 0);
   } finally { await app?.stop(); await fixture.close(); }
 });

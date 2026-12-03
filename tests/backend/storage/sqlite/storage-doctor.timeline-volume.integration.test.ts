@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, afterEach, describe, it, vi } from "vitest";
-import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { startLoopDelayMonitor } from "../../../../src/backend/logs/loop-delay.js";
+import { afterAll, afterEach, describe, it } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { doctorAuthorityStorage as inspectStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -18,11 +17,6 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { boundProfileCredentials, createProfileFixtureSet, type BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase, doctorAuthorityStorage } from "../../../support/helpers/synthetic-storage-admission.js";
 
-vi.mock("node:perf_hooks", async importOriginal => ({
-  ...await importOriginal<typeof import("node:perf_hooks")>(),
-  monitorEventLoopDelay: () => ({ max: 250_000_000, enable() {}, disable() {}, reset() {} }),
-}));
-
 const profiles = createProfileFixtureSet();
 const heldProfiles: BoundProfileStorageFixture[] = [];
 afterAll(() => profiles.close());
@@ -30,8 +24,6 @@ afterEach(async () => {
   for (const profile of heldProfiles.splice(0)) await profile.close();
 });
 const clock = manualClock(new Date(NOW));
-/** The whole-timeline cap the doctor used to refuse at: `timeline-doctor-payload-limit-exceeded: 16777216 bytes`. */
-const OLD_WHOLE_TIMELINE_BYTES = 16 * 1024 * 1024;
 const PAGE_ROWS = 500;
 
 function run(index: number): RunRecord {
@@ -59,12 +51,12 @@ function rootEvent(record: RunRecord) {
   };
 }
 
-function taskSpan(record: RunRecord, t: "span.started" | "span.ended", index: number) {
+/** A gate span at the run root, which `state.db` keeps as run evidence; task spans live in the timeline log. */
+function gateSpan(record: RunRecord, ts = NOW) {
   const e = record.envelope;
   return {
-    t, kind: "task", ts: NOW, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId,
-    spanPath: `${e.traceId}/searching#${String(index)}`, parentSpanPath: e.traceId,
-    ...(t === "span.started" ? { name: "searching" } : { outcome: "done" }),
+    t: "gate.opened", ts, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId,
+    spanPath: e.traceId, gate: "approval",
   };
 }
 
@@ -73,7 +65,7 @@ const AUTHORITY_RECONSTRUCTION = {
   sourceAuthorityFingerprint: "a".repeat(64), priorStreamBytes: 0, priorStreamSha256: "b".repeat(64),
 } as const;
 
-async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<Record<string, unknown>>) => void, database: AuthorityDatabase) => void) {
+async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<Record<string, unknown>>) => void) => void) {
   const profile = await profiles.create(); heldProfiles.push(profile);
   const root = profile.stateRoot, authorityPath = profile.path;
   const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
@@ -82,7 +74,7 @@ async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<
     database.withAuthorityTransaction(() => {
       for (const record of runs) database.authority.runs.enqueue(record);
       const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-      write((event) => emitter.emit(event), database);
+      write((event) => emitter.emit(event));
     });
   } finally {
     database.close();
@@ -90,9 +82,7 @@ async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<
   const raw = new DatabaseSync(authorityPath, { readOnly: true });
   const totals = (() => {
     try {
-      return raw.prepare(`SELECT sum(length(CAST(payload_json AS BLOB)))
-          + (SELECT COALESCE(sum(length(CAST(payload_json AS BLOB))),0) FROM debug_events) AS bytes,
-        sum(kind <> 'note') AS inspected FROM timeline_events`).get() as { bytes: number; inspected: number };
+      return raw.prepare("SELECT count(*) AS inspected FROM run_evidence").get() as { inspected: number };
     } finally { raw.close(); }
   })();
   return {
@@ -107,17 +97,9 @@ async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<
 }
 
 describe("storage doctor on a long-lived timeline", () => {
-  it("stays healthy and reconciles every run past the old 16 MiB timeline cap", async () => {
+  it("stays healthy and reconciles every run past one page of run evidence", async () => {
     const runs = Array.from({ length: PAGE_ROWS + 20 }, (_, index) => run(index));
-    const f = await store(runs, (emit, database) => {
-      for (const record of runs) emit(rootEvent(record));
-      const debug = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test", writeStderr() {} });
-      for (let bytes = 0; bytes <= OLD_WHOLE_TIMELINE_BYTES; bytes += 60_000) {
-        debug.emit({ category: "boot", phase: "failed", correlationId: randomUUID(), area: "diagnostic-retention",
-          reason: "purge-failed", message: "m".repeat(60_000) });
-      }
-    });
-    assert.ok(f.totals.bytes > OLD_WHOLE_TIMELINE_BYTES, String(f.totals.bytes));
+    const f = await store(runs, emit => { for (const record of runs) emit(rootEvent(record)); });
     assert.ok(f.totals.inspected > PAGE_ROWS, String(f.totals.inspected));
     const report = await f.doctor();
     assert.equal(report.authority.state, "healthy");
@@ -160,50 +142,33 @@ describe("storage doctor on a long-lived timeline", () => {
     assert.equal(report.authorityUpgrades.state, "available");
   });
 
-  it("publishes a queued run when ordinary diagnostics already occupy 250 MiB", async () => {
+  it("publishes a queued run as evidence when ordinary diagnostics already occupy 250 MiB of dashboard.db", async () => {
     const record = run(0);
     const f = await store([record], () => {});
     const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
     try {
       const timeline = database.authority.timelineEvents;
-      const debugEvents = createDebugEventWriter({ repository: timeline, clock, build: "test" });
       fillDiagnosticBudget(DatabaseSync, f.authorityPath, timeline, clock);
-      const beforeStall = timeline.debugHighWaterMark();
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-      const monitorClock = manualClock(new Date(NOW));
-      const monitor = startLoopDelayMonitor({ clock: monitorClock, debugEvents });
+      const { stateRoot, admission } = f.profile;
+      const reader = openDashboardLogReader(stateRoot, admission.profileBinding, 250);
       try {
-        vi.advanceTimersByTime(1000);
-        assert.equal(timeline.debugHighWaterMark(), beforeStall);
+        const beforeRoot = reader.highWaterMark();
+        assert.ok(beforeRoot > 0);
         createTimelineEmitter({ repository: timeline, clock, pid: 4242 }).emit(rootEvent(record));
         const rows = timeline.page({ runId: record.envelope.runId });
         assert.equal(rows.length, 1);
         assert.equal(rows[0]?.payload.kind, "span");
-        const afterRoot = timeline.debugHighWaterMark();
-        const peer = new DatabaseSync(f.authorityPath);
-        try { peer.exec("DELETE FROM debug_events WHERE cursor<=500"); }
-        finally { peer.close(); }
-        monitorClock.advanceMonotonic(10_000);
-        vi.advanceTimersByTime(1000);
-        const resumed = timeline.debugPage({ after: afterRoot });
-        assert.equal(resumed.length, 1);
-        const payload = resumed[0].payload;
-        assert.equal(payload.kind, "debug");
-        assert.equal(payload.event.reason, "event-loop-stall");
-        assert.equal(payload.event.omitted, 1);
-      } finally { monitor.stop(); vi.useRealTimers(); }
+        assert.equal(reader.highWaterMark(), beforeRoot);
+      } finally { reader.close(); }
     } finally { database.close(); }
   });
 
   it("replays more than a page of pre-root events against a repaired root", async () => {
     const record = run(0);
     const pairs = PAGE_ROWS / 2 + 10;
-    const prepare = (endBeforeStart: boolean) => store([record], (emit) => {
-      for (let index = 1; index <= pairs; index += 1) {
-        emit(taskSpan(record, "span.started", index));
-        emit(taskSpan(record, "span.ended", index));
-      }
-      if (endBeforeStart) emit(taskSpan(record, "span.ended", pairs + 1));
+    const prepare = (outOfOrder: boolean) => store([record], (emit) => {
+      for (let index = 1; index <= pairs * 2; index += 1) emit(gateSpan(record));
+      if (outOfOrder) emit(gateSpan(record, new Date(Date.parse(NOW) - 1000).toISOString()));
       emit({ ...rootEvent(record), repair: AUTHORITY_RECONSTRUCTION });
     });
     const clean = await prepare(false);
@@ -211,7 +176,7 @@ describe("storage doctor on a long-lived timeline", () => {
     assert.deepEqual((await clean.doctor()).spanAuthority, { state: "reconciled", streamRunCount: 1, liveRunCount: 1, deleted: [] });
     const defect = (await (await prepare(true)).doctor()).spanAuthority;
     assert.equal(defect.state, "degraded");
-    assert.match(JSON.stringify(defect), /ends before its matching start/u);
+    assert.match(JSON.stringify(defect), /precedes the prior run event timestamp/u);
   });
 
   // Pre-root replay selects by the indexed run_id column; it relies on this refusal.
@@ -219,15 +184,15 @@ describe("storage doctor on a long-lived timeline", () => {
     const record = run(0);
     const f = await store([record], (emit) => {
       emit(rootEvent(record));
-      emit(taskSpan(record, "span.started", 1));
+      emit(gateSpan(record));
     });
     const raw = new DatabaseSync(f.authorityPath), eventId = randomUUID();
     try {
-      raw.prepare(`INSERT INTO timeline_events
+      raw.prepare(`INSERT INTO run_evidence
         (cursor,id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
         SELECT cursor+1,?,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,
           json_set(payload_json,'$.cursor',cursor+1,'$.eventId',?,'$.payload.event.runId',?)
-        FROM timeline_events WHERE kind='span.started'`).run(eventId, eventId, randomUUID());
+        FROM run_evidence WHERE kind='gate.opened'`).run(eventId, eventId, randomUUID());
       raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally { raw.close(); }
     const report = (await f.doctor()).spanAuthority;
