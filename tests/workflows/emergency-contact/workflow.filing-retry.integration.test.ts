@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, beforeEach, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -9,10 +9,13 @@ import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
 afterAll(world.releaseTemplates);
-type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+const options = { failures: 0, filingFailures: 1 };
+let template: Awaited<ReturnType<typeof world.prepareTemplate>>;
+type Fixture = Awaited<ReturnType<typeof world.reopenTemplate>>;
 let f: Fixture;
 // Both people Save; the first person's OnBase session open fails once, before any Import, and the parent is still open.
-beforeEach(async () => { f = await world.fixture({ failures: 0, filingFailures: 1 }); });
+beforeAll(async () => { template = await world.prepareTemplate(options); });
+beforeEach(async () => { f = await world.reopenTemplate(template, options); });
 const signal = () => new AbortController().signal;
 
 function people(fixture: Fixture) {
