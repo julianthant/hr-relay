@@ -10,7 +10,7 @@ valueFreeProtectedInput
 } from "../../../src/models/write-safety/protected-input.js";
 import { deriveCanonicalInputDigest } from "../../../src/models/run/start-plan.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
-import { SeparationWritePlanSchema } from "../../../src/rules/separations/write-plan.js";
+import { SeparationWritePlanSchema } from "../../../src/rules/separations/index.js";
 
 const timekeeper = ProtectedInputBindingSchema.parse({kind:"protected-store",inputPath:"timekeeperName",name:"timekeeperName",valueId:"10000000-0000-4000-8000-000000000001"});
 const document = ProtectedInputBindingSchema.parse({kind:"test-data-local",inputPath:"documentNumber",name:"separationsKualiFinalizationCanaryDocumentNumber",sourceId:"10000000-0000-4000-8000-000000000002"});

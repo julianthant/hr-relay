@@ -68,6 +68,27 @@ it('restores served rows: an old card reads as an inert line, a reply keeps its 
   assert.equal(JSON.stringify(state).includes('actionId'), false);
 });
 
+it('restores one usage-limit message with the served reset time and preserves the generic refusal without one', async () => {
+  const w = world(), store = await w.open(), id = store.chats.read()[0]?.id; assert.ok(id);
+  const history = w.server.repository, now = w.server.now(), text = 'ChatGPT usage limit reached. Try again at 2027-01-15 08:00:00 UTC.';
+  const parts = [{ kind: 'text' as const, runs: [{ kind: 'plain' as const, text }] }];
+  const send = (message: string, reply?: { id: string; kind: 'answer'; modelText: string; parts: typeof parts }) => {
+    const turn = history.accept({ conversationId: id, expectedRevision: history.conversation(id, now)?.revision ?? 0,
+      messageId: randomUUID(), text: message, modelText: message, subjectRef: null, attachments: [], proposalAnswer: null, now });
+    if (turn.state !== 'accepted') assert.fail('turn not accepted');
+    history.settle(turn, { delivery: 'refused', code: 'ASSISTANT_USAGE_LIMIT',
+      usage: { state: 'unavailable', reason: 'missing', callCount: 1, measuredCallCount: 0, partialInputTokens: 0, partialOutputTokens: 0, partialTotalTokens: 0 },
+      ...(reply === undefined ? {} : { reply }) }, now);
+    return turn.acceptedTurn.messageId;
+  };
+  const first = send('Explain', { id: randomUUID(), kind: 'answer', modelText: text, parts });
+  const second = send('Summarize');
+  assert.deepEqual((await store.outcome(id, first))?.text, text);
+  assert.deepEqual((await store.outcome(id, second))?.text, ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT);
+  assert.deepEqual(store.read(id)?.messages.map(message => message.text),
+    ['Explain', text, 'Summarize', ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT]);
+});
+
 it('imports drafts and a selected chat that is not first, retries a lost select response and deletes the old key only after readback', async () => {
   const w = world(), first = randomUUID(), second = randomUUID();
   w.bytes.set(w.key, JSON.stringify({ format: 1, profileId: w.server.profileId, chats: [oldChat(first, 'First'), oldChat(second, 'Second')], selected: second,

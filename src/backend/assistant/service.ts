@@ -141,6 +141,39 @@ class AssistantInferenceFenceError extends ChatGptAccountError {
   constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
 }
 
+type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
+  | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
+      assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
+      chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
+
+function turnReply(outcome: Turn, id: string, queued: boolean) {
+  if ("parts" in outcome) return { id, kind: "answer" as const, parts: outcome.parts, modelText: outcome.modelText,
+    ...(queued && outcome.navigation !== undefined ? { navigation: outcome.navigation } : {}) };
+  if ("reason" in outcome && outcome.refusalText !== undefined) {
+    const text = outcome.refusalText;
+    const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text }] }];
+    return { id, kind: "answer" as const, modelText: text, parts };
+  }
+  return undefined;
+}
+
+function keepStartedSessions(turn: Turn, sessions: readonly AssistantReplyPart[], assertCurrent: () => void): Turn {
+  if ("parts" in turn || "edit" in turn || sessions.length === 0) return turn;
+  // A lost provider reply after the start is incomplete; the started runs are already known.
+  const reason = "reason" in turn ? turn.reason : "ASSISTANT_RESPONSE_INCOMPLETE";
+  const text = ("reason" in turn ? turn.refusalText : undefined) ?? ASSISTANT_FAILURES[reason];
+  return { modelText: `Started ${String(sessions.length)} read-only session(s), then the reply failed: ${text}`, assertCurrent,
+    parts: [assistantFailurePart(ErrorCatalogCodeSchema.parse(reason), text), ...sessions] };
+}
+
+function modelRefusal(reason: AssistantFailureCode, error: unknown): Turn {
+  if (reason === "ASSISTANT_USAGE_LIMIT" && error instanceof ChatGptAccountError && error.resetAtSeconds !== undefined) {
+    const reset = new Date(error.resetAtSeconds * 1_000).toISOString().replace("T", " ").replace(".000Z", " UTC");
+    return { reason, refusalText: `ChatGPT usage limit reached. Try again at ${reset}.` };
+  }
+  return { reason };
+}
+
 /** Prepared read and session replacement; composition and the served wire switch together at C0. */
 export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
@@ -152,10 +185,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const skipped = new Map<string, Readonly<{ replyId: string; epoch: number; include: NonNullable<AssistantProposalDraft["include"]> }>>();
   const now = () => options.clock.now().toISOString();
   type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
-  type Turn = Readonly<{ reason: AssistantFailureCode }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
-    | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
-        assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
-        chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
   const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
     parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
     modelText: proposal.failure !== undefined ? "The proposal failed preflight."
@@ -337,8 +366,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         let reason = "reason" in outcome ? outcome.reason : undefined;
         const replyId = randomUUID();
         const revision = atomic(() => {
-          let reply = "parts" in outcome ? { id: replyId, kind: "answer" as const, parts: outcome.parts, modelText: outcome.modelText,
-            ...(queued === undefined || outcome.navigation === undefined ? {} : { navigation: outcome.navigation }) } : undefined;
+          let reply = turnReply(outcome, replyId, queued !== undefined);
           if ("edit" in outcome) {
             try {
               // The owner and local edit journal share a savepoint. The outer commit also saves the reply.
@@ -390,7 +418,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         if (settled) envelope = unavailable(closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_HISTORY_UNAVAILABLE");
         else try {
           const budgetRefusal = error instanceof AssistantHistoryRefusal && ["ASSISTANT_CHAT_FULL", "ASSISTANT_HISTORY_FULL"].includes(error.code);
-          envelope = settle(budgetRefusal ? { reason: error.code } : { uncertain: true });
+          const reason = !budgetRefusal ? undefined : "reason" in turn && turn.refusalText !== undefined ? turn.reason : error.code;
+          envelope = settle(reason === undefined ? { uncertain: true } : { reason });
         } catch (unavailableError) { envelope = unavailable(closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : failure(unavailableError, signal)); }
       }
       try { options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
@@ -436,12 +465,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       async function runTurn(): Promise<Turn> {
         const sessionParts: AssistantReplyPart[] = [];
         const turn = await modelTurn(sessionParts);
-        if ("parts" in turn || "edit" in turn || sessionParts.length === 0) return turn;
-        // A lost provider reply after the start is reported as incomplete; the started runs are already known.
-        const reason = "reason" in turn ? turn.reason : "ASSISTANT_RESPONSE_INCOMPLETE", text = ASSISTANT_FAILURES[reason];
-        return { modelText: `Started ${String(sessionParts.length)} read-only session(s), then the reply failed: ${text}`,
-          assertCurrent: signal.reason === operatorStop ? assertRetained : assertCurrent,
-          parts: [{ kind: "text", runs: [{ kind: "failure", code: ErrorCatalogCodeSchema.parse(reason), text: "Failed" }, { kind: "plain", text: `: ${text}` }] }, ...sessionParts] };
+        return keepStartedSessions(turn, sessionParts, signal.reason === operatorStop ? assertRetained : assertCurrent);
       }
       async function modelTurn(sessionParts: AssistantReplyPart[]): Promise<Turn> {
         try {
@@ -533,8 +557,12 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             assertAuthority();
             if (structureBytes(input) > MAX_HISTORY_BYTES) return { reason: "ASSISTANT_LIMIT" };
             const slot = calls.length; calls.push(undefined);
-            const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, () => {
-              try { assertAuthority(); } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
+            const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, recordedQuota => {
+              try {
+                // The account operation checks the new revision after its own quota write.
+                if (recordedQuota) assertCurrent();
+                else assertAuthority();
+              } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
             }));
             calls[slot] = turn.usage;
             assertAuthority();
@@ -612,7 +640,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         } catch (error) {
           if (signal.reason === operatorStop && !closure(error) && (!effectful || sessionParts.length > 0)) return { reason: "ASSISTANT_CANCELLED" };
           if (error instanceof ChatGptDeliveryUncertainError) return { uncertain: true };
-          return { reason: failure(error, signal) };
+          return modelRefusal(failure(error, signal), error);
         }
       }
     } catch (error) {

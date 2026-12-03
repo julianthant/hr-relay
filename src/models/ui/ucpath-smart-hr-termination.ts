@@ -9,10 +9,12 @@ import {
 } from "../../rules/identity/ids.js";
 import type { Eid, ElementId } from "../../rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
-import { UcpathTerminationTemplateSchema } from "../../rules/separations/termination-type.js";
+import { UcpathTerminationTemplateSchema, UcpathUsDateSchema } from "../../rules/separations/index.js";
 import type { MutationCapability, UiActionProof } from "./driver.js";
 import { UcpathApprovalStatusSchema, UcpathTransactionReceiptSchema } from "./ucpath-ss-smart-hr.js";
 import type { UcpathTransactionFindings } from "./ucpath-transaction-findings.js";
+
+export { UcpathUsDateSchema } from "../../rules/separations/index.js";
 
 /* ── Screens ─────────────────────────────────────────────────────────────── */
 
@@ -95,12 +97,6 @@ export const UCPATH_SMART_HR_IN_PROGRESS_NAME =
 /** A UCPath Action Reason as this repository names it; deliberately a plain non-empty string, so the driver resolves it against the control's own options and refuses unless exactly one matches. */
 export const UcpathActionReasonSchema = z.string().min(1).max(80);
 export type UcpathActionReason = z.infer<typeof UcpathActionReasonSchema>;
-
-/** PeopleSoft renders and accepts `MM/DD/YYYY` on every date field here. */
-export const UcpathUsDateSchema = z.string().regex(
-  /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/u,
-  "a UCPath Smart HR date is MM/DD/YYYY",
-);
 
 /** What a run asks for. The permanent key is EID + effective date (ref write-safety ). */
 export const UcpathTerminationTargetSchema = z.strictObject({

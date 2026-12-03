@@ -278,11 +278,11 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         message: prompt, ...(binding.subjectRef === undefined ? {} : { subjectRef: binding.subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}) }, request.abort.signal);
       if (envelope.receipt !== undefined) history?.receipt(envelope.receipt);
       if (!current()) return;
-      if (envelope.kind === 'delivery') {
-        await readBack({ type: 'settle', requestId, message: { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY } });
-        return;
+      const message: AssistantMessage = envelope.kind === 'result' ? presentResult(envelope.result, requestId)
+        : { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY };
+      if (envelope.kind === 'delivery' || (envelope.result.state === 'no-reply' && envelope.result.reason === 'ASSISTANT_USAGE_LIMIT' && envelope.receipt !== undefined)) {
+        return await readBack({ type: 'settle', requestId, message });
       }
-      const message = presentResult(envelope.result, requestId);
       notifyEdit(message);
       publish(assistantReducer(withoutChainPreview(), { type: "settle", requestId, message }));
       if (envelope.result.state === 'answered' && envelope.result.reply.navigation !== undefined) {

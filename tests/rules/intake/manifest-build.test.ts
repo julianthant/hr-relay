@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 
 import { RowRejectSchema } from "../../../src/models/intake/manifest.js";
-import { buildIntakeManifest, enqueueReadiness, rerunDiff } from "../../../src/rules/intake/manifest-build.js";
+import * as manifestBuild from "../../../src/rules/intake/manifest-build.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 
+const { buildIntakeManifest, enqueueReadiness, rerunDiff } = manifestBuild;
 const AT = "2026-08-05T18:00:00.000Z";
 const SOURCE = {
   artifactId: "aaaaaaaa-0000-4000-8000-000000000001",
@@ -64,6 +65,10 @@ function unmappedReject(sourceRow: number, rejectId: string) {
     reason: "Department has no confirmed assignment",
   });
 }
+
+it("exports only the three manifest entry points", () => {
+  assert.deepEqual(Object.keys(manifestBuild).sort(), ["buildIntakeManifest", "enqueueReadiness", "rerunDiff"]);
+});
 
 describe("buildIntakeManifest", () => {
   it("retains accepted inputs, correction history, and confirmed exclusions", () => {
