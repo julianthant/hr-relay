@@ -2,7 +2,7 @@ import { selectPreferredUcpathCandidate } from "../../../../rules/matching/ucpat
 import { matchesExactPersonName } from "../../../../rules/matching/name-match.js";
 
 import { PersonOrgDetailSchema, readPersonOrgEmploymentInstances, type PersonOrgDetail } from "./person-org-detail.js";
-import { UCPATH_PENDING_READ_RECIPES, UCPATH_PERSON_ORG_DETAIL_RECIPE } from "./ui-registry.js";
+import { UCPATH_PERSON_ORG_DETAIL_RECIPE } from "./ui-registry.js";
 import type { Locator, Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { z } from "zod";
@@ -317,9 +317,9 @@ export function assignmentDetailsToCells(
   ];
 }
 
-export function selectPreferredAssignmentDetails(
-  assignments: readonly PersonOrgAssignmentDetails[],
-): PersonOrgAssignmentDetails {
+export function selectPreferredAssignmentDetails<Assignment extends PersonOrgAssignmentDetails>(
+  assignments: readonly Assignment[],
+): Assignment {
   const selected = [...assignments].sort(comparePreferredAssignment)[0];
   if (selected === undefined) throw new Error("Person Org detail has no parsed assignment rows");
   return selected;
@@ -351,12 +351,12 @@ function toLastFirstName(fullName: string, lastName: string): string {
 
 function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true): readonly UcpathCandidate[] {
   const assignments = detail.instances.flatMap(({ cells, dates }) =>
-    cells.map(row => ({ assignment: deriveAssignmentDetailsFromCells(row), dates })));
+    cells.map(row => ({ ...deriveAssignmentDetailsFromCells(row), dates })));
   const rows = retainAssignments
-    ? assignments.filter(({ assignment }) => assignment.businessUnit === SAN_DIEGO_BUSINESS_UNIT)
-    : [{ assignment: selectPreferredAssignmentDetails(assignments.map(row => row.assignment)), dates: detail.instances[0].dates }];
+    ? assignments.filter(assignment => assignment.businessUnit === SAN_DIEGO_BUSINESS_UNIT)
+    : [selectPreferredAssignmentDetails(assignments)];
   const name = toLastFirstName(detail.displayedName, expectedLastName);
-  return rows.map(({ assignment, dates }) => UcpathCandidateSchema.parse({
+  return rows.map(({ dates, ...assignment }) => UcpathCandidateSchema.parse({
     emplId: detail.observedEid,
     name,
     department: assignment.department,
@@ -665,7 +665,7 @@ async function ensureEmploymentInstancesExpanded(
   return result;
 }
 
-async function extractDetail(assertCurrent: () => void, page: Page, retainAssignments?: true): Promise<PersonOrgDetail> {
+async function extractDetail(assertCurrent: () => void, page: Page): Promise<PersonOrgDetail> {
   assertCurrent();
   const eid = EidSchema.parse(await readRequiredText(assertCurrent,
     resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_DISPLAY),
@@ -680,7 +680,7 @@ async function extractDetail(assertCurrent: () => void, page: Page, retainAssign
   const employmentInstances = await ensureEmploymentInstancesExpanded(assertCurrent, page);
   assertCurrent();
   const instances = await readPersonOrgEmploymentInstances(assertCurrent, resolveUcpathElement(page, UCPATH_PERSON_ORG_ASSIGNMENTS_GRID),
-    page.frameLocator(UCPATH_PENDING_READ_RECIPES.frame), UCPATH_PERSON_ORG_DETAIL_RECIPE, OUTCOME_TIMEOUT_MS, retainAssignments);
+    UCPATH_PERSON_ORG_DETAIL_RECIPE);
   const result = PersonOrgDetailSchema.parse({
     observedEid: eid,
     displayedName,
@@ -738,7 +738,7 @@ async function visible(assertCurrent: () => void, locator: Locator): Promise<boo
   return result;
 }
 
-function createPlaywrightPersonOrgPage(assertCurrent: () => void, page: Page, retainAssignments?: true): PersonOrgPagePort {
+function createPlaywrightPersonOrgPage(assertCurrent: () => void, page: Page): PersonOrgPagePort {
   const navigateToSearch = async (): Promise<void> => {
     assertCurrent();
     await page.goto(PERSON_ORG_SUMMARY_URL, {
@@ -831,7 +831,7 @@ function createPlaywrightPersonOrgPage(assertCurrent: () => void, page: Page, re
       }
       if (outcome.kind === "detail") {
         assertCurrent();
-        const detail = await extractDetail(assertCurrent, page, retainAssignments);
+        const detail = await extractDetail(assertCurrent, page);
         assertCurrent();
         return { kind: "detail", detail };
       }
@@ -849,7 +849,7 @@ function createPlaywrightPersonOrgPage(assertCurrent: () => void, page: Page, re
       await resolveUcpathIndexedElement(page, UCPATH_PERSON_ORG_RESULT_DRILL_IN, rowIndex).click();
       assertCurrent();
       recordBrowserAction("clicked", UCPATH_PERSON_ORG_RESULT_DRILL_IN);
-      const result = await extractDetail(assertCurrent, page, retainAssignments);
+      const result = await extractDetail(assertCurrent, page);
       assertCurrent();
       return result;
     },
@@ -881,7 +881,7 @@ export async function searchPersonOrgOnPage(
   input: z.output<typeof SearchPersonOrgInputSchema>,
   retainAssignments?: true,
 ): Promise<SearchPersonOrgOutput> {
-  const result = await searchPersonOrgWithPagePort(assertCurrent, createPlaywrightPersonOrgPage(assertCurrent, page, retainAssignments), input, retainAssignments);
+  const result = await searchPersonOrgWithPagePort(assertCurrent, createPlaywrightPersonOrgPage(assertCurrent, page), input, retainAssignments);
   assertCurrent();
   return result;
 }
