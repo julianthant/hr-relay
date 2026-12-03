@@ -4,9 +4,9 @@ import { CellCoercionError } from "../../../src/models/fields/cell-coercion.js";
 import {
   CANONICAL_FIELD_IDS,
   canonicalField,
-  normalizeHeader,
   type CanonicalFieldId,
 } from "../../../src/models/fields/registry.js";
+import { normalizeHeader } from "../../../src/models/fields/header.js";
 import { IntakeTargetFieldIdSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 
 type FieldCases = readonly [
