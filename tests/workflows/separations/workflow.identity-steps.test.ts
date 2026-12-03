@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IdentityApprovalResultSchema } from "../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../src/rules/separations/index.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { registration } from "../../../src/workflows/separations/index.js";

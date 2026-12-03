@@ -46,26 +46,37 @@ function collectImports(source: ts.SourceFile, imports: ReadonlyMap<string, Set<
   visit(source);
 }
 
-function unusedExports(
+function importedNames(
   ruleFiles: readonly string[],
-  program: ts.Program,
   sources: Iterable<readonly [string, string]>,
-): Record<string, string[]> {
+): ReadonlyMap<string, Set<string>> {
   const imported = new Map(ruleFiles.map(file => [file, new Set<string>()]));
   const stems = ruleFiles.map(file => posix.basename(file, ".ts"));
   for (const [file, text] of sources) {
     if (!text.includes("\\") && !stems.some(stem => text.includes(stem))) continue;
     collectImports(ts.createSourceFile(file, text, ts.ScriptTarget.Latest), imported);
   }
+  return imported;
+}
 
+function exportedNames(program: ts.Program, file: string): string[] {
+  const source = program.getSourceFile(file);
+  assert.ok(source, `Cannot read separations rule ${file}`);
   const checker = program.getTypeChecker();
-  return Object.fromEntries(ruleFiles.map(file => {
-    const source = program.getSourceFile(file);
-    assert.ok(source, `Cannot read separations rule ${file}`);
-    const module = checker.getSymbolAtLocation(source);
-    const exports = module ? checker.getExportsOfModule(module).map(symbol => symbol.getName()) : [];
-    return [posix.basename(file), exports.filter(name => !imported.get(file)?.has(name)).sort()];
-  }));
+  const module = checker.getSymbolAtLocation(source);
+  return module ? checker.getExportsOfModule(module).map(symbol => symbol.getName()) : [];
+}
+
+function unusedExports(
+  ruleFiles: readonly string[],
+  program: ts.Program,
+  sources: Iterable<readonly [string, string]>,
+): Record<string, string[]> {
+  const imported = importedNames(ruleFiles, sources);
+  return Object.fromEntries(ruleFiles.map(file => [
+    posix.basename(file),
+    exportedNames(program, file).filter(name => !imported.get(file)?.has(name)).sort(),
+  ]));
 }
 
 const compilerOptions: ts.CompilerOptions = {
@@ -82,6 +93,15 @@ function* repoSources(): Iterable<readonly [string, string]> {
 }
 
 describe("separations rule exports", () => {
+  it("exports exactly the names imported from outside the rules folder", () => {
+    const index = `${RULES}/index.ts`;
+    const files = [index, ...Object.keys(FROZEN_UNUSED_EXPORTS).map(file => `${RULES}/${file}`)];
+    const sources = [...repoSources()].filter(([file]) => !file.startsWith(`${RULES}/`));
+    const imported = new Set([...importedNames(files, sources).values()].flatMap(names => [...names]));
+    const program = ts.createProgram([index], compilerOptions);
+    assert.deepEqual(exportedNames(program, index).sort(), [...imported].sort());
+  });
+
   it("keeps the exact per-file list of exports with no importer", () => {
     const files = Object.keys(FROZEN_UNUSED_EXPORTS).map(file => `${RULES}/${file}`);
     const program = ts.createProgram(files, compilerOptions);

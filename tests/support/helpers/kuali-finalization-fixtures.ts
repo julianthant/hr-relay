@@ -26,8 +26,11 @@ import {
 import { kualiFinalizationIdempotencyKey } from "../../../src/models/systems/kuali/save-separation-finalization.js";
 import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-job-summary.js";
 import { SeparationsMatchIdentity } from "../../../src/models/workflows/separations/match-identity.js";
-import { buildIdentityEvidencePacket, deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../src/rules/separations/write-plan.js";
+import {
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../src/rules/separations/index.js";
 import { SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { UcpathVerifyTerminationFilingPresent } from "../../../src/models/systems/ucpath/verify-termination-filing-present.js";
 import { SeparationsMatchDepartmentOption } from "../../../src/models/workflows/separations/match-department-option.js";

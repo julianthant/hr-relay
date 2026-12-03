@@ -6,7 +6,7 @@ import {
 import {
   buildIdentityEvidencePacket,
   deriveIdentityEvidenceDigest,
-} from "../../../rules/separations/identity-evidence.js";
+} from "../../../rules/separations/index.js";
 
 /** The decision packet, executed. Its two refusals only guard input coherence (subject match, emplIdSource vs document EID); everything else is DATA that reaches the operator. */
 export const matchIdentityTask = defineTask(SeparationsMatchIdentity, {

@@ -41,8 +41,7 @@ import {
   RunRecordSchema,
   RunStateSchema,
 } from "../../../models/run/record.js";
-import { RunExistenceSchema, RunRecordRefusalSchema } from "../../../models/config/authority.js";
-import { DeletedRunRecordSchema } from "../../../models/run/deleted-run.js";
+import { RunRecordRefusalSchema } from "../../../models/config/authority.js";
 import {
   FailureTerminalizationRequestSchema,
   SuccessTerminalizationRequestSchema,
@@ -344,38 +343,6 @@ export const CanonicalPurgeRequestSchema = z.strictObject({
   evidenceClass: z.literal("diagnostic-bundle"),
   bundleId: DiagnosticBundleIdSchema,
 });
-
-export const CanonicalRunMutationOutcomeSchema = z.union([
-  z.strictObject({ state: z.literal("applied"), run: RunRecordSchema }),
-  z.strictObject({ state: z.literal("applied-already"), run: RunRecordSchema }),
-  z.strictObject({
-    state: z.literal("applied-already"),
-    tombstone: DeletedRunRecordSchema,
-    appliedVersion: PositiveIntSchema,
-  }),
-  z.strictObject({ state: z.literal("refused"), refusal: RunRecordRefusalSchema }),
-]);
-
-export const CanonicalRunListOutcomeSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("listed"),
-    rows: z.array(RunRecordSchema),
-    cursor: CanonicalListRunsRequestSchema.shape.cursor.unwrap().optional(),
-  }),
-  z.strictObject({
-    state: z.literal("refused"),
-    refusal: z.strictObject({ reason: z.literal("cursor-stale") }),
-  }),
-]);
-
-export const CanonicalRunDeletionOutcomeSchema = z.union([
-  z.strictObject({
-    state: z.enum(["deleted", "applied-already"]),
-    tombstones: z.array(DeletedRunRecordSchema),
-  }),
-  z.strictObject({ state: z.literal("refused"), refusal: RunRecordRefusalSchema }),
-  RunExistenceSchema,
-]);
 
 export const CanonicalRunPurgeOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({
