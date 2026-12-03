@@ -14,6 +14,28 @@ async function openSearch(page: Page): Promise<void> {
   await read;
 }
 
+test("the themed shell places notifications at the top center and clips its desktop canvas", async ({ dashboard, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await dashboard.open();
+  const root = page.locator("[data-app-root]");
+  await expect(root).toHaveAttribute("data-demo-theme", /^(dark|light)$/u);
+  const viewport = root.locator('[data-slot="toast-viewport"]');
+  await expect(viewport).toHaveCSS("color-scheme", (await root.getAttribute("data-demo-theme")) ?? "");
+  await expect(viewport).toHaveCSS("position", "fixed");
+  await expect(viewport).toHaveCSS("pointer-events", "none");
+  expect(await viewport.evaluate(element => {
+    const { x, y, width } = element.getBoundingClientRect();
+    return { center: x + width / 2, top: y, width };
+  })).toEqual({ center: 640, top: 12, width: 320 });
+
+  await expect(root).toHaveCSS("height", "800px");
+  await page.setViewportSize({ width: 900, height: 650 });
+  await expect(root).toHaveCSS("width", "1024px");
+  await expect(root).toHaveCSS("height", "720px");
+  await expect(root).toHaveCSS("overflow-x", "hidden");
+  await expect(root).toHaveCSS("overflow-y", "hidden");
+});
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`shell at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -36,7 +58,10 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 test("the collapsed sidebar still opens a workflow and a data page", async ({ dashboard, failures, page }) => {
   failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
   await dashboard.open();
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  await collapse.hover();
+  await expect(page.getByRole("tooltip", { name: "Collapse sidebar" })).toBeAttached();
+  await collapse.click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   await dashboard.openWorkflow("Separations");
   await dashboard.openDataPage("Explorer");
