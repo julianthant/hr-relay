@@ -180,7 +180,8 @@ Paths in this table are relative to `src/backend/`.
 | `src/dashboard/assets/` and `src/dashboard/public/` | Bundled assets and static public files. The Logs preview lives under `public/logs-preview/`. |
 | `src/models/` | Browser-safe schemas, contracts, and API shapes. System and workflow task contracts live under `systems/` and `workflows/`; canonical fields and the shared spreadsheet field catalog live under `fields/`. `failures/error-origins.ts` owns the closed constructor-bound cause vocabulary and its value-free serializer shared by backend events and browser reports. `failures/error-catalog.ts` owns task-code normalization for durable failures and their served recovery declarations. It is the sole importer of the five private error row fragments for assistant and ChatGPT, profile and Duo, storage and workbooks, runs and workers, and remaining task codes. |
 | `src/models/dashboard/` | Import the served wire schema from its resource module, such as `projection.ts` for day projections or `run-detail.ts` for detail. |
-| `src/models/intake/` | Import `wire.ts` for intake HTTP contracts and `session.ts` for retained session facts. |
+| `src/models/intake/` | Import `wire.ts` for intake HTTP contracts, `session.ts` for retained session facts, and `manifest.ts` for durable and terminal manifest schemas. |
+| `src/rules/intake/` | `manifest-build.ts` owns manifest assembly, row rejection IDs, input hashes, rerun comparison, and enqueue readiness. `manifest-row-issues.ts` checks the row and totals invariants shared by both manifest schemas. |
 | `src/models/run/` | Import `record.ts` for authoritative run state or `summary.ts` for read-side run facts. |
 | `src/models/systems/` | Import the task contract named for the system and operation, such as `ucpath/search-person-org.ts`. |
 | `src/models/ui/` | Import `driver.ts` for the shared driver contract and operation modules such as `ucpath-hire.ts` for system-specific UI facts. |
