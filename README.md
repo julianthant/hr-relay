@@ -47,8 +47,9 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
 
-"Running" means I can start it from the dashboard today. "In review" means the workflow is built
-and waiting on a full dry run against the real systems before it is switched on.
+"Running" means I use it for real work today. "In review" means the workflow is built and on the
+dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
+touches real records. "Built" means the code is there and the dashboard does not offer it yet.
 
 ## How it works
 
@@ -254,9 +255,9 @@ sequenceDiagram
 | Writes and receipts | [`write-sequencer.ts`](src/backend/runtime/writes/write-sequencer.ts), [`evidence-receipt.ts`](src/backend/runs/provenance/evidence-receipt.ts) |
 | Live updates | [`run-queue-projection.ts`](src/backend/runs/projections/run-queue-projection.ts), [`dashboard-stream.ts`](src/backend/transports/http/subscriptions/dashboard-stream.ts), [`subscription.ts`](src/dashboard/client/subscriptions/subscription.ts) |
 
-A run is always in exactly one state, and the legal moves are a table in
-[`src/models/run/record.ts`](src/models/run/record.ts). A parked run holds no worker; answering it
-puts it back in the queue, and the next claim signs in again.
+A run is always in exactly one state, and every legal move is a table in
+[`src/models/run/record.ts`](src/models/run/record.ts). The diagram shows the main path. A parked
+run holds no worker; answering it puts it back in the queue, and the next claim signs in again.
 
 ```mermaid
 stateDiagram-v2
@@ -298,7 +299,7 @@ from the one that ran.
 
 ```mermaid
 flowchart TD
-  Definition["Workflow definition<br/>src/workflows/&lt;id&gt;/workflow.ts"] --> Descriptor["Compiled descriptor"]
+  Definition["Workflow definition<br/>a workflow.ts in its own folder"] --> Descriptor["Compiled descriptor"]
   Descriptor --> Executor["Run executor"]
   Tasks["Task implementations<br/>system · processing · workflow"] --> Executor
   Descriptor --> Explorer["Explorer: steps and sources"]
@@ -380,8 +381,8 @@ flowchart LR
   one per area: runs, people, workflows, spreadsheets, notifications, sessions, settings and more.
 - A proposal is text until I answer it with a short, explicit yes. Relay reads that yes itself; a
   model call can never count as one.
-- Each row is claimed once and must still match the plan I reviewed. The command kernel refuses any
-  assistant command that has no claim.
+- Each row is claimed once and must still match the plan I reviewed. Relay checks that again at the
+  moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow
   supports one. An outcome that cannot be proved is unknown and is never retried.
 
@@ -535,7 +536,7 @@ in [`AGENTS.md`](AGENTS.md).
 
 ```mermaid
 flowchart TD
-  Issue["GitHub issue<br/>one ticket, with owned paths and checks"] --> Coder["Coder agent<br/>own worktree, branch task/&lt;feature&gt;/&lt;lane&gt;"]
+  Issue["GitHub issue<br/>one ticket, with owned paths and checks"] --> Coder["Coder agent<br/>own worktree, own task branch"]
   Coder -->|push| FastCI["Task CI: the fast plan"]
   FastCI -->|red| Coder
   FastCI -->|green at this commit| Reviewer["Reviewer agent<br/>a different model from the coder"]
