@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { testProcessImport } from "../../../support/compiled-process.js";
-import { importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { importLocalDebugLog, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 
 const CRASH_MODULE = new URL("../../../../src/backend/app/bootstrap/process-crash.ts", import.meta.url).href;
@@ -20,7 +20,7 @@ function crash(root: string, body: string, processKind = "dashboard", args: stri
   `], { encoding: "utf8", timeout: 10_000 });
 }
 
-it("persists an uncaught dashboard exception without HR text for import at the next start and exits non-zero", async () => {
+it("persists an uncaught dashboard exception without HR text for import at the next start and exits non-zero", () => {
   const root = mkdtempSync(join(tmpdir(), "relay-process-crash-"));
   try {
     const hrText = "Synthetic employee River Example";
@@ -54,11 +54,10 @@ it("persists an uncaught dashboard exception without HR text for import at the n
     assert.equal(payload.event.message, undefined);
     assert.equal(payload.event.stack, undefined);
     const { repository, records } = debugTimelineFixture();
-    const append: Parameters<typeof importLocalDebugLogViaWriter>[1] = async record => { const receipt = repository.append(record); if (receipt.state === "queued") throw new Error("unexpected queued append"); return receipt.state; };
-    assert.equal(await importLocalDebugLogViaWriter(root, append), 1);
+    assert.equal(importLocalDebugLog(root, repository), 1);
     assert.deepEqual(records.map(record => record.payload), [payload]);
     assert.equal(existsSync(join(root, "logs", "boot.jsonl")), false);
-    assert.equal(await importLocalDebugLogViaWriter(root, append), 0);
+    assert.equal(importLocalDebugLog(root, repository), 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

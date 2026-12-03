@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -18,14 +17,10 @@ describe("stopped upgrade admission with an in-session backup", () => {
     const clock = manualClock(new Date("2026-11-16T09:00:00.000Z"));
     const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "upgrade-inventory" },
       clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
-    const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
-    await writer.ready;
-    let writerClosed = false;
-    const closeWriter = async () => { if (!writerClosed) { writerClosed = true; await writer.close(); } };
-    cleanups.push(async () => { await closeWriter(); database.close(); await bound.close(); });
+    cleanups.push(async () => { database.close(); await bound.close(); });
     const directory = join(bound.stateRoot, "backups", "authority");
     const sessionBackups = createSessionBackups({ admission: bound.admission, database, clock, directory });
-    try { expect(await sessionBackups.check()).toBe("taken"); } finally { sessionBackups.requestCancellation(); await sessionBackups.awaitCancellation(); await closeWriter(); }
+    try { expect(await sessionBackups.check()).toBe("taken"); } finally { sessionBackups.requestCancellation(); await sessionBackups.awaitCancellation(); }
     const names = readdirSync(directory).sort();
     const backup = names.find(name => name.endsWith(".session.sqlite"));
     expect(backup).toBeDefined();
