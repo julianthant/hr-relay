@@ -1,5 +1,6 @@
 import { createLoginContractTestWorld } from "../../../support/helpers/backend/login-contract-world.js";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { createDuoCeremonyGateFactory, DUO_CEREMONY_LEASE_POLL_MS, DuoCeremonyLeaseExpiredError, DuoCeremonyLeaseHeldError, DuoCeremonyReleaseFailedError } from "../../../../src/backend/runtime/gates/duo-ceremony-gate.js";
 import { DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
@@ -10,9 +11,10 @@ import type { DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-cer
 import { duoCeremonyGatesOver, FIXTURE_DUO_CREDENTIAL_KEY, FIXTURE_DUO_LEASE_GRACE_MS, FIXTURE_DUO_LEASE_SESSION_ACQUIRE_MS } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { FIXTURE_SESSION_ACQUIRE_MS, ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import type { DuoCeremonyLeaseRepository } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { workerSessionDiagnostics } from "../../../../src/backend/app/composition/worker-compose.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
+import { fillDiagnosticBudget } from "../../../support/helpers/backend/full-diagnostic-budget.js";
 import { TimelineDiagnosticBudgetError } from "../../../../src/models/events/timeline.js";
 
 const {WORKER_A, SYSTEM, NEED, T0, recipeFactory, managerFor, sharedAuthority, leaseRow, cleanup } = createLoginContractTestWorld();
@@ -63,14 +65,10 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const clock = manualClock(T0), scheduler = new ManualScheduler(clock);
     const database = await sharedAuthority(clock);
     const timeline = database.authority.timelineEvents;
-    const logs = captureLogs(database);
-    // The log writer owns the debug budget: at capacity it refuses an unpinned event and still takes a pinned one.
-    const full = { ...timeline, append: (input: unknown) => {
-      if (!(input as { payload: { event?: { pinned?: boolean } } }).payload.event?.pinned) throw new TimelineDiagnosticBudgetError();
-      return timeline.append(input);
-    } };
+    fillDiagnosticBudget(DatabaseSync, syntheticDatabasePath(database), timeline, clock);
     const before = timeline.highWaterMark();
-    const report = workerSessionDiagnostics(createDebugEventWriter({ repository: full, clock, build: "test" }));
+    const beforeDebug = timeline.debugHighWaterMark();
+    const report = workerSessionDiagnostics(createDebugEventWriter({ repository: timeline, clock, build: "test" }));
     const phases: string[] = [];
     const gate = createDuoCeremonyGateFactory({
       leases: database.authority.duoCeremonyLeases, credentialKey: FIXTURE_DUO_CREDENTIAL_KEY, clock, scheduler,
@@ -88,10 +86,10 @@ describe("two workers, one credential, one ceremony at a time", () => {
       assert.equal(leaseRow(database).state, "released");
       assert.deepEqual(phases, ["acquired", "released"]);
       assert.equal(timeline.highWaterMark(), before);
-      assert.deepEqual(logs.debug(), []);
+      assert.equal(timeline.debugHighWaterMark(), beforeDebug);
       report("duo", WORKER_A, { phase: "expired", correlationId: "fixture-expiry", pinned: true });
-      const [expiry] = logs.debug();
-      assert.ok(expiry?.payload.kind === "debug");
+      const [expiry] = timeline.debugPage({ after: beforeDebug });
+      assert.equal(expiry.payload.kind, "debug");
       assert.equal(expiry.payload.event.pinned, true);
     } finally { gate.dispose(); }
   });

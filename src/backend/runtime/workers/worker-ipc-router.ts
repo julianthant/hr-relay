@@ -52,14 +52,12 @@ export type IpcRouter = ReturnType<typeof createIpcRouter>;
 
 export function createWorkerLogReceiver(writer: Pick<LogWriter, "publish" | "flush">, send: (reply: WorkerLogAck) => void, onFault: (error: unknown) => void) {
   let received = 0, committed = 0, replyScheduled = false, drained = false;
-  const rows: Extract<WorkerLogAck, { kind: "worker-log-ack" }>["rows"] = [];
   return {
     receive(raw: unknown): void {
       const entry = WorkerLogMessageSchema.parse(raw);
       if (entry.kind === "worker-log-flush") {
         if (entry.throughSeq !== received) throw new Error("worker-log-flush-sequence-invalid");
         void writer.flush().then(() => {
-          if (committed < entry.throughSeq) { onFault(new Error("worker-log-flush-without-row-receipts")); return; }
           if (entry.final && received === entry.throughSeq) drained = true;
           send({ kind: "worker-log-flushed", requestId: entry.requestId, throughSeq: entry.throughSeq });
         }, onFault);
@@ -68,17 +66,14 @@ export function createWorkerLogReceiver(writer: Pick<LogWriter, "publish" | "flu
       if (entry.seq !== received + 1) throw new Error("worker-log-sequence-gap");
       drained = false;
       received = entry.seq;
-      writer.publish({ kind: "append", record: entry.record }, (error, result) => {
-        if (result === undefined || entry.seq !== committed + 1) {
-          onFault(error ?? new Error("worker-log-row-receipt-invalid")); return;
-        }
+      writer.publish({ kind: "append", row: entry.row }, error => {
+        if (error !== undefined) { onFault(error); return; }
         committed = entry.seq;
-        rows.push({ sequence: entry.seq, eventId: entry.record.eventId, result });
         if (replyScheduled) return;
         replyScheduled = true;
         queueMicrotask(() => {
           replyScheduled = false;
-          send({ kind: "worker-log-ack", throughSeq: committed, rows: rows.splice(0) });
+          send({ kind: "worker-log-ack", throughSeq: committed });
         });
       });
     },

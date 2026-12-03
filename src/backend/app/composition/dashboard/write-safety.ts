@@ -10,7 +10,7 @@ import type { createOperatorProjection } from "./queue.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";
 import { createTrustReadDependencies, resolveDashboardRunReceipt } from "./trust.js";
-import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { bindRunDetailReadLane } from "../../../runs/queries/run-detail.js";
 
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -33,9 +33,7 @@ export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
 
 export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   /** Seam for the run detail, logs and run panel lane reads. */
-  readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
-  /** Main-thread run detail's timeline: task spans and notes live only in timeline.db. */
-  timeline?: RunDetailQueryDeps["timeline"] }) {
+  readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void> }) {
   const { database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });
   const intakeProjections = {
@@ -54,8 +52,7 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
       return receipt;
     },
   };
-  const { timeline } = input;
-  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
+  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
   if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForLogBatch);
 
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };

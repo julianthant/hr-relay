@@ -72,8 +72,6 @@ describe("authority.health preflight and static recovery boundary", () => {
       "src/backend/storage/sqlite/generated-artifacts.ts",
       "src/backend/storage/sqlite/imported-artifacts.ts",
       "src/backend/storage/sqlite/isolated-history-store.ts",
-      "src/backend/storage/sqlite/log-database-maintenance.ts",
-      "src/backend/storage/sqlite/log-database-reconcile.ts",
       "src/backend/storage/sqlite/native-run-deletion.ts",
       "src/backend/storage/sqlite/notification-publications.ts",
       "src/backend/storage/sqlite/pre-build-run-deletion.ts",

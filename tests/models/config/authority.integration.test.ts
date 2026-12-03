@@ -201,7 +201,8 @@ afterAll(() => profiles.close());
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"
-        && !["database_states", "database_upgrades", ...uncomposed].includes(name))
+        // Debug rows are diagnostics: their append bumps no authority generation.
+        && !["database_states", "database_upgrades", "debug_events", ...uncomposed].includes(name))
       .map(({ name }) => name)
       .sort());
     assert.deepEqual(AUTHORITY_TABLE_REGISTRY.filter(({ name }) => uncomposed.includes(name)).map(({ name, classification }) => [name, classification]),
