@@ -54,11 +54,12 @@ function reportSamples(path: string) {
     const peakCpu = read.reduce((peak, next) => cpuMs(next.cpu) > cpuMs(peak.cpu) ? next : peak);
     const describe = (sample: z.infer<typeof sampleSchema>) => [
       read.indexOf(sample) + 1, ...[sample.wallMs, cpuMs(sample.cpu), cpuMs(sample.queryCpu)].map(value => Number(value.toFixed(2))),
-    ];
-    return `failure-patterns probe | trial ${trial + 1} | loaded=${trial >= unloadedTrials} | slices ${read.length} | slice/wall/CPU/query CPU ms | first ${describe(read[0])} | peak wall ${describe(peakWall)} | peak CPU ${describe(peakCpu)}`;
-  }).join("\n");
-  console.info(summaries);
-  assert.ok(monthReads.every(read => read.every(sample => sample.wallMs < 20)), `peak full served read slice remains under 20 ms\n${summaries}`);
+    ].join(",");
+    return [trial + 1, read.length, describe(read[0]), describe(peakWall), describe(peakCpu)].join("/");
+  }).join(" ");
+  const summary = `failure-patterns probe | trials 1–5 unloaded | trial/slices/first/peak wall/peak CPU | slice,wall,CPU,query CPU (ms) | ${summaries}`;
+  console.info(summary);
+  assert.ok(monthReads.every(read => read.every(sample => sample.wallMs < 20)), `peak full served read slice remains under 20 ms | ${summary}`);
 }
 
 function failureRows(seed: number, schemaHash: Fingerprint) {
