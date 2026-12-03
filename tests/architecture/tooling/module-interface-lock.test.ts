@@ -315,13 +315,14 @@ describe("module interface lock", () => {
     const sibling = `${folder}/onbase.ts`;
     const outside = "tests/outside.ts";
     const manifest = manifestSchema.parse(JSON.parse(readFileSync(MANIFEST_PATH, "utf8")));
+    const modules = manifest.modules.filter((module) => module.folder === posix.dirname(registry));
     const sources = new Map([
       [target, "export const onboardingRows = Object.freeze([]);"],
       [registry, 'import "./evidence-classification/onboarding.js";'],
       [sibling, 'import "./onboarding.js";'],
       [outside, `import "../${folder}/onboarding.js";`],
     ]);
-    assert.deepEqual(auditSources(manifest, sources), [
+    assert.deepEqual(auditSources({ modules, frozenReexportFiles: [] }, sources), [
       `${sibling}: imports private ${target}; import ${registry} instead.`,
       `${outside}: imports private ${target}; import ${registry} instead.`,
     ]);
