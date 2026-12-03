@@ -1,19 +1,18 @@
 import { nodeIdOfTaskSpanPath } from "../../runs/lifecycle/support.js";
-import {
-  activityMedian,
-  activityOutcomeClass,
-  type ActivityDayTotal,
-  type ActivityFailureStep,
-  type ActivityMedianDuration,
-  type ActivityOutcomeSplit,
+import type {
+  ActivityDayTotal,
+  ActivityFailureStep,
+  ActivityMedianDuration,
+  ActivityOutcomeSplit,
 } from "../../../models/dashboard/activity.js";
+import { activityMedian, activityOutcomeClass } from "../../../rules/activity/activity-stats.js";
 import { ErrorCodeSchema, NodeIdSchema, WorkflowIdSchema, type NodeId } from "../../../rules/identity/ids.js";
 import type { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 import type { z } from "zod";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { ActivityReportWireSchema, ACTIVITY_MEDIAN_ABSENT_REASON, ACTIVITY_SAMPLE_LIMIT,
   type ActivityAssistantUsage, type ActivityReportWire, type ActivityWorkflowTotal } from "../../../models/dashboard/activity.js";
-import { buildActivityVolumeBoundarySkeleton } from "../../../models/dashboard/activity-volume.js";
+import { buildActivityVolumeBoundarySkeleton } from "../../../rules/activity/activity-volume.js";
 import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js";
 import { TERMINAL_QUEUE_STATUSES } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";

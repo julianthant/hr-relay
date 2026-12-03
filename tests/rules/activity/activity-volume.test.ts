@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { ActivityReportSelectionSchema } from "../../../src/models/dashboard/activity-selection.js";
+import { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ActivityVolumeSchema } from "../../../src/models/dashboard/activity-volume.js";
 import {
-ACTIVITY_VOLUME_MAX_YEAR_BUCKETS,
-ActivityVolumeSchema,
-activityDatePartAtInstant,
-buildActivityVolumeBoundarySkeleton,
-chooseActivityVolumeGranularity,
-} from "../../../src/models/dashboard/activity-volume.js";
+  activityDatePartAtInstant,
+  buildActivityVolumeBoundarySkeleton,
+  chooseActivityVolumeGranularity,
+} from "../../../src/rules/activity/activity-volume.js";
 import { ActivityReportWireSchema } from "../../../src/models/dashboard/activity.js";
 type ActivityVolumeBoundarySkeleton = ReturnType<typeof buildActivityVolumeBoundarySkeleton>;
 

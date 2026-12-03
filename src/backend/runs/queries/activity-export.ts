@@ -1,11 +1,11 @@
 
+import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import {
   activityErrorRatePercent,
   activityReportCaveats,
   activityStatusRuns,
   activityWorkflowLabel,
-  type ActivityReportWire,
-} from "../../../models/dashboard/activity.js";
+} from "../../../rules/activity/activity-stats.js";
 
 import { spreadsheetCsvRow as row } from "../exports/spreadsheet-csv.js";
 
