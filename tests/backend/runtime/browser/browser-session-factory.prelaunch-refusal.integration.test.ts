@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { BrowserProfileAdmissionSchema, PlaywrightWorkerSessionFactory, type BrowserSessionFactoryOptions } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
@@ -27,14 +28,16 @@ function withFactory(body: (fixture: {
   factory: PlaywrightWorkerSessionFactory; profileDirectory: string;
   leases: ReturnType<typeof exclusiveLeaseFixture>["repository"]; launcher: ReturnType<typeof browser.fakeLauncher>;
 }) => Promise<void>, beginLaunch: (roots: BrowserRoots) => BrowserRoots["beginLaunch"]) {
-  return browser.withTempRuntime(async ({ config }) => {
+  return browser.withTempRuntime(async ({ config, root }) => {
     const { database, repository: leases } = exclusiveLeaseFixture(), launcher = browser.fakeLauncher();
     const { browserRoots, browserOwner } = mockBrowserRootPort();
-    const profileDirectory = workerProfileDirectory({ profileRoot: config.paths.browserProfileRoot, slotOrdinal: 1, system: "onbase" });
+    const profileRoot = join(root, "profiles");
+    const profileDirectory = workerProfileDirectory({ profileRoot, slotOrdinal: 1, system: "onbase" });
     const options: BrowserSessionFactoryOptions = {
       browserRoots: { ...browserRoots, beginLaunch: beginLaunch(browserRoots) },
       browserOwner: { ...browserOwner, database: { authority: { exclusiveSessionLeases: leases, runs } } as AuthorityDatabase },
-      config, clock, scheduler, isolation: rebuildRuntimeIsolation,
+      config: { ...config, paths: { ...config.paths, browserProfileRoot: profileRoot } },
+      clock, scheduler, isolation: rebuildRuntimeIsolation,
       protectedSecrets: protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }),
       newSessionId: randomUUID, assertCurrent() {}, slotOrdinal: () => 1,
       admitProfile: async identity => BrowserProfileAdmissionSchema.parse({ ...identity, profileRevision: 1, resetRequired: false }),
