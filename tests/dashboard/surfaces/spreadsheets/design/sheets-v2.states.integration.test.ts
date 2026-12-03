@@ -100,7 +100,10 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   const client = createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname;
     const isWrite = init?.method === 'POST';
-    if (isWrite) writes.push({ path, body: JSON.parse(String(init.body)) });
+    if (isWrite) {
+      assert.ok(typeof init.body === 'string');
+      writes.push({ path, body: JSON.parse(init.body) });
+    }
     const response = await app.request(String(url), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), host: 'localhost', origin: 'http://localhost' } });
     if (isWrite && writes.length === 1 && response.ok) throw new Error('Lost import response after commit');
     return response;
