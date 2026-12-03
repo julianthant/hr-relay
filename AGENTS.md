@@ -55,6 +55,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   by topic. Keep architecture, mocks, perf and types in their own trees; shared fixtures and
   helpers belong in `tests/support/`.
 - CI plans:
+  - Pushes to `feasibility/**` run typecheck and both architecture shards only. These scratch-only
+    branches have no PR or merge gate. Delete them after use.
   - Task pushes and other development PRs run the fast Ubuntu plan: plan, lint, static, privacy,
     three unit shards, two architecture shards, the affected integration shards (at most eight),
     `proof` and the `development` gate. Drafts run

@@ -42,25 +42,63 @@ const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
-    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
+    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**', 'feasibility/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
     expect(jobNames(development)).toEqual(["checks", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
-    expect(call).toContain("kind: fast");
+    const kind = call.match(/^ {6}kind: (.+)$/mu)?.[1];
+    assert.ok(kind);
+    expect(expression(kind, {}, { ref_name: taskBranch })).toBe("fast");
     expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
     const gate = job(development, "development");
-    expect(gate).toContain("name: development");
     expect(gate).toContain("needs: checks");
-    expect(gate).toContain("if: ${{ !cancelled() }}");
+    const name = gate.match(/^ {4}name: (.+)$/mu)?.[1];
+    const condition = gate.match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(name && condition);
+    expect(expression(name, {}, { ref_name: taskBranch })).toBe("development");
+    expect(expression(condition, {}, { ref_name: taskBranch })).toBe(true);
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
   });
 
-  it("scopes cancellation to newer pushes to the same task branch", () => {
+  it("scopes cancellation to newer pushes to the same branch", () => {
     const header = development.split("\njobs:\n")[0];
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
     expect(header).toContain("cancel-in-progress: true");
+  });
+
+  it("starts only the planner, typecheck and both architecture shards for feasibility pushes", () => {
+    const refName = "feasibility/ci-smoke";
+    const push = { ref_name: refName };
+    const kind = job(development, "checks").match(/^ {6}kind: (.+)$/mu)?.[1];
+    assert.ok(kind);
+    expect(expression(kind, {}, push)).toBe("feasibility");
+    const gate = job(development, "development");
+    const name = gate.match(/^ {4}name: (.+)$/mu)?.[1];
+    const gateCondition = gate.match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(name && gateCondition);
+    expect(expression(name, {}, push)).not.toBe("development");
+    expect(expression(gateCondition, {}, push)).toBe(false);
+
+    const plan = selectUsingAdapter("feasibility", "push", "", refName, {});
+    expect(plan.ubuntu.include).toEqual([
+      { suite: "architecture", shard: 1, shards: 2 },
+      { suite: "architecture", shard: 2, shards: 2 },
+    ]);
+    const needs = { changes: { result: "success", outputs: { plan: JSON.stringify(plan) } } };
+    expect(jobNames(checks).filter(name => {
+      const condition = job(checks, name).match(/^ {4}if: (.+)$/mu)?.[1];
+      return !condition || expression(condition, needs, { event_name: "push" }, "feasibility");
+    })).toEqual(["changes", "static", "ubuntu"]);
+    const commands = job(checks, "static").split(/\n {6}- /u).flatMap(step => {
+      const command = step.match(/^(?: {8})?run: (.+)$/mu)?.[1];
+      const condition = step.match(/^ {8}if: (.+)$/mu)?.[1];
+      return command && (!condition || expression(condition, needs, { event_name: "push" }, "feasibility")) ? [command] : [];
+    });
+    expect(commands).toEqual(["npm ci", "npm run typecheck -- --version", "npm run typecheck"]);
+    expect(() => selectUsingAdapter("feasibility", "push", "", taskBranch, {})).toThrow("Feasibility CI");
+    expect(() => selectUsingAdapter("feasibility", "pull_request", "development", refName, {})).toThrow("Feasibility CI");
   });
 
   it("selects task-branch push shards like a pull request, refuses other pushes", () => {
@@ -122,7 +160,7 @@ describe("development task push", () => {
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan,
         { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } } },
-        { event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
+        { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
       expect(run("success", positive)).toBe("success");
       for (const result of ["failure", "cancelled"]) {
         expect(run(result, positive)).toBe("failure");
@@ -344,7 +382,7 @@ function summary(workflow: string, name: string, plan: CiPlan, outcomes: Record<
   return result.status === 0 ? "success" : "failure";
 }
 
-function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", event: string, base: string, head: string, selectedFilters: Record<string, string>, draft = false, affected = none): CiPlan {
+function selectUsingAdapter(kind: CiPlan["workflow"], event: string, base: string, head: string, selectedFilters: Record<string, string>, draft = false, affected = none): CiPlan {
   const source = job(checks, "changes").match(/ {8}id: select[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
   assert.ok(source);
   const outputs: Record<string, string> = {};
