@@ -6,13 +6,14 @@ import { AppSettingsSchema, type AppSettings } from "../../../models/config/app-
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { SettingsInitializationAuditSchema } from "../../../models/config/settings-initialization.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { CommandRequestSchema, CommandAuditRecordSchema, deriveSettingsCommandFingerprint } from "../../../rules/commands/commands.js";
+import { CommandAuditRecordSchema, deriveSettingsCommandFingerprint } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { SettingsCurrentRecordSchema } from "../../../models/config/settings-current.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { commandFromRow } from "./command-record-row.js";
 
 export function authenticateSavedSettings(currentInput:unknown,commandInput:unknown,auditInput:unknown){
-  const current=SettingsCurrentRecordSchema.parse(currentInput),command=CommandRequestSchema.parse(commandInput),audit=CommandAuditRecordSchema.parse(auditInput);
+  const current=SettingsCurrentRecordSchema.parse(currentInput),command=parseCommand(commandInput),audit=CommandAuditRecordSchema.parse(auditInput);
   const result=audit.result;
   const target={family:"settings",revision:current.revision};
   if(command.family!=="settings" || command.type!=="apply-settings" || command.commandId!==current.commandId

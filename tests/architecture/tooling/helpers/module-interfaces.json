@@ -6,7 +6,8 @@
         "src/rules/commands/commands.ts",
         "src/rules/commands/command-groups.ts",
         "src/rules/commands/command-lifecycle.ts",
-        "src/rules/commands/lifecycle-command-id.ts"
+        "src/rules/commands/lifecycle-command-id.ts",
+        "src/rules/commands/parse-command.ts"
       ],
       "private": [
         "src/rules/commands/command-effects.ts",
