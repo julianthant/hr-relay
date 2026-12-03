@@ -2,46 +2,32 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
-import { openMainThreadTimelineLog } from "../../../src/backend/app/composition/dashboard/timeline-log-views.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectStartSteps } from "../../../src/backend/runs/start/step-selection.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-import { openLogDatabases } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
-import type { TimelineRepository } from "../../../src/models/events/timeline.js";
 import { EmergencyContactResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 
-const logClosers: (() => void)[] = [];
-let timeline: TimelineRepository | undefined;
-const world = createEmergencyContactRetryWorld(({ database, profile, path, stateRoot }) => {
-  const logs = openLogDatabases(path, stateRoot);
-  logClosers.push(logs.close, database.bindLogPublisher(mutation => { logs.apply([mutation]); }));
-  timeline = openMainThreadTimelineLog(database.authority.timelineEvents, stateRoot, profile.admission.profileBinding,
-    close => logClosers.push(close));
-});
-afterEach(async () => {
-  try { for (const close of logClosers.splice(0).reverse()) close(); }
-  finally { timeline = undefined; await world.cleanup(); }
-});
+const world = createEmergencyContactRetryWorld();
+afterEach(world.cleanup);
 const { descriptor } = workflowModuleOf("emergency-contact");
 const allSteps = projectStartSteps(descriptor).map(({ key }) => key);
 
 type Fixture = Awaited<ReturnType<typeof world.startWithSteps>>;
 
 function operatorDetail(f: Fixture) {
-  assert.ok(timeline);
   const { database, clock, resolve } = f;
   const stateRoot = f.harness.authority.stateRoot, reader = f.canonical.lifecycle, descriptors = { resolve };
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
-    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors, timeline });
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   projection.ingestFromTimeline();
-  return createOperatorRunDetail({ database, stateRoot, projection, timeline, runReader: reader, canonical: { database, reader, descriptors } });
+  return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
 }
 
 function queueMemberStatuses(f: Fixture) {
