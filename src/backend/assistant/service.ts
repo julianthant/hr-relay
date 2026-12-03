@@ -441,7 +441,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       }
       if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
       return AssistantM1RespondEnvelopeSchema.parse(envelope);
-      /** A typed yes: Relay runs the answered proposal's rows itself; no model call. */
       async function chainTurn(kind: "answer" | "retry"): Promise<Turn> {
         effectful = true;
         try {
