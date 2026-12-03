@@ -63,7 +63,7 @@ it.each([
     "a result row for another employee": wrongEmployee,
     "a detail for another transaction": wrongDetail,
     "an unsupported approval status": badStatus,
-    "a search that never settles": { ...settlementTimeout, evaluate: async () => settlementDiagnostic },
+    "a search that never settles": Object.assign(settlementTimeout, { evaluate: async () => settlementDiagnostic }),
     "a capped result list without the transaction": singleResultAutoDrillPage(otherTransaction, 0, undefined, "row", "none", cappedIds),
   };
   const driver = createUcpathPersonOrgDriver(assertCurrent, pages[scenario]);
@@ -89,6 +89,7 @@ it.each([
   assert.equal(logs.length, 1);
   assert.match(logs[0] ?? "", reason);
   assert.doesNotMatch(logs.join("\n"), /10000001|T00900000[12]|Portal-only status value/u);
-  assert.deepEqual(Reflect.get(result, "diagnostic"), diagnosticState === "captured" ? settlementDiagnostic
+  assert.ok("diagnostic" in result);
+  assert.deepEqual(result.diagnostic, diagnosticState === "captured" ? settlementDiagnostic
     : { state: "not-attempted", cause: "not-indeterminate-settlement" });
 });

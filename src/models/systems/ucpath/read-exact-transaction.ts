@@ -2,6 +2,7 @@ import { z } from "zod";
 import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import { UcpathApprovalStatusSchema, UcpathTransactionReceiptSchema } from "../../ui/ucpath-ss-smart-hr.js";
 import { UcpathSubmittedAtDisplaySchema } from "../../ui/ucpath-transaction-findings.js";
+import type { UcpathSsSmartHrSettlementDiagnostic } from "../../ui/ucpath-smart-hr-termination.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
 export const UcpathExactTransactionInput = z.strictObject({
@@ -19,6 +20,12 @@ export const UcpathExactTransactionResult = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("transaction-not-found") }),
 ]);
 export type UcpathExactTransactionResult = z.output<typeof UcpathExactTransactionResult>;
+
+export type UcpathExactTransactionRead = UcpathExactTransactionResult | Readonly<{
+  state: "unreadable";
+  reason: string;
+  diagnostic: UcpathSsSmartHrSettlementDiagnostic;
+}>;
 
 export const UcpathReadExactTransaction = defineTaskContract({
   id: taskId("ucpath/read-exact-transaction"),
