@@ -100,10 +100,10 @@ describe("canonical input snapshots", () => {
     const canonical = z.strictObject({ people: z.array(z.strictObject({
       name: z.string().overwrite(value => value.trim()),
     })) });
-    const samples = [{ people: [{ name: "Ada" }] }] as const;
-    assert.deepEqual(canonical.parse(input.parse(samples[0])), samples[0]);
+    const sample = { people: [{ name: "Ada" }] };
+    assert.deepEqual(canonical.parse(input.parse(sample)), sample);
     assert.throws(
-      () => defineCanonicalInput(input, canonical, samples),
+      () => defineCanonicalInput(input, canonical, [sample]),
       /must be transform-free.*canonicalInput\.people\[\]\.name uses overwrite/s,
     );
   });
