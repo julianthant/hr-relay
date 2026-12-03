@@ -17,7 +17,7 @@ import {
   SeparationsReadSeparationPlan
 } from "../../../../models/workflows/separations/read-separation-plan.js";
 import { planSeparationDates } from "../../../../rules/separations/separation-dates.js";
-import { KUALI_TERMINATION_TYPE_BLANK_OPTION, KUALI_TERMINATION_TYPE_OPTIONS, resolveTerminationType } from "../../../../rules/separations/termination-type.js";
+import { KUALI_TERMINATION_TYPE_BLANK_OPTION, KUALI_TERMINATION_TYPE_OPTIONS, resolveTerminationType } from "../../../../rules/separations/index.js";
 import type { StepProofSpec, WorkflowAuthor, WorkflowGroupOptions } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";

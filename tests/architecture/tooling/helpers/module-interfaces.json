@@ -35,9 +35,53 @@
       "frozenImports": []
     },
     {
+      "folder": "src/rules/separations",
+      "interfaces": [
+        "src/rules/separations/index.ts",
+        "src/rules/separations/separation-dates.ts"
+      ],
+      "private": [
+        "src/rules/separations/department-option.ts",
+        "src/rules/separations/employment-selection.ts",
+        "src/rules/separations/identity-approval.ts",
+        "src/rules/separations/identity-evidence.ts",
+        "src/rules/separations/job-summary-classification.ts",
+        "src/rules/separations/separation-subject.ts",
+        "src/rules/separations/termination-receipt.ts",
+        "src/rules/separations/termination-type.ts",
+        "src/rules/separations/write-plan.ts"
+      ],
+      "frozenImports": [
+        {
+          "importer": "src/backend/runs/queries/run-detail/gate-park.ts",
+          "target": "src/rules/separations/identity-approval.ts"
+        },
+        {
+          "importer": "src/backend/runs/queries/run-detail/gate-park.ts",
+          "target": "src/rules/separations/identity-evidence.ts"
+        },
+        {
+          "importer": "tests/support/fixtures/receipt-run-fixtures.ts",
+          "target": "src/rules/separations/identity-approval.ts"
+        }
+      ]
+    },
+    {
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
       "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
+      "private": [
+        "src/backend/systems/ucpath/driver/person-org-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-receipt-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-search-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-template-ui-registry.ts"
+      ],
+      "privateImporters": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
       "frozenImports": []
     },
     {
@@ -66,6 +110,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/run-detail.ts"],
+      "private": ["src/models/dashboard/run-detail/*.ts"],
       "frozenImports": []
     },
     {

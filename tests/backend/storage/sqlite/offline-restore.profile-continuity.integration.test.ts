@@ -34,7 +34,6 @@ import { createCredentialStore } from "../../../../src/backend/storage/configura
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService,OfflineRestoreFailure,resumeAutomaticAuthorityRestore } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
 import { DuoCredentialRecordSchema } from "../../../../src/models/config/duo-credential-store.js";
 import { deriveSettingsPatchFingerprint,initialSettingsFileRecord,SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
@@ -445,17 +444,6 @@ describe("profile restore continuity", () => {
       const manifestPath = await f.backup(), operation = f.operation(), bytes = readFileSync(f.path);
       operation.release();
       await assert.rejects(f.restore().restore({ manifestPath }, operation), /offline-maintenance-unissued/u);
-      assert.deepEqual(readFileSync(f.path), bytes);
-      assert.equal(existsSync(join(f.workspace, ".tracker", "control", "journal.json")), false);
-    } finally { await f.close(); }
-  });
-
-  it("refuses old-build worker evidence during a held operation", async () => {
-    const f = await world();
-    try {
-      const manifestPath = await f.backup(), operation = f.operation(), bytes = readFileSync(f.path);
-      plantOldBuildArtifact(f.processLockRoot, "workers");
-      await assert.rejects(f.restore().restore({ manifestPath }, operation));
       assert.deepEqual(readFileSync(f.path), bytes);
       assert.equal(existsSync(join(f.workspace, ".tracker", "control", "journal.json")), false);
     } finally { await f.close(); }

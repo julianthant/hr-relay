@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";

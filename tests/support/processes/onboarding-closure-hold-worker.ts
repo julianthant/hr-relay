@@ -8,7 +8,7 @@ import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/life
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { ProfileSessionRefusedError } from "../../../src/backend/profiles/profile-errors.js";
 

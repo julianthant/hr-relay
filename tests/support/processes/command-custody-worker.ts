@@ -7,7 +7,7 @@ import { z } from "zod";
 import { createBoundProfileFixture, boundProfileCredentials } from "../helpers/admission-fixture.js";
 import { createBrowserSessionFactoryFixtures } from "../helpers/browser/session-factory-fixtures.js";
 import { protectedSecretSource } from "../helpers/protected-secret-source.js";
-import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
 import { createCommandBrowserManager, CommandBrowserClosureError, CommandBrowserError } from "../../../src/backend/runtime/browser/command-browser.js";
 import { commandProfileDirectory, profileReservations } from "../../../src/backend/storage/browser-roots.js";
 import { BrowserRootsSchema } from "../../../src/backend/storage/browser-root-contract.js";
