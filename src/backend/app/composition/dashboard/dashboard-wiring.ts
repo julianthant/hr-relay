@@ -263,7 +263,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   const kernel = samples?.guard(nativeKernel) ?? nativeKernel;
 
-
   const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, running: workers.running, ensureRunning: workers.ensureRunning, setupRefusal: workers.setupRefusal,
     own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
   startupPending = startWorkerCapacity.startupPending;
@@ -317,6 +316,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
     workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
+    crossCheck: { workbooks: () => workbookLibrary, cancel: command => commands.submit(command) },
     chainStore: database.authority.assistantChains,
     watchStore: database.authority.assistantRunWatches,
     onRunChange: (runId, listener) => projection.onChange(change => {
