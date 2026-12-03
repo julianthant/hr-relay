@@ -36,6 +36,7 @@ function runtimeFor(admission: RuntimeAdmission, effects: string[]) {
 }
 
 function recordAuthorityCommits(effects: string[], describe: (database: AuthorityDatabase) => string = () => "settlement committed") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy forwards the database receiver.
   const transaction = AuthorityDatabase.prototype.withAuthorityTransaction;
   const transacting = new WeakSet<AuthorityDatabase>();
   vi.spyOn(AuthorityDatabase.prototype, "withAuthorityTransaction").mockImplementation(function (this: AuthorityDatabase, work) {
@@ -210,7 +211,7 @@ it("commits cold logout settlement before publishing completion and releasing st
     const runtime = runtimeFor(machine, effects);
     try {
       recordAuthorityCommits(effects);
-      const resume = AuthorityDatabase.resumePendingLogout;
+      const resume = AuthorityDatabase.resumePendingLogout.bind(AuthorityDatabase);
       vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockImplementation(async (...args) => {
         effects.push("cold settlement started");
         return recordStoppedLogout(await resume(...args), effects);
