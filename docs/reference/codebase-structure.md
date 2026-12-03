@@ -141,7 +141,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/` | Browser-system sessions, drivers, UI registries, and tasks. CRM, I-9, Kuali, New Kronos, OnBase, and UCPath have driver implementations. Old Kronos, ServiceNow, and SharePoint have session declarations and empty task stores with `unwired` drivers. I-9 owns name-based employee search and Section 2 summary reads; its UCOP login uses the shared UCSD SSO and backend Fast Duo path. |
 | `systems/crm/` | Import `task-registry.ts` for CRM tasks or `session-provider.ts` for its authenticated session. |
 | `systems/kuali/` | Import `task-registry.ts` for Kuali tasks or `session-provider.ts` for its authenticated session. |
-| `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. |
+| `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. The registry composes the RRSS identity, read, finalization, and Action List rows. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
 | `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. |
 | `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `ui-registry.ts` composes the Person Org, Smart HR template, Smart HR search and Smart HR receipt rows. `person-org-operation.ts` owns searches, identity checks, and assignment selection. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |
@@ -214,6 +214,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/storage/restore-eligibility.ts` | Whether one verified backup is restorable: its schema must be one automatic restore opens, the current authority must be inspectable and the backup must prove the current person. `backend/storage/sqlite/storage-doctor.ts` asks it per candidate. |
 | `src/rules/storage/upgrade-journal.ts` | Authority schema upgrade journal: the state derived from the `database_upgrades` rows and the transition table each writer checks before it appends `baseline` or `settled`. |
 | `src/rules/` | Import pure decisions from their owner, such as `runs/run-status.ts` for status or `time/clock.ts` for time. |
+| `src/rules/commands/` | Import request schemas, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-records.ts` holds records and results shared across families, and `command-effects.ts` classifies command effects. |
 | `src/rules/separations/` | Import `write-plan.ts` for the pure termination plan or `identity-evidence.ts` for identity matching. |
 | `src/rules/separations/separation-dates.ts` | Separation planning, timecard windows, and date reconciliation. |
 | `src/rules/time/separation-calendar.ts` | Separation date format validation, UTC calendar arithmetic, and Pacific calendar days. |
