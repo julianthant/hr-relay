@@ -217,7 +217,7 @@ const ControlUpgradeCommonSchema = z.strictObject({ schemaVersion: z.literal(3),
 export function controlUpgradeReceiptSchema<Browsers extends z.ZodType>(browsersSchema: Browsers) {
   const common = ControlUpgradeCommonSchema.extend({ browsers: browsersSchema });
   return z.discriminatedUnion("phase", [
-    common.extend({ phase: z.literal("preparing"), credentials: z.tuple([]), backups: z.tuple([]) }),
+    common.extend({ phase: z.literal("preparing"), browserStageDigest: DigestSchema.optional(), credentials: z.tuple([]), backups: z.tuple([]) }),
     common.extend({ phase: z.literal("backing-up"), browserStage: ControlUpgradeFileSchema, credentials: ControlUpgradeCredentialPlansSchema, backups: ControlUpgradeBackupsSchema }),
     common.extend({ phase: z.literal("publishing"), browserStage: ControlUpgradeFileSchema, credentials: ControlUpgradeCredentialPlansSchema, backups: ControlUpgradeVerifiedBackupsSchema }),
   ]);
@@ -241,9 +241,9 @@ const CONTROL_UPGRADE_TRANSITIONS = deepFreeze({
 export function controlUpgradeStep(phase: ControlUpgradePhase, event: ControlUpgradeEvent): "run" | "passed" | "refused" {
   return CONTROL_UPGRADE_TRANSITIONS[phase][event];
 }
-/** Credential publication and finish run only on a publishing receipt, whose every backup is verified. */
-const controlUpgradeRuns = (receipt: StoppedControlUpgradeReceipt, event: "publish-credentials" | "finish"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "publishing" }> =>
-  controlUpgradeStep(receipt.phase, event) === "run";
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "plan-browsers" | "stage-browsers"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "preparing" }>;
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "publish-credentials" | "finish"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "publishing" }>;
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: ControlUpgradeEvent): boolean { return controlUpgradeStep(receipt.phase, event) === "run"; }
 const GenerationSchema = z.number().int().nonnegative();
 const ProfileRestoreContextSchema = z.lazy(() => z.strictObject({ binding: ProfileDatabaseBindingSchema, continuity: ProfileContinuitySchema,
   credentials: CanonicalCredentialRestoreSnapshotSchema }));
@@ -2741,7 +2741,7 @@ function assertPriorRegistryLogicalBinding(locator: RuntimeLocator, prior: z.inf
 
 function priorControlUpgradeEvidence(locator: RuntimeLocator, prior: z.infer<typeof StoppedProfileContinuitySchema>, document = readProfileEvidence(join(locator.stateRoot, "machine", "profiles.json"), StoppedProfileRegistryDocumentSchema), plans: readonly { profileId: string; plan: CanonicalCredentialConversionPlan }[] = [], browsers?: StoppedBrowserRootsDocument, assertBinding = assertCanonicalProfileBinding): string {
   const browserPath = join(locator.stateRoot, "machine", "browser-roots.json");
-  if (lstatMaybe(browserPath) !== undefined && (browsers === undefined || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(browserPath, z.unknown()))) !== canonicalJsonStringify(publishedBrowserDocument(browsers)))) fail("profile-control-upgrade-browser-source-changed");
+  if (lstatMaybe(browserPath) !== undefined && (browsers === undefined || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(browserPath, z.unknown()))) !== publishedBrowserJson(browsers))) fail("profile-control-upgrade-browser-source-changed");
   if (prior.schemaVersion === 5 || prior.schemaVersion === 6) {
     assertPriorRegistryLogicalBinding(locator, prior, document);
     if (document.profiles.some(row => row.lifecycle !== "ready" || row.credentialState !== "saved") || plans.length !== 0) fail("profile-control-upgrade-pending-conversion-unsupported");
@@ -2891,9 +2891,9 @@ function convertedProfileRegistry(locator: RuntimeLocator, prior: z.infer<typeof
 function convertedProfileControl(locator: RuntimeLocator, _prior: z.infer<typeof StoppedProfileContinuitySchema>, document: ProfileRegistryDocument) {
   return profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document);
 }
-function publishedBrowserDocument(plan: StoppedBrowserRootsDocument): StoppedBrowserRootsDocument {
+function publishedBrowserJson(plan: StoppedBrowserRootsDocument): string {
   if (plan.roots.some(row => row.launch.state !== "closed" || row.native?.phase !== "observed")) fail("profile-control-upgrade-browser-closure-unproved");
-  return parseStoppedBrowserRootUpgradeSource({ ...plan, roots: plan.roots.map(({ native: _native, ...row }) => row) });
+  return canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource({ ...plan, roots: plan.roots.map(({ native: _native, ...row }) => row) }));
 }
 function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator, receipt: StoppedControlUpgradeReceipt,
   readRetained: (name: string) => z.infer<typeof RetainedControlUpgradeEntrySchema> = name => retainedControlUpgradeEntry(join(control, "profile-control-upgrades"), name, locator.installationId),
@@ -2910,8 +2910,8 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
     const expectedCredentials = receipt.prior.schemaVersion === 5 || receipt.prior.schemaVersion === 6 ? [] : receipt.document.profiles.map(row => row.profileId).sort();
     if (canonicalJsonStringify(receipt.credentials.map(row => row.profileId).sort()) !== canonicalJsonStringify(expectedCredentials)
       || canonicalJsonStringify(receipt.backups.map(row => row.profileId).sort()) !== canonicalJsonStringify(receipt.document.profiles.map(row => row.profileId).sort())) fail("profile-control-upgrade-plan-membership");
-    publishedBrowserDocument(receipt.browsers);
   }
+  const browserJson = receipt.phase === "preparing" && receipt.browserStageDigest === undefined ? undefined : publishedBrowserJson(receipt.browsers);
   const prefix = join(backupDirectory, receipt.operationId);
   privateDirectory(backupDirectory);
   const expectedNames = [...receipt.retained.map(row => row.name), ...receipt.backups.filter(row => lstatMaybe(join(backupDirectory, row.directory))).map(row => row.directory), ...["registry", "control", "marker"].map(role => `${receipt.operationId}.${role}.before.json`),
@@ -2937,14 +2937,15 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
   if (canonicalJsonStringify(readProfileEvidence(`${prefix}.registry.before.json`, StoppedProfileRegistryDocumentSchema)) !== canonicalJsonStringify(receipt.priorDocument)
     || canonicalJsonStringify(readProfileEvidence(`${prefix}.control.before.json`, StoppedProfileContinuitySchema)) !== canonicalJsonStringify(receipt.prior)) fail("profile-control-upgrade-backup-diverged");
   readProfileEvidence(`${prefix}.marker.before.json`, z.strictObject({ schemaVersion: z.literal(receipt.prior.schemaVersion + 1) }));
-  const browserPath = join(locator.stateRoot, "machine", "browser-roots.json"), browserStage = `${prefix}.browser.stage`;
+  const browserPath = join(locator.stateRoot, "machine", "browser-roots.json"), browserStage = `${prefix}.browser.stage`, stagedBrowser = lstatMaybe(browserStage);
   if (receipt.phase === "preparing") {
-    if (lstatMaybe(browserPath) || lstatMaybe(browserStage)) fail("profile-control-upgrade-publication-uncertain");
+    if (lstatMaybe(browserPath) || (stagedBrowser && receipt.browserStageDigest === undefined)) fail("profile-control-upgrade-publication-uncertain");
+    if (browserJson !== undefined && (receipt.browserStageDigest !== createHash("sha256").update(browserJson).digest("hex")
+      || (stagedBrowser && controlUpgradeFile(browserStage).digest !== receipt.browserStageDigest))) fail("profile-control-upgrade-browser-stage-changed");
   } else {
-    const path = lstatMaybe(browserStage) ? browserStage : browserPath;
-    if (!sameControlUpgradeFile(path, receipt.browserStage) || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown()))) !== canonicalJsonStringify(publishedBrowserDocument(receipt.browsers))) fail("profile-control-upgrade-browser-stage-changed");
-    if (lstatMaybe(browserStage) && lstatMaybe(browserPath)) fail("profile-control-upgrade-publication-uncertain");
-    if (!lstatMaybe(browserStage) && receipt.phase !== "publishing") fail("profile-control-upgrade-publication-uncertain");
+    const path = stagedBrowser ? browserStage : browserPath;
+    if (!sameControlUpgradeFile(path, receipt.browserStage) || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown()))) !== browserJson) fail("profile-control-upgrade-browser-stage-changed");
+    if (stagedBrowser ? lstatMaybe(browserPath) : receipt.phase !== "publishing") fail("profile-control-upgrade-publication-uncertain");
   }
   const stages = [[registryPath, `${prefix}.registry.stage`, receipt.priorRegistry, receipt.registryStage],
     [controlPath, `${prefix}.control.stage`, receipt.priorControl, receipt.controlStage],
@@ -2962,7 +2963,6 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
   readProfileEvidence(staged("marker", markerPath), z.strictObject({ schemaVersion: z.literal(10) }));
   return stages;
 }
-
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   if (!(lifetime instanceof RuntimeLifetimeLock)) fail("runtime-lifetime-required");
   lifetime.assertHeld();
@@ -3075,7 +3075,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
       if (pending !== undefined) {
         if (plan) fail("profile-control-upgrade-recovery-required");
         validateControl(pending);
-        if (controlUpgradeStep(pending.phase, "plan-browsers") === "passed") return;
+        if (!controlUpgradeRuns(pending, "plan-browsers") || pending.browserStageDigest !== undefined) return;
       }
       const prior = pending?.prior ?? readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
       const priorDocument = pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
@@ -3232,7 +3232,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
           withInstallationControl(control, () => {
             assertHeld();
             const receipt = readControlUpgradeReceipt(intentPath);
-            if (controlUpgradeStep(receipt.phase, "plan-browsers") !== "run" || canonicalJsonStringify(receipt.browsers) !== canonicalJsonStringify(expected)) fail("profile-control-upgrade-browser-plan-changed");
+            if (!controlUpgradeRuns(receipt, "plan-browsers") || receipt.browserStageDigest !== undefined || canonicalJsonStringify(receipt.browsers) !== canonicalJsonStringify(expected)) fail("profile-control-upgrade-browser-plan-changed");
             const next = parseStoppedBrowserRootUpgradeSource(document);
             if (next.schemaVersion !== expected.schemaVersion || next.installationId !== locator.installationId || next.revision !== expected.revision + 1
               || next.nextGeneration !== expected.nextGeneration || next.roots.length !== expected.roots.length) fail("profile-control-upgrade-browser-plan-changed");
@@ -3255,31 +3255,24 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
       try {
       const prepared = withInstallationControl(control, () => {
         held();
-        if (this.machineControlCurrent() && !this.upgradeIntentPresent()) {
-          const registrations = readMachineRegistry(control, locator, false);
-          const runtimeAccess = registrations.profiles.some(row => row.registration.onboardingCompletion === undefined)
-            ? "onboarding-incomplete" as const : "unchanged" as const;
-          return { state: "current" as const, runtimeAccess, profileCount: registrations.profiles.length };
-        }
-        assertMaintenanceCustodyAvailable("schema-upgrade");
-        const pending = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath) : undefined;
-        const registrations = pending?.priorDocument ?? readProfileEvidence(registryPath,
-          z.union([ProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentSchema]));
-        const runtimeAccess = registrations.profiles.some(row => row.registration.onboardingCompletion === undefined)
+        const current = this.machineControlCurrent(), hasIntent = this.upgradeIntentPresent();
+        if (!current || hasIntent) assertMaintenanceCustodyAvailable("schema-upgrade");
+        const pending = hasIntent ? readControlUpgradeReceipt(intentPath) : undefined;
+        const priorDocument = pending?.priorDocument ?? (current ? undefined : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema));
+        const profiles = (priorDocument ?? readMachineRegistry(control, locator, false)).profiles;
+        const runtimeAccess = profiles.some(row => row.registration.onboardingCompletion === undefined)
           ? "onboarding-incomplete" as const : "unchanged" as const;
+        if (priorDocument === undefined) return { state: "current" as const, runtimeAccess, profileCount: profiles.length };
         if (pending === undefined) {
-          if (this.machineControlCurrent()) return { state: "current" as const, runtimeAccess, profileCount: readMachineRegistry(control, locator, false).profiles.length };
-          const prior = readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
-          const document = readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
-          controlEvidence(prior, document);
-          if (plan) return { state: "planned" as const, runtimeAccess, profileCount: document.profiles.length };
+          controlEvidence(readProfileEvidence(controlPath, StoppedProfileContinuitySchema), priorDocument);
+          if (plan) return { state: "planned" as const, runtimeAccess, profileCount: profiles.length };
           fail("profile-control-upgrade-browser-preparation-required");
         }
         if (plan) fail("profile-control-upgrade-recovery-required");
         publicationProofs(pending.document.profiles);
         validateControl(pending);
-        if (controlUpgradeStep(pending.phase, "stage-browsers") === "passed") return { receipt: pending, runtimeAccess };
-        const browserDocument = publishedBrowserDocument(pending.browsers);
+        if (!controlUpgradeRuns(pending, "stage-browsers")) return { receipt: pending, runtimeAccess };
+        const { browserStageDigest, ...before } = pending;
         const credentials = pending.document.profiles.flatMap(profile => {
           const entry = inventoryProofs.get(profile.profileId); if (entry === undefined) fail("profile-control-upgrade-inventory-required");
           const inventory = readStoppedCredentialConversion(entry.proof, entry.claim);
@@ -3287,16 +3280,23 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
         });
         const backups = pending.document.profiles.map(profile => ({ profileId: profile.profileId, directory: `${pending.operationId}.${profile.profileId}.authority` }));
         // Reserve the fixed stage witness and each bounded 64 KB backup manifest before effects.
-        assertControlUpgradeReceiptCapacity({ ...pending, phase: "backing-up", credentials, backups }, 256 + backups.length * 64_128);
-        const stage = join(backupDirectory, `${pending.operationId}.browser.stage`);
-        writePrivateStage(stage, Buffer.from(canonicalJsonStringify(browserDocument))); fsyncPath(backupDirectory);
-        const receipt = StoppedControlUpgradeReceiptSchema.parse({ ...pending, phase: "backing-up", credentials, browserStage: controlUpgradeFile(stage), backups });
-        writeControlUpgradeReceipt(intentPath, receipt); validateControl(receipt);
+        const backingUp = { ...before, phase: "backing-up" as const, credentials, backups };
+        assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
+        const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
+        if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
+        if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
+        else fsyncPath(stage);
+        fsyncPath(backupDirectory);
+        const browserStage = controlUpgradeFile(stage);
+        if (browserStage.digest !== digest) fail("profile-control-upgrade-browser-stage-changed");
+        const receipt = StoppedControlUpgradeReceiptSchema.parse({ ...backingUp, browserStage });
+        validateControl(receipt); writeControlUpgradeReceipt(intentPath, receipt);
         return { receipt, runtimeAccess };
       });
-      if (!("receipt" in prepared)) return prepared;
+      if (prepared.receipt === undefined) return prepared;
       let receipt = prepared.receipt;
-      if (receipt === undefined) fail("profile-control-upgrade-evidence-missing");
       for (const row of receipt.backups) {
         const entry = inventoryProofs.get(row.profileId);
         if (entry === undefined) fail("profile-control-upgrade-inventory-required");
