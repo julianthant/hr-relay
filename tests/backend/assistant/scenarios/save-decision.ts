@@ -69,7 +69,7 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
         { runResults: { get: () => checked.proof, getSettlement: () => undefined, getInitialSettlement: () => undefined, refreshedSettlementVersion: () => undefined } }, identity);
     } });
     const selected: AssistantReadTool = { kind: "read", tier: "read", name: "read_fixture_runs",
-      description: "Read the synthetic waiting run and check run.", parameters: z.strictObject({}),
+      description: "Read the synthetic waiting run and check run.", parameters: z.strictObject({ scope: z.literal("waiting") }),
       output: z.strictObject({ run: referenceSchema("R"), check: referenceSchema("R") }), privacy: [],
       async invoke(_input, { references }) {
         const issue = (run: typeof parked, label: string) => references.issue("R", run.envelope.runId, label, run.envelope.runId, run.version);
@@ -101,7 +101,7 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
       { kind: "session", workflow: identity.id, entry: "Check the bound transaction" },
       { kind: "action", run: "[[R1.g1]]", action: "answer-save", checkFrom: 1 },
     ] }) : call("propose_run_action", { run: "[[R1.g1]]", action: "answer-save", check: "[[R2.g1]]" });
-    const script: unknown[] = [call("read_fixture_runs", {}), scenario === "model-bypass" ? call("recheck_write", {}) : operation];
+    const script: unknown[] = [call("read_fixture_runs", { scope: "waiting" }), scenario === "model-bypass" ? call("recheck_write", {}) : operation];
     const requests: string[] = [];
     account.setResponse(init => {
       assert.equal(typeof init.body, "string");
