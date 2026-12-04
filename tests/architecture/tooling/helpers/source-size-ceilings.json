@@ -32,7 +32,7 @@
     "src/backend/runs/exports/operator-xlsx-workbook.ts": 435,
     "src/backend/runs/lifecycle/delegation-admission.ts": 545,
     "src/backend/runs/lifecycle/run-record-service.ts": 1228,
-    "src/backend/runs/projections/run-queue-projection.ts": 933,
+    "src/backend/runs/projections/run-queue-projection.ts": 728,
     "src/backend/runs/provenance/evidence-receipt.ts": 1906,
     "src/backend/runs/provenance/task-provenance.ts": 453,
     "src/backend/runs/queries/activity-analytics.ts": 398,
@@ -537,7 +537,7 @@
   },
   "classes": {
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
-    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 47,
+    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 45,
     "src/backend/runtime/workers/worker-sessions.ts#WorkerSessionManager": 33,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,

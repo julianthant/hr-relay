@@ -1,25 +1,14 @@
-import { createHash } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
-import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
 import { runStatePresentation } from "./run-state-presentation.js";
-import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { z } from "zod";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
-import {
-  QueueStatusSchema,
-  type DashboardDayWire,
-  type QueueSurfaceWire,
-} from "../../../models/dashboard/projection.js";
+import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
-import { DashboardDayPatchSchema, QueueDayCountsSchema } from "../../../models/dashboard/subscription.js";
-import { RowRevisionSchema } from "../../../models/dashboard/primitives.js";
+import { DashboardDayPatchSchema } from "../../../models/dashboard/subscription.js";
 import {
-  LocalDateSchema,
   ProjectionCursorSchema,
-  IsoInstantSchema,
-  RunIdSchema,
   type Fingerprint,
   type BrowserSystemId,
   type IsoInstant,
@@ -34,11 +23,20 @@ import { readTimelineRecords, timelineSpanLocation } from "../../storage/events/
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { RunTimelineFold, type ProjectedRunLogSnapshot, type RunFoldRecord } from "./run-timeline-fold.js";
 import { readQueueActivity, type QueueActivityDeps } from "./run-queue-projection/projection-activity.js";
-import { buildQueueDay } from "./run-queue-projection/projection-day-builder.js";
+import { QueueDayCache } from "./run-queue-projection/projection-day-cache.js";
+import {
+  QueueDayReads,
+  type DashboardDayLane,
+  type DashboardDayRead,
+  type DashboardDayReadOptions,
+  type PublishedSurface,
+} from "./run-queue-projection/projection-day-reads.js";
 import { openQueueRowRead, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
 import { projectQueueRow } from "./run-queue-projection/projection-rows.js";
-import type { CachedQueueDay, QueueDayPatch, RunQueueProjectionHealth } from "./run-queue-projection/projection-types.js";
+import type { FoldCursor, RunQueueProjectionHealth } from "./run-queue-projection/projection-types.js";
 
+export { decodeLaneDay, queueRowBasis } from "./run-queue-projection/projection-day-reads.js";
+export type { DashboardDayLane, DashboardDayRead, QueuePatchBasis } from "./run-queue-projection/projection-day-reads.js";
 export type { ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
 export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
 
@@ -55,102 +53,9 @@ export interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly replica?: true;
 }
 
-/* ── the day as a lane serves it ─────────────────────────────────────────── */
-
-/** A served row's identity and status: what main records as published from a day it did not build itself. */
-const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema });
-export type PublishedSurface = z.infer<typeof PublishedSurfaceSchema>;
-
-const QueueRowBasisSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema,
-  rowRevision: RowRevisionSchema, fingerprint: z.string().length(64) });
-const QueuePatchBasisSchema = z.strictObject({
-  shared: z.string().length(64),
-  rows: z.array(QueueRowBasisSchema),
-  counts: QueueDayCountsSchema,
-});
-export type QueuePatchBasis = z.infer<typeof QueuePatchBasisSchema>;
-
-function queueFingerprint(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-export function queueRowBasis(row: QueueSurfaceWire): z.infer<typeof QueueRowBasisSchema> {
-  return { runId: row.runId, status: row.status, rowRevision: row.rowRevision, fingerprint: queueFingerprint(row) };
-}
-
-const LaneDayFactsSchema = z.strictObject({
-  /** The timeline position the day's fold reached, in the snapshot its rows were read in. */
-  position: z.number().int().nonnegative(),
-  surfaces: z.array(PublishedSurfaceSchema),
-  /** Whether this read built the day, rather than reusing one it had cached. */
-  built: z.boolean(),
-  patchBasis: QueuePatchBasisSchema.optional(),
-});
-export type LaneDayFacts = z.infer<typeof LaneDayFactsSchema>;
-/** The day without main's envelope stamp. The lane never names a projection cursor or generation. */
-export type UnstampedDayWire = Omit<DashboardDayWire, "projectionGeneration" | "snapshotCursor">;
-
-/** The lane body: `{"d":<unstamped day>,"f":<facts>}`, serialized once where it was built. */
-export function laneDayBody(day: DashboardDayWire, facts: Omit<LaneDayFacts, "patchBasis">): { d: UnstampedDayWire; f: LaneDayFacts } {
-  const { projectionGeneration: _generation, snapshotCursor: _cursor, ...unstamped } = day;
-  const { queueSurfaces, attemptHistory, monthCounts, workflowCounts, statusCounts, ...shared } = unstamped;
-  return { d: unstamped, f: { ...facts,
-    patchBasis: { counts: { monthCounts, workflowCounts, statusCounts }, rows: queueSurfaces.map(queueRowBasis),
-      // Attempt times are validated against each row. Their membership and order are independent facts.
-      shared: queueFingerprint([shared, monthCounts, attemptHistory?.map(entry => entry.runId)]) } } };
-}
-
-const LANE_DAY_HEAD = "{\"d\":";
-const LANE_DAY_FACTS = ",\"f\":";
-
-/** Splits a lane body without parsing the day: the facts are the body's last member, and no key inside them is `f`. */
-export function decodeLaneDay(body: string): { dayJson: string; facts: LaneDayFacts } {
-  const split = body.lastIndexOf(LANE_DAY_FACTS);
-  if (!body.startsWith(LANE_DAY_HEAD) || !body.endsWith("}") || split <= LANE_DAY_HEAD.length) throw new Error("queue-day-lane-body-unverified: frame");
-  const facts = LaneDayFactsSchema.parse(JSON.parse(body.slice(split + LANE_DAY_FACTS.length, -1)));
-  return { dayJson: body.slice(LANE_DAY_HEAD.length, split), facts };
-}
-
-/**
- * Main's stamp, spliced into the lane's day after its two leading members, in the wire's own key order. A body whose
- * leading members are not exactly this day and descriptor set is refused, never re-serialized.
- */
-export function stampDashboardDay(dayJson: string, stamp: Readonly<{ day: string; descriptorHash: string; generation: number; cursor: ProjectionCursor }>): string {
-  const head = `{"day":${JSON.stringify(stamp.day)},"descriptorHash":${JSON.stringify(stamp.descriptorHash)},`;
-  if (!dayJson.startsWith(head) || !dayJson.endsWith("}")) throw new Error("queue-day-lane-body-unverified: head");
-  return `${head}"projectionGeneration":${JSON.stringify(stamp.generation)},"snapshotCursor":${JSON.stringify(stamp.cursor)},${dayJson.slice(head.length)}`;
-}
-
-/** The navigation lane's day read, as the projection calls it. */
-type DashboardDayReadOptions = Readonly<{ slot?: Readonly<{ subscriberId: string; slot: string }>; signal?: AbortSignal; initialSnapshot?: true }>;
-export interface DashboardDayLane {
-  read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null }>>;
-  /** The current process-facts revision; a reply built at another revision is discarded. */
-  processRevision(): number;
-}
-
-/** A day read at a dispatch: its body, the generation and cursor main held when it asked, and whether it still holds. */
-export interface DashboardDayRead {
-  readonly dayJson: string;
-  readonly facts: LaneDayFacts;
-  readonly generation: number;
-  /** The cursor main held when it asked; everything main published at or below it is in the day. */
-  readonly dispatchCursor: number;
-  /** Built from main's own fold in the dispatching turn, so it is framed at its dispatch cursor with no fold mapping. */
-  readonly foldedHere: boolean;
-  /** The day as built here, stamped at the dispatch cursor; a lane read carries none. */
-  readonly wire: DashboardDayWire | undefined;
-  /** False once the projection generation or the process facts moved past the read. */
-  current(): boolean;
-}
-
-/** Where main's fold stood when the lane's position `T` was reached. */
-export type FoldCursor = { readonly state: "at"; readonly cursor: number } | { readonly state: "ahead" | "evicted" };
-
 /** One ingest of main's fold: the timeline position it reached and the cursor before and after its envelopes. */
 interface FoldMark { readonly position: number; readonly before: number; after: number }
 const FOLD_MARK_LIMIT = 1024;
-const DAY_LANE_ATTEMPTS = 3;
 
 type ProjectionCursor = z.infer<typeof ProjectionCursorSchema>;
 
@@ -167,8 +72,6 @@ interface CanonicalProjectionSnapshot {
   readonly byId: ReadonlyMap<string, RunRecord>;
   readonly children: ReadonlyMap<string, readonly RunRecord[]>;
 }
-
-const DAY_CACHE_LIMIT = 16;
 
 const PROJECTION_SPAN_TYPES = [
   "run.queued", "run.claimed", "run.requeued", "span.started", "span.ended",
@@ -221,9 +124,8 @@ export class RunQueueProjection {
   #foldState = new RunTimelineFold();
   readonly #listeners = new Set<(change: RunQueueProjectionChange) => void>();
   readonly #notifiedRows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
-  readonly #dayCache = new Map<string, CachedQueueDay>();
-  /** Day builds so far, so a lane read can report whether it built its day or reused a cached one. */
-  #dayBuilds = 0;
+  readonly #dayCache: QueueDayCache;
+  readonly #dayReads: QueueDayReads;
 
   #timelineCursor = 0;
   #authorityPosition = 0;
@@ -247,6 +149,16 @@ export class RunQueueProjection {
   constructor(deps: RunQueueProjectionDeps) {
     this.#deps = deps;
     this.#generationValue = Math.max(1, Math.trunc(deps.clock.nowMs()));
+    this.#dayCache = new QueueDayCache(deps, { cursor: () => this.cursor(), generation: () => this.#generationValue });
+    this.#dayReads = new QueueDayReads(deps, {
+      health: () => this.#health,
+      baseline: () => ({ generation: this.#generationValue, cursor: this.#cursorValue, position: this.#authorityPosition }),
+      buildDay: day => this.buildDashboardDayWire(day),
+      buildCount: () => this.#dayCache.buildCount(),
+      foldCursor: position => this.foldCursor(position),
+      whenFolded: (position, signal) => this.whenFolded(position, signal),
+      recordPublishedDay: (day, surfaces) => this.recordPublishedDay(day, surfaces),
+    });
     this.#workerAuthorityFingerprint = this.#captureSharedAuthorityFingerprint();
   }
 
@@ -281,7 +193,7 @@ export class RunQueueProjection {
     this.#cursorValue += 1;
     const next = this.cursor();
     // A minted cursor changes no row; a cached day stays current and is restamped when served.
-    for (const cached of this.#dayCache.values()) if (cached.cursor === previous) cached.cursor = next;
+    this.#dayCache.restamp(previous, next);
     return next;
   }
 
@@ -609,11 +521,7 @@ export class RunQueueProjection {
   /** Publishes day changes and reports which runs they carried. A snapshot carries every run. */
   #notify(affected: { runIds: readonly string[]; workerChanged: boolean }): void {
     if (affected.workerChanged) this.#dayCache.clear();
-    else {
-      for (const cached of this.#dayCache.values()) {
-        for (const id of affected.runIds) cached.refreshedRuns.add(id);
-      }
-    }
+    else this.#dayCache.invalidate(affected.runIds);
     if (this.#deps.replica === true) return;
     const publications = this.#deps.reader.withRunTreeSnapshot([], () => {
       const patches: { day: string; patch: z.infer<typeof DashboardDayPatchSchema> }[] = [];
@@ -761,60 +669,7 @@ export class RunQueueProjection {
     if (this.#health.state === "degraded") {
       throw new ProjectionDegradedError(`the run/queue projection is degraded and refuses to serve counts: ${this.#health.lastError ?? "unknown"}`);
     }
-    const parsedDay = LocalDateSchema.parse(day);
-    const summaries = this.#deps.reader.summaries;
-    const saved = this.#dayCache.get(parsedDay);
-    const cursor = this.cursor();
-    const current = saved?.wire.projectionGeneration === this.#generationValue && saved.cursor === cursor ? saved : undefined;
-    const atCursor = (wire: DashboardDayWire): DashboardDayWire => wire.snapshotCursor === cursor ? wire : Object.freeze({ ...wire, snapshotCursor: cursor });
-    if (this.#deps.replica !== true && current !== undefined && current.refreshedRuns.size === 0) {
-      // Classify a changed journal only inside the snapshot that will consume it.
-      const revision = this.#deps.authority.checkDaySources?.(parsedDay, current.sources.through);
-      const now = this.#deps.clock.nowMs();
-      if (revision?.kind === "unchanged" && current.builtAt <= now && now < current.validUntil) {
-        current.wire = atCursor(current.wire);
-        return current.wire;
-      }
-    }
-    this.#dayCache.delete(parsedDay);
-    const read = (): { wire: DashboardDayWire; cache?: CachedQueueDay } => {
-      const now = this.#deps.clock.nowMs();
-      // Sample the rebuild position in the same snapshot as its rows.
-      const previous = current !== undefined && current.builtAt <= now && now < current.validUntil ? current : undefined;
-      const revision = summaries === undefined ? undefined : this.#deps.authority.checkDaySources?.(parsedDay, previous?.sources);
-      if (previous !== undefined && revision?.kind === "unchanged" && previous.refreshedRuns.size === 0) {
-        const wire = atCursor(previous.wire);
-        return { wire, cache: { ...previous, wire, sources: { ...previous.sources, through: revision.through } } };
-      }
-      let patch: QueueDayPatch | undefined;
-      if (previous !== undefined && revision?.kind === "runs") {
-        const affected = new Set(revision.runIds);
-        if ([...previous.refreshedRuns].every(id => affected.has(id))) {
-          const sameWorkers = previous.workerKey === this.#workerSurfaceKey(previous.wire.workerAuthority.members);
-          patch = { previous, affected, dayRunIds: revision.dayRunIds, countDays: revision.countDays, sameWorkers };
-        }
-      }
-      this.#dayBuilds += 1;
-      const { wire, sources, reusable } = buildQueueDay({ day: parsedDay, patch, deps: this.#deps,
-        stamp: () => ({ descriptorHash: this.#deps.descriptorSetHash, projectionGeneration: this.#generationValue, snapshotCursor: this.cursor() }) });
-      if (revision === undefined || wire.workerAuthority.state === "unavailable" || wire.unavailableWorkerCards !== undefined) return { wire };
-
-      const workerKey = this.#workerSurfaceKey(wire.workerAuthority.members);
-      if (typeof workerKey !== "string") return { wire };
-      const validUntil = this.#deps.authority.nextDuoLeaseExpiry?.(now) ?? Infinity;
-      deepFreeze(wire);
-      return { wire, cache: { wire, workerKey,
-        sources: { ...sources, through: revision.through, retryConfigFingerprint: revision.kind === "full"
-          ? revision.retryConfigFingerprint : previous?.sources.retryConfigFingerprint }, reusable, builtAt: now, validUntil,
-        cursor: wire.snapshotCursor, refreshedRuns: new Set() } };
-    };
-    const { wire, cache } = summaries === undefined ? read() : summaries.withSnapshot(read);
-    if (cache !== undefined) {
-      const oldest = this.#dayCache.keys().next().value;
-      if (this.#dayCache.size >= DAY_CACHE_LIMIT && oldest !== undefined) this.#dayCache.delete(oldest);
-      this.#dayCache.set(parsedDay, cache);
-    }
-    return wire;
+    return this.#dayCache.read(day);
   }
 
   /**
@@ -842,11 +697,8 @@ export class RunQueueProjection {
     return promise;
   }
 
-  /** The day and the facts main needs from it, as the lane serves it; the lane's replica calls this inside its read snapshot. */
-  buildLaneDay(day: string): { d: UnstampedDayWire; f: LaneDayFacts } {
-    const builds = this.#dayBuilds;
-    const wire = this.buildDashboardDayWire(day);
-    return laneDayBody(wire, this.#laneFacts(wire, this.#dayBuilds > builds));
+  buildLaneDay(day: string): ReturnType<QueueDayReads["buildLaneDay"]> {
+    return this.#dayReads.buildLaneDay(day);
   }
 
   /** A lane replica's days were built with the process facts main sent before; none of them is served again. */
@@ -854,73 +706,16 @@ export class RunQueueProjection {
     this.#dayCache.clear();
   }
 
-  #laneFacts(wire: DashboardDayWire, built: boolean): Omit<LaneDayFacts, "patchBasis"> {
-    return { position: this.#authorityPosition, built,
-      surfaces: wire.queueSurfaces.map(({ runId, status, startedAt }) => ({ runId, status, startedAt })) };
-  }
-
-  /**
-   * One read of the day at this dispatch. With a lane it is the lane's reply; without one it is built here, in this turn,
-   * so it is current by construction.
-   */
   requestDashboardDay(day: string, request: DashboardDayReadOptions = {}): DashboardDayRead | Promise<DashboardDayRead> {
-    if (this.#health.state === "degraded") {
-      throw new ProjectionDegradedError(`the run/queue projection is degraded and refuses to serve counts: ${this.#health.lastError ?? "unknown"}`);
-    }
-    const generation = this.#generationValue, dispatchCursor = this.#cursorValue, lane = this.#deps.dayLane;
-    if (lane === undefined) {
-      const builds = this.#dayBuilds;
-      const wire = this.buildDashboardDayWire(day);
-      const { dayJson, facts } = decodeLaneDay(JSON.stringify(laneDayBody(wire, this.#laneFacts(wire, this.#dayBuilds > builds))));
-      return { dayJson, facts, generation, dispatchCursor, foldedHere: true, wire, current: () => generation === this.#generationValue };
-    }
-    const revision = lane.processRevision();
-    return lane.read(day, request).then(reply => {
-      const { dayJson, facts } = decodeLaneDay(reply.body);
-      return { dayJson, facts, generation, dispatchCursor, foldedHere: false, wire: undefined,
-        current: () => generation === this.#generationValue && reply.processRevision === revision && lane.processRevision() === revision };
-    });
+    return this.#dayReads.requestDashboardDay(day, request);
   }
 
-  /** The stamp main gives a day read at baseline `cursor`. */
   stampDay(day: string, read: DashboardDayRead, cursor: number): string {
-    if (cursor === this.#cursorValue && read.generation === this.#generationValue && read.facts.position === this.#authorityPosition) {
-      this.recordPublishedDay(day, read.facts.surfaces);
-    }
-    return stampDashboardDay(read.dayJson, { day, descriptorHash: this.#deps.descriptorSetHash, generation: read.generation,
-      cursor: ProjectionCursorSchema.parse(`pc:${String(cursor)}`) });
+    return this.#dayReads.stampDay(day, read, cursor);
   }
 
-  /**
-   * `GET /api/v1/dashboard`: the same day read the stream frames, stamped at main's baseline for the lane's position. A read
-   * that a generation or process-facts change overtook is asked again, at most three times.
-   */
-  async servedDashboardDay(day: string, request: Readonly<{ slot?: Readonly<{ subscriberId: string; slot: string }>; signal?: AbortSignal }> = {}): Promise<string> {
-    const parsedDay = LocalDateSchema.parse(day);
-    for (let attempt = 1; ; attempt++) {
-      const read = await this.requestDashboardDay(parsedDay, request);
-      if (read.foldedHere) return this.stampDay(parsedDay, read, read.dispatchCursor);
-      if (read.current()) await this.whenFolded(read.facts.position, request.signal);
-      if (read.current()) {
-        const fold = this.foldCursor(read.facts.position);
-        if (fold.state === "at") return this.stampDay(parsedDay, read, Math.max(fold.cursor, read.dispatchCursor));
-      }
-      if (attempt >= DAY_LANE_ATTEMPTS) throw new ProjectionDegradedError("queue-day-lane-read-overtaken");
-    }
-  }
-
-  #workerSurfaceKey(members: readonly WorkerSlotRecord[]): string | { state: "unavailable" } {
-    // SQLite certifies the durable slots, writes and leases. Live views and pending starts are process state.
-    try {
-      const views = this.#deps.authority.workerMembers?.();
-      if (views === undefined) return { state: "unavailable" };
-      const pending = [...new Set(members.map(member => member.workflow))]
-        .filter(workflow => this.#deps.authority.workerStartupPending?.(workflow) === true);
-      return JSON.stringify([views, pending]);
-    } catch {
-      // A missing observation disables row reuse. The worker card reader reports its own availability.
-      return { state: "unavailable" };
-    }
+  servedDashboardDay(day: string, request: Omit<DashboardDayReadOptions, "initialSnapshot"> = {}): Promise<string> {
+    return this.#dayReads.servedDashboardDay(day, request);
   }
 
   buildActivityReportWire(from: string, to: string): ActivityReportWire {
