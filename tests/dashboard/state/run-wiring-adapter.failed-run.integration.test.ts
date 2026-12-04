@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { descriptorSetHash } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -48,12 +49,14 @@ async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ c
   const outcome = await executeClaimedRun({ ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) }, { ...claimed, signal: world.SIGNAL });
   assert.equal(outcome.state, "failed");
 
+  using files = bindFixtureLogFiles(database, h.authority.profile, true);
+  const timeline = { ...database.authority.timelineEvents, ...files.reader };
   const runReader = new RunRecordService({ database, clock, ids: { uuid: () => "eeeeeeee-0001-4000-8000-000000000001" }, publishQueued: () => {} });
   const descriptors = { resolve: (workflow: string) => workflow === personLookupModule.descriptor.id ? personLookupModule.descriptor : undefined };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader: runReader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database, stateRoot, clock, timeline, reader: runReader, appVersion: "0.1.0",
     descriptorSetHash: descriptorSetHash([personLookupModule.descriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority), descriptors });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader,
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader, timeline,
     trust: createReceiptService({ database, runReader, descriptors: [personLookupModule.descriptor] }), canonical: { database, reader: runReader, descriptors } });
   const runId = claimed.run.envelope.runId;
   const queued = projection.runFold(runId)?.queued?.ts;

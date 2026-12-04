@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { createRunBrowserScreenshotCapture } from "../../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
@@ -97,7 +98,7 @@ async function runThrownStep(page: Page, options: Readonly<{ notes?: "saved" | "
     return writer.emitRunAction(input, run);
   } } }, { ...claimed, signal: SIGNAL });
   const failure = database.authority.failures.listByRun(claimed.run.envelope.runId)[0];
-  const stepCaptures = database.authority.timelineEvents.page({}).flatMap(event => event.payload.kind === "note"
+  const stepCaptures = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note"
     && event.payload.note.action?.kind === "screenshot" && event.payload.note.action.targetId === "ucpath.task-capture"
     ? [{ spanPath: event.payload.note.spanPath, value: event.payload.note.action.value }] : []);
   return { outcome, failure, stepCaptures, database, attempt: claimed.run.envelope.attempt };

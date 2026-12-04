@@ -1,37 +1,34 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { openLogDatabases } from "../sqlite/profile-local-databases.js";
-import { LogWriterRequestSchema, LogWriterStartSchema, type DebugAppendResult, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { LogWriterRequestSchema, LogWriterStartSchema, type LogAppendResult, type LogWriterRequest } from "./log-mutations.js";
 import { createLogWriterBatch } from "./log-writer-batch.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 
 function run(port: NonNullable<typeof parentPort>) {
   const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
-  const databases = openLogDatabases(statePath, root, true);
+  const databases = openLogDatabases(statePath, root, "live");
   let last = through;
   try {
     port.postMessage({ kind: "reconciling" });
     databases.reconcile();
   }
   catch (error) { databases.close(); throw error; }
-  const debug: { sequence: number; eventId: string; result: DebugAppendResult }[] = [];
+  const rows: { sequence: number; eventId: string; result: LogAppendResult }[] = [];
   let notes: TimelineEventRecord[] = [];
   const acknowledge = (through: number) => {
-    port.postMessage({ kind: "committed", through, debug, notes });
-    debug.length = 0;
+    port.postMessage({ kind: "committed", through, rows, notes });
+    rows.length = 0;
     notes = [];
   };
   const batch = createLogWriterBatch<Extract<LogWriterRequest, { kind: "append" }>>(maxWaitMs, entries => {
-    const records = entries.flatMap(({ mutation }) => mutation.kind === "append-debug" ? [mutation.record] : []);
-    const committed = records.length === 0 ? [] : databases.commitDebug(records);
-    let index = 0;
-    const mutations = entries.flatMap<LogMutation>(({ mutation, sequence }) => {
-      if (mutation.kind !== "append-debug") return [mutation];
-      const outcome = committed[index++];
-      if (outcome === undefined) throw new Error("log-writer-debug-outcome-missing");
-      debug.push({ sequence, eventId: mutation.record.eventId, result: outcome.result });
-      return outcome.row === undefined ? [] : [{ kind: "append", row: outcome.row }];
-    });
-    if (mutations.length > 0) notes = databases.apply(mutations);
+    const committed = databases.apply(entries.map(({ mutation }) => mutation));
+    for (const [index, { mutation, sequence }] of entries.entries()) {
+      if (mutation.kind !== "append") continue;
+      const result = committed.results[index];
+      if (result === undefined) throw new Error("log-writer-row-outcome-missing");
+      rows.push({ sequence, eventId: mutation.record.eventId, result });
+    }
+    notes.push(...committed.notes);
   }, acknowledge);
   port.on("message", (raw: unknown) => {
     const request = LogWriterRequestSchema.parse(raw);
@@ -43,8 +40,10 @@ function run(port: NonNullable<typeof parentPort>) {
     last = request.sequence;
     if (request.kind === "append") {
       const { mutation } = request;
-      const payload = mutation.kind === "append" ? mutation.row.payload : undefined;
-      const urgent = (mutation.kind !== "append" && mutation.kind !== "append-debug")
+      // A prune or purge must follow the commit for any append it can remove.
+      if (mutation.kind !== "append") batch.drain();
+      const payload = mutation.kind === "append" ? mutation.record.payload : undefined;
+      const urgent = (mutation.kind !== "append")
         || (payload?.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task");
       batch.append(last, request, urgent);
       return;

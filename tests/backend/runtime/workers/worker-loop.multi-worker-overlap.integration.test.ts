@@ -2,6 +2,7 @@ import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createWorkerLoopHarness as workerHarness } from "../../../support/helpers/backend/worker-loop-world.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 // Use distinct worker ids over shared authority; composed single-workflow workers share a lease identity.
 import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
@@ -159,7 +160,7 @@ describe("two live worker loops drain one queue", () => {
     }
 
 
-    const claims = authority.database.authority.timelineEvents.page({})
+    const claims = readFixtureTimeline(authority.database)
       .flatMap((record) => record.payload.kind === "span" ? [record.payload.event] : [])
       .filter((event) => event.t === "run.claimed")
       .map((event) => ({ runId: event.runId, workerId: event.workerId }));

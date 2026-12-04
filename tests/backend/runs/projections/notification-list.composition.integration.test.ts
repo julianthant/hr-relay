@@ -61,7 +61,7 @@ it("serves the same storage group through the inbox route and stream row, keepin
     const original = z.array(NotificationWireSchema).parse(await first.json());
     const debug = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "0.1.0" });
     assert.equal(debug.emit({ category: "boot", phase: "failed", correlationId: ids.uuid(),
-      area: "integration", reason: "unrelated-timeline-write" }).state, "inserted");
+      area: "integration", reason: "unrelated-timeline-write" }).state, "queued");
     const repeat = await read(tag);
     assert.equal(repeat.status, 304);
     assert.equal(await repeat.text(), "");

@@ -8,6 +8,7 @@ import type { WorkerMemberView } from "../../../../src/backend/runtime/workers/w
 import { WorkerActivitySchema, type WorkerActivity } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import { workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { AuthorityDatabase } from "../synthetic-database-admission.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 import { DatabaseSync } from "node:sqlite";
 import type { TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -192,6 +193,7 @@ function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): Authority
 export interface DashboardWorld {
   readonly database: AuthorityDatabase;
   readonly timeline: TimelineRepository;
+  readonly publishLog: ReturnType<typeof bindFixtureLogFiles>["publish"];
   readonly stateRoot: string;
   readonly clock: TestClock;
   readonly authority: AuthorityFake;
@@ -217,7 +219,7 @@ export async function makeWorld(input?: Readonly<{
   descriptors?: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   queueCapabilities?: (workflowId: string) => Readonly<{ sessionItemScope?: boolean; groupedBatchLayout?: boolean }> | undefined;
 }>): Promise<DashboardWorld> {
-  const held: { fixture?: BoundProfileStorageFixture; database?: AuthorityDatabase; raws: Set<DatabaseSync>; primary?: { error: unknown }; failure?: Error } = { raws: new Set() };
+  const held: { fixture?: BoundProfileStorageFixture; database?: AuthorityDatabase; logs?: ReturnType<typeof bindFixtureLogFiles>; raws: Set<DatabaseSync>; primary?: { error: unknown }; failure?: Error } = { raws: new Set() };
   retainedDashboardWorldOwners.add(held);
   try {
   const fixture = await (input?.profileFixture ?? createBoundProfileFixture)(); held.fixture = fixture;
@@ -227,6 +229,7 @@ export async function makeWorld(input?: Readonly<{
   const authority = authorityFake(input?.runStateFacts ?? database.authority.runStateFacts);
   held.database = database;
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const logs = bindFixtureLogFiles(database, fixture); held.logs = logs;
   const synchronizeOwner = (runId: string, visiting = new Set<string>(), fact?: RunStateFact): void => {
     if(visiting.has(runId))throw new Error("fixture run ownership cycle");
     const run = authority.records.get(runId);
@@ -280,7 +283,7 @@ export async function makeWorld(input?: Readonly<{
     if (primary !== undefined) throw primary.error;
     visiting.delete(runId);
   };
-  const timeline: TimelineRepository = Object.freeze({ ...database.authority.timelineEvents,
+  const timeline: TimelineRepository = Object.freeze({ ...database.authority.timelineEvents, ...logs.reader,
     append(input: Parameters<TimelineRepository["append"]>[0]) {
       const record = TimelineAppendSchema.parse(input);
       if (record.scope.kind === "run") {
@@ -336,6 +339,7 @@ export async function makeWorld(input?: Readonly<{
   return {
     database,
     timeline,
+    publishLog: logs.publish,
     stateRoot,
     clock,
     authority,
@@ -351,6 +355,7 @@ export async function makeWorld(input?: Readonly<{
       closeAttempted = true;
       try {
         releaseSeededWriteOwners(database, clock.now().toISOString());
+        logs.close();
         database.close(); await fixture.close(); retainedDashboardWorldOwners.delete(held);
       }
       catch (error) { held.primary = { error }; held.failure = retainAuthoritySourceClosure([error], { admission: held }); throw held.failure; }
@@ -414,6 +419,15 @@ export function workerMemberOf(authority: AuthorityFake, input: Readonly<{
   return { member: workerPoolMember(slot), lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: input.version ?? 0,
     state: input.state ?? "running", directive: input.directive ?? "run", pid: 4242, startedAt: instantOffsetOf(0),
     activity: WorkerActivitySchema.parse(input.activity ?? { state: "idle" }), browsers: input.browsers ?? [], exit: input.exit, held: undefined };
+}
+
+export function commitFixtureHealthObservation(database: AuthorityDatabase, observedAt: string): void {
+  database.withAuthorityTransaction(({ notificationHealth }) => {
+    const previous = notificationHealth.get("disk-space");
+    const active = previous?.active !== true;
+    notificationHealth.put({ concern: "disk-space", active, occurrence: (previous?.occurrence ?? 0) + Number(active),
+      observedAt, createdAt: previous?.createdAt ?? observedAt, samples: [] });
+  });
 }
 
 export function runRecordOf(input: SeedRunInput): RunRecord {

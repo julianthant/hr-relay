@@ -1,4 +1,4 @@
-import type { TimelineAppend } from "../../models/events/timeline.js";
+import type { TimelineRepository } from "../../models/events/timeline.js";
 import type { RunRecord } from "../../models/run/record.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type OperatorGateResultRecord,
@@ -21,7 +21,7 @@ type GateResolver = Pick<OperatorGateResultRecord, "commandId" | "resolvedBy"> |
 
 interface GateSettlementPorts {
   readonly gateResults: Readonly<{ insert(record: GateResultRecord): { state: "inserted" | "existing" } }>;
-  readonly timelineEvents: Readonly<{ append(record: TimelineAppend): { state: "inserted" | "existing" } }>;
+  readonly timelineEvents: Pick<TimelineRepository, "append">;
   resume(request: Readonly<{ commandId: CommandId; runId: RunId; expectedVersion: number; lifecycle: { state: "queued" } }>): RunRecord;
 }
 

@@ -1,3 +1,4 @@
+import { SQLITE_BOUNDARY_PATHS } from "./fixtures/table-sql-owner/exceptions.js";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -8,82 +9,36 @@ import { describe, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 
-const PRIVATE_SQLITE_ADAPTERS = [
-  "src/backend/storage/sqlite/assistant-applied-edits.ts",
-  "src/backend/storage/sqlite/assistant-chains.ts",
-  "src/backend/storage/sqlite/assistant-attachments.ts",
-  "src/backend/storage/sqlite/assistant-authorization.ts",
-  "src/backend/storage/sqlite/assistant-effort-migration.ts",
-  "src/backend/storage/sqlite/assistant-grant-retirement.ts",
-  "src/backend/storage/sqlite/assistant-history.ts",
-  "src/backend/storage/sqlite/assistant-model-preference.ts",
-  "src/backend/storage/sqlite/assistant-proposals.ts",
-  "src/backend/storage/sqlite/assistant-run-watches.ts",
-  "src/backend/storage/sqlite/authority-change-admission.ts",
-  "src/backend/storage/sqlite/authority-connection.ts",
-  "src/backend/storage/sqlite/authority-dashboard-snapshot.ts",
-  "src/backend/storage/sqlite/authority-database.ts",
-  "src/backend/storage/sqlite/authority-inspection.ts",
-  "src/backend/storage/sqlite/authority-run-evidence.ts",
-  "src/backend/storage/sqlite/authority-stopped-reads.ts",
-  "src/backend/storage/sqlite/authority-stored-rows.ts",
-  "src/backend/storage/sqlite/authority-upgrades.ts",
-  "src/backend/storage/sqlite/backup-inspection.ts",
-  "src/backend/storage/sqlite/command-record-row.ts",
-  "src/backend/storage/sqlite/dashboard-read-host.ts",
-  "src/backend/storage/sqlite/exclusive-session-leases.ts",
-  "src/backend/storage/sqlite/failure-note-removal-migration.ts",
-  "src/backend/storage/sqlite/failure-resolution.ts",
-  "src/backend/storage/sqlite/generated-artifacts.ts",
-  "src/backend/storage/sqlite/imported-artifacts.ts",
-  "src/backend/storage/sqlite/isolated-history-store.ts",
-  "src/backend/storage/sqlite/native-run-deletion.ts",
-  "src/backend/storage/sqlite/notification-publications.ts",
-  "src/backend/storage/sqlite/pre-build-run-deletion.ts",
-  "src/backend/storage/sqlite/worker-custody-migration.ts",
-  "src/backend/storage/sqlite/ocr-review.ts",
-  "src/backend/storage/sqlite/profile-local-databases.ts",
-  "src/backend/storage/sqlite/readonly-authority-snapshot.ts",
-  "src/backend/storage/sqlite/run-record-row.ts",
-  "src/backend/storage/sqlite/run-search-index.ts",
-  "src/backend/storage/sqlite/run-settlement-row.ts",
-  "src/backend/storage/sqlite/run-state-facts.ts",
-  "src/backend/storage/sqlite/run-summaries.ts",
-  "src/backend/storage/sqlite/settings-activation.ts",
-  "src/backend/storage/sqlite/settings-storage.ts",
-  "src/backend/storage/sqlite/timeline-repository.ts",
-  "src/backend/storage/sqlite/transaction-selection.ts",
-  "src/backend/storage/sqlite/workbook-library-repository.ts",
-  "src/backend/storage/sqlite/workbook-migrations.ts",
-  "src/backend/storage/sqlite/workbook-storage-shared.ts",
-  "src/backend/storage/sqlite/worker-slots.ts",
-];
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
 const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime-resources.ts";
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
-  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts"],
-  restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
+  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
+  openSidecar: ["src/backend/storage/sqlite/log-database-maintenance.ts"],
+  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database.ts"],
+  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database.ts"],
+  copyStoppedSpanRoot: ["src/backend/runs/recovery/span-root-repair.ts"],
 };
 
 function assertQueuedDashboardDebugWrites(source: string) {
   assert.match(source, /createDebugEventWriter\(\{\s*enqueue:\s*logWriter\.appendDebug\b/u);
   assert.match(source, /bindLogPublisher\(logWriter\.publish, "writer-thread"\)/u);
-  assert.doesNotMatch(source, /\bimportLocalDebugLog\(/u);
+  assert.match(source, /importAvailableBootDiagnostics\(stateRoot, logWriter\.appendDebug\)/u);
+  assert.match(source, /importAvailableBootDiagnostics\(machineAdmission\.stateRoot, logWriter\.appendDebug\)/u);
 }
 
 it("requires the BFF debug emitter and boot import to hand off to the log writer", () => {
   const composition = readFileSync(join(REPO_ROOT, DASHBOARD_LOG_COMPOSITION), "utf8");
   assertQueuedDashboardDebugWrites(composition);
-  assert.match(composition, /importLocalDebugLogViaWriter\(stateRoot, logWriter\.appendDebug\)/u);
   assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("enqueue: logWriter.appendDebug", "repository: database.authority.timelineEvents")));
-  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("importLocalDebugLogViaWriter(", "importLocalDebugLog(")));
+  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("importAvailableBootDiagnostics(", "importLocalDebugLog(")));
 });
 
 function assertSidecarWriterOwnership(file: string, source: string) {
-  if (!source.includes("profile-local-databases")) return;
+  const sidecarModule = /(?:^|\/)(?:profile-local-databases|log-database-maintenance)(?:\.[cm]?[jt]s)?$/u;
+  if (!/profile-local-databases|log-database-maintenance/u.test(source)) return;
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node) {
-    if (ts.isStringLiteralLike(node) && /(?:^|\/)profile-local-databases(?:\.[cm]?[jt]s)?$/u.test(node.text)) {
+    if (ts.isStringLiteralLike(node) && sidecarModule.test(node.text)) {
       assert.ok(ts.isImportDeclaration(node.parent) && node.parent.moduleSpecifier === node, `${file} must use named profile-local database imports`);
       const bindings = node.parent.importClause?.namedBindings;
       assert.ok(bindings !== undefined && ts.isNamedImports(bindings), `${file} must use named profile-local database imports`);
@@ -106,7 +61,8 @@ it("limits writable log sidecars to the log writer thread and offline restore ow
   const source = readFileSync(join(REPO_ROOT, file), "utf8");
   const adapter = "../../../storage/sqlite/profile-local-databases.js";
   assert.throws(() => assertSidecarWriterOwnership(file, `import { openLogDatabases } from "${adapter}";\n${source}\nopenLogDatabases(statePath, root).reconcile();`), /cannot import writable sidecar API openLogDatabases/u);
-  assert.throws(() => assertSidecarWriterOwnership(file, `import { restoreLogDatabases as restore } from "${adapter}";`), /cannot import writable sidecar API restoreLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, `import { initializeLogDatabases as initialize } from "${adapter}";`), /cannot import writable sidecar API initializeLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, 'import { applyStoppedLogAppends } from "../../../storage/sqlite/log-database-maintenance.js";'), /cannot import writable sidecar API applyStoppedLogAppends/u);
   assert.throws(() => assertSidecarWriterOwnership(file, `import * as stores from "${adapter}";`), /must use named profile-local database imports/u);
 });
 
@@ -217,8 +173,8 @@ describe("SQLite authority boundary", () => {
       if (/from\s+["']node:sqlite["']/.test(source)) nodeSqliteImports.push(path);
       if (/\bDatabaseSync\b/.test(source)) databaseSyncIdentifiers.push(path);
     }
-    assert.deepEqual(nodeSqliteImports.sort(), [...PRIVATE_SQLITE_ADAPTERS].sort());
-    assert.deepEqual(databaseSyncIdentifiers.sort(), [...PRIVATE_SQLITE_ADAPTERS].sort());
+    assert.deepEqual(nodeSqliteImports.sort(), [...SQLITE_BOUNDARY_PATHS].sort());
+    assert.deepEqual(databaseSyncIdentifiers.sort(), [...SQLITE_BOUNDARY_PATHS].sort());
   });
 
   it("exports repositories and inspections without a raw connection or SQL escape hatch", () => {

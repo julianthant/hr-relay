@@ -92,3 +92,24 @@ it("refuses a key file readable by the group and keeps echoed credentials out of
   expect(failure.cause).toBeUndefined();
   expect(failure.message.includes(key)).toBe(false);
 });
+
+it("refuses an OCR completion containing a JSON-escaped copy of the key and consumes the operation once", async () => {
+  let posts = 0;
+  const account = createAssistantApiKeyAccount({ keyFile, fetch: async () => {
+    posts++;
+    return Response.json({ id: "escaped-ocr-response", model, status: "completed", output: [
+      { type: "message", role: "assistant", status: "completed", content: [
+        { type: "output_text", text: '{"answer":"\\u0073' + key.slice(1) + '"}' },
+      ] },
+    ] });
+  } });
+  if (account === undefined) throw new Error("fixture key was refused");
+  await account.withOcrOperation(async operation => {
+    const input = { model, instruction: "Return the extraction", input: { kind: "pdf" as const, filename: "page.pdf", base64: "cGFnZQ==" } };
+    const refusal = await operation.extractText(input).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code: "CHATGPT_OCR_INVALID" });
+    expect(String(refusal)).not.toContain(key);
+    await expect(operation.extractText(input)).rejects.toMatchObject({ code: "CHATGPT_OCR_CANCELLED" });
+  });
+  expect(posts).toBe(1);
+});

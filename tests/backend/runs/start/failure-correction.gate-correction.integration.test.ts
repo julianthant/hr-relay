@@ -4,6 +4,7 @@ import { buildRerunPlan, RerunRefusedError } from "../../../../src/backend/runs/
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { launchDescriptor, launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 
 const disposers: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose(); });
@@ -95,8 +96,8 @@ describe("gate correction start", () => {
     assert.equal(replacement.envelope.dryRun, true);
     assert.deepEqual(replacement.input.parsed.value, { eid: "10812345", memo: "corrected" });
     assert.deepEqual(replacement.envelope.sourceBound?.source.gateCorrection, { gateId: "approval", inputField: "memo" });
-    const closing = () => h.database.authority.timelineEvents.page({ runId: source.envelope.runId }).flatMap(record =>
-      record.payload.kind === "note" && record.payload.note.message.startsWith("Replaced:") ? [record.payload.note.message] : []);
+    const closing = () => readFixtureTimeline(h.database).flatMap(({ scope, payload }) =>
+      scope.kind === "run" && scope.runId === source.envelope.runId && payload.kind === "note" && payload.note.message.startsWith("Replaced:") ? [payload.note.message] : []);
     assert.deepEqual(closing(), ["Replaced: Relay is looking up the Memo you entered."]);
     assert.equal(h.kernel.execute(command).state, "already-applied");
     assert.equal(h.database.authority.runs.listByWorkflow(h.descriptor.id).length, 2);
