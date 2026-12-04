@@ -1,4 +1,4 @@
-import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -15,7 +15,7 @@ import { createRowStore } from "../../../../src/dashboard/client/subscriptions/r
 import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 
-const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRunQueueProjectionTestWorld();
+const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createLogFoldedProjectionWorld();
 
 
 afterEach(cleanup);

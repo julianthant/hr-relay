@@ -333,9 +333,7 @@ describe("reviewed architecture guard manifest", () => {
   });
 
   it("pins independently activated coverage exclusions and ratified floors", () => {
-    const digest = createHash("sha256")
-      .update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS))
-      .digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
     const patterns = REBUILD_COVERAGE_EXCLUSIONS.map(({ pattern }) => pattern);
     assert.equal(new Set(patterns).size, patterns.length, "coverage exclusions must be unique");
@@ -425,24 +423,20 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/workers/worker-loop.ts",
       "src/backend/runtime/workers/worker-sessions.ts",
       "src/**/*recovery*.ts",
-      "src/backend/runtime/writes/write-resolution-binding.ts",
-      "src/backend/runtime/writes/write-sequencer.ts",
-      "src/backend/runtime/writes/bounded-task.ts",
-      "src/backend/runtime/writes/idempotency-probe.ts",
-      "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
-      "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
-      "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
-      "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
-      "src/backend/runtime/writes/write-sequencer/write-commit.ts",
-      "src/backend/runtime/writes/write-sequencer/write-failure.ts",
-      "src/backend/runtime/writes/write-sequencer/write-sequencer-ports.ts",
-      "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
-      "src/backend/runtime/writes/write-sequencer/write-staging.ts",
+      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+        .map((file) => `src/backend/runtime/writes/${file}.ts`),
+      ...[
+        "inline-write-recovery", "settled-write-reuse", "transaction-probe",
+        "transaction-task-steps", "write-commit", "write-failure",
+        "write-sequencer-ports", "write-settlement", "write-staging",
+      ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
+      "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
       "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
       "src/backend/runs/projections/run-queue-projection/projection-types.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts",
       "src/backend/storage/admission/installation/control-files.ts",
       "src/backend/storage/admission/installation/fixed-layout-publication.ts",
       "src/backend/storage/admission/installation/lease-custody.ts",

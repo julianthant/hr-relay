@@ -21,10 +21,16 @@ import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { CANCEL_ROW_ACTION } from "../../support/helpers/backend/reference-check-write-world.js";
 import { i9LookupModule } from "../../support/helpers/registered-workflows.js";
+import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
-afterEach(world.cleanup);
+const closeLogs: (() => void)[] = [];
+afterEach(async () => {
+  try { for (const close of closeLogs.splice(0)) close(); }
+  finally { await world.cleanup(); }
+});
 const signal = () => new AbortController().signal;
 const { descriptor } = compileWorkflow(onboardingWorkflow);
 /** An existing employee UCPath confirms by Person Org; the CRM hire is "Fixture Hire". */
@@ -37,6 +43,9 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
   const h = await world.executionFixture(false, { match: "unique", selectedRow: true, mode, ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }),
     ...(options.newHireReceiptEid === undefined ? {} : { newHireReceiptEid: options.newHireReceiptEid }),
     ...(mode === "rehire" ? { personMatch: { hits: [PERSON], confirmed: [PERSON], dropped: [] } } : {}) });
+  const logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) });
+  closeLogs.push(logs.close);
+  const timeline = { ...h.database.authority.timelineEvents, ...logs.reader };
   const current = (run: RunRecord) => { const stored = h.database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
   const holding = () => h.checkSheet("Fall roster", "Hires", ["email", "fullName"], [["other@example.test", "Blair Example"], [h.key.toUpperCase(), "Fixture Hire"]]);
   const missing = () => h.checkSheet("Badge list", "Issued", ["email"], [["other@example.test"]]);
@@ -62,7 +71,7 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
     assert.ok(next.run);
     return next.run;
   };
-  const events = (run: RunRecord) => h.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
+  const events = (run: RunRecord) => timeline.page({ runId: run.envelope.runId });
   const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
   const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
     && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
@@ -92,7 +101,7 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
       target: { runId: run.envelope.runId, gateId: parked.lifecycle.gateId, expectedVersion: parked.version },
       payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } } }));
   };
-  return { ...h, current, holding, missing, renamed, start, reviewThenRun, events, checkLines, nodeSpans, commits, card, cancel, result, continueReference };
+  return { ...h, current, holding, missing, renamed, start, reviewThenRun, events, checkLines, nodeSpans, commits, card, cancel, result, continueReference, timeline };
 }
 
 describe("Onboarding reference spreadsheet check", () => {
@@ -131,10 +140,10 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "reference-field-review-crm-source");
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    const projection = createOperatorProjection({ database: f.database, timeline: f.timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, timeline: f.timeline, stateRoot: f.stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), root.envelope.runId);
     const steps = detail.timeline.steps;
     assert.ok(steps);

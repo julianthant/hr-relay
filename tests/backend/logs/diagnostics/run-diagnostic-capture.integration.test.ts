@@ -20,6 +20,7 @@ import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { FIXTURE_SESSION_ACQUIRE_MS } from "../../../support/helpers/phase1f-executor-harness.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { withBrowserActionNotes } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { z } from "zod";
@@ -518,6 +519,8 @@ describe("task screenshot persistence before checkpoint", () => {
       const stores = defineTaskStoreRegistry([...taskStoreRegistry.stores.filter(store => store.namespace !== "ucpath"), defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, searchPersonOrg: captureTask })], taskStoreRegistry.corpus);
       const harness = await world.executorHarness({ stores });
       const { database, clock } = harness.authority;
+      using logs = bindFixtureLogFiles(database, harness.authority.profile);
+      const timeline = { ...database.authority.timelineEvents, ...logs.reader };
       const queued = RunRecordSchema.parse(personLookupQueuedRun());
       const claimed = world.enqueueAndClaim(database, { ...queued, envelope: { ...queued.envelope, captureBrowserScreenshots: false } }, clock.now().toISOString());
       const { service } = captureService(database);
@@ -542,7 +545,7 @@ describe("task screenshot persistence before checkpoint", () => {
       } } }, { ...claimed, signal: new AbortController().signal });
       if (failure === "none") {
         assert.equal(result.state, "done", JSON.stringify(database.authority.failures.listByRun(claimed.run.envelope.runId)));
-        assert.ok(database.authority.timelineEvents.page({ runId: claimed.run.envelope.runId }).some(row => row.payload.kind === "note" && row.payload.note.action?.kind === "screenshot"));
+        assert.ok(timeline.page({ runId: claimed.run.envelope.runId }).some(row => row.payload.kind === "note" && row.payload.note.action?.kind === "screenshot"));
       } else if (failure === "unavailable" || failure === "capture" || failure === "persist") {
         assert.equal(result.state, "failed");
         const settledRun = database.authority.runs.get(claimed.run.envelope.runId);
@@ -551,7 +554,7 @@ describe("task screenshot persistence before checkpoint", () => {
         assert.ok(lifecycle?.state === "terminal" && lifecycle.outcome === "failed");
         assert.equal(database.authority.failures.listByRun(claimed.run.envelope.runId)[0]?.code, "BROWSER_SCREENSHOT_CAPTURE_FAILED");
         assert.equal(database.authority.runCheckpoints.latest(claimed.run.envelope.workflow, claimed.run.envelope.itemId, "searching"), undefined);
-        const notes = database.authority.timelineEvents.page({ runId: claimed.run.envelope.runId })
+        const notes = timeline.page({ runId: claimed.run.envelope.runId })
           .flatMap(row => row.payload.kind === "note" ? [row.payload.note] : []);
         assert.equal(notes.filter(note => note.spanPath === taskSpanPath(claimed.run.envelope.traceId, NodeIdSchema.parse("searching"), 1, claimed.claim.claimGeneration) && note.action?.kind === "screenshot").length, 0);
         const warnings = notes.filter(note => note.level === "warn");
@@ -560,7 +563,7 @@ describe("task screenshot persistence before checkpoint", () => {
         assert.deepEqual(warnings[0]?.fields?.map(field => ({ key: field.key, value: field.value })), [{ key: "code", value: "BROWSER_SCREENSHOT_CAPTURE_FAILED" }, { key: "boundary", value: "step" },
           ...["reason", "captureFailure"].map(key => ({ key, value: failure === "unavailable" ? "secret-controls-present" : failure === "persist" ? "TypeError" : "Error" }))]);
         assert.doesNotMatch(JSON.stringify(warnings), /private/);
-        const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
+        const section = buildRunLogsSection({ timeline, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
           claimed.run.envelope.runId, undefined, settledRun);
         assert.ok(section.section === "logs");
         const warningRows = section.payload.rows?.filter(row => row.kind === "note" && row.note.level === "warning");
@@ -583,6 +586,8 @@ it("persists a task screenshot into Logs without operation proof", async () => {
   try {
     const harness = await world.executorHarness({ descriptor: world.actionBindingCompiled.descriptor });
     const { database, clock } = harness.authority;
+    using logs = bindFixtureLogFiles(database, harness.authority.profile);
+    const timeline = { ...database.authority.timelineEvents, ...logs.reader };
     const claimed = world.enqueueAndClaim(database, world.actionBindingQueuedRun(clock.now().toISOString()), clock.now().toISOString(), world.ACTION_BINDING_WORKFLOW_ID);
     const { service } = captureService(database);
     const capture = createRunBrowserScreenshotCapture({ service });
@@ -595,11 +600,11 @@ it("persists a task screenshot into Logs without operation proof", async () => {
       system: "ucpath", trigger: { kind: "task-point", nodeId: "search", attempt: claimed.run.envelope.attempt },
       screenshot: { state: "available", sessionId, pageVersion: 1, observedAt: clock.now().toISOString(), bytes: new Uint8Array([137,80,78,71]), width: 1280, height: 720 },
     })), actions => { for (const action of actions) notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action }, claimed.run); });
-    const stored = database.authority.timelineEvents.page({ runId: claimed.run.envelope.runId }).filter(row => row.payload.kind === "note");
+    const stored = timeline.page({ runId: claimed.run.envelope.runId }).filter(row => row.payload.kind === "note");
     assert.equal(stored.length, 1);
     assert.ok(stored[0].payload.kind === "note");
     assert.equal(stored[0].payload.note.action?.operation, undefined);
-    const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
+    const section = buildRunLogsSection({ timeline, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
       claimed.run.envelope.runId, undefined, claimed.run);
     assert.ok(section.section === "logs");
     const row = section.payload.rows?.[0];
@@ -629,6 +634,7 @@ describe("Person Lookup per-task capture points", () => {
         });
         const harness = await world.executorHarness({ sessions: factory });
         const { database, clock } = harness.authority;
+        using logs = bindFixtureLogFiles(database, harness.authority.profile);
         const queued = RunRecordSchema.parse(personLookupQueuedRun());
         const claimed = world.enqueueAndClaim(database, { ...queued, envelope: { ...queued.envelope, captureBrowserScreenshots: enabled } }, clock.now().toISOString());
         const { service } = captureService(database);
@@ -660,7 +666,7 @@ describe("Person Lookup per-task capture points", () => {
         assert.deepEqual(acquired, points);
         assert.deepEqual(persisted, points);
         assert.deepEqual(capturedNodes, ["searching", "cross-verify", kind === "selected" ? "crm-selected-record" : "crm-results"]);
-        const screenshotNotes = database.authority.timelineEvents.page({ runId: claimed.run.envelope.runId }).flatMap(row => row.payload.kind === "note" && row.payload.note.action?.kind === "screenshot" ? [row.payload.note] : []);
+        const screenshotNotes = logs.reader.page({ runId: claimed.run.envelope.runId }).flatMap(row => row.payload.kind === "note" && row.payload.note.action?.kind === "screenshot" ? [row.payload.note] : []);
         assert.equal(screenshotNotes.length, points.length);
         assert.equal(database.authority.diagnosticBundles.listByRun(claimed.run.envelope.runId).length, points.length);
         assert.equal(database.authority.runCheckpoints.latest(claimed.run.envelope.workflow, claimed.run.envelope.itemId, "crm-results") !== undefined, kind !== "selected");
