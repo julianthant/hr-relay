@@ -36,9 +36,9 @@ import { QueueWorkerAuthority } from "./run-queue-projection/projection-worker-a
 export { decodeLaneDay, queueRowBasis } from "./run-queue-projection/projection-day-reads.js";
 export type { DashboardDayLane, DashboardDayRead, QueuePatchBasis } from "./run-queue-projection/projection-day-reads.js";
 export type { RunQueueProjectionChange, ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
-export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
+export type { RunFoldRecord } from "./run-timeline-fold.js";
 
-export interface RunQueueProjectionDeps extends QueueActivityDeps {
+interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly timeline: TimelineRepository;
   readonly stateRoot: string;
   readonly appVersion: string;
