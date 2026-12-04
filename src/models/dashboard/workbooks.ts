@@ -1,4 +1,4 @@
-import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference } from "./workbooks-historical.js";
+import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference, HistoricalWorkbookReferenceProjectionSchema } from "./workbooks-historical.js";
 import { deriveSchemaHash, schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
@@ -276,7 +276,7 @@ export function parseCurrentRunWorkbookReference(bound: SchemaBoundCanonicalValu
 }
 
 export function parseRunWorkbookReference(bound: SchemaBoundCanonicalValue) {
-  return parseCurrentRunWorkbookReference(bound) ?? parseHistoricalWorkbookReference(bound);
+  return parseCurrentRunWorkbookReference(bound) ?? HistoricalWorkbookReferenceProjectionSchema.parse(parseHistoricalWorkbookReference(bound));
 }
 
 export function runWorkbookReferenceTypeIds(references: readonly SchemaBoundCanonicalValue[] | undefined): readonly string[] {
@@ -295,4 +295,4 @@ export type WorkbookMetadata = z.infer<typeof WorkbookMetadataSchema>;
 export type WorkbookOperation = z.infer<typeof WorkbookOperationSchema>;
 export type WorkbookOperationReceipt = z.infer<typeof WorkbookOperationReceiptSchema>;
 
-export type RunWorkbookReference = ReturnType<typeof parseRunWorkbookReference>;
+export type RunWorkbookReference = z.infer<typeof RunWorkbookReferenceSchema | typeof RunWorkbookAllRowsReferenceSchema | typeof HistoricalWorkbookReferenceProjectionSchema>;

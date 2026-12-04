@@ -222,7 +222,7 @@ describe("public onboarding write execution", () => {
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
   });
 
-  it("refuses a copy that stopped agreeing while the roster choice was parked and fills only the chosen row", async () => {
+  it("refuses the parked roster choice when the shared spreadsheet revision changes", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     const root = h.start();
     assert.equal((await h.rawExecution.step(root, signal())).outcome.state, "parked-gate");
@@ -230,19 +230,12 @@ describe("public onboarding write execution", () => {
     h.edit(workbook => { workbook.sheets[1].rows[1].cells[1].value = "Renamed Hire"; });
     assert.equal(h.kernel.execute(outdated).state, "rejected");
     const resolution = h.section(root).referenceChoices?.[0]?.resolution;
-    assert.ok(resolution?.state === "available");
-    const picked = resolution.candidates.findIndex(candidate => candidate.sheetId === "people"
-      && candidate.values.some(cell => cell.fieldId === "fullName" && cell.value === "Fixture Hire"));
-    assert.equal(h.kernel.execute(h.choice(root, picked)).state, "applied");
-    terminal(await h.execution.execute(root, signal()));
-    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
-    const output = OnboardingResultSchema.parse(stored.result.value);
-    assert.ok(output.rosterAccess.state === "batch-recorded");
-    assert.deepEqual(output.rosterAccess.rows.map(row => [row.libraryId, row.sheetId, row.state === "recorded" ? row.receiptState : row.code]),
-      [[h.id, "people", "applied"], [h.id, "archive", "WORKBOOK_VERSION_CONFLICT"]]);
+    assert.deepEqual(resolution, { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
+    assert.equal(h.database.authority.gateResults.listByRun(root.envelope.runId).length, 0);
+    assert.equal(h.database.authority.runs.get(root.envelope.runId)?.lifecycle.state, "parked-gate");
     assert.deepEqual(h.library.read(h.id).workbook.sheets.map(sheet => sheet.rows[1].cells.slice(1).map(cell => cell.value)),
-      [["Fixture Hire", null, "10800000", "T009000001"], ["Renamed Hire", null, null, null]]);
-    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+      [["Fixture Hire", null, null, null], ["Renamed Hire", null, null, null]]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 0);
   });
 
   it("reports the workbook row that conflicts and keeps the verified fill for the other copy", async () => {

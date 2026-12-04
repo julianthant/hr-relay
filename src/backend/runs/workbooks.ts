@@ -455,15 +455,15 @@ function liveBatchCandidates(repositories: AuthorityRepositories, data: BatchRow
       if (!("sheetId" in value.request)) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
       return [digest, currentWorkbookAtRevision(repositories.workbooks, value.snapshot.libraryId, value.snapshot.version)] as const;
     }));
-    return candidates.map(candidate => {
+    return { state: "current" as const, numbered: candidates.map(candidate => {
       const current = books.get(candidate.referenceDigest);
       const index = current?.workbook.sheets.find(sheet => sheet.id === candidate.sheetId)?.rows.findIndex(row => row.id === candidate.rowId);
       if (current === undefined || index === undefined || index < 0) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
       return { wire: batchCandidateWire(candidate, data.sources.length > 1, current.version), rowNumber: index + 1 };
-    });
+    }) };
   } catch (cause) {
     if (!expectedSourceChange(cause)) throw cause;
-    return undefined;
+    return { state: "unavailable" as const };
   }
 }
 
@@ -505,8 +505,8 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
       intent: "primary", icon: "resolve", placement: ["review"], expectedVersion: run.version, referenceTarget: target,
       confirm: { title: "Use this worksheet row", body: "The batch continues once every person has a row.", confirmLabel: "Use row", tone: "neutral" },
     });
-    const numbered = liveBatchCandidates(repositories, data, candidates);
-    if (numbered === undefined) return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native,
+    const { state, numbered } = liveBatchCandidates(repositories, data, candidates);
+    if (state === "unavailable") return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native,
       resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } });
     const picks = numbered.map(item => ({ ...item.wire, rowNumber: item.rowNumber }));
     return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native, resolution: { state: "available", target, candidates: numbered.map(item => item.wire), action,

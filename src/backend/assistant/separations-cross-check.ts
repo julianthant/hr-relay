@@ -27,7 +27,7 @@ export type CrossCheckObservation = Readonly<{ row: CrossCheckRow; run: RunRecor
 export type CrossCheckReply = Readonly<{ parts: AssistantReplyPart[]; modelText: string }>;
 
 export interface CrossCheckPorts {
-  workbooks(): Pick<WorkbookLibraryService, "catalog" | "createReferenceCapture">;
+  workbooks(): Pick<WorkbookLibraryService, "catalog" | "createReferenceCapture" | "read">;
   runs: Readonly<{
     read(runId: string): RunRecord | undefined;
     result(runId: string, version: number): CrossCheckResult | null;

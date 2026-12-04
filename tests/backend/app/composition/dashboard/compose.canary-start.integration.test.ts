@@ -15,7 +15,7 @@ import { ExplainRunViewSchema } from "../../../../../src/backend/runs/explain/ex
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
-import { decodeEditableWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
@@ -174,7 +174,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     const activeHistory = history;
     const archive = { ...activeHistory, sheetId: "Archive", typeId: I9_CHECK_REFERENCE.typeId };
     const referenceWorkbookPath = join(root, "canary-private-history.xlsx");
-    const historyWorkbook = decodeEditableWorkbook(workbooks.libraryVersion(history.libraryId, historyVersionId).workbook);
+    const historyWorkbook = workbooks.read(history.libraryId).workbook;
     writeFileSync(referenceWorkbookPath, new Uint8Array(await writeWorkbookXlsx(historyWorkbook)));
     const contactPath = join(root, "canary-private-contact.pdf"), packetPath = join(root, "canary-private-packet.pdf");
     copyFileSync(sample, contactPath); copyFileSync(sample, packetPath);

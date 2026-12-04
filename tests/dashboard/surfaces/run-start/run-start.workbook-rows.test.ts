@@ -206,16 +206,16 @@ it("preselects the historical worksheet and plans the revised content only on co
     libraryId, version: moved.version, origin: { kind: "local" as const }, removed: false,
     sheets: sheets.map(sheet => ({ id: sheet.sheetId, name: sheet.sheetName, mappings: sheet.mappings })),
   })));
-  let planned: StartPlanRequest | undefined;
+  const plans: StartPlanRequest[] = [];
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [moved],
     workbookCompatibility: async () => movedCompatibility, rerunValues: async () => ({ state: "available", snapshot }),
     previewRerunWarnings: async input => RerunWarningWireSchema.parse({ workflowId: descriptor.id, rerun: { source: RerunWarningRequestSchema.parse(input).source, warnings: [], warningDigest: h.HASH } }),
-    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return proposal(planned); },
+    submitStartPlan: async input => { const plan = StartPlanRequestSchema.parse(input); plans.push(plan); return proposal(plan); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
   await h.settle();
-  assert.equal(planned, undefined);
+  assert.deepEqual(plans, []);
   await dialog.press("2 Start"); await dialog.press("Start live run");
-  assert.deepEqual(planned?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
+  assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
 it("keeps earlier selected rows visible and disabled after changing spreadsheets until explicitly cleared", async () => {

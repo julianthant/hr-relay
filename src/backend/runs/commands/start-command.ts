@@ -136,10 +136,9 @@ export function readStartPlan(
     for (const bound of captured) {
       try {
         const reference = parseCurrentRunWorkbookReference(bound);
-        if (reference === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+        const worksheet = reference?.snapshot.worksheets[0];
+        if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
         const snapshot = reference.snapshot;
-        const worksheet = snapshot.worksheets[0];
-        if (worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
         if (check !== undefined && reference.request.typeId === check.id) {
           const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
             fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,

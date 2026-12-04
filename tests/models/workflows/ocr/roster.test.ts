@@ -10,12 +10,12 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 
 const readAt = "2026-11-01T12:00:00.000Z";
-function reference() {
+function reference(sheetId = "people", name = "People") {
   return RunWorkbookAllRowsReferenceSchema.parse({
-    request: { typeId: "ocr-roster", libraryId: "roster", expectedVersion: 4, sheetId: "people", mode: "all", fields: ["eid", "fullName"] },
+    request: { typeId: "ocr-roster", libraryId: "roster", expectedVersion: 4, sheetId, mode: "all", fields: ["eid", "fullName"] },
     snapshot: { libraryId: "roster", version: 4, type: { id: "ocr-roster", name: "Roster", keyFieldId: "eid",
-      fields: ["eid", "fullName"], defaultWorkbookId: "roster" }, worksheets: [{ sheetId: "people", name: "People" }],
-    rows: ["first", "duplicate", "missing"].map((id, index) => ({ key: id, state: "matched", matches: [{ sheetId: "people", rowId: id,
+      fields: ["eid", "fullName"], defaultWorkbookId: "roster" }, worksheets: [{ sheetId, name }],
+    rows: ["first", "duplicate", "missing"].map((id, index) => ({ key: id, state: "matched", matches: [{ sheetId, rowId: id,
       values: { eid: index === 2 ? null : "10000001", fullName: index === 2 ? null : "Example, Avery" } }] })) },
   });
 }
@@ -53,12 +53,10 @@ describe("OCR captured workbook roster", () => {
   });
   it("retains a raw name conflict across worksheets when one name is unusable", () => {
     const people = reference();
-    const archive = reference();
+    const archive = reference("archive", "Archive");
     people.snapshot.rows.splice(1);
     people.snapshot.rows[0].matches[0].values.fullName = true;
     archive.snapshot.rows.splice(1);
-    archive.snapshot.worksheets[0] = { sheetId: "archive", name: "Archive" };
-    archive.snapshot.rows[0].matches[0].sheetId = "archive";
 
     const { conflicts, roster } = bindOcrRoster([bound(people), bound(archive)], readAt);
 

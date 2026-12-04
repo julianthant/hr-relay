@@ -128,20 +128,18 @@ function historicalReference(bound: SchemaBoundCanonicalValue) {
   return schema.parse(bound).value;
 }
 
+export const HistoricalWorkbookReferenceProjectionSchema = z.strictObject({ snapshot: WorkbookReferenceSnapshotSchema,
+  request: z.union([WorkbookAllRowsRequestSchema, WorkbookSelectedRowReferenceRequestBaseSchema.omit({ versionId: true })]) });
 export function parseHistoricalWorkbookReference(bound: SchemaBoundCanonicalValue) {
   const { request, snapshot } = historicalReference(bound);
-  const namedSnapshot = WorkbookSelectedReferenceSnapshotSchema.parse(snapshot);
-  const { versionId: _book, versionName: _name, ...content } = namedSnapshot;
-  if ("mode" in request) {
-    const { versionId: _requested, ...pick } = WorkbookNamedAllRowsRequestSchema.parse(request);
-    return { request: pick, snapshot: content };
-  }
-  const { versionId: _requested, ...pick } = WorkbookSelectedRowReferenceRequestBaseSchema.parse(request);
+  const { versionId: _book, versionName: _name, ...content } = WorkbookSelectedReferenceSnapshotSchema.parse(snapshot);
+  const { versionId: _requested, ...pick } = "mode" in request ? WorkbookNamedAllRowsRequestSchema.parse(request)
+    : WorkbookSelectedRowReferenceRequestBaseSchema.parse(request);
   return { request: pick, snapshot: content };
 }
 export function historicalWorkbookSelection(bound: SchemaBoundCanonicalValue) {
   const { snapshot } = historicalReference(bound);
-  return "versionId" in snapshot ? snapshot.versionId : undefined;
+  return "versionId" in snapshot && typeof snapshot.versionId === "string" ? snapshot.versionId : undefined;
 }
 export const HistoricalWorkbookSnapshotRequestSchema = z.union([WorkbookReferenceRequestSchema, WorkbookAllRowsRequestSchema,
   WorkbookNamedReferenceRequestSchema, WorkbookNamedAllRowsRequestSchema, WorkbookSelectedRowReferenceRequestSchema]);

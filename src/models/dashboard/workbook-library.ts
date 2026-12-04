@@ -232,9 +232,6 @@ export const WorkbookLibraryVersionSchema = z.strictObject({
 export const WorkbookLibrarySnapshotSchema = z.strictObject({
   id: WorkbookIdSchema, libraryId: WorkbookIdSchema, workbook: EditableWorkbookWireSchema,
 }).refine(snapshot => snapshot.workbook.libraryId === snapshot.libraryId);
-export const WorkbookLibraryVersionViewSchema = z.strictObject({
-  libraryId: WorkbookIdSchema, version: WorkbookLibraryVersionSchema, workbook: EditableWorkbookWireSchema,
-}).refine(view => view.libraryId === view.workbook.libraryId);
 export const WorkbookLibraryStateSchema = z.strictObject({
   libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema, selectedVersionId: WorkbookIdSchema,
   origin: WorkbookLibraryOriginSchema,

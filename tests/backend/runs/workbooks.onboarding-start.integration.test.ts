@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";

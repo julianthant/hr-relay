@@ -37,7 +37,7 @@ function fixture(duplicate = false) {
   const clock = manualClock(new Date("2026-11-03T00:00:00Z"));
   const service = createWorkbookLibraryService({ repository, clock, sync: unexpectedWorkbookSync });
   const reference = crmDocumentReferenceFixture();
-  const workbook = service.create(crmDocumentWorkbookFixture(duplicate));
+  const workbook = service.create(crmDocumentWorkbookFixture(duplicate, false));
   service.putType({ ...reference.snapshot.type, defaultWorkbookId: null });
   service.operatorOperation(workbook.libraryId, "type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: ONBOARDING_ROSTER_TYPE_ID, sharePoint: null } });
   service.putType({ ...reference.snapshot.type, defaultWorkbookId: workbook.libraryId });

@@ -279,7 +279,7 @@ it('does not read a Results or unavailable version as a reference candidate', ()
     ...f.service.catalog()[0].state, origin: { kind: 'unavailable', code: 'WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE' },
   } });
   const report = projectWorkbookCompatibilityFromRepository({ catalog: () => [result],
-    libraryVersion: () => { throw new Error('Result version must not be read'); }, lastUsed: () => undefined },
+    read: () => { throw new Error('Result workbook must not be read'); }, lastUsed: () => undefined },
   [{ id: 'ocr', label: 'OCR', requiredWorkbookFields: ['eid'],
     workbookReference: { id: 'ocr-roster', keyFieldId: 'eid', mode: 'all', writableFields: [] } }]);
   expect(report.libraries).toEqual([]);

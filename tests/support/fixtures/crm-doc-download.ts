@@ -21,11 +21,14 @@ export function crmDocumentReferenceFixture() {
     } });
 }
 
-export function crmDocumentWorkbookFixture(duplicate = false) {
+export function crmDocumentWorkbookFixture(duplicate = false, splitWorksheets = true) {
   const reference = crmDocumentReferenceFixture();
-  return EditableWorkbookSchema.parse({ name: "Roster.xlsx", themes: [], hasFormulas: false, sheets: reference.snapshot.worksheets.map(sheet => {
-    const matches = reference.snapshot.rows.flatMap(row => row.matches).filter(match => match.sheetId === sheet.sheetId);
-    const rows = matches.map(match => ({ id: match.rowId, cells: CRM_DOCUMENT_ROSTER_FIELDS.map(field => ({ value: match.values[field] })) }));
+  const matches = reference.snapshot.rows.flatMap(row => row.matches);
+  const sheets = splitWorksheets
+    ? [{ sheetId: "july", name: "July 6", matches: matches.slice(0, 1) }, { sheetId: "august", name: "August 2", matches: matches.slice(1) }]
+    : [{ sheetId: "july", name: "July 6", matches }];
+  return EditableWorkbookSchema.parse({ name: "Roster.xlsx", themes: [], hasFormulas: false, sheets: sheets.map(sheet => {
+    const rows = sheet.matches.map(match => ({ id: match.rowId, cells: CRM_DOCUMENT_ROSTER_FIELDS.map(field => ({ value: match.values[field] })) }));
     if (duplicate && sheet.sheetId === "july" && rows[0] !== undefined) rows.push({ ...rows[0], id: "duplicate" });
     return { id: sheet.sheetId, name: sheet.name, width: CRM_DOCUMENT_ROSTER_FIELDS.length, hidden: [], headerRow: 1,
       columnBindings: CRM_DOCUMENT_ROSTER_FIELDS.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),

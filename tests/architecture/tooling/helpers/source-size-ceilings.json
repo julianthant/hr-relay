@@ -180,7 +180,7 @@
     "src/models/dashboard/projection.ts": 633,
     "src/models/dashboard/run-detail.ts": 559,
     "src/models/dashboard/search.ts": 217,
-    "src/models/dashboard/workbook-library.ts": 331,
+    "src/models/dashboard/workbook-library.ts": 328,
     "src/models/dashboard/workbooks.ts": 298,
     "src/models/dashboard/xlsx-export.ts": 343,
     "src/models/events/timeline.ts": 277,

@@ -560,13 +560,13 @@ describe("test-data ownership", () => {
     assert.equal(isIgnored(`${dirname(TEST_DATA_LOCAL_CONFIG_PATH)}/.test-data.local.00000000-0000-4000-8000-000000000000.tmp`), true, "an orphaned private staging file must be gitignored");
     assert.equal(isIgnored(TEST_DATA_CONFIG_PATH), false);
     assert.equal(isIgnored(TEST_DATA_LOCAL_EXAMPLE_PATH), false);
-
-    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string> }>; files: Record<string, string> };
+    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string | number> }>; files: Record<string, string> };
     for (const [name, entry] of Object.entries(example.inputs)) {
       if (name === "onboardingCanaryRosterRow") {
         assert.ok(typeof entry.value === "object");
-        assert.deepEqual(Object.keys(entry.value).sort(), ["expectedVersion", "libraryId", "rowId", "sheetId"]);
-        for (const value of Object.values(entry.value)) assert.match(value, /^<[^<>]+>$/u);
+        const { expectedVersion, ...placeholders } = entry.value;
+        assert.deepEqual([expectedVersion, Object.keys(placeholders).sort()], [1, ["libraryId", "rowId", "sheetId"]]);
+        for (const value of Object.values(placeholders)) assert.ok(typeof value === "string" && /^<[^<>]+>$/u.test(value));
       } else {
         assert.ok(typeof entry.value === "string");
         assert.match(entry.value, /^<[^<>]+>$/u, `example input ${name} must be a <placeholder>`);

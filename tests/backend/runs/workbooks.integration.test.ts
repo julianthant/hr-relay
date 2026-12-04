@@ -435,7 +435,7 @@ it('projects workflow-authored output facts and binds them into the retained pla
 
 
 it("loads each selected source once in each planning and confirmation scope across entries", async () => {
-  const f = await fixture(), read = vi.spyOn(f.repository, "libraryVersion");
+  const f = await fixture(), read = vi.spyOn(f.repository, "read");
   const wire = f.planner.plan({ ...f.request, submissions: [{ eid: patch.key }, { eid: "10800002" }],
     workbookReferences: [f.selection, { ...f.selection, entry: 2 }] });
   const record = f.database.authority.startPlans.get(wire.startPlanId); assert.ok(record);

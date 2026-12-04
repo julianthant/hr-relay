@@ -66,10 +66,8 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
     for (const reference of runInput?.workbookReferences ?? []) {
       const { request, snapshot } = parseRunWorkbookReference(reference);
       if (request.typeId !== ONBOARDING_ROSTER_TYPE_ID || snapshot.libraryId !== binding.workbookId) continue;
-      if (parseCurrentRunWorkbookReference(reference) === undefined) {
-        const selection = historicalWorkbookSelection(reference);
-        if (selection !== undefined) privateValues.push(selection);
-      }
+      const selection = parseCurrentRunWorkbookReference(reference) === undefined ? historicalWorkbookSelection(reference) : undefined;
+      if (selection !== undefined) privateValues.push(selection);
       if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
     }
   }

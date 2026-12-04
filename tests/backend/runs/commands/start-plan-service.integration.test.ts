@@ -379,8 +379,8 @@ it("names the missing reference spreadsheet when an Emergency Contact start send
   const current = library.save(applicants.libraryId, pick.expectedVersion, edited);
   const selected = plan([{ ...pick, expectedVersion: current.version }]);
   assert.deepEqual(selected.refused, []);
-  assert.equal(selected.planned[0]?.workbookReferences?.[0]?.version, pick.expectedVersion);
+  assert.equal(selected.planned[0]?.workbookReferences?.[0]?.version, current.version);
   const retained = h.database.authority.startPlans.get(selected.startPlanId)?.planned[0].workbookReferences?.[0];
   assert.ok(retained);
-  assert.equal(parseRunWorkbookReference(retained).snapshot.rows[0]?.matches[0]?.values.fullName, "Doe, Jane");
+  assert.equal(parseRunWorkbookReference(retained).snapshot.rows[0]?.matches[0]?.values.fullName, "New roster value");
 });

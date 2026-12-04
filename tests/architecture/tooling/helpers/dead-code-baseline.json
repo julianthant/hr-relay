@@ -173,7 +173,7 @@
     "src/models/dashboard/settings-catalog.ts": 2,
     "src/models/dashboard/settings-editor.ts": 2,
     "src/models/dashboard/workbook-library.ts": 5,
-    "src/models/dashboard/workbooks.ts": 7,
+    "src/models/dashboard/workbooks.ts": 2,
     "src/models/dashboard/xlsx-export.ts": 1,
     "src/models/events/confirmed-action.ts": 3,
     "src/models/events/data-observation-origin.ts": 1,

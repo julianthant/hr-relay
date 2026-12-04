@@ -25,7 +25,7 @@ export const ROSTER_REFERENCE_STEP = Object.freeze({
         nodeIds: ["read-reference", "read-reference-conflicts", WORKSHEET_ROW_CHOICE_GATE, "read-requests"],
         lines: [
           { id: "reference", kind: "read", text: "Read the captured roster for the approved people.", nodeIds: ["read-reference"] },
-          { id: "captured", kind: "check", text: "Check that the selected spreadsheet revision is still current before reading the worksheet rows.", nodeIds: ["read-reference"] },
+          { id: "captured", kind: "check", text: "Check that the captured spreadsheet revision is still current before reading the worksheet rows.", nodeIds: ["read-reference"] },
           { id: "bind", kind: "check", text: "Check the selected worksheet rows and retention evidence before checking each person.", nodeIds: ["read-requests"] }
         ],
         fields: [
