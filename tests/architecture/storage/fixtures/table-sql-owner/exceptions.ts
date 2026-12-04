@@ -115,7 +115,7 @@ export const EXTRA_SQL = {
     reason: "Authenticates retained run evidence against commands, checkpoints, and durable write receipts.",
     tables: {
       command_audits: 6, commands: 8, deleted_runs: 2, run_checkpoints: 1, run_delegations: 1, run_failures: 1,
-      run_results: 1, runs: 4, timeline_events: 3, write_attempts: 3, write_intents: 3,
+      run_results: 1, runs: 4, write_attempts: 3, write_intents: 3,
     },
   },
   [`${SQLITE}authority-stopped-reads.ts`]: {
@@ -181,8 +181,8 @@ export const EXTRA_SQL = {
     reason: "Materializes and upgrades the isolated historical projection of retained authority rows.",
     tables: {
       commands: 3, delegation_dependencies: 2, deleted_runs: 4, notifications: 2, run_batches: 4,
-      run_checkpoints: 2, run_results: 1, run_search: 1, run_state_facts: 4, runs: 8, settings_snapshots: 2,
-      timeline_events: 3,
+      run_checkpoints: 2, run_evidence: 5, run_results: 1, run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2,
+      timeline_events: 9,
     },
     dynamic: "9705221401b424cddf183f07d464ef4ac4c0efa84c96fc84a91a31bf698df817",
   },
@@ -221,7 +221,7 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}profile-local-databases.ts`]: {
     reason: "Reconciles log sidecars with authority and inspects login counts in the external Chromium database.",
-    tables: { database_states: 3, logins: 1, runs: 1 },
+    tables: { database_states: 4, logins: 1, runs: 1 },
     dynamic: "adec3b98e6e781e57304629245269ff17a3b5ab442b86b02804a3f889987e225",
   },
   [`${SQLITE}restore-write-fences.ts`]: {
@@ -273,7 +273,7 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}timeline-repository.ts`]: {
     reason: "Reads committed timeline rows and verifies run and deletion custody.",
-    tables: { authority_changes: 1, deleted_runs: 1, run_evidence: 3, run_search: 1, runs: 3, timeline_events: 5 },
+    tables: { authority_changes: 1, deleted_runs: 1, run_evidence: 3, timeline_events: 5 },
   },
   [`${SQLITE}transaction-selection.ts`]: {
     reason: "Combines retained timeline and write-intent evidence for the selected transaction.",

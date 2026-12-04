@@ -693,6 +693,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
         const results: (LogAppendResult | undefined)[] = [];
         const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
         const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
+        const writeBatch = (sidecar: Sidecar, write: () => void) => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write);
         const outcome = (append: () => LogAppendResult): LogAppendResult => {
           try { return append(); }
           catch (error) {
@@ -702,7 +703,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
           }
         };
         inTransaction(state, "BEGIN", () => {
-          if (timelineEntries.length > 0) inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
+          if (timelineEntries.length > 0) writeBatch(timelineLog, () => {
             for (const [index, mutation] of timelineEntries) {
               if (mutation.kind === "append") results[index] = outcome(() => {
                 const { scope } = mutation.record;
@@ -719,7 +720,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
               } else purgeLogRuns(timelineLog, mutation.runIds);
             }
           });
-          if (debugEntries.length > 0) inTransaction(dashboardLog.db, "BEGIN IMMEDIATE", () => {
+          if (debugEntries.length > 0) writeBatch(dashboardLog, () => {
             for (const [index, mutation] of debugEntries) {
               if (mutation.kind === "append") results[index] = outcome(() => {
                 const appended = appendDebug(DebugTimelineAppendSchema.parse(mutation.record));
