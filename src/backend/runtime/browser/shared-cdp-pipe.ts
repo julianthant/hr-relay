@@ -94,7 +94,9 @@ function scopedCommand(scope: Scope, command: Command): RoutedCommand {
 }
 
 function visibleCookies(cookieHost: string, cookies: unknown) {
-  return Cookies.parse(cookies).filter(cookie => {
+  const parsed = Cookies.safeParse(cookies);
+  if (!parsed.success) throw new Error("Shared browser returned invalid cookie data");
+  return parsed.data.filter(cookie => {
     if (typeof cookie.domain !== "string") return false;
     const domain = cookie.domain.replace(/^\./u, "");
     return cookieHost === domain || cookieHost.endsWith("." + domain);
@@ -219,14 +221,17 @@ class SharedCdpPipe {
 
   async #revoke(scope: Scope): Promise<void> {
     await Promise.all(scope.pending);
-    if (!this.#closed) {
-      for (const sessionId of [...scope.browserSessions, scope.root]) {
-        const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
-        if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
+    try {
+      if (!this.#closed) {
+        for (const sessionId of [...scope.browserSessions, scope.root]) {
+          const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
+          if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
+        }
       }
+    } finally {
+      this.#scopes.delete(scope.root);
+      for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
     }
-    this.#scopes.delete(scope.root);
-    for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
   }
 
   async attach(input: Readonly<{ targetId: string; cookieHost(): string; deliver(message: object): void; disconnected(): void }>) {
