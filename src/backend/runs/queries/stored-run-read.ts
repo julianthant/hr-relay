@@ -4,7 +4,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RunExistence } from "../../../models/config/authority.js";
-import type { FailureDetailWire } from "../../../models/dashboard/run-detail.js";
+import type { FailureDetailWire, RunCaptureArtifactWire } from "../../../models/dashboard/run-detail.js";
 import { projectFailureDisplay } from "../../../models/dashboard/failure-display.js";
 import { LogIdentityRefusedError } from "../commands/refusals.js";
 import { isLiveRunNote } from "../../storage/events/log-mutations.js";
@@ -12,6 +12,7 @@ import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { RunDetailDescriptorView, RunDetailQueryDeps } from "./run-detail-types.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
+import type { BulkRunCommandOutcome } from "../../../rules/commands/commands.js";
 
 export const UNAVAILABLE_GATE_ID = "unavailable-gate";
 const unownedGate = runTimelineOwnerResolver();
@@ -22,12 +23,16 @@ export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descript
     : { state: "registered" as const, descriptor, workflowId };
 }
 
-/** A present run whose workflow no longer resolves reads as absent, so trust doors refuse it. */
+type RegisteredRunExistence = Exclude<RunExistence, { state: "absent" }>
+  | (Extract<RunExistence, { state: "absent" }> & { readonly workflowUnavailable?: true });
+
+/** Keep retired runs absent at the trust doors while identifying their exact artifact memberships. */
 export function registeredRunReader(reader: Readonly<{ read(runId: string): RunExistence }>, resolve: (workflowId: string) => unknown) {
-  return { read(runId: string): RunExistence {
+  return { read(runId: string): RegisteredRunExistence {
     const existence = reader.read(runId);
-    return existence.state === "present" && resolve(existence.run.envelope.workflow) === undefined
-      ? { state: "absent", runId: existence.run.envelope.runId } : existence;
+    if (existence.state !== "present" || resolve(existence.run.envelope.workflow) !== undefined) return existence;
+    if (existence.run.envelope.runId !== runId) throw new Error(`TRUST_RUN_IDENTITY_MISMATCH: ${runId}`);
+    return { state: "absent", runId: existence.run.envelope.runId, workflowUnavailable: true };
   } };
 }
 
@@ -54,6 +59,10 @@ export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: R
   });
 }
 
+export function readStoredBulkChildOutcome(outcome: BulkRunCommandOutcome, retired: boolean): BulkRunCommandOutcome {
+  return retired ? { ...outcome, detail: UNAVAILABLE_WORKFLOW_LABEL } : outcome;
+}
+
 export const UNAVAILABLE_NOTIFICATION_SUMMARY = `${UNAVAILABLE_WORKFLOW_LABEL}. Open the run for details.`;
 
 /** A stored notification summary names its workflow, run and gate; a retired workflow's summary is served neutral. */
@@ -70,6 +79,11 @@ export function readStoredRunWorkflow(deps: Pick<RunDetailQueryDeps, "canonical"
 }
 
 export type StoredRunWorkflow = ReturnType<typeof readStoredRunWorkflow>;
+
+export function readStoredCaptureArtifacts(artifacts: readonly RunCaptureArtifactWire[], workflow: StoredRunWorkflow) {
+  if (workflow.state === "registered") return artifacts;
+  return artifacts.map(({ artifact, origins }) => ({ artifact, origins: origins.map(({ bundleId, originKind }) => ({ bundleId, originKind })) }));
+}
 
 function storedRunNote(record: TimelineEventRecord, workflow: StoredRunWorkflow): TimelineEventRecord {
   if (workflow.state === "registered" || record.payload.kind !== "note") return record;

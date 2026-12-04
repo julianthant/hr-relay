@@ -1,5 +1,5 @@
 import { requireTrustRun } from "../trust/run-reader.js";
-import type { RunRecordService } from "../lifecycle/run-record-service.js";
+import type { registeredRunReader } from "./stored-run-read.js";
 
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import {
@@ -32,7 +32,7 @@ import {
 } from "./artifact-bytes.js";
 
 export interface DiagnosticBundleQueryDeps {
-  readonly runReader?: Pick<RunRecordService, "read">;
+  readonly runReader?: ReturnType<typeof registeredRunReader>;
   readonly authority: Pick<AuthorityRepositories["diagnosticBundles"], "get" | "listAttachments">;
   readonly artifactReader: ServerVerifiedArtifactReader;
 }
@@ -350,6 +350,7 @@ export async function prepareLiveDiagnosticArtifactLease(
     const live: typeof indexed[number][] = [];
     let sharedRef: ArtifactRef | undefined;
     let purgedAt: string | undefined, purgedCount = 0;
+    let hasRetiredMember = false;
     for (const input of indexed) {
       const member = DiagnosticAttachmentStorageRecordSchema.parse(input);
       const bundle = deps.authority.get(member.bundleId);
@@ -368,6 +369,11 @@ export async function prepareLiveDiagnosticArtifactLease(
       }
       sharedRef = ref;
       const existence = deps.runReader.read(parsed.runId);
+      if (existence.state === "absent" && existence.workflowUnavailable === true) {
+        if (existence.runId !== parsed.runId) throw new Error(`TRUST_RUN_IDENTITY_MISMATCH: ${parsed.runId}`);
+        hasRetiredMember = true;
+        continue;
+      }
       if (existence.state !== "present") {
         throw new TargetNotFoundError(`diagnostic artifact ${artifactId} links to ${existence.state} run ${parsed.runId}`);
       }
@@ -377,6 +383,7 @@ export async function prepareLiveDiagnosticArtifactLease(
     if (purgedAt !== undefined && purgedCount === indexed.length) {
       throw new SectionUnavailableError(`Diagnostic capture bytes were purged by retention at ${purgedAt}.`);
     }
+    if (hasRetiredMember && live.length === 0) throw new TargetNotFoundError(`diagnostic artifact ${artifactId} has no registered live run membership`);
     if (indexed.length > 0 && live.length === 0) {
       throw new SectionUnavailableError(`diagnostic artifact ${artifactId} belongs only to archived runs; use its immutable Archive resource`);
     }
