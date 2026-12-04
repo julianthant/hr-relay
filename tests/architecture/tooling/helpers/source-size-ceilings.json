@@ -253,7 +253,7 @@
     "tests/architecture/dashboard/wire-connectivity.test.ts": 644,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 450,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 648,
-    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 1720,
+    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 1340,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 566,
     "tests/architecture/logs/redaction-surface-scan.test.ts": 762,
     "tests/architecture/runs/command-result-exhaustive.test.ts": 531,
