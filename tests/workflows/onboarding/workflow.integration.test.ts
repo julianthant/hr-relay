@@ -48,6 +48,8 @@ import { classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf } from "../../
 import { DataPointSchema } from "../../../src/rules/workflow/task-provenance.js";
 import { FingerprintSchema, GateIdSchema, IsoInstantSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 
 const standardReferenceStages = ["start", "crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
@@ -503,12 +505,14 @@ describe("onboarding roster names in a real run", () => {
     const parked = await f.rawExecution.execute(root, new AbortController().signal);
     assert.ok(parked.run?.lifecycle.state === "parked-gate" && parked.run.lifecycle.gateId === "hire-review");
     assert.equal(f.database.authority.runs.listChildren(root.envelope.runId).length, lookupRuns ? 1 : 0, "the I-9 lookup runs only while a new hire is possible");
+    using logs = bindFixtureLogFiles(f.database, { path: f.profilePath, stateRoot: f.stateRoot, admission: boundProfileAdmission(f.profilePath) }, true);
+    const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), root.envelope.runId);
     assert.deepEqual(detail.timeline.steps?.slice(0, 4).map(step => [step.key, step.state, step.members.map(member => [member.nodeId, member.state, member.notRunReason])]), [
       ["crm-data", "done", [["crm-source", "done", undefined], ["hire-plan", "done", undefined]]],

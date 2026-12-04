@@ -4,6 +4,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { runClaim } from "../../../../src/models/run/record.js";
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { seedCorruptWriteFenceFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
@@ -439,7 +440,7 @@ for (const finishingGeneration of [2, 3]) {
     assert.equal(retry.completion, undefined);
     assert.deepEqual(f.database.authority.runs.get(terminal.envelope.runId), terminal);
     assert.equal(f.service.terminalize(current, personLookupDescriptor).state, "applied-already");
-    const claims = f.database.authority.timelineEvents.page({}).filter((record) => record.payload.kind === "span" && record.payload.event.t === "run.claimed");
+    const claims = readFixtureTimeline(f.database).filter((record) => record.payload.kind === "span" && record.payload.event.t === "run.claimed");
     assert.equal(claims.length, finishingGeneration);
     claims.forEach((record, index) => {
       assert.ok(record.payload.kind === "span" && record.payload.event.t === "run.claimed");

@@ -4,27 +4,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe,it } from "vitest";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../src/backend/logs/emergency-faults.js";
-import { importLocalDebugLog } from "../../../src/backend/storage/events/local-debug-log.js";
+import { importLocalDebugLogViaWriter } from "../../../src/backend/storage/events/local-debug-log.js";
 import { debugTimelineFixture as fixture } from "../../support/helpers/backend/debug-timeline-fixture.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 const AT = new Date("2026-10-10T12:00:00.000Z");
+const fixtureReceipts = (repository: ReturnType<typeof fixture>["repository"]) => async (input: unknown) => {
+  const result = repository.append(input);
+  if (result.state === "queued") throw new Error("fixture-receipt-unavailable");
+  return result.state;
+};
 describe("bounded native debug events", () => {
-  it("imports emergency IDs deterministically and keeps unresolved bytes on failed verification", () => {
+  it("imports emergency IDs deterministically and keeps unresolved bytes on failed verification", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
     try {
       const { records, repository } = fixture();
       appendEmergencyFault({ stateRoot: root, build: "test", code: "DATABASE_UNAVAILABLE", now: AT,
         area: "worker-startup", reason: "database-unavailable" });
-      const get = repository.get.bind(repository); repository.get = () => undefined;
-      assert.throws(() => importLocalDebugLog(root, repository), /verification-failed/u);
+      await assert.rejects(importLocalDebugLogViaWriter(root, () => Promise.reject(new Error("log-writer-unavailable"))), /log-writer-unavailable/u);
       assert.equal(existsSync(join(root, "logs/boot.jsonl")), true);
-      repository.get = get;
-      assert.equal(importLocalDebugLog(root, repository), 1); assert.equal(records.length, 1);
+      assert.equal(await importLocalDebugLogViaWriter(root, fixtureReceipts(repository)), 1); assert.equal(records.length, 1);
       assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
       assert.equal(JSON.stringify(records).includes("CANARY"), false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
-  it("spools only actual unavailable writer faults and preserves the original failure", () => {
+  it("spools only actual unavailable writer faults and preserves the original failure", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
     try {
       const { repository } = fixture();
@@ -35,7 +38,7 @@ describe("bounded native debug events", () => {
       assert.throws(() => writer.append({}), error => error === unavailable);
       assert.equal(existsSync(join(root, "logs/boot.jsonl")), true);
       assert.doesNotMatch(readFileSync(join(root, "logs/boot.jsonl"), "utf8"), /private-fixture|private-stack-fixture|synthetic failure opening/u);
-      const stored = fixture(); assert.equal(importLocalDebugLog(root, stored.repository), 1);
+      const stored = fixture(); assert.equal(await importLocalDebugLogViaWriter(root, fixtureReceipts(stored.repository)), 1);
       assert.equal(JSON.stringify(stored.records).includes("CANARY"), false);
       assert.equal(stored.records[0].payload.kind === "debug" ? stored.records[0].payload.event.code : undefined, "DATABASE_WRITER_UNAVAILABLE");
       assert.equal(stored.records[0].payload.kind === "debug" ? stored.records[0].payload.event.area : undefined, "timeline-writer");
@@ -46,14 +49,31 @@ describe("bounded native debug events", () => {
       assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
-  it("refuses oversized and malformed emergency files without adopting them", () => {
+  it("keeps boot files until the log writer commits the rows it was handed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
+    try {
+      appendEmergencyFault({ stateRoot: root, build: "test", code: "DATABASE_UNAVAILABLE", now: AT,
+        area: "worker-startup", reason: "database-unavailable" });
+      const handed: unknown[] = [];
+      await assert.rejects(importLocalDebugLogViaWriter(root, async input => {
+        handed.push(input);
+        throw new Error("worker-log-flush-deadline");
+      }), /flush-deadline/u);
+      assert.equal(existsSync(join(root, "logs/boot.jsonl")), true, "a writer that never committed leaves the file for a retry");
+      assert.equal(await importLocalDebugLogViaWriter(root, async input => { handed.push(input); return "inserted"; }), 1);
+      assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
+      assert.equal(handed.length, 2);
+      assert.deepEqual(handed[0], handed[1], "the retry hands the same row over again");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("refuses oversized and malformed emergency files without adopting them", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
     try {
       mkdirSync(join(root, "logs")); writeFileSync(join(root, "logs/boot.jsonl"), "x".repeat(5 * 1024 * 1024 + 1));
       const { repository, records } = fixture();
-      assert.throws(() => importLocalDebugLog(root, repository), /cap-exceeded/u);
+      await assert.rejects(importLocalDebugLogViaWriter(root, fixtureReceipts(repository)), /cap-exceeded/u);
       writeFileSync(join(root, "logs/boot.jsonl"), '{"old":true}\n');
-      assert.throws(() => importLocalDebugLog(root, repository), /boot-log-invalid/u); assert.equal(records.length, 0);
+      await assert.rejects(importLocalDebugLogViaWriter(root, fixtureReceipts(repository)), /boot-log-invalid/u); assert.equal(records.length, 0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

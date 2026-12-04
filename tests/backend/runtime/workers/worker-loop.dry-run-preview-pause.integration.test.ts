@@ -9,8 +9,11 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
+import { join } from "node:path";
+import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
-const { harness, cleanup } = createDryRunPreviewResultTestWorld();
+const { harness, cleanup, roots } = createDryRunPreviewResultTestWorld();
 afterEach(cleanup);
 
 type Harness = Awaited<ReturnType<typeof harness>>;
@@ -36,6 +39,9 @@ describe("a dry run paused mid-preview resumes in the same process (ref workers-
   for (const role of ["probe", "prepare"] as const) {
     it(`Pause during the ${role} span, then Resume, finishes the preview with one span per claim`, async () => {
       const h = await harness();
+      const stateRoot = roots.at(-1); assert.ok(stateRoot);
+      const path = join(stateRoot, "state.db");
+      using logFiles = bindFixtureLogFiles(h.database, { path, stateRoot, admission: boundProfileAdmission(path) });
       let entered = false;
       const never = new Promise<void>(() => undefined);
       if (role === "probe") {
@@ -76,7 +82,8 @@ describe("a dry run paused mid-preview resumes in the same process (ref workers-
         const logs = await makeWorld();
         try {
           const descriptors = { resolve: () => writeFixtureDescriptor };
-          const section = buildRunLogsSection({ stateRoot: logs.stateRoot, authority: logs.authority, timeline: h.database.authority.timelineEvents,
+          const section = buildRunLogsSection({ stateRoot: logs.stateRoot, authority: logs.authority,
+            timeline: { ...h.database.authority.timelineEvents, ...logFiles.reader },
             projection: logs.projection, canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors }, descriptors,
           }, WRITE_FIXTURE_RUN_ID, undefined, current(h));
           assert.ok(section.section === "logs" && section.payload.dryRunPreview?.state === "available");

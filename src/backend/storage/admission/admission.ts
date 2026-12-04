@@ -21,6 +21,7 @@ import { sameDirectory,fileIdentityObservation,privateFileNumber,ensureChildDire
 import { authenticateDocument } from "../configuration/credential-store.js";
 import { validateDuoKeyPair } from "../configuration/duo-signing.js";
 import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
+import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { profileAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
 import { requireFixedLayoutProfileClaim,type FixedLayoutActivation,type FixedLayoutIntent,type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure,StoppedBackupClosure } from "../maintenance/profile-inventory.js";
@@ -30,7 +31,7 @@ import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly } from "../sqlite/backup-inspection.js";
 import type { AuthorityBackupExpectedSource } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion, type OpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
-import { assertCanonicalProfileBinding,assertLiveProfileDatabaseBinding,assertProfileRestoreDatabaseBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
+import { assertCanonicalProfileBinding,assertExistingLogPair,assertLiveProfileDatabaseBinding,assertProfileRestoreDatabaseBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { registerRuntimeAdmission,requireRuntimeAdmission } from "./admission-identity.js";
 import { prepareVerifiedReadOnlyCopy } from "./copy-verifier.js";
@@ -39,8 +40,6 @@ import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOp
 import { assertOfflineMaintenanceForProcessRoot } from "./process-root.js";
 
 const AuthorityBackupWriteName = /^(?:\.authority-[0-9a-f-]{36}\.(?:sqlite|manifest\.json)\.tmp|authority-g\d+-\d+-[0-9a-f-]{36}(?:\.shutdown)?\.sqlite(?:\.manifest\.json|\.(?:timeline|dashboard)\.db)?)$/u;
-
-
 
 
 
@@ -1840,7 +1839,8 @@ export class RuntimeAdmission {
     if (pepper === undefined || pepper.bytes.length !== 32 || verifier === undefined || email === undefined || password === undefined
       || emailKey(pepper.bytes, email) !== verifier.emailKey || !passwordMatches(password, verifier)) throw new Error("profile-incomplete-verifier-binding-mismatch");
     const membership = unpublishedDraftAbortMembership(this.stateRoot);
-    const allowed = new Set(["", "credentials", "credentials/protected.json", "credentials/chatgpt-account.json", "artifacts", "state.db", "state.db-wal", "state.db-shm", "state.db-journal"]);
+    const allowed = new Set(["", "credentials", "credentials/protected.json", "credentials/chatgpt-account.json", "artifacts", "state.db", "state.db-wal", "state.db-shm", "state.db-journal", ...PROFILE_LOG_FILES]);
+    if (membership.some(entry => PROFILE_LOG_FILES.includes(entry.path))) assertExistingLogPair(this.stateRoot, this.profileBinding, "stopped");
     if (membership.some(entry => !allowed.has(entry.path)) || membership.some(entry => entry.path === "artifacts" && !entry.directory)) throw new Error("profile-incomplete-copy-membership-unproved");
     const operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId: row.registration.operationId, profileId: row.profileId,
       commandId: request.commandId, writeId: request.writeId, emailKey: verifier.emailKey, firstName: row.firstName, lastName: row.lastName,

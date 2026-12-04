@@ -17,7 +17,7 @@ import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type W
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
-import { importLocalDebugLog } from "../../storage/events/local-debug-log.js";
+import { importBootDiagnostics } from "./worker-boot-log-import.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
@@ -40,7 +40,6 @@ import { assertProfileBrowserRoot } from "./profile-credential-inventory.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
-
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
@@ -65,7 +64,7 @@ import { createDiagnosticCaptureService } from "../../logs/diagnostics/diagnosti
 import { createRunBrowserScreenshotCapture, createRunDiagnosticCapture } from "../../logs/diagnostics/run-diagnostic-capture.js";
 import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecretSource, readSettings, requireCurrentSettings } from "../../runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
-import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic } from "../../logs/debug-events.js";
+import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic, type DebugEventEmitter } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
@@ -94,7 +93,7 @@ export function workerActivityOf(input: Readonly<{
   return standing === undefined || base.state !== "idle" ? base : { ...base, refusal: standing };
 }
 
-export function workerSessionDiagnostics(writer: ReturnType<typeof createDebugEventWriter>): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
+export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
   return (category, workerId, event) => {
     const emit = () => writer.emit({ category, ...event }, { kind: "worker", workerId });
     if (event.pinned) emit();
@@ -201,6 +200,7 @@ export interface WorkerComposeInput {
   readonly openDatabase?: (
     options: Readonly<{ path: string; busyTimeoutMs: number; migrationOwner: string }>,
     clock: Clock,
+    slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
   ) => AuthorityDatabase;
   /** Injects authority-close failure for cleanup checks. */
   readonly closeDatabase?: (database: AuthorityDatabase) => void;
@@ -253,6 +253,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   assertNoMigratedEnvironmentKeys(env);
   const { workflowId, poolIndex, drain, launch } = input.executionRegistry === undefined
     ? parseWorkerArguments(input.args) : parseWorkerArgumentSyntax(input.args);
+  if (input.lifetimeLock instanceof WorkerRuntimeLifetimeLock && launch === undefined) throw new Error("worker-launch-ipc-required");
   const execution = createWorkerExecution(workflowId, input.executionRegistry);
   const { descriptor, systems, resolveDescriptor } = execution;
   const machine = requireRuntimeAdmission(input.admission);
@@ -267,7 +268,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const log = input.log ?? lineTaskLogger(write, clock);
   const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
-
   const hostFacts = hostConfigFacts(env);
   const stateRoot = dirname(selected.authorityPath);
   const authorityPath = selected.authorityPath;
@@ -301,7 +301,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       try {
         opened = (input.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
           undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
-          { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock);
+          { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock, slowOperations.hook);
       } catch (error) {
         appendEmergencyFault({ stateRoot, build, area: "worker-startup", reason: "database-unavailable",
           code: "DATABASE_WRITER_UNAVAILABLE", now: clock.now() });
@@ -327,7 +327,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         stopController.abort(error);
       });
       const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
-      const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build });
+      const debugEvents = logChannel === undefined ? createDebugEventWriter({ repository: loggingRepository, clock, build }) : createDebugEventWriter({ enqueue: logChannel.appendRuntimeDebug, clock, build });
       const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
       return { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher };
     } catch (error) {
@@ -357,7 +357,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
   slowOperations.attach(debugEvents);
-  importLocalDebugLog(stateRoot, database.authority.timelineEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
   const executionDescriptor = resolveDescriptor;
@@ -566,6 +565,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
               try { send(logMessage, undefined, undefined, error => { if (error !== null) fail(error); }); }
               catch (error) { fail(error); }
             });
+            importBootDiagnostics(stateRoot, logChannel, fail);
           } else if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
             logChannel?.receive(message);
           } else opened.receive(message);
@@ -707,9 +707,9 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         preflightRefusal: refusal });
     } else runtimeError = error;
     try {
-      if (refusal !== undefined) debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
+      if (refusal !== undefined) void debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
         code: refusal.code, ...(refusal.summary === undefined ? {} : { message: refusal.summary }), reason: "operation-refused" }, { kind: "worker", workerId });
-      else if (setupRefusal !== undefined) debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
+      else if (setupRefusal !== undefined) void debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
         code: setupRefusal.code, message: setupRefusal.message, reason: "setup-refused" }, { kind: "worker", workerId });
       else emitFaultWithCauses(debugEvents, undefined, error, { category: "worker", area: "worker-runtime", code: "WORKER_RUNTIME_FAILED",
         reason: hasUncertainBrowserLaunch(error) ? "browser-closure-unproved" : "worker-failed" }, { kind: "worker", workerId });

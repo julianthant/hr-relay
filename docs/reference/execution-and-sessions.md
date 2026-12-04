@@ -79,9 +79,10 @@ and the aggregate failure names the systems that could not close.
 ## 3. Worker loop and lease lifecycle
 
 `composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its process custody, then runs `runWorkerLoop`. CLI parsing requires
-`worker <workflow-id> --pool-index <positive-int>` with a positive integer index. `--drain` exits
-at the first idle claim result. Supervised launches additionally carry `--worker-id`, `--ordinal`,
+binds its process custody, then runs `runWorkerLoop`. The dashboard launches
+`worker <workflow-id> --pool-index <positive-int>` over parent IPC. A standalone
+command without launch IPC refuses before claiming a run. `--drain` exits
+at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
 `parseWorkerArgumentSyntax` validates the launch fields.
 

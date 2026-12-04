@@ -24,6 +24,8 @@ import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-a
 import { CONFIG_SNAPSHOT, HASH_A, NOW, UUID_3, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { HISTORY_NOW, historyWorld } from "../../../support/helpers/storage/transaction-history-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -108,10 +110,18 @@ describe("clear all run history", () => {
     const before = retained.map(table => [table, f.rows(table)]);
     const command = request();
     expect(f.database.authority.runs.countByTerminal()).toEqual({ finished: 3, active: 0 });
-    expect(f.service().clear(command)).toEqual({ state: "cleared", commandId: command.commandId, deletedRuns: 3 });
+    {
+      using logs = bindFixtureLogFiles(f.database, f.profile);
+      const { runId, traceId, attempt, workflow } = root.envelope;
+      createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: capturedInstantClock(NOW) }).emitNote({ workflow,
+        address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message: "Synthetic history note" });
+      expect(logs.reader.page({ runId }).some(({ payload }) => payload.kind === "note")).toBe(true);
+      expect(f.service().clear(command)).toEqual({ state: "cleared", commandId: command.commandId, deletedRuns: 3 });
+      expect(logs.reader.page({})).toEqual([]);
+    }
     expect(f.refreshed).toBe(1);
     expect(existsSync(file)).toBe(false);
-    for (const table of ["runs", "timeline_events", "diagnostic_files", "diagnostic_snapshots", "run_results", "run_receipts", "run_checkpoints", "run_search"]) expect(f.rows(table)).toEqual([]);
+    for (const table of ["runs", "run_evidence", "diagnostic_files", "diagnostic_snapshots", "run_results", "run_receipts", "run_checkpoints", "run_search"]) expect(f.rows(table)).toEqual([]);
     expect(f.rows("deleted_runs")).toHaveLength(3);
     expect(f.rows("deleted_runs").every(row => deletedRunFromRow(row).receipt.origin === "storage")).toBe(true);
     expect(f.rows("deleted_runs").every(row => row.cleanup_state === "complete")).toBe(true);

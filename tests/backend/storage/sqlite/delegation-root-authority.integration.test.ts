@@ -1,3 +1,4 @@
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { CanonicalWorkerTransitionRequestSchema } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -61,6 +62,7 @@ async function fixture(descriptor: AnyWorkflowDescriptor = fixtureDescriptor, dr
     { path: profile.path, busyTimeoutMs: 500, migrationOwner: "delegation-root-test" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(profile.admission));
   cleanup.push(() => database.close());
+  bindFixtureLogQueue(database);
   seedInitialSettingsRuntimeConfig(database, clock);
   const active = database.authority.runtimeConfig.get();
   assert.ok(active);

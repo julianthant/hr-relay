@@ -1,3 +1,4 @@
+import { PROFILE_LOG_FILES } from "../../../../src/backend/storage/events/log-mutations.js";
 import { restorePrePreferencesSettingsRows, prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
@@ -44,6 +45,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const close of closers.splice
 async function fixture(){
  const profile=await createBoundProfileFixture({ pending: "onboarding" }); closers.push(async () => await profile.close());
  rmSync(profile.path);
+ for (const file of PROFILE_LOG_FILES) rmSync(join(profile.stateRoot, file), { force: true });
  const root=profile.stateRoot,path=profile.path,input={stateRoot:root,processLockRoot:join(profile.workspace,rebuildRuntimeIsolation.processLockRoot),plan:false};
  return {get admission(){return profile.admission;},profileId:profile.admission.profileBinding.profileId,machine:profile.machine,finish:async ()=>await profile.finish(),root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, clock, operation))};
 }
@@ -70,8 +72,10 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
    settings.runtimeConfig.initialize({...CONFIG_SNAPSHOT,...resolved});
    restorePrePreferencesSettingsRows(raw);
    // A predecessor store holds its debug rows in the timeline; the current writer appends to the schema-39 debug table.
-   const {cursor:_cursor,...debug}=createDebugEventWriter({repository:debugTimelineFixture().repository,clock,build:"test"})
-    .emit({category:"http",phase:"failed",correlationId:"retained-history"}).record;
+   const emitted=createDebugEventWriter({repository:debugTimelineFixture().repository,clock,build:"test"})
+    .emit({category:"http",phase:"failed",correlationId:"retained-history"});
+   assert.ok(emitted.state!=="queued");
+   const {cursor:_cursor,...debug}=emitted.record;
    raw.prepare(`INSERT INTO timeline_events(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
     VALUES(?,NULL,NULL,NULL,'debug',?,?,?,'ordinary',json_set(?,'$.cursor',COALESCE((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0)+1))`)
     .run(debug.eventId,debug.occurredAt,debug.recordedAt,debug.retentionDate,canonicalJsonStringify({...debug,cursor:0}));
@@ -80,11 +84,12 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
   return f;
  }
 
-// Migration 39 moves predecessor debug rows from the timeline to the debug table with their cursor, identity and payload.
-function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],where=""){
+// Migration 39 moves predecessor debug rows from the timeline to the debug table; migration 57 keeps run evidence in run_evidence and the debug rows in dashboard.db, with their cursor, identity and payload.
+function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],{stateRoot,where=""}:{stateRoot:string;where?:string}){
  if(table!=="timeline_events"){assert.deepEqual(database.prepare(`SELECT * FROM ${table}${where} ORDER BY rowid`).all().map(row=>prePreferencesSettingsRow(table,row)),rows.map(row=>({...row})));return;}
- assert.deepEqual(database.prepare("SELECT * FROM timeline_events ORDER BY rowid").all().map(row=>({...row})),rows.filter(row=>row.kind!=="debug").map(row=>({...row})));
- assert.deepEqual(database.prepare("SELECT cursor,id,payload_json FROM debug_events ORDER BY cursor").all().map(row=>({...row})),
+ assert.deepEqual(database.prepare("SELECT * FROM run_evidence ORDER BY rowid").all().map(row=>({...row})),rows.filter(row=>row.kind!=="debug").map(row=>({...row})));
+ using dashboard=new DatabaseSync(join(stateRoot,"dashboard.db"),{readOnly:true});
+ assert.deepEqual(dashboard.prepare("SELECT cursor,id,payload_json FROM debug_events ORDER BY cursor").all().map(row=>({...row})),
   rows.filter(row=>row.kind==="debug").map(row=>({cursor:row.cursor,id:row.id,payload_json:row.payload_json})));
 }
 
@@ -254,7 +259,7 @@ describe("stopped native upgrade admission",()=>{
    assert.equal(current.prepare("SELECT COUNT(*) AS count FROM workbook_library").get()?.count,0);
   }finally{current.close();}
   const upgraded=new DatabaseSync(f.path,{readOnly:true});
-  try {for(const [table,rows] of Object.entries(retained))assertRetained(upgraded,table,rows);
+  try {for(const [table,rows] of Object.entries(retained))assertRetained(upgraded,table,rows,{stateRoot:f.root});
    assert.equal(upgraded.prepare("SELECT name FROM sqlite_schema WHERE name='explorer_overrides'").get(),undefined);
    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{upgraded.close();}
@@ -421,8 +426,8 @@ describe("stopped native upgrade admission",()=>{
   }finally{current.close();}
   const stored=new DatabaseSync(f.path,{readOnly:true});
   try {
-   for(const [table,rows] of Object.entries(retained))assertRetained(stored,table,rows,table==="database_upgrades"?" WHERE phase='baseline'":"");
-   assert.ok(stored.prepare("SELECT name FROM sqlite_schema WHERE name='timeline_confirmed_action_head_idx'").get());
+   for(const [table,rows] of Object.entries(retained))assertRetained(stored,table,rows,{stateRoot:f.root,where:table==="database_upgrades"?" WHERE phase='baseline'":""});
+   assert.ok(stored.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get());
   }finally{stored.close();}
   assert.equal((await f.run()).state,"already-upgraded");
  });
@@ -526,7 +531,7 @@ describe("stopped native upgrade admission",()=>{
    Reflect.apply(exec,this,[sql]);
    if(sql===`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`){
     reachedCurrentSchema=true;
-    assert.ok(this.prepare("SELECT name FROM sqlite_schema WHERE name='timeline_confirmed_action_head_idx'").get());
+    assert.ok(this.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get());
     Reflect.apply(exec,this,["DELETE FROM settings"]);
    }
   });
@@ -536,7 +541,7 @@ describe("stopped native upgrade admission",()=>{
   try {
    assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version,1);
    assert.equal(raw.prepare("SELECT schema_version FROM database_states").get()?.schema_version,1);
-   assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name='timeline_confirmed_action_head_idx'").get(),undefined);
+   assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get(),undefined);
    assert.equal(raw.prepare("SELECT count(*) AS count FROM database_upgrades").get()?.count,1);
    assert.equal(raw.prepare("SELECT count(*) AS count FROM settings").get()?.count,1);
   }finally{raw.close();}

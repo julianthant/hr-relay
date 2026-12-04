@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { AuthorityBackupService, verifyBackupManifestAtPath, type AuthorityBackupSource } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -16,7 +17,9 @@ async function liveStore() {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "in-session-backup" },
     undefined, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
-  cleanups.push(async () => { database.close(); await bound.close(); });
+  const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
+  await writer.ready;
+  cleanups.push(async () => { await writer.close(); database.close(); await bound.close(); });
   return { bound, database, directory: join(bound.stateRoot, "backups", "authority"), clock: capturedInstantClock(NOW) };
 }
 
@@ -43,12 +46,12 @@ describe("in-session authority backup", () => {
   it("is not failed by a commit on the live database after its copy", async () => {
     const { bound, database, directory, clock } = await liveStore();
     const copied = database.getMeta();
-    let snapshot = copied;
+    let snapshot = copied, injected = false;
     const source: AuthorityBackupSource = { getMeta: () => snapshot, getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
       onlineBackupTo: async destination => {
         snapshot = database.getMeta();
         await copyAuthorityOffThread(bound.admission, bound.path, destination, {});
-        commitChange(database);
+        if (!injected) { injected = true; commitChange(database); }
         return 0;
       } };
     const report = await new AuthorityBackupService(bound.admission, source, { directory, purpose: "in-session" }, clock)
