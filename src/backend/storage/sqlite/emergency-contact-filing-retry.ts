@@ -16,7 +16,7 @@ import { assertCanonicalRunCommandScope } from "./command-record-row.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { DelegationRetryRequestSchema, DelegationSettlementRequestSchema, FinishedEmergencyContactFilingScopeSchema } from "./delegation-contracts.js";
 import { authenticateRootRun } from "./delegation-root-authority.js";
-import { continuationEvidenceDigest, RunContinuationRefusedError } from "./run-continuation.js";
+import { RunContinuationRefusedError } from "./run-continuation.js";
 import { proveRetainedContactSave, requireFilingUnwritten } from "./emergency-contact-filing-retry-writes.js";
 import { CancellationSourceSchema } from "./run-store-contracts.js";
 
