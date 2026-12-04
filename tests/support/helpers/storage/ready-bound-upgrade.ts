@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { removeEmptySchema26AssistantHistory, restoreSchema20CompletionFixture, restoreSchema22WorkerCustodyFixture, restoreSchema28AssistantGrants } from "../../fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../fixtures/storage/person-preferences-predecessor.js";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
@@ -8,7 +9,7 @@ import { historicalOcrExtractions, insertUnboundOcrExtraction } from "../../fixt
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -189,6 +190,26 @@ export function rawEight(path: string, version = 8) {
   } finally { raw.close(); }
 }
 
+
+export function assertRelocatedFixtureLogRows(path: string, table: "timeline_events" | "debug_events", rows: ReadonlyArray<Readonly<Record<string, unknown>>>): void {
+  using state = new (sqlite().DatabaseSync)(path, { readOnly: true });
+  assert.equal(state.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name=?").get(table), undefined);
+  const root = dirname(path);
+  using timeline = new (sqlite().DatabaseSync)(join(root, "timeline.db"), { readOnly: true });
+  using dashboard = new (sqlite().DatabaseSync)(join(root, "dashboard.db"), { readOnly: true });
+  for (const row of rows) {
+    const { id, kind, payload_json: payload } = z.object({ id: z.string(), kind: z.string().optional(), payload_json: z.string() }).parse(row);
+    const retained = table === "debug_events" || kind === "debug"
+      ? dashboard.prepare("SELECT payload_json FROM debug_events WHERE id=?").get(id)
+      : kind === "operation-confirmed"
+        ? state.prepare("SELECT payload_json FROM run_evidence WHERE id=?").get(id)
+        : timeline.prepare("SELECT payload_json FROM timeline_events WHERE id=?").get(id);
+    const { cursor: _before, ...before } = z.record(z.string(), z.unknown()).parse(JSON.parse(payload));
+    assert.ok(retained && typeof retained.payload_json === "string");
+    const { cursor: _after, ...after } = z.record(z.string(), z.unknown()).parse(JSON.parse(retained.payload_json));
+    assert.deepEqual(after, before);
+  }
+}
 
 export const namedWorkbookSnapshot = { ...workbookReferenceValue.snapshot, versionId: "selected", versionName: "Selected" };
 export const allWorkbookRequest = { mode: "all", typeId: "upgrade-roster", libraryId: "upgrade-workbook", expectedVersion: 1, fields: ["eid"] };

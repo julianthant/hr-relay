@@ -17,12 +17,15 @@ import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { deriveRunResultDigest, deriveTerminalDependencyDigest, readRunPreviewResult } from "../../../../src/models/run/result.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
+import { openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 
 export async function verifyRetainedDelegatedPreviewEvidence(
   beforeReopen?: (profile: BoundProfileStorageFixture) => Promise<"upgraded" | "refused">,
 ): Promise<void> {
   const world = createOcrReviewWorld();
   let reopened: AuthorityDatabase | undefined;
+  let closeLogs: (() => void) | undefined;
   try {
     // Every UCPath session opens the persisted contact page afresh; a dry run never saves, so it stays the original.
     const pages: ReturnType<typeof createDeterministicUcpathContactPage>[] = [];
@@ -35,6 +38,7 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     } });
     const f = await world.fixture({ coordinator: true, record: true, dryRun: true, sessions, documentBytes: filing.bytes,
       screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); const page = pages.at(-1); assert.ok(page); await page.snapshot(); } } });
+    closeLogs = bindFixtureLogFiles(f.database, f.harness.authority.profile).close;
     assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
     const completed = await f.canonical.execute(f.parentRun, new AbortController().signal);
@@ -65,10 +69,14 @@ export async function verifyRetainedDelegatedPreviewEvidence(
       descriptors: modules.map(module => module.descriptor) });
     const originalReceipts = previews.map(({ run }) => beforeReceipts.ensureReceipt(run.envelope.runId));
     await f.harness.manager.closeAll("worker-stop");
+    closeLogs(); closeLogs = undefined;
     f.harness.authority.closeDatabase();
     if (beforeReopen !== undefined && await beforeReopen(f.harness.authority.profile) === "refused") return;
     reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "retained-preview-reopen" }, f.clock);
     const database = reopened, reader = testRunService(database, f.clock);
+    const log = openTimelineLogReader(f.harness.authority.stateRoot, f.harness.authority.profile.admission.profileBinding, 500);
+    closeLogs = log.close;
+    const timeline = { ...database.authority.timelineEvents, ...log };
     for (const [index, saved] of previews.entries()) {
       const result = database.authority.runResults.get(saved.run.envelope.runId); assert.ok(result);
       assert.equal(canonicalJsonStringify(result), saved.bytes);
@@ -86,11 +94,11 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     }
     assert.equal(receipts.ensureReceipt(f.run.envelope.runId).warnings.some(warning => warning.code === "DRY_RUN_PREVIEW"), false);
     const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
-    const projection = createOperatorProjection({ database, reader, descriptors,
+    const projection = createOperatorProjection({ database, timeline, reader, descriptors,
       stateRoot: f.harness.authority.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.parentRun.envelope.contractFingerprint,
       ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
     projection.rebuildFromTimeline();
-    const detail = createOperatorRunDetail({ database, runReader: reader, projection,
+    const detail = createOperatorRunDetail({ database, timeline, runReader: reader, projection,
       stateRoot: f.harness.authority.stateRoot, canonical: { database, reader, descriptors } });
     assert.ok(detail.descriptors.resolve("ocr")?.dataOrigins?.length);
     assert.ok(detail.descriptors.resolve("emergency-contact-member")?.dataOrigins?.length);
@@ -109,5 +117,7 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     assert.ok(pages.length > 0 && pages.every(page => !page.actions.some(action => action.startsWith("save"))));
     assert.equal(filing.imports(), 0, "a dry run never clicks Import");
 
-  } finally { reopened?.close(); await world.cleanup(); }
+  } finally {
+    try { closeLogs?.(); } finally { reopened?.close(); await world.cleanup(); }
+  }
 }

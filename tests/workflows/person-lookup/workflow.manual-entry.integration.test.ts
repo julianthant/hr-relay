@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectStartRows } from "../../../src/backend/runs/start/step-selection.js";
@@ -42,12 +43,14 @@ function typedLeaves(row: ReturnType<Awaited<ReturnType<typeof typedRun>>["check
 
 /** The served run detail and Run data of one run, as the dashboard reads them. */
 function served(f: Fixture, runId: string) {
+  using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
+  const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
   const reader = testRunService(f.database, f.harness.authority.clock);
   const descriptors = { resolve: (id: string) => id === f.descriptor.id ? f.descriptor : undefined };
-  const projection = createOperatorProjection({ database: f.database, stateRoot: f.harness.authority.stateRoot, clock: f.harness.authority.clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.harness.authority.stateRoot, clock: f.harness.authority.clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.harness.authority.stateRoot, projection, runReader: reader,
+  const deps = createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.harness.authority.stateRoot, projection, runReader: reader,
     canonical: { database: f.database, reader, descriptors } });
   const detail = buildRunDetail(deps, runId);
   const data = buildRunSection(deps, runId, "context-data");

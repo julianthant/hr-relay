@@ -32,6 +32,7 @@ import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { protectedSecretSource } from "../protected-secret-source.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
 /** The queue row's own cancel descriptor, as the run's row actions serve it. */
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
@@ -101,7 +102,10 @@ export function createReferenceCheckWriteWorld() {
     };
     const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
     const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-    const events = (run: RunRecord) => database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
+    const events = (run: RunRecord) => {
+      using logs = bindFixtureLogFiles(database, h.authority.profile, true);
+      return logs.reader.page({ runId: run.envelope.runId });
+    };
     /** The check's observed Logs lines, in the order the run recorded them. */
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"

@@ -24,6 +24,7 @@ import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { RUN_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { happySessionHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const {NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, ensureBaselineRuntimeConfig, composeInput, cleanup } = createWorkerCompositionTestWorld();
@@ -223,7 +224,11 @@ it("F live worker selects the claim token after a later activation", async () =>
  let database: AuthorityDatabase | undefined;
  let advanced = false;
  await composeWorkerRuntime({ ...composeInput({ repoRoot, clock, sessions: happySessionHarness(), poolIndex: POOL_INDEX_1 }),
-  openDatabase: (options, openClock) => { database = AuthorityDatabase.open(options, openClock); return database; },
+  openDatabase: (options, openClock) => {
+   database = AuthorityDatabase.open(options, openClock);
+   bindFixtureLogQueue(database);
+   return database;
+  },
   afterClaimAdmissionCheck: () => {
    assert.ok(database !== undefined);
    if (advanced) return;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups, SESSION_BACKUP_INTERVAL_MS } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -53,7 +54,10 @@ async function openAuthority(clock: ReturnType<typeof manualClock>) {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "session-backups" },
     clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+  const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
+  await writer.ready;
   const close = async () => {
+    await writer.close();
     database.close();
     await bound.close();
   };

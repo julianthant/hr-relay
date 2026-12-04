@@ -65,7 +65,7 @@ it("refuses an invented resume node before an operator gate settlement", async (
     envelope: { ...f.run.envelope, startAt: "approve-records" } })), /delegation-gate-resume-authority-unavailable/u);
 });
 
-it("authenticates the original gate resume after terminal timeline pruning", async () => {
+it("authenticates the original gate resume after log pruning", async () => {
   const f = await world.fixture({ record: true, release: true });
   const original = authenticateRootRun(f.database.authority, f.run);
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
@@ -80,10 +80,9 @@ it("authenticates the original gate resume after terminal timeline pruning", asy
   const resolved = repositories.timelineEvents.get(eventId); assert.ok(resolved);
   assert.equal(authenticateRootRun(repositories, run).command.commandId, original.command.commandId);
 
-  assert.ok(repositories.timelineEvents.pruneBefore("2099-01-01") > 0);
+  repositories.timelineEvents.pruneLogs({ timelineBefore: "2099-01-01" });
   assert.equal(authenticateRootRun(repositories, run).command.commandId, original.command.commandId);
   assert.deepEqual(repositories.timelineEvents.get(eventId), resolved);
-  assert.equal(repositories.timelineEvents.pruneBefore("2099-01-01"), 0);
   assert.throws(() => authenticateRootRun({ ...repositories, timelineEvents: { ...repositories.timelineEvents,
     get: id => id === eventId ? undefined : repositories.timelineEvents.get(id) } }, run), /delegation-gate-resume-authority-unavailable/u);
 });

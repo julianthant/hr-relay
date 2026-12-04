@@ -9,6 +9,7 @@ import { composeProfileRuntime } from "../../../../../src/backend/app/compositio
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
 import * as logs from "../../../../../src/backend/storage/events/log-writer.js";
+import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -42,8 +43,13 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const invoke = (body = "{}", signal?: AbortSignal) => actualApp.request("http://127.0.0.1/api/v1/settings/chatgpt-account/test-ocr", { method: "POST", headers, body, signal });
     const missing = await invoke(); assert.equal((await missing.json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
-    const unsignedFaults = await vi.waitFor(() => {
-      const records = runtime.storage.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
+    const debugRecords = () => {
+      const reader = openDashboardLogReader(profile.stateRoot, profile.admission.profileBinding, 500);
+      try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
+    };
+    const unsignedFaults = await vi.waitFor(async () => {
+      await writer.value.flush();
+      const records = debugRecords()
         .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
       assert.equal(records.length, 1);
       return records;
@@ -81,20 +87,16 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
       || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
     const metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
-    const faultOwner = { database: context.database, stateRoot: profile.stateRoot };
-    using state = new DatabaseSync(join(profile.stateRoot, "state.db"), { readOnly: true });
+    const faultOwner = { database: context.database, stateRoot: profile.stateRoot, debug: debugRecords };
     using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });
     using timeline = new DatabaseSync(join(profile.stateRoot, "timeline.db"), { readOnly: true });
-    const debugRows = (db: DatabaseSync) => db.prepare("SELECT * FROM debug_events ORDER BY cursor").all();
-    const assertDebugMirror = () => assert.deepEqual(debugRows(mirror), debugRows(state), "dashboard.db mirrors the checked debug rows");
     await writer.value.flush();
-    assertDebugMirror();
     const mirrorSchema = mirror.prepare("SELECT * FROM sqlite_schema ORDER BY type, name");
     const mirrorOwner = mirror.prepare("SELECT * FROM log_owner");
     const beforeMirrorSchema = mirrorSchema.all(), beforeMirrorOwner = mirrorOwner.all();
     const timelineRows = timeline.prepare("SELECT * FROM timeline_events ORDER BY cursor");
     const beforeTimeline = timelineRows.all();
-    const beforeFault = faultAuthoritySnapshot(faultOwner);
+    const beforeFault = faultAuthoritySnapshot(faultOwner), debugBefore = debugRecords().length;
     const before = profileBytes();
     type DebugIdentity = readonly [area: string, code: string];
     const expectedDebug: DebugIdentity[] = [];
@@ -117,10 +119,9 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
         }
       }
       assertHttpFaultOnly(faultOwner, beforeFault, expectedDebug.length);
-      const newDebug = context.database.authority.timelineEvents.debugPage({ limit: 500 }).slice(beforeFault.debug.length);
+      const newDebug = debugRecords().slice(debugBefore);
       assert.deepEqual(newDebug.map(({ payload }) => payload.kind === "debug" ? [payload.event.area, payload.event.code] : payload.kind),
         expectedDebug, "Test OCR appends only the expected diagnostics");
-      assertDebugMirror();
       assert.deepEqual(timelineRows.all(), beforeTimeline, "Test OCR adds no timeline events");
       assert.deepEqual(mirrorSchema.all(), beforeMirrorSchema, "dashboard.db schema stays unchanged");
       assert.deepEqual(mirrorOwner.all(), beforeMirrorOwner, "dashboard.db owner stays unchanged");
@@ -134,7 +135,7 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     transport.setResponse(() => Response.json({ error: { code: "subscription_sharing_unsupported_capability" } }, { status: 400 }));
     const failed = await invoke(); assert.equal((await failed.json() as { code: string }).code, "CHATGPT_REQUEST_REJECTED");
     await unchanged(["chatgpt-inference", "CHATGPT_REQUEST_REJECTED"], ["request", "CHATGPT_REQUEST_REJECTED"]);
-    const inferenceFaults = context.database.authority.timelineEvents.debugPage({ limit: 500 }).filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
+    const inferenceFaults = debugRecords().filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
     assert.equal(inferenceFaults.length, 2);
     assert.deepEqual(inferenceFaults[0], unsignedFaults[0]);
     assert.ok(inferenceFaults[0].cursor < inferenceFaults[1].cursor);

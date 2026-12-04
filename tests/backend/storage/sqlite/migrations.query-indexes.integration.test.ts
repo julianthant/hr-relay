@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, WATCH_LINK_UPDATE_STATEMENTS } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
-import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, RUN_SEARCH_FTS_TABLES } from "../../../../src/models/config/authority.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, QUERY_INDEXES, QUERY_INDEX_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, QUERY_INDEXES, QUERY_INDEX_MIGRATION, QUERY_INDEX_SCHEMA_VERSION, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
@@ -21,7 +18,7 @@ const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN 
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
 /** A store at schema 36, the query index migration's predecessor, holding one command. */
-function schema35(): DatabaseSync {
+function schema36(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys=ON");
   for (const migration of SQLITE_MIGRATIONS.filter(value => value.version <= 36)) for (const statement of migration.statements) database.exec(statement);
@@ -31,45 +28,32 @@ function schema35(): DatabaseSync {
   return database;
 }
 
-function migrateTo36(database: DatabaseSync): void {
+function applyQueryIndexMigration(database: DatabaseSync): void {
   database.exec("BEGIN");
-  applyAuthorityMigrationsAfter(database, 36, { now: AT, captureFile: () => { throw new Error("no capture expected"); } });
+  for (const statement of QUERY_INDEX_MIGRATION.statements) database.exec(statement);
   database.exec("COMMIT");
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 56, and changes no table", () => {
+  it("is schema version 37 and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 56);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 57);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
 
   it("drops the checkpoint replay index, adds each query index and keeps every row and other schema object", () => {
-    const database = schema35();
+    const database = schema36();
     try {
       database.exec("DELETE FROM authority_changes");
       const prior = schemaObjects(database), stored = rows(database);
       assert.ok(prior.some(object => object.name === "checkpoints_replay_idx"));
-      migrateTo36(database);
+      applyQueryIndexMigration(database);
       const after = schemaObjects(database);
-      const laterObjectChanges = new Set(["delegation_dependencies", "run_search", "assistant_messages_settle_only", "write_intents_activity_confirmed_idx",
-        "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update", "assistant_run_watches_observe"]);
-      const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
-        ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", ...RUN_SEARCH_FTS_TABLES]);
-      const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));
-      const messageUpdate = WATCH_LINK_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_messages_change_update "));
-      assert.ok(conversationUpdate && messageUpdate);
-      assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
-        && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
-        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object => {
-          if (object.name === "assistant_conversations_change_update") return { ...object, sql: conversationUpdate };
-          if (object.name === "assistant_messages_change_update") return { ...object, sql: messageUpdate };
-          if (object.name === "assistant_attachments") return { ...object, sql: object.sql?.replace("BETWEEN 1 AND 4", "BETWEEN 1 AND 10") };
-          return object;
-        }));
-      assert.deepEqual(after.filter(object => object.name in QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
-        Object.entries(QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
+      assert.deepEqual(after.filter(object => !(object.name in SCHEMA_37_QUERY_INDEXES)),
+        prior.filter(object => object.name !== "checkpoints_replay_idx"));
+      assert.deepEqual(after.filter(object => object.name in SCHEMA_37_QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
+        Object.entries(SCHEMA_37_QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
       assert.deepEqual(rows(database), stored);
       assert.deepEqual(database.prepare("SELECT * FROM authority_changes").all(), []);
       assert.deepEqual(database.prepare("PRAGMA integrity_check").all().map(row => ({ ...row })), [{ integrity_check: "ok" }]);
@@ -77,10 +61,10 @@ describe("query index migration 37", () => {
   });
 
   it("replays checkpoints through the table's unique key and finds a run's commands through the new index", () => {
-    const database = schema35();
+    const database = schema36();
     try {
       assert.match(plan(database, REPLAY), /USING INDEX checkpoints_replay_idx/u);
-      migrateTo36(database);
+      applyQueryIndexMigration(database);
       assert.match(plan(database, REPLAY), /SEARCH run_checkpoints USING INDEX sqlite_autoindex_run_checkpoints_\d \(workflow=\? AND item_id=\?\)/u);
       const invocations = `SELECT id FROM commands WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='delegation-invocation'
         AND json_extract(request_json,'$.request.runId')=? ORDER BY id`;

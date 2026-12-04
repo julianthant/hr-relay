@@ -33,6 +33,7 @@ type StoredDebugEvents = { repository: Pick<TimelineRepository, "append" | "get"
 
 export function createDebugEventWriter(deps: DebugEventWriterOptions & QueuedDebugEvents): DebugEventEmitter<Promise<void>>;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & StoredDebugEvents): DebugEventEmitter<ReturnType<TimelineRepository["append"]>>;
+export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDebugEvents | StoredDebugEvents)): DebugEventEmitter;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDebugEvents | StoredDebugEvents)): DebugEventEmitter {
   return Object.freeze({
     emit(input: unknown, scope: TimelineAppend["scope"] = { kind: "transport", connectionId: "local" }, workflow?: TimelineAppend["workflow"]) {
@@ -70,7 +71,8 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
         return { state: "existing" as const, record: existing };
       }
       const result = deps.repository.append(record);
-      if (result.state === "inserted") mirrorDebugEvent({ ...result.record, event: safe }, deps);
+      // The worker hands queued rows to the log writer and mirrors them here.
+      if (result.state !== "existing") mirrorDebugEvent({ ...record, event: safe }, deps);
       return result;
     },
   });

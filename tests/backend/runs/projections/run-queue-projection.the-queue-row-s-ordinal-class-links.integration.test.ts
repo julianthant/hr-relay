@@ -1,6 +1,7 @@
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { DashboardDayWireSchema, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -15,10 +16,11 @@ import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/id
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const {world, runRecordOf, queuedEventOf, appendOther, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
-
+const {world, runRecordOf, queuedEventOf, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
+const folded = createLogFoldedProjectionWorld(profileFixtures.create);
 
 afterEach(cleanup);
+afterEach(folded.cleanup);
 
 /** The run-state fact another process records beside its spans; spans alone never move Queue state. */
 function appendOtherFact(w: DashboardWorld, runId: string, fact: z.input<typeof RunStateFactSchema>): void {
@@ -305,7 +307,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
 
 
   it("binds a close to the LAST OPEN entry at its identity — two executions at one span path stay two facts", async () => {
-    const w = await world();
+    const w = await folded.world();
     queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...ORDINAL_CLAIM }, claimGeneration: 1, version: 2 }));
     claimEventOf(w, 1);
@@ -314,7 +316,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
       traceId: traceOf(1), spanPath: `${traceOf(1)}/searching#1.1`, parentSpanPath: traceOf(1),
     };
     const line = (event: Record<string, unknown>, pid = 778): void => {
-      appendOther(w, event, pid);
+      folded.appendOther(w, event, pid);
     };
     const step = { attempt: 1, execution: base.spanPath } as const;
     line({ ...base, t: "span.started", kind: "task", ts: instantOffsetOf(0, 1_000), name: "searching" });

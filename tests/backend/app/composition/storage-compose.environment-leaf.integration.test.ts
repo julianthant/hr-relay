@@ -1,4 +1,5 @@
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
@@ -83,6 +84,12 @@ describe("composition-reads-no-environment-leaf", () => {
         } finally { database.close(); }
         if (role === "worker") {
           const worker = await composeWorkerRuntime({ lifetimeLock: f.lifetime, ...common, admission: f.machine, preflightRunnerFactory: healthyRuntimePreflightRunners, args: ["person-lookup", "--pool-index", "1", "--drain"],
+            openDatabase(options, clock, slowOperation) {
+              const workerDatabase = AuthorityDatabase.open(context.admission, options, clock, undefined, undefined, undefined,
+                context.credentials, slowOperation);
+              bindFixtureLogQueue(workerDatabase);
+              return workerDatabase;
+            },
             duoCeremony: duoCeremonyGatesOver(context.database, profileClock, new ManualScheduler(profileClock)),
             sessionFactory: { probeProfile: async () => undefined, open: () => { throw new Error("no browser may open for idle proof"); } }, write: () => undefined });
           assert.deepEqual(worker.outcomes, []);

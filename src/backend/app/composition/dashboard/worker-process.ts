@@ -27,6 +27,7 @@ import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 
 /** Refresh, reopen, parked-write checks and close-for-removal each get this long to reply. */
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -275,7 +276,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
 
 // Spawn absolute argv without a shell; inherited stderr keeps bootstrap failures visible.
 export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
-  logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">): WorkerProcessSpawner {
+  logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
+  readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
     const child = spawnChildProcess(request.command, [...request.args], {
@@ -316,6 +318,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
         workerMessage(message);
       });
       nominatim.attach(child, router);
+      if (readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, readOcrMode);
       if (logWriter !== undefined) reconcileExit = async ({ code, signal }) => {
         if (logReceiver?.drained && code === 0 && signal === null) return;
         try { await logWriter.reconcile(); }
