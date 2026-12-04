@@ -9,6 +9,7 @@ const timelineAccess = /\btimeline_events\b|\.timelineEvents\b|\breadTimelineRec
 const stateReaders = [
   "backend/runs/projections/run-state-presentation.ts",
   "backend/runs/projections/run-queue-projection/projection-activity.ts",
+  "backend/runs/projections/run-queue-projection/projection-background-poll.ts",
   "backend/runs/projections/run-queue-projection/projection-day-builder.ts",
   "backend/runs/projections/run-queue-projection/projection-day-cache.ts",
   "backend/runs/projections/run-queue-projection/projection-day-reads.ts",
@@ -16,6 +17,7 @@ const stateReaders = [
   "backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
   "backend/runs/projections/run-queue-projection/projection-row-reads.ts",
   "backend/runs/projections/run-queue-projection/projection-rows.ts",
+  "backend/runs/projections/run-queue-projection/projection-worker-authority.ts",
   "backend/runs/projections/run-queue-projection/projection-worker-cards.ts",
   "backend/runs/projections/worker-cards.ts",
   "backend/storage/sqlite/run-state-facts.ts",
@@ -24,10 +26,6 @@ const stateReaders = [
   "backend/runs/queries/notification-display.ts",
   "backend/app/composition/dashboard/notification-wiring.ts",
 ];
-const logMembers = new Set([
-  "#timelineCursor", "#foldState", "logPosition", "runFold", "runLogSnapshot", "apply", "ingestFromTimeline", "#ingestTail",
-  "pollBackground", "#foldEvent", "rebuildFromTimeline", "#finishLogRebuild", "#fold",
-]);
 const source = (path: string) => ts.createSourceFile(path, readFileSync(join(REPO_ROOT, "src", path), "utf8"), ts.ScriptTarget.Latest, true);
 
 it("keeps the state readers and Queue invalidation independent of timeline logs", () => {
@@ -37,9 +35,10 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   const queue = projection.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "RunQueueProjection");
   assert.ok(queue && ts.isClassDeclaration(queue));
   for (const member of queue.members) {
-    const name = member.name?.getText(projection);
-    if (name === undefined || !logMembers.has(name)) assert.doesNotMatch(member.getText(projection), timelineAccess, name ?? "Queue constructor");
+    assert.doesNotMatch(member.getText(projection), timelineAccess, member.name?.getText(projection) ?? "Queue constructor");
   }
+  // The Logs observer alone reads the timeline for the Queue projection.
+  assert.match(source("backend/runs/projections/run-queue-projection/projection-logs.ts").text, timelineAccess);
 
   const authority = source("backend/storage/sqlite/authority-database.ts");
   const store = authority.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "AuthorityDatabase");
