@@ -24,13 +24,11 @@ export function catalogEntry(deps: Pick<AssistantPluginDeps, "workbooks">, conte
   return entry;
 }
 export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
-  const readParameters = z.strictObject({ view: z.enum(["list", "open", "versions", "types"]), sheet: referenceSchema("S").nullable(), limit: z.number().int().min(1).max(50) });
+  const readParameters = z.strictObject({ view: z.enum(["list", "open", "types"]), sheet: referenceSchema("S").nullable(), limit: z.number().int().min(1).max(50) });
   const Library = { sheet: referenceSchema("S"), type: referenceSchema("T"), version: z.number().int().positive(), sharePointLinked: z.boolean(), ...Flags };
   const ReadOutput = z.union([
     z.strictObject({ view: z.literal("list"), sheets: z.array(z.strictObject({ ...Library, worksheets: Count, rows: Count })), more: z.boolean() }),
     z.strictObject({ view: z.literal("open"), ...Library, worksheets: Worksheets }),
-    z.strictObject({ view: z.literal("versions"), sheet: referenceSchema("S"), versions: z.array(z.strictObject({ version: referenceSchema("V"), revision: z.number().int().positive(),
-      savedAt: z.iso.datetime(), source: z.enum(["import", "operator", "sharepoint", "retained", "workflow"]), inUse: z.boolean() })), more: z.boolean() }),
     z.strictObject({ view: z.literal("types"), types: z.array(z.strictObject({ type: referenceSchema("T"), fields: Count, required: Count, workbooks: Count })), more: z.boolean() }),
   ]);
   const inspectParameters = z.strictObject({ file: referenceSchema("A") });
@@ -38,12 +36,12 @@ export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
   const tools: AssistantPlugin["tools"][number][] = [{
     kind: "read", tier: "read", name: "read_spreadsheets",
     description: "Read the Spreadsheets library. view list: workbooks up to limit (sheet null). view open: one workbook's worksheets by position with row, column and hidden-column counts. "
-      + "view versions: one workbook's named versions with the numeric revision each points at and which is in use. view types: workbook types with field counts (sheet null). "
-      + "Workbook, worksheet, type and version names, headers and cell values stay local; refer to them only by reference.",
+      + "view types: workbook types with field counts (sheet null). "
+      + "Workbook, worksheet and type names, headers and cell values stay local; refer to them only by reference.",
     parameters: readParameters, output: ReadOutput, privacy: [],
     async invoke(value, context) {
       const { view, sheet, limit } = readParameters.parse(value);
-      if ((view === "open" || view === "versions") !== (sheet !== null)) throw new AssistantToolRefusal("ASSISTANT_INVALID");
+      if ((view === "open") !== (sheet !== null)) throw new AssistantToolRefusal("ASSISTANT_INVALID");
       const library = (entry: ReturnType<typeof catalogEntry>) => {
         observeEdit(context, `workbook:${entry.libraryId}`, workbookEditRevision(entry));
         return { sheet: context.references.issue("S", entry.libraryId, entry.name),
@@ -64,19 +62,9 @@ export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
           required: type.requiredFields?.length ?? 0, workbooks: catalog.filter(entry => entry.type.id === type.id).length })), more: types.length > limit });
       }
       const entry = catalogEntry(deps, context, sheet ?? "");
-      if (view === "open") {
-        const record = deps.workbooks().read(entry.libraryId).workbook;
-        context.assertCurrent();
-        return JsonValueSchema.parse({ view, ...library(entry), ...flags(record), worksheets: worksheetFacts(record) });
-      }
+      const record = deps.workbooks().read(entry.libraryId).workbook;
       context.assertCurrent();
-      observeEdit(context, `workbook:${entry.libraryId}`, workbookEditRevision(entry));
-      const versions = entry.state.versions;
-      return JsonValueSchema.parse({ view, sheet: context.references.issue("S", entry.libraryId, entry.name), versions: versions.slice(0, limit).map(version => {
-        observeEdit(context, `workbook-version:${entry.libraryId}:${version.id}`, workbookEditRevision(entry));
-        return { version: context.references.issue("V", `${entry.libraryId}:${version.id}`, version.name), revision: version.version, savedAt: version.savedAt, source: version.source,
-        inUse: version.id === entry.state.selectedVersionId };
-      }), more: versions.length > limit });
+      return JsonValueSchema.parse({ view, ...library(entry), ...flags(record), worksheets: worksheetFacts(record) });
     },
   }, {
     kind: "read", tier: "read", name: "inspect_attachment",
