@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import type { DashboardBackgroundReadResult } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { declareProjectionWorker, makeWorld, queuedEventOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 it("folds the timeline while discarding overtaken worker facts and publishes on a current retry", async () => {
@@ -40,7 +40,7 @@ it("folds the timeline while discarding overtaken worker facts and publishes on 
     assert.equal(await projection.pollBackground(async ({ after }) => {
       assert.equal(after, through);
       return { through, cursor: through, records: [], workers: {
-        ...workers, fingerprint: FingerprintSchema.parse("b".repeat(64)), slotWorkflows: [workflow],
+        ...workers, fingerprint: FingerprintSchema.parse("b".repeat(64)), slotWorkflows: [WorkflowIdSchema.parse(workflow)],
       } };
     }, clock.nowMs(), () => ({ readUnchanged: true, startupUnchanged: false })), Infinity);
     assert.notEqual(projection.cursor(), baseline);
