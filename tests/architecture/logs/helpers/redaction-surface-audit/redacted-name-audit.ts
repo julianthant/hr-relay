@@ -52,15 +52,12 @@ export function redactedProducerSites(root: string): readonly RedactedProducerSi
     const lines = readFileSync(file, "utf8").split("\n");
     for (const [index, text] of lines.entries()) {
       if (DECLARATION_HINT.test(text)) continue;
-      for (const [, field] of text.matchAll(REDACTED_ASSIGNMENT)) {
-        if (field === undefined) continue;
-        sites.push(RedactedProducerSiteSchema.parse({
-          file: relativePath,
-          line: index + 1,
-          field,
-          text: text.trim(),
-        }));
-      }
+      sites.push(...Array.from(text.matchAll(REDACTED_ASSIGNMENT), ([, field]) => RedactedProducerSiteSchema.parse({
+        file: relativePath,
+        line: index + 1,
+        field,
+        text: text.trim(),
+      })));
     }
   }
   return Object.freeze(sites);
