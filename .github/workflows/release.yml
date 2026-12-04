@@ -22,13 +22,15 @@ jobs:
     permissions:
       contents: read
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,8 +72,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           npm run app:package:mac -- "$ARCH"
-          cmp electron/release/release-signing-ed25519.pub.pem \
-            dist/mac-package/mac*/Relay.app/Contents/Resources/release-signing-ed25519.pub.pem
+          unzip -p "dist/mac-package/Relay-mac-$ARCH.zip" \
+            Relay.app/Contents/Resources/release-signing-ed25519.pub.pem \
+            | cmp - electron/release/release-signing-ed25519.pub.pem
       - uses: actions/upload-artifact@v7
         with:
           name: mac-${{ matrix.arch }}
