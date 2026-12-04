@@ -223,10 +223,12 @@ mismatch, not a requirement on every ordinary save.
 ### Assistant model choice
 
 On development and staging copies, **Settings › ChatGPT › Assistant access** switches the next
-turn between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
+Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
 operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
-The choice and the key stay in dashboard process memory. Production and OCR use the ChatGPT account service.
+The choice stays in dashboard process memory. A copy worker reads the current choice over its
+parent IPC channel and reads the key file locally when it needs the API key. The key stays in
+the process using it. Production uses the ChatGPT account service.
 
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a
@@ -819,7 +821,7 @@ instead of reading the map directly.
 ## Not built yet
 
 - The Settings dashboard reads person-scoped Settings and storage readiness through the served client. The protected-settings projection exposes fixed-name presence booleans.
-- ChatGPT OAuth and Responses OCR are wired to the selected dashboard diagnostic and worker provider registry. Actual subscription/model support and workflow cutover still require their live checks and operator sign-off. OCR uses the ChatGPT subscription.
+- ChatGPT OAuth and Responses OCR are wired to the selected dashboard diagnostic and worker provider registry. Account access and workflow cutover still require their live checks and operator sign-off.
 - Profile encryption keys use the OS credential store; encrypted credential records remain independent private local files.
 
 ### Profile storage admission
