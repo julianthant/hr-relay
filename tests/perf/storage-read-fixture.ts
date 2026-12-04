@@ -1,12 +1,13 @@
 import { manualClock, systemClock, type TestClock } from "../../src/rules/time/clock.js";
 import { createNoteTimelineWriter } from "../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../src/backend/storage/events/timeline-emitter.js";
+import { applyStoppedLogAppends } from "../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { AuthorityDatabase } from "../support/helpers/synthetic-storage-admission.js";
 import { createBoundProfileFixture } from "../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../support/fixtures/phase1c-contract-fixtures.js";
 import { enqueueRun, type RunSpec, type SeedContext } from "./dashboard-fixture.js";
 import { assertFakeKeychain } from "./fake-keychain-entry.js";
-import { bindFixtureLogFiles } from "../support/helpers/storage/captured-logs.js";
+import { bindFixtureLogFiles, captureLogs } from "../support/helpers/storage/captured-logs.js";
 
 export const STORAGE_READ_FIXTURE_DAYS = Object.freeze(["2026-08-10", "2026-08-11", "2026-08-12", "2026-08-13", "2026-08-14"] as const);
 /** Notes per run, so the timeline grows with the run count the way a real store's does. */
@@ -66,17 +67,21 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
   const opened: AuthorityDatabase[] = [reader];
   let closeLogs: (() => void) | undefined;
   try {
-    const logs = bindFixtureLogFiles(reader, profile);
-    closeLogs = logs.close;
     // Opened on the empty store: opening after the seed would validate every seeded row once more.
     const writer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-writer" }, clock);
     opened.push(writer);
-    writer.bindLogPublisher(logs.publish);
     const spans = createTimelineEmitter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const notes = createNoteTimelineWriter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const context: SeedContext = { workers: new Map(), path, database: reader, clock, spans, notes };
     reader.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    reader.withAuthorityTransaction(() => seedRuns(context, runCount, additionalRuns));
+    const seedLogs = captureLogs(reader);
+    try { reader.withAuthorityTransaction(() => seedRuns(context, runCount, additionalRuns)); }
+    finally { seedLogs.unbind(); }
+    // The log writer can validate run ownership once the seed's authority transaction commits.
+    applyStoppedLogAppends(path, profile.stateRoot, seedLogs.mutations);
+    const logs = bindFixtureLogFiles(reader, profile);
+    closeLogs = logs.close;
+    writer.bindLogPublisher(logs.publish);
     const seedMs = systemClock.monotonicMs() - started;
     const writerContext: SeedContext = { workers: new Map(), path, database: writer, clock,
       spans: createTimelineEmitter({ repository: writer.authority.timelineEvents, clock, pid: 4343 }),
