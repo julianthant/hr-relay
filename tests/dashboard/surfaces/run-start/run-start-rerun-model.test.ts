@@ -77,7 +77,7 @@ it("restores a Work Study rerun: the single mode applies, the stored ISO date sh
   assert.deepEqual(restored.input, { emplId: "10000001", effectiveDate: "08/03/2026" });
 });
 
-it("reruns in one click only when the run is done and nothing failed, children included", () => {
+it("reruns in one click only when the run is done, nothing failed, children included, and no spreadsheet needs confirming", () => {
   const variant = (change: Record<string, unknown>) => RerunValuesSnapshotSchema.parse({ ...clean, ...change });
   const done = { ...snapshot.source, outcome: "done" };
   const clean = RerunValuesSnapshotSchema.parse({ ...snapshot, source: done,
@@ -88,4 +88,5 @@ it("reruns in one click only when the run is done and nothing failed, children i
   assert.equal(rerunsInOneClick(variant({ steps: [{ ...clean.steps[0], nodes: [{ nodeId: "read", state: "failed", reason: "failure" }] }] })), false);
   assert.equal(rerunsInOneClick(variant({ children: [{ workflow: "rerun-proof", steps: [snapshot.steps[1]] }] })), false);
   assert.equal(rerunsInOneClick(variant({ failedMembers: ["10000000-0000-4000-8000-000000000002"] })), false);
+  assert.equal(rerunsInOneClick(variant({ spreadsheets: [{ typeId: "roster", libraryId: "lib", sheetId: "s1" }] })), false);
 });
