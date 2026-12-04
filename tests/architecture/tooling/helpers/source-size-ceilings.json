@@ -7,7 +7,6 @@
     "src/backend/assistant/typed-proposals.ts": 852,
     "src/backend/profiles/profile-session.ts": 1430,
     "src/backend/runs/lifecycle/run-record-service.ts": 1228,
-    "src/backend/runs/projections/run-queue-projection.ts": 728,
     "src/backend/runs/provenance/evidence-receipt.ts": 1906,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1026,
     "src/backend/runs/workbooks.ts": 940,
