@@ -42,7 +42,7 @@ it("downloads the manifest-selected ZIP and stages it on the app's volume", asyn
   const update = await prepare();
   expect(update.version).toBe("2.0.0");
   expect(update.directory).toMatch(/\/\.relay-update-[^/]+$/u);
-  expect(unpack).toHaveBeenCalledExactlyOnceWith({ archive: expect.any(String), directory: update.directory,
+  expect(unpack).toHaveBeenCalledExactlyOnceWith({ archive: join(update.directory, archive), directory: update.directory,
     version: "2.0.0", arch: "arm64", signal: undefined });
   expect(await readdir(installedBundle)).toEqual([]);
 });

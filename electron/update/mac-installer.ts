@@ -58,7 +58,7 @@ export async function installMacUpdate(update: StagedMacUpdate, operations: {
       if (candidateMoved) await rename(installedBundle, candidate);
       if (previousMoved) await rename(backup, installedBundle);
     } catch (restoreError) {
-      throw new AggregateError([failure, restoreError], "Mac update rollback did not finish. Preserve the staging directory.");
+      throw new AggregateError([failure, restoreError], "Mac update rollback did not finish. Preserve the staging directory.", { cause: restoreError });
     }
     await operations.relaunchPrevious();
     await rm(directory, { recursive: true, force: true });
