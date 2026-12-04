@@ -92,7 +92,7 @@ it("installs worker exit diagnostics in the compiled G4 worker launch and bootst
   const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
     { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
-  expect(launch).toMatch(/"--import","tsx","--import","file:[^"]+read-lanes-worker-diagnostics\.ts",join\(/u);
+  expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
   expect(bootstrap).toContain("reportG4WorkerLogFailure(error);");
   expect(() => transformSync(bootstrap, { loader: "js", format: "esm" })).not.toThrow();

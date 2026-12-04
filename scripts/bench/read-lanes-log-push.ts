@@ -4,16 +4,46 @@ import { z } from "zod";
 import { LOG_BATCH_SIZE } from "../../src/backend/storage/events/log-mutations.js";
 import { WireErrorSchema } from "../../src/models/dashboard/primitives.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
+import type { TimelineEventRecord } from "../../src/models/events/timeline.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 
 export const G4LogRunSchema = z.strictObject({ runId: RunIdSchema, day: z.iso.date() });
-export const G4LogPushRequestSchema = z.strictObject({
+const G4LogPushRequestSchema = z.strictObject({
   type: z.literal("g4-log-push"),
   runId: RunIdSchema,
   batch: z.uuid(),
   count: z.literal(LOG_BATCH_SIZE),
 });
 export type G4LogPushRequest = z.infer<typeof G4LogPushRequestSchema>;
+
+export function createG4LogProbe(measuring: () => boolean) {
+  let append: ((request: G4LogPushRequest) => Promise<number>) | undefined;
+  let request: G4LogPushRequest | undefined;
+  let pushedNotes = 0, publishMaxMs = 0;
+  return {
+    registerLogPush(producer: NonNullable<typeof append>) { append = producer; },
+    observeLogPush(notes: readonly TimelineEventRecord[], durationMs: number) {
+      const batch = request;
+      if (!measuring() || batch === undefined) return;
+      const matching = notes.filter(({ scope, payload }) => scope.kind === "run" && scope.runId === batch.runId
+        && payload.kind === "note" && payload.note.message.startsWith(`${batch.batch}:`));
+      if (matching.length === 0) return;
+      pushedNotes += matching.length;
+      publishMaxMs = Math.max(publishMaxMs, durationMs);
+    },
+    async emit(message: unknown) {
+      try {
+        if (!measuring() || append === undefined || request !== undefined) throw new Error("read-lanes-g4-log-push-unavailable");
+        request = G4LogPushRequestSchema.parse(message);
+        return { type: "g4-log-push-emitted", state: "emitted", startedAt: await append(request) };
+      } catch (error) {
+        process.stderr.write(`G4 log push failed: ${error instanceof Error ? error.name : "unknown"}\n`);
+        return { type: "g4-log-push-emitted", state: "failed" };
+      }
+    },
+    result: () => pushedNotes === 0 ? undefined : { notes: pushedNotes, publishMaxMs },
+  };
+}
 
 const PanelHeaderSchema = z.strictObject({ state: z.enum(["available", "refused"]), code: z.unknown().optional() });
 
@@ -56,59 +86,71 @@ export function bindG4LogPush(source: string, probe: string): string {
   }`);
 }
 
-export async function readG4LogPush(page: Page, session: string, run: z.infer<typeof G4LogRunSchema>,
-  send: (request: G4LogPushRequest) => Promise<number>, timeout: number) {
+interface G4PageInput {
+  path: string; token: string; expected: readonly string[]; timeout: number; runId: string;
+}
+async function captureG4LogPush({ path, token, expected, timeout, runId }: G4PageInput) {
+  const response = await fetch(path, { headers: { "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
+  if (!response.ok || response.body === null || !response.headers.get("content-type")?.startsWith("text/event-stream"))
+    throw new Error("read-lanes-g4-log-stream-refused");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const stream = {
+    field(value: unknown, key: string): unknown { return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined; },
+    async next(): Promise<unknown> {
+      let end = buffer.indexOf("\n\n");
+      while (end === -1) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("read-lanes-g4-log-stream-ended");
+        buffer += value;
+        end = buffer.indexOf("\n\n");
+      }
+      const data = buffer.slice(0, end).split("\n").find(line => line.startsWith("data: "));
+      buffer = buffer.slice(end + 2);
+      if (data === undefined) return undefined;
+      const frame: unknown = JSON.parse(data.slice(6));
+      const type = this.field(frame, "type");
+      if (typeof type !== "string" || type === "reset-required") throw new Error("read-lanes-g4-log-stream-invalid");
+      return frame;
+    },
+  };
+  const { field } = stream;
+  const pending = new Set<unknown>(expected), frames: unknown[] = [];
+  try {
+    let snapshot = await stream.next();
+    while (field(snapshot, "type") !== "snapshot") snapshot = await stream.next();
+    const rows = field(snapshot, "rows");
+    if (!Array.isArray(rows)) throw new Error("read-lanes-g4-log-snapshot-invalid");
+    const row: unknown = rows.find(candidate => field(candidate, "model") === "run-panel" && field(candidate, "key") === runId);
+    const panel = field(row, "value");
+    const header = row === undefined ? null : { state: field(panel, "state"), code: field(field(panel, "error"), "code") };
+    const emit: unknown = Reflect.get(window, "relayG4EmitLogBatch");
+    if (typeof emit !== "function") throw new Error("read-lanes-g4-log-trigger-unavailable");
+    const start: unknown = await Reflect.apply(emit, window, [header]);
+    if (typeof start !== "number") throw new Error("read-lanes-g4-log-trigger-time-invalid");
+    while (pending.size > 0) {
+      const frame = await stream.next();
+      if (field(frame, "type") !== "run-notes") continue;
+      const notes = field(frame, "notes");
+      if (!Array.isArray(notes)) throw new Error("read-lanes-g4-log-stream-invalid");
+      for (const note of notes) pending.delete(field(note, "message"));
+      frames.push(frame);
+    }
+    return { frames, deliveryMs: performance.timeOrigin + performance.now() - start };
+  } finally { await reader.cancel(); }
+}
+
+export async function readG4LogPush({ page, session, run, timeout }: {
+  page: Page; session: string; run: z.infer<typeof G4LogRunSchema>; timeout: number;
+}, send: (request: G4LogPushRequest) => Promise<number>) {
   const batch = randomUUID();
   const expected = Array.from({ length: LOG_BATCH_SIZE }, (_, index) => `${batch}:${String(index)}`);
   await page.exposeFunction("relayG4EmitLogBatch", (header: unknown) => {
     requireG4LogPanel(header);
     return send({ type: "g4-log-push", runId: run.runId, batch, count: LOG_BATCH_SIZE });
   });
-  const seen = await page.evaluate(async ({ path, token, expected, timeout, runId }) => {
-    const response = await fetch(path, { headers: { "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
-    const reader = response.body?.getReader();
-    if (!response.ok || reader === undefined || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
-      throw new Error("read-lanes-g4-log-stream-refused");
-    }
-    const decoder = new TextDecoder(), pending = new Set(expected);
-    const frames: unknown[] = [];
-    let buffer = "", start: number | undefined;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) throw new Error("read-lanes-g4-log-stream-ended");
-        buffer += decoder.decode(value, { stream: true });
-        for (let end = buffer.indexOf("\n\n"); end !== -1; end = buffer.indexOf("\n\n")) {
-          const data = buffer.slice(0, end).split("\n").find(line => line.startsWith("data: "));
-          buffer = buffer.slice(end + 2);
-          if (data === undefined) continue;
-          const frame: unknown = JSON.parse(data.slice(6));
-          if (typeof frame !== "object" || frame === null || !("type" in frame)) throw new Error("read-lanes-g4-log-stream-invalid");
-          if (frame.type === "snapshot" && start === undefined) {
-            const rows: unknown[] = "rows" in frame && Array.isArray(frame.rows) ? frame.rows : [];
-            const row = rows.find(candidate => typeof candidate === "object" && candidate !== null && "model" in candidate
-              && candidate.model === "run-panel" && "key" in candidate && candidate.key === runId);
-            const value = typeof row === "object" && row !== null && "value" in row ? row.value : undefined;
-            const state = typeof value === "object" && value !== null && "state" in value ? value.state : undefined;
-            const error = typeof value === "object" && value !== null && "error" in value ? value.error : undefined;
-            const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-            const emit: unknown = Reflect.get(window, "relayG4EmitLogBatch");
-            if (typeof emit !== "function") throw new Error("read-lanes-g4-log-trigger-unavailable");
-            const emittedAt: unknown = await Reflect.apply(emit, window, [row === undefined ? null : { state, code }]);
-            if (typeof emittedAt !== "number") throw new Error("read-lanes-g4-log-trigger-time-invalid");
-            start = emittedAt;
-          } else if (frame.type === "run-notes" && start !== undefined && "notes" in frame && Array.isArray(frame.notes)) {
-            frames.push(frame);
-            const notes: unknown[] = frame.notes;
-            for (const note of notes) {
-              if (typeof note === "object" && note !== null && "message" in note && typeof note.message === "string") pending.delete(note.message);
-            }
-            if (pending.size === 0) return { frames, deliveryMs: performance.timeOrigin + performance.now() - start };
-          } else if (frame.type === "reset-required") throw new Error("read-lanes-g4-log-stream-reset");
-        }
-      }
-    } finally { await reader.cancel(); }
-  }, { path: `/events/v1?topics=dashboard-day:${run.day},run:${run.runId}`, token: session, expected, timeout, runId: run.runId });
+  const seen = await page.evaluate(captureG4LogPush,
+    { path: `/events/v1?topics=dashboard-day:${run.day},run:${run.runId}`, token: session, expected, timeout, runId: run.runId });
   const pushed = seen.frames.flatMap(raw => {
     const envelope = DashboardStreamEnvelopeSchema.parse(raw);
     if (envelope.type !== "run-notes" || envelope.runId !== run.runId) throw new Error("read-lanes-g4-log-stream-run-mismatch");

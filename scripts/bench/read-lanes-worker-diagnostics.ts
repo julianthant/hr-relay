@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { serializeTokenedErrorCauses } from "../../src/models/failures/error-origins.js";
 
 export function withG4WorkerDiagnostics(source: string): string {
-  const workerLoader = /"--import"\s*,\s*"tsx"\s*,(?=\s*join\s*\()/u;
+  const workerLoader = /\.\.\.workerExecArgv\([^)]*\)\s*,/u;
   if (source.split(workerLoader).length !== 2) throw new Error("read-lanes-g4-worker-launch-seam-changed");
   return source.replace(workerLoader, found => `${found}"--import",${JSON.stringify(import.meta.url)},`);
 }
