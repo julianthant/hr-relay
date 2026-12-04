@@ -5,7 +5,6 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { testRunLifecycle, testRunService, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";

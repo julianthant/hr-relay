@@ -8,7 +8,7 @@ import { fileModified, fileChanged, fileStatus, sameDirectory } from "../file-id
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 import { posixPrivatePathRejects, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
-import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { closeSync, lstatSync, openSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -431,7 +431,8 @@ function assertLogIdentity(db: DatabaseSync, spec: LogSpec, binding: z.infer<typ
   return version;
 }
 
-function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: typeof timeline | typeof dashboard, timeout: number) {
+function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: typeof timeline | typeof dashboard, timeout: number,
+  readImage?: DatabaseSync) {
   const path = join(root, spec.file);
   const assertPrivateFiles = () => {
     validateFile(path, true);
@@ -443,7 +444,7 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
   const assertSource = () => {
     if (!sameDirectory(admitted, assertPrivateFiles())) throw new Error("log-database-source-changed");
   };
-  const db = openReadOnlyDatabase(path, timeout);
+  const db = readImage ?? openReadOnlyDatabase(path, timeout);
   try {
     assertLogIdentity(db, spec, { installation_id: binding.installationId, profile_id: binding.profileId }, false);
     if (journalMode(db) !== "wal") throw new Error("log-database-wal-unavailable");
@@ -474,30 +475,32 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
         return withReadSnapshot(() => db.prepare(`SELECT * FROM ${spec.table} WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
           .all(...args, request.limit).map(spec.read));
       },
-      close: () => db.close(), inTransaction: () => db.isTransaction,
+      close: () => { if (readImage === undefined) db.close(); }, inTransaction: () => db.isTransaction,
     };
-  } catch (error) { db.close(); throw error; }
+  } catch (error) { if (readImage === undefined) db.close(); throw error; }
 }
 
 const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
 
 export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBinding, timeout: number,
   visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): void {
-  const log = openTimelineLogReader(root, binding, timeout);
   const spanTypes: z.input<typeof TimelinePageRequestSchema>["spanTypes"] = ["run.queued", "run.claimed", "run.requeued",
     "span.started", "span.ended", "gate.opened", "gate.resolved", "transaction.previewed", "transaction.fenced", "data.observed"];
-  const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
-    for (let after = 0;;) {
-      const page = log.page({ after, through, spanTypes, runId });
-      for (const record of page) each(record);
-      const last = page.at(-1);
-      if (last === undefined || last.cursor === through) return;
-      after = last.cursor;
-    }
-  };
-  const earlier: EarlierRunEvents = (runId, before, each) => scan(before - 1, each, runId);
-  try { log.withReadSnapshot(() => scan(log.highWaterMark(), record => visit(record, earlier))); }
-  finally { log.close(); }
+  // Opening the stopped log directly lets SQLite create journal companions in the inspected profile.
+  withReadonlyAuthoritySnapshot(join(root, timeline.file), image => {
+    const log = openLogReader(root, binding, timeline, timeout, image);
+    const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
+      for (let after = 0;;) {
+        const page = log.page({ after, through, spanTypes, runId });
+        for (const record of page) each(record);
+        const last = page.at(-1);
+        if (last === undefined || last.cursor === through) return;
+        after = last.cursor;
+      }
+    };
+    const earlier: EarlierRunEvents = (runId, before, each) => scan(before - 1, each, runId);
+    scan(log.highWaterMark(), record => visit(record, earlier));
+  }, timeout);
 }
 
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
