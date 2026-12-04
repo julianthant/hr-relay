@@ -7,7 +7,8 @@ import {
   ProfileOperationSchema, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument,
 } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { CanonicalCredentialPublicationSourceSchema } from "../../configuration/canonical-credential-store.js";
+import { BrowserRootsSchema, parseStoppedBrowserRootUpgradeSource } from "../../browser-root-contract.js";
+import { CanonicalCredentialPublicationSourceSchema, CredentialMaintenanceHold } from "../../configuration/canonical-credential-store.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { fail, privateDirectory, privateFile, readProfileEvidence } from "./control-files.js";
@@ -75,4 +76,27 @@ export function readProfilePublicationSource(control: string, locator: Installat
   const witnessPath = join(control, "profile-registry.json");
   const witness = readProfileEvidence(witnessPath, ProfileContinuitySchema);
   return { path, document, witnessPath, witness };
+}
+
+export function assertProfileOperationFormats(machine: string): void {
+  const operationDirectory = join(machine, "operations");
+  if (lstatMaybe(operationDirectory) !== undefined) {
+    assertNoSymlinkComponents(operationDirectory); privateDirectory(operationDirectory);
+    for (const name of readdirSync(operationDirectory)) {
+      if (!/^[0-9a-f-]{36}\.json$/u.test(name)) fail("profile-operation-identity-mismatch");
+      const file = readPrivateFile(join(operationDirectory, name), { label: "lock", maxBytes: 1_048_576 });
+      if (file === undefined) fail("profile-operation-identity-mismatch");
+      const version = z.looseObject({ schemaVersion: z.number().int(), kind: z.string(), phase: z.string().optional() })
+        .refine(value => value.kind === "duo-reenrol" || value.phase !== undefined, "profile-operation-phase-required").parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+      if (version.kind === "logout" && version.schemaVersion !== 3) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED", {
+        cause: new Error(version.phase === "complete" ? "profile-control-upgrade-legacy-logout-completion-unproved" : "profile-control-upgrade-legacy-logout-epoch-unproved") });
+    }
+  }
+}
+
+export function assertBrowserFormats({ control, machine, locator }: Readonly<{ control: string; machine: string; locator: InstallationLocator }>, stoppedForward: boolean, restoreOperationId?: string): void {
+  if (!stoppedForward && lstatMaybe(join(control, "browser-root-upgrade.json"))) fail("browser-root-upgrade-pending");
+  const browsers = stoppedForward || restoreOperationId !== undefined ? parseStoppedBrowserRootUpgradeSource(readProfileEvidence(join(machine, "browser-roots.json"), z.unknown()))
+    : readProfileEvidence(join(machine, "browser-roots.json"), BrowserRootsSchema);
+  if (browsers.installationId !== locator.installationId) fail("browser-registry-installation-mismatch");
 }
