@@ -61,9 +61,8 @@ async function stoppedMirroredLogs() {
     {
       using state = new DatabaseSync(fixture.path);
       for (const migration of SQLITE_MIGRATIONS) {
-        if (migration.version > 7 && migration.version <= PREDECESSOR) {
-          for (const statement of migration.statements) state.exec(statement);
-        }
+        if (migration.version <= 7 || migration.version > PREDECESSOR) continue;
+        for (const statement of migration.statements) state.exec(statement);
       }
       state.exec(`UPDATE database_states SET schema_version=${String(PREDECESSOR)}; PRAGMA user_version=${String(PREDECESSOR)}`);
       const repository = predecessorLogRepository(state);

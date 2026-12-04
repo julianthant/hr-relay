@@ -29,8 +29,6 @@
     "tests/backend/storage/events/timeline-emitter.jsonl-writers.integration.test.ts": 45,
     "tests/backend/storage/sqlite/authority-database.atomic-write-outbox.integration.test.ts": 33,
     "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 30,
-    "tests/backend/storage/sqlite/storage-doctor.copy-races.integration.test.ts": 25,
-    "tests/backend/storage/sqlite/storage-doctor.owner-image.integration.test.ts": 24,
     "tests/backend/transports/http/routes/commands.bff-flow.integration.test.ts": 74,
     "tests/backend/transports/http/routes/commands.operator-mutation-flow.integration.test.ts": 48,
     "tests/backend/transports/http/routes/explorer.i9.integration.test.ts": 28,
