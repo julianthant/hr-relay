@@ -233,6 +233,7 @@ export function createWorkerCompositionTestWorld() {
   async function concurrentWorkers(repoRoot: string, clock: TestClock) {
     const children: ChildProcess[] = [], exits: Promise<unknown[]>[] = [], closes: Promise<unknown[]>[] = [];
     const replies: Promise<{ state: "ready" | "report" | "failed"; detail: string }>[] = [];
+    const diagnosticCodes: Set<string>[] = [];
     const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
     const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
@@ -241,7 +242,7 @@ export function createWorkerCompositionTestWorld() {
     finally { database.close(); }
     const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
       device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
-      workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.literal("idle"),
+      workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.string(),
       loadedParsers: z.array(z.string()) });
     let failure: unknown;
     let reports: z.infer<typeof report>[] = [];
@@ -253,6 +254,8 @@ export function createWorkerCompositionTestWorld() {
         const child = spawn(process.execPath, ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/worker-composition-child.ts"),
           repoRoot, String(index), clock.now().toISOString(), String(lifetimeLock.port)], { cwd: process.cwd(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
         children.push(child);
+        const codes = new Set<string>();
+        diagnosticCodes.push(codes);
         closes.push(once(child, "close"));
         const exited = once(child, "exit"); exits.push(exited);
         const awaitingReady = Promise.race([once(child, "message"), exited.then(() => { throw new Error("worker fixture exited before ready"); })]);
@@ -265,7 +268,13 @@ export function createWorkerCompositionTestWorld() {
         child.on("message", (raw: unknown) => {
           if (typeof raw === "object" && raw !== null && "kind" in raw && raw.kind === "worker-ready") child.send({ kind: "worker-log-enabled" });
           const log = WorkerLogMessageSchema.safeParse(raw);
-          if (log.success) receiver.receive(log.data);
+          if (log.success) {
+            if (log.data.kind === "worker-log-append" && log.data.record.payload.kind === "debug") {
+              const { code } = log.data.record.payload.event;
+              if (code !== undefined) codes.add(code);
+            }
+            receiver.receive(log.data);
+          }
           const terminal = message.safeParse(raw);
           if (terminal.success) result.resolve(terminal.data);
         });
@@ -275,6 +284,8 @@ export function createWorkerCompositionTestWorld() {
       reports = await Promise.all(replies.map(async (reply, index) => {
         const result = await reply; assert.equal(result.state, "report", result.detail);
         const value = report.parse(JSON.parse(result.detail));
+        const codes = [...diagnosticCodes[index] ?? []].join(", ");
+        assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}`);
         assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
         assert.equal(value.databaseIdentity, AuthorityDatabase.sourceDatabaseIdentity(fixture.admission.authorityBackupExpectedSource()));
         assert.equal(value.device, expected.dev); assert.equal(value.inode, expected.ino);
