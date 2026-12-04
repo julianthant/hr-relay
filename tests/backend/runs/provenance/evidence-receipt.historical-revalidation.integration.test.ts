@@ -14,7 +14,7 @@ import { createReceiptService } from "../../../../src/backend/runs/trust/receipt
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
-import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
+import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
@@ -37,6 +37,12 @@ import { canonicalChildExecution } from "../../../support/helpers/backend/canoni
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor, separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
+
+function receiptWriteProof(receipt: RunEvidenceReceipt) {
+  const proof = receipt.actions.find(action => action.proved !== undefined)?.proved;
+  assert.ok(proof);
+  return proof;
+}
 
 it("reopens a later run's receipt with the completion kind of the write it reused", async () => {
   const world = createRunExecutorTestWorld();
@@ -71,7 +77,7 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.equal((await execution.execute(original, world.SIGNAL)).outcomes.at(-1)?.state, "done");
     const receipts = createReceiptService({ database, runReader: execution.lifecycle, descriptors: [descriptor] });
     const originalReceipt = receipts.ensureReceipt(original.envelope.runId);
-    assert.equal(originalReceipt.actions.find(action => action.proved !== undefined)?.proved?.completion, "save-verify");
+    assert.equal(receiptWriteProof(originalReceipt).completion, "save-verify");
 
     const later = start("later item");
     assert.notEqual(later.envelope.itemId, original.envelope.itemId);
@@ -99,9 +105,9 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.notEqual(revised.contractFingerprint, descriptor.contractFingerprint);
     const upgraded = createReceiptService({ database, runReader: execution.lifecycle, descriptors: [revised] });
     const reopened = upgraded.ensure(later.envelope.runId);
-    const proof = reopened.receipt.actions.find(action => action.proved !== undefined)?.proved;
-    assert.equal(proof?.completion, "save-verify");
-    assert.equal(proof?.proofSource, "durable-intent");
+    const proof = receiptWriteProof(reopened.receipt);
+    assert.equal(proof.completion, "save-verify");
+    assert.equal(proof.proofSource, "durable-intent");
     assert.equal(reopened.state, "existing");
     assert.equal(canonicalJsonStringify(reopened.receipt), canonicalJsonStringify(laterReceipt));
     assert.equal(canonicalJsonStringify(upgraded.ensureReceipt(original.envelope.runId)), canonicalJsonStringify(originalReceipt));
@@ -110,8 +116,9 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.equal((await execution.execute(next, world.SIGNAL)).outcomes.at(-1)?.state, "done");
     const initial = receipts.ensure(next.envelope.runId);
     assert.equal(initial.state, "derived");
-    assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.proofSource, "durable-intent");
-    assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.completion, "save-verify");
+    const initialProof = receiptWriteProof(initial.receipt);
+    assert.equal(initialProof.proofSource, "durable-intent");
+    assert.equal(initialProof.completion, "save-verify");
 
     const wrongPublication = laterCheckpoints.map(record => ({ ...record,
       output: { ...record.output, reusedWrite: { writeIntentId: intent.writeIntentId, publicationEventId: randomUUID() } },
