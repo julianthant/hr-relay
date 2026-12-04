@@ -1,6 +1,8 @@
+import type { z } from "zod";
 import type { ActivityReportWire } from "../../../../models/dashboard/activity.js";
 import type { DashboardDayWire, QueueRecordMembers, QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
+import type { DashboardDayPatchSchema } from "../../../../models/dashboard/subscription.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunSessionRecord } from "../../../../models/run/session.js";
 import type { DelegationWaitState, RunSummary } from "../../../../models/run/summary.js";
@@ -10,7 +12,7 @@ import type { RunEvidenceReceipt } from "../../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
 import type { RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import type { GateResultRecord } from "../../../../models/workflow/gates.js";
-import type { BrowserSystemId, IsoInstant } from "../../../../rules/identity/ids.js";
+import type { BrowserSystemId, IsoInstant, ProjectionCursorSchema, RunId } from "../../../../rules/identity/ids.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -91,6 +93,16 @@ export interface RunQueueProjectionHealth {
   readonly state: "live" | "degraded";
   readonly lastError?: string;
 }
+
+export type ProjectionCursor = z.infer<typeof ProjectionCursorSchema>;
+
+export type RunQueueProjectionChange =
+  | { readonly kind: "patch"; readonly cursor: ProjectionCursor; readonly position: number; readonly day: string; readonly patch: z.infer<typeof DashboardDayPatchSchema> }
+  | { readonly kind: "snapshot"; readonly cursor: ProjectionCursor; readonly position: number;
+      readonly statusCandidate?: { readonly day: string; readonly replacement: QueueSurfaceWire } }
+  | { readonly kind: "generation"; readonly cursor: ProjectionCursor }
+  /** Runs whose timeline records an ingest folded, notes included, that no patch or snapshot of that ingest carried. */
+  | { readonly kind: "runs"; readonly runIds: readonly RunId[]; readonly position: number };
 
 /** Where main's fold stood when the lane's position was reached. */
 export type FoldCursor = { readonly state: "at"; readonly cursor: number } | { readonly state: "ahead" | "evicted" };
