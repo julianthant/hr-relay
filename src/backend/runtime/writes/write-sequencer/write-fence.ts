@@ -1,5 +1,4 @@
 import type { RunRecord } from "../../../../models/run/record.js";
-import type { RepeatOccurrence } from "../../../../models/run/rerun.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import {
@@ -38,7 +37,7 @@ type FencePreparation = Readonly<{
   system: BrowserSystemId;
   key: string;
   keyDigest: string;
-  occurrence: RepeatOccurrence | undefined;
+  occurrence: Extract<WriteIntentRecord, { status: "attempting" }>["occurrence"];
   generation: number;
   refenceExpectedVersion: number | undefined;
   durable: WriteIntentRecord | undefined;
