@@ -19,3 +19,22 @@ selection.
 
 For changes here, confirm the new or affected `*.test.ts` and `tooling/guard-manifest.test.ts` in the
 architecture shards of the task's GitHub Actions run.
+
+## Baselines
+
+Use the matching guard and baseline for the finding.
+
+| Guard | Baseline |
+| --- | --- |
+| [Source size](tooling/source-size-ceilings.test.ts) | [Physical lines and class methods](tooling/helpers/source-size-ceilings.json) |
+| [Shape lint](tooling/shape-lint.test.ts) | [Oxlint and shape-arm counts by rule and path](tooling/helpers/shape-baseline.json) |
+| [Dead code](tooling/dead-code.test.ts) | [Knip findings by issue kind and path](tooling/helpers/dead-code-baseline.json) |
+| [Duplication](tooling/duplication.test.ts) | [jscpd duplicated lines by path](tooling/helpers/duplication-baseline.json) |
+
+- Keep every recorded value equal to the checkout's measurement. On checks targeting `development`,
+  keep each entry and each rule or size-kind total at or below its value at the merge base with
+  `origin/development`. Checks on the `development` branch use the first parent.
+- In the PR that fixes the finding, set the entry to the lower number reported by the guard. Remove
+  an entry when the finding reaches zero, the source-size item meets its budget or the item is gone.
+- Follow the [root baseline rules](../../AGENTS.md#code-shape) for ownership and the PR body. Validate
+  the lowered entries in the architecture shards of task CI.
