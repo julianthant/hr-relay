@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { createActivityPopulationService } from "../../src/backend/runs/queries/activity-population.js";
@@ -8,7 +9,7 @@ import { manualClock, systemClock } from "../../src/rules/time/clock.js";
 import { testRunService } from "../support/fixtures/run-lifecycle-fixtures.js";
 import { enqueueRun } from "./dashboard-fixture.js";
 import { growth, measureStorageRead, STORAGE_READS, storeCheck, type StorageReadId } from "./storage-read-benchmark.js";
-import { seedStorageReadFixture, type StorageReadFixture } from "./storage-read-fixture.js";
+import { seedStorageReadFixture, STORAGE_READ_NOTES_PER_RUN, type StorageReadFixture } from "./storage-read-fixture.js";
 import { traceSqliteStatements } from "./sqlite-statement-counter.js";
 
 const RUNS = 10_000;
@@ -25,6 +26,13 @@ describe("the storage read benchmark at 10,000 runs", () => {
   afterAll(async () => {
     await fixture.close();
     await small.close();
+  });
+
+  it("persists the queued spans and notes in the timeline database", () => {
+    using timeline = new DatabaseSync(join(dirname(fixture.path), "timeline.db"), { readOnly: true });
+    const count = timeline.prepare("SELECT count(*) AS total FROM timeline_events WHERE kind=?");
+    assert.equal(count.get("run.queued")?.total, RUNS);
+    assert.equal(count.get("note")?.total, RUNS * STORAGE_READ_NOTES_PER_RUN);
   });
 
   for (const read of Object.keys(STORAGE_READS) as StorageReadId[]) {
