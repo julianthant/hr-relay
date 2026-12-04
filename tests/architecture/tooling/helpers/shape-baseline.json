@@ -1095,7 +1095,7 @@
     "src/backend/runtime/writes/recovery-activity.ts": 1,
     "src/backend/runtime/writes/write-recovery.ts": 2,
     "src/backend/runtime/writes/write-resolution-binding.ts": 2,
-    "src/backend/runtime/writes/write-sequencer.ts": 4,
+    "src/backend/runtime/writes/write-sequencer.ts": 3,
     "src/backend/runtime/writes/write-sequencer/write-commit.ts": 3,
     "src/backend/storage/admission/admission.ts": 4,
     "src/backend/storage/admission/copy-verifier.ts": 1,

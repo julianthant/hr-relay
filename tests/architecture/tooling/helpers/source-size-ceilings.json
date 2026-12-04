@@ -110,8 +110,6 @@
     "src/backend/runtime/execution/run-executor.ts#executeClaimedRun": 445,
     "src/backend/runtime/workers/worker-loop.ts#runWorkerLoop": 331,
     "src/backend/runtime/workers/worker-pool.ts#createWorkerPool": 346,
-    "src/backend/runtime/writes/write-sequencer.ts#createWriteSequencer": 280,
-    "src/backend/runtime/writes/write-sequencer.ts#createWriteSequencer.executeTransaction": 229,
     "src/backend/storage/admission/installation.ts#acquireInstallation": 896,
     "src/backend/storage/admission/installation.ts#acquireStoppedProfileControlUpgrade": 418,
     "src/backend/storage/browser-roots.ts#createBrowserRootRegistry": 309,

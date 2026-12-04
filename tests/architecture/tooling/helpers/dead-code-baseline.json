@@ -35,7 +35,6 @@
     "src/backend/runtime/workers/worker-messages.ts": 2,
     "src/backend/runtime/writes/receipt-derivation-binding.ts": 4,
     "src/backend/runtime/writes/write-resolution-binding.ts": 5,
-    "src/backend/runtime/writes/write-sequencer.ts": 1,
     "src/backend/storage/browser-roots.ts": 1,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1,
     "src/backend/storage/configuration/credential-conversion.ts": 4,
