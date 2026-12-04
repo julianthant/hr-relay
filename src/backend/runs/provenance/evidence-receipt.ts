@@ -343,8 +343,8 @@ function writeProofFromOutcome(taskId: WriteIntentRecord["taskId"], completion: 
 const verifiedOnbaseOutput = OnbaseImportOutputSchema.extend({ disposition: z.enum(["committed", "already-present"]) });
 function hasVerifiedOnbaseFiling(node: RuntimeFlowNode, delegations: readonly DelegationTerminalEvidence[], schemaReader?: EvidenceSchemaReader): boolean {
   if (node.kind !== "child-run" || node.id !== "onbase-filing" || node.join !== "all-settled" || node.target.id !== "onbase") return false;
-  const evidence = delegations.find(row => row.nodeId === node.id), child = evidence?.children[0];
-  if (evidence?.children.length !== 1 || child?.run.completion?.kind !== "done") return false;
+  const evidence = delegations.find(row => row.nodeId === node.id && row.children.length === 1), child = evidence?.children[0];
+  if (evidence === undefined || child?.run.completion?.kind !== "done") return false;
   const { envelope } = child.run;
   if (envelope.dryRun || child.result.runId !== envelope.runId || child.result.attempt !== envelope.attempt || child.run.completion.resultDigest !== child.result.resultDigest) return false;
   const resolved = resolveDelegationEvidenceOutput(evidence, node.target.result, schemaReader);
@@ -688,7 +688,7 @@ function deriveReceipt(
           obligation: `node.${id}`,
           mandatory: terminalDependencies.has(id),
           verdict: filingVerified ? "verified" : "unknown",
-          evidence: [],
+          evidence: filingVerified ? [evidenceEntryRef(terminalResultVerificationId)] : [],
         });
       }
       continue;
