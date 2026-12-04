@@ -167,7 +167,7 @@
   },
   "classes": {
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
-    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 45,
+    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 42,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
     "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 195
   }
