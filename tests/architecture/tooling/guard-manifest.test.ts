@@ -431,8 +431,8 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/writes/write-sequencer/write-commit.ts",
       "src/backend/runtime/writes/write-sequencer/write-failure.ts",
       ...[
-        "projection-activity.ts", "projection-day-builder.ts", "projection-row-evidence.ts",
-        "projection-row-pipeline.ts", "projection-row-reads.ts", "projection-rows.ts",
+        "projection-activity.ts", "projection-day-builder.ts", "projection-day-cache.ts", "projection-day-reads.ts",
+        "projection-row-evidence.ts", "projection-row-pipeline.ts", "projection-row-reads.ts", "projection-rows.ts",
         "projection-types.ts", "projection-worker-cards.ts",
       ].map((file) => `src/backend/runs/projections/run-queue-projection/${file}`),
       "src/backend/storage/admission/installation/control-files.ts",

@@ -169,6 +169,8 @@ const sharedConfig = defineConfig({
         "src/backend/runtime/writes/write-sequencer/write-failure.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
