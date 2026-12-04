@@ -396,6 +396,7 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runs/commands/worker-pool-commands.ts",
       "src/backend/runs/commands/write-resolution-command.ts",
       "src/backend/runs/provenance/evidence-receipt.ts",
+      "src/backend/runs/provenance/receipt-persistence.ts",
       "src/backend/runs/lifecycle/failure-resolution.ts",
       "src/backend/processing/providers/provider-client.ts",
       "src/backend/runs/lifecycle/run-claim-admission.ts",

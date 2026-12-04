@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-timeline-fold.ts"],
@@ -73,6 +80,13 @@
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
+      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
       "frozenImports": []
     },
     {
