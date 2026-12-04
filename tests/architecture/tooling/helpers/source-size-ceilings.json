@@ -17,7 +17,7 @@
     "src/backend/runtime/workers/worker-sessions.ts": 1311,
     "src/backend/runtime/writes/write-sequencer.ts": 2245,
     "src/backend/storage/admission/admission.ts": 2030,
-    "src/backend/storage/admission/installation.ts": 3374,
+    "src/backend/storage/admission/installation.ts": 3352,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1632,
     "src/backend/storage/sqlite/authority-database.ts": 6166,
