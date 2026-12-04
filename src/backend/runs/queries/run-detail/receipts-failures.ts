@@ -152,8 +152,7 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
     const repositories = canonical.database.authority;
     if (finishedEmergencyContactFilingAncestors(repositories, run) !== undefined) return undefined;
     const descriptor = canonical.descriptors.resolve(run.envelope.workflow), source = canonical.reader.read(run.envelope.runId);
-    if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== run.envelope.contractFingerprint
+    if (descriptor === undefined || hasRunDescriptorDrift(run, descriptor)
       || source.state !== "present" || source.disposition !== "live"
       || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;

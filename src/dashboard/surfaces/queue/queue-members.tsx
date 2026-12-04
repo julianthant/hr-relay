@@ -1,9 +1,8 @@
-import type { QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { Fragment, type ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
@@ -55,7 +54,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
   const Icon = view.icon;
   const record = line.kind === "record" && line.member.kind === "record" ? line.member : undefined;
   return <tr data-demo-row-id={view.key}
-    data-queue-record-id={line.kind === "record" && line.member.kind === "record" ? line.member.record.recordId : undefined}
+    data-queue-record-id={record?.record.recordId}
     title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
     className={cn(dsText.body, dsMotion.fast, "h-[var(--ds-h-queue-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
@@ -72,17 +71,26 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", record?.filing === undefined && "w-px whitespace-nowrap", view.tone)}>
-      <span aria-label={record?.filing?.saveLabel ?? view.statusAccessibleLabel}>{record?.filing?.saveLabel ?? view.statusLabel}</span>
-      {record?.filing !== undefined && <FilingStatus record={record} onOpenMember={onOpenMember} />}
-      {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
-    </td>
+    <MemberStatusCell view={view} record={record} onOpenMember={onOpenMember} />
   </tr>;
 }
 
-function FilingStatus({ record, onOpenMember }: { record: Extract<QueueRecordMember, { kind: "record" }>; onOpenMember?: QueueHandlers["onOpenMember"] }) {
-  const { filing } = record;
-  if (filing === undefined) return null;
+type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
+function MemberStatusCell({ view, record, onOpenMember }: {
+  view: ReturnType<typeof queueMemberPresentation>; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
+}) {
+  const filing = record?.filing;
+  return <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right",
+    filing === undefined && "w-px whitespace-nowrap", view.tone)}>
+    <span aria-label={filing?.saveLabel ?? view.statusAccessibleLabel}>{filing?.saveLabel ?? view.statusLabel}</span>
+    {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}
+    {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+  </td>;
+}
+
+function FilingStatus({ record, filing, onOpenMember }: {
+  record: RecordMember; filing: NonNullable<RecordMember["filing"]>; onOpenMember?: QueueHandlers["onOpenMember"];
+}) {
   const labels = {
     queued: "OnBase queued", filing: "Filing to OnBase", "retry-queued": "OnBase retry queued", retrying: "Retrying OnBase",
     failed: "OnBase filing failed", review: "OnBase needs review", verification: "OnBase Import needs verification",

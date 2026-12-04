@@ -67,7 +67,7 @@ const LinkedRunWireSchema = z.strictObject({
   workflowId: WorkflowIdSchema, label: z.string().min(1),
   panelKind: PanelKindSchema, status: QueueStatusSchema,
 });
-export const QueueParentWireSchema = QueueParentSchema.extend({ ...LinkedRunWireSchema.shape, title: z.string().min(1) });
+export const QueueParentWireSchema = QueueParentSchema.extend({ ...LinkedRunWireSchema.shape, title: z.string().min(1), filing: z.literal(true).optional() });
 export const QueueMemberTargetSchema = z.discriminatedUnion("section", [
   LinkedRunWireSchema.extend({ section: z.literal("logs") }),
   LinkedRunWireSchema.extend({ section: z.literal("review"), record: DelegatedRecordRefSchema }),

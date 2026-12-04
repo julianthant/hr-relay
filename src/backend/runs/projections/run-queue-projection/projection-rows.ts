@@ -130,7 +130,8 @@ function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["paren
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
-  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)) };
+  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
+    ...(run.envelope.parent?.edgeId === "onbase-filing" ? { filing: true as const } : {}) };
 }
 
 function memberPreview(read: QueueRowRead, members: readonly RunRecord[]): { state: "present"; value: string } | { state: "absent"; reason: string } {
@@ -291,7 +292,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: deps.authority.batchMemberRetryAvailable?.(run) === true,
-    aggregateMemberRetryAvailable: (run.envelope.workflow !== "onbase" || run.envelope.parent?.edgeId !== "onbase-filing")
+    aggregateMemberRetryAvailable: run.envelope.parent?.edgeId !== "onbase-filing"
       && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
   });
 }

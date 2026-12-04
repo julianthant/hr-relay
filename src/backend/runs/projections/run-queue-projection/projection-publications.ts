@@ -50,14 +50,19 @@ function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRe
       current = byId.get(current.envelope.parent.runId);
     }
   }
-  for (const runId of [...affected]) for (const child of children.get(runId) ?? []) {
+  for (const child of [...affected].flatMap(runId => children.get(runId) ?? [])) {
     affected.add(child.envelope.runId);
-    if (child.envelope.workflow !== "emergency-contact-member") continue;
+    if (child.envelope.parent?.edgeId !== "approved-records") continue;
     for (const filing of children.get(child.envelope.runId) ?? []) {
       if (filing.envelope.parent?.edgeId === "onbase-filing") affected.add(filing.envelope.runId);
     }
   }
   return affected;
+}
+
+function hasFiling(surface: QueueSurfaceWire): boolean {
+  return surface.parent?.filing === true || (surface.surfaceKind === "operation"
+    && surface.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined) === true);
 }
 
 /** Whether a holder above the run, up to its linked parent, sits on another day. */
@@ -139,10 +144,7 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
-    if (run.envelope.workflow === "onbase" && run.envelope.parent?.edgeId === "onbase-filing"
-      || replacement.surfaceKind === "operation" && replacement.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined)) {
-      pass.filingChanged = true;
-    }
+    if (hasFiling(replacement)) pass.filingChanged = true;
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {

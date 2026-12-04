@@ -6,7 +6,6 @@ import { OnbaseSavedDocumentSchema } from "../../../models/systems/onbase/import
 import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
-import { OnbaseResultSchema } from "../../../workflows/onbase/steps/import-document/step.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
@@ -19,12 +18,14 @@ type Group = ReturnType<Repositories["dependencies"]["groups"]>[number]["group"]
 type MemberFiling = NonNullable<Extract<QueueRecordMember, { kind: "record" }>["filing"]>;
 
 function filingSlot(repositories: Repositories, member: RunRecord) {
-  if (member.envelope.workflow !== "emergency-contact-member" || member.envelope.parent?.edgeId !== "approved-records") return undefined;
+  if (member.envelope.parent?.edgeId !== "approved-records") return undefined;
   const groups = repositories.dependencies.groups(member.envelope.runId).filter(({ manifest, group }) =>
     group.invocation.nodeId === "onbase-filing" && manifest.edgeId === "onbase-filing");
   const children = groups[0]?.group.children ?? [];
   if (groups.length > 1 || children.length > 1) throw new Error("emergency-contact-filing-slot-ambiguous");
-  return children[0];
+  const slot = children[0];
+  return slot !== undefined && finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId === member.envelope.runId
+    ? slot : undefined;
 }
 
 function attemptLink(run: RunRecord) {
@@ -34,34 +35,34 @@ function attemptLink(run: RunRecord) {
     section: "logs", attempt, version: run.version });
 }
 
-function filingImports(repositories: Repositories, run: RunRecord) {
-  return repositories.writeIntents.listByRun(run.envelope.runId).filter(intent =>
-    intent.taskId === OnbaseCommitImport.id && intent.runAttempt === run.envelope.attempt);
-}
-
 function filedDespiteStop(repositories: Repositories, run: RunRecord): boolean {
-  return filingImports(repositories, run).some(intent => {
-    const proof = intent.status === "committed" ? intent.completionProof : intent.status === "observed-present" ? intent.observedProof : undefined;
+  return repositories.writeIntents.listByRun(run.envelope.runId).some(intent => {
+    if (intent.taskId !== OnbaseCommitImport.id) return false;
+    const proof = intent.status === "committed" && intent.runAttempt === run.envelope.attempt ? intent.completionProof
+      : intent.status === "observed-present" ? intent.observedProof : undefined;
     if (proof === undefined) return false;
     OnbaseSavedDocumentSchema.parse(proof.value);
     return true;
   });
 }
 
+function completedFilingState(repositories: Repositories, { child, terminal }: Group["children"][number]): MemberFiling["state"] | undefined {
+  const result = terminal ?? childTerminalSettlement(child, repositories);
+  if (result?.state !== "satisfied") throw new Error("emergency-contact-filing-result-unavailable");
+  if (result.kind === "preview") return "previewed";
+  return child.envelope.stepOmissions?.some(({ step }) => step === "import-document") ? undefined : "filed";
+}
+
 function filingState(repositories: Repositories, slot: Group["children"][number]): MemberFiling["state"] | undefined {
-  const { child, terminal, history } = slot;
+  const { child, history } = slot;
   switch (child.lifecycle.state) {
     case "parked-gate": return "review";
     case "parked-write": return "verification";
     case "queued": return history.length > 1 ? "retry-queued" : "queued";
     case "terminal":
       if (child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted") return "failed";
-      if (child.lifecycle.outcome !== "done") return filedDespiteStop(repositories, child) ? "filed-after-stop" : "cancelled";
-      const result = terminal ?? childTerminalSettlement(child, repositories);
-      if (result?.state !== "satisfied") throw new Error("emergency-contact-filing-result-unavailable");
-      if (result.kind === "preview") return "previewed";
-      const output = OnbaseResultSchema.parse(result.result.result.value);
-      return output.disposition === "omitted" ? undefined : "filed";
+      if (child.lifecycle.outcome === "done") return completedFilingState(repositories, slot);
+      return filedDespiteStop(repositories, child) ? "filed-after-stop" : "cancelled";
     default: return history.length > 1 ? "retrying" : "filing";
   }
 }
@@ -100,16 +101,13 @@ function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDeta
   return { attempts, currentRunId: current.envelope.runId, stopAllowed };
 }
 
-export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run: RunRecord): Pick<RunDetailWire, "filingAttempts" | "childRetry"> {
-  if (canonical === undefined || run.envelope.parent === undefined) return {};
+export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run: RunRecord) {
+  if (canonical === undefined || run.envelope.parent === undefined) return { retryAvailable: false };
   return canonical.database.withAuthorityReadSnapshot(() => {
     const repositories = canonical.database.authority, resolve = (id: string) => canonical.descriptors.resolve(id);
     const filingAttempts = readFilingAttempts(repositories, run);
-    const available = ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
+    const retryAvailable = ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
       || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
-    return { filingAttempts, childRetry: available ? {
-      key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: run.version,
-      intent: "neutral", icon: "retry", placement: ["banner"],
-    } : undefined };
+    return { filingAttempts, retryAvailable };
   });
 }

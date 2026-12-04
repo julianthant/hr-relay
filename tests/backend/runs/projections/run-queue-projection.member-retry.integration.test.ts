@@ -8,11 +8,19 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
+import type { QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
 afterAll(world.releaseTemplates);
+
+function servedFilingMember(row: QueueSurfaceWire | undefined, memberId: string) {
+  assert.ok(row?.surfaceKind === "operation" && row.recordMembers);
+  const member = row.recordMembers.members.find(record => record.kind === "record" && record.target.runId === memberId);
+  assert.ok(member?.kind === "record" && member.filing);
+  return { row, filing: member.filing, siblings: row.recordMembers.members.filter(candidate => candidate !== member) };
+}
 
 describe("finished Emergency Contact filing failure", () => {
   beforeAll(() => world.prepareStartProfile());
@@ -42,20 +50,20 @@ describe("finished Emergency Contact filing failure", () => {
     projection.rebuildFromTimeline();
     const day = searchPartitionDay(new Date(root.envelope.enqueuedAt));
     const before = projection.buildDashboardDayWire(day);
-    const row = before.queueSurfaces.find(surface => surface.runId === root.envelope.runId);
-    assert.equal(row?.status, "done");
-    assert.equal(row?.outcome?.label, "Done with a filing exception");
-    assert.deepEqual(row?.endedAt, { state: "present", value: root.lifecycle.endedAt });
-    assert.ok(row?.surfaceKind === "operation");
-    const record = row.recordMembers?.members.find(member => member.kind === "record" && member.target.runId === memberId);
-    assert.ok(record?.kind === "record");
-    assert.equal(record.filing?.saveLabel, "Saved");
-    assert.equal(record.filing?.state, "failed");
-    assert.equal(record.filing?.current.runId, filingId);
-    assert.equal(record.filing?.current.version, filing.version);
+    const original = servedFilingMember(before.queueSurfaces.find(surface => surface.runId === root.envelope.runId), memberId);
+    assert.equal(original.row.status, "done");
+    assert.equal(original.row.outcome?.label, "Done with a filing exception");
+    assert.deepEqual(original.row.endedAt, { state: "present", value: root.lifecycle.endedAt });
+    assert.equal(original.filing.saveLabel, "Saved");
+    assert.equal(original.filing.state, "failed");
+    assert.equal(original.filing.current.runId, filingId);
+    assert.equal(original.filing.current.version, filing.version);
     assert.equal(detail(filingId).childRetry?.expectedVersion, filing.version);
-    assert.equal(detail(root.envelope.runId).childRetry, undefined);
+    const rootDetail = detail(root.envelope.runId);
+    assert.equal(rootDetail.childRetry, undefined);
     assert.equal(detail(memberId).childRetry, undefined);
+    const receiptEvidence = f.database.authority.runResults.get(root.envelope.runId);
+    assert.ok(receiptEvidence);
 
     f.clock.advanceWall(86_400_000);
     const command = f.runCommand("retry", filing);
@@ -68,17 +76,17 @@ describe("finished Emergency Contact filing failure", () => {
     try { projection.refreshRun(replacement.envelope.runId); } finally { unlisten(); }
     assert.ok(publications.includes("snapshot"));
     const after = projection.buildDashboardDayWire(day);
-    const updated = after.queueSurfaces.find(surface => surface.runId === root.envelope.runId);
-    assert.equal(updated?.status, "done");
-    assert.equal(updated?.rowRevision, row?.rowRevision);
-    assert.deepEqual(updated?.endedAt, row?.endedAt);
+    const updated = servedFilingMember(after.queueSurfaces.find(surface => surface.runId === root.envelope.runId), memberId);
+    assert.equal(updated.row.status, "done");
+    assert.equal(updated.row.rowRevision, original.row.rowRevision);
+    assert.deepEqual(updated.row.endedAt, original.row.endedAt);
     assert.deepEqual(after.statusCounts, before.statusCounts);
-    assert.ok(updated?.surfaceKind === "operation");
-    const updatedRecord = updated.recordMembers?.members.find(member => member.kind === "record" && member.target.runId === memberId);
-    assert.ok(updatedRecord?.kind === "record");
-    assert.equal(updatedRecord.filing?.state, "retry-queued");
-    assert.equal(updatedRecord.filing?.current.runId, replacement.envelope.runId);
-    assert.notEqual(updatedRecord.filing?.current.partitionDay, day);
+    assert.equal(updated.filing.state, "retry-queued");
+    assert.equal(updated.filing.current.runId, replacement.envelope.runId);
+    assert.notEqual(updated.filing.current.partitionDay, day);
+    assert.deepEqual(updated.siblings, original.siblings);
+    assert.deepEqual(detail(root.envelope.runId).outcome, rootDetail.outcome);
+    assert.deepEqual(f.database.authority.runResults.get(root.envelope.runId), receiptEvidence);
     const historical = detail(filingId);
     assert.equal(historical.childRetry, undefined);
     assert.equal(historical.filingAttempts?.currentRunId, replacement.envelope.runId);

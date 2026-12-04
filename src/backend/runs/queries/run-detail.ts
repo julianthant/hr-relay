@@ -456,17 +456,21 @@ export function buildRunDetail(
       id => canonical.descriptors.resolve(id));
   });
   const reviewAvailable = review !== undefined;
-  const controls = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
+  const { filingAttempts, retryAvailable } = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
+  const childRetry = retryAvailable ? {
+    key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,
+    intent: "neutral", icon: "retry", placement: ["banner"],
+  } : undefined;
   const surface = deps.projection.queueSurface(runId);
   const admission = deps.projection.admission(authority);
-  const decision = runLevelDecision({ status, childRetryKey: controls.filingAttempts === undefined ? controls.childRetry?.key : undefined, paused: surface?.pauseControl?.state === "paused",
+  const decision = runLevelDecision({ status, childRetryKey: filingAttempts === undefined ? childRetry?.key : undefined, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
     ...(review === undefined || review.invalidatedCorrections.length === 0 ? {} : { ocrReviewChanges: review.invalidatedCorrections }),
-    ...controls,
+    childRetry, filingAttempts,
     ...runDetailDecisions(deps, authority, workflowAvailable, decision),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
     ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}

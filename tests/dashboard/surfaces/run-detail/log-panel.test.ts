@@ -11,7 +11,7 @@ import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
 import { RowRevisionSchema } from '../../../../src/models/dashboard/primitives.js';
-import { LocalDateSchema, RunIdSchema } from '../../../../src/rules/identity/ids.js';
+import { LocalDateSchema, PositiveIntSchema, RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 
 {
@@ -82,8 +82,8 @@ afterEach_m0(_afterEachFixture1);
     const original = RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360');
     const current = RunIdSchema.parse('33a627de-084a-4b79-a019-766fbc0051bf');
     const history = { currentRunId: current, stopAllowed: true, attempts: [
-      { runId: original, partitionDay: LocalDateSchema.parse('2026-12-03'), attempt: 1, version: RowRevisionSchema.parse(5) },
-      { runId: current, partitionDay: LocalDateSchema.parse('2026-12-04'), attempt: 2, version: RowRevisionSchema.parse(1) },
+      { runId: original, partitionDay: LocalDateSchema.parse('2026-12-03'), attempt: PositiveIntSchema.parse(1), version: RowRevisionSchema.parse(5) },
+      { runId: current, partitionDay: LocalDateSchema.parse('2026-12-04'), attempt: PositiveIntSchema.parse(2), version: RowRevisionSchema.parse(1) },
     ] };
     const failure = { id: 'filing', title: 'Import to OnBase', time: '09:10:00', entries: [
       { id: 'error', kind: 'note' as const, time: '09:10:00', message: 'OnBase session unavailable.' },
