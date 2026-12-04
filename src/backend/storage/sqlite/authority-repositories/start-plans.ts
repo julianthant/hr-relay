@@ -5,7 +5,9 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { StartPlanRepository } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createStartPlanRepository(connection: AuthorityConnection): StartPlanRepository {
+type StartPlanConnection = Pick<AuthorityConnection, "authorityWrite" | "prepare" | "readRecord" | "withAuthorityTransaction">;
+
+export function createStartPlanRepository(connection: StartPlanConnection): StartPlanRepository {
   function writeStartPlan(record: StartPlanRecord, mode: "insert" | "update"): void {
     const json = canonicalJsonStringify(record);
     connection.authorityWrite("run_requests", () => {

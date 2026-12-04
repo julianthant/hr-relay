@@ -13,7 +13,14 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": ["src/backend/storage/sqlite/authority-repositories/*.ts"],
+      "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-repositories/connection.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",
         "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",

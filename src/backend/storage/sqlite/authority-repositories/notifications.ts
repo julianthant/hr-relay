@@ -6,7 +6,12 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createNotificationRepository(connection: AuthorityConnection): AuthorityRepositories["notifications"] {
+type NotificationConnection = Pick<
+  AuthorityConnection,
+  "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "repositories"
+>;
+
+export function createNotificationRepository(connection: NotificationConnection): AuthorityRepositories["notifications"] {
   const write = (record: NotificationRecord, mode: "insert" | "update"): void => {
     const result = mode === "insert"
       ? connection.prepare(`

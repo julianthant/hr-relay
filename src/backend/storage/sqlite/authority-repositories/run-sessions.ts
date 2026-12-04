@@ -5,7 +5,9 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { RunSessionRepository } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createRunSessionRepository(connection: AuthorityConnection): RunSessionRepository {
+type RunSessionConnection = Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord">;
+
+export function createRunSessionRepository(connection: RunSessionConnection): RunSessionRepository {
   return Object.freeze({
     list: () => Object.freeze(connection.prepare("SELECT * FROM run_batches ORDER BY id").all().map((row) => connection.parseNativeRow("run_batches",row,RunSessionRecordSchema))),
     setGrouping: (sessionId: string, expectedVersion: number, groupInQueue: boolean) => connection.authorityWrite("run_batches", () => {
