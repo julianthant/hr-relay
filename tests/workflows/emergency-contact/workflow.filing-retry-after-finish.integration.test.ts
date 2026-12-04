@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
+import { delegatedCandidateEligible } from "../../../src/backend/runs/lifecycle/run-claim-admission.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { DelegationRetryRequestSchema } from "../../../src/backend/storage/sqlite/delegation-contracts.js";
 import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sqlite/native-lifecycle-request.js";
-import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
+import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
@@ -180,11 +181,13 @@ describe("Stop while a joined filing is held", () => {
     activateChangedConfiguration();
     const input = EmergencyContactInputSchema.parse(root.input.parsed.value);
     const workbookReferences = root.input.workbookReferences?.map(bound => {
-      const { libraryId, sheetId, expectedVersion } = parseRunWorkbookReference(bound).request;
+      const reference = parseCurrentRunWorkbookReference(bound);
+      assert.ok(reference);
+      const { libraryId, sheetId, expectedVersion } = reference.request;
       return { entry: 1, libraryId, sheetId, expectedVersion };
     });
     assert.ok(workbookReferences?.length);
-    const other = f.raw.start(f.root.descriptor, { ...input, readingId: randomUUID(), extractWithOcr: false,
+    const other = f.raw.start(f.root.descriptor, { ...input, roster: null, readingId: randomUUID(), extractWithOcr: false,
       reading: { kind: "subscription" }, onbaseFiling: "skip" }, { dryRun: true, workbookReferences });
     assert.ok(other.createdAt > retry.createdAt);
     using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
@@ -192,6 +195,7 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(step.run.envelope.runId, other.envelope.runId);
     assert.equal(step.outcome.state, "yielded-delegation");
     assert.deepEqual(f.current(retry.envelope.runId), retry);
+    assert.equal(delegatedCandidateEligible(f.database.authority, retry, root.envelope.workflow, f.resolve), false);
     assert.equal(f.filing.imports(), 0);
     const reason = "finished-emergency-contact-filing-runtime-mismatch";
     assert.equal(logs.reader.searchStepNotes(reason, retry.envelope.runId).length, 1);
@@ -237,7 +241,7 @@ describe("Stop while a joined filing is held", () => {
     using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
     await assert.rejects(f.raw.step(f.parentRun, signal()), (error: unknown) => {
       assert.ok(error instanceof Error && error.cause instanceof Error);
-      assert.match(error.cause.message, /"state":"idle"/u);
+      assert.match(error.cause.message, /"reason":"none-eligible"/u);
       return true;
     });
     assert.equal(logs.reader.searchStepNotes("finished-emergency-contact-filing-retry-scope-drifted", successor.envelope.runId).length, 1);
