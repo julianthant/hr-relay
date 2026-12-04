@@ -85,9 +85,9 @@ Follow the [dashboard component limits](src/dashboard/AGENTS.md#component-shape)
 Delete unused files, exports, types and dependencies checked by Knip, and remove duplication checked by jscpd.
 Keep entries in the size, shape, dead-code and duplication baselines at the exact measured count.
 Lower or remove an entry in the PR that reduces it. Never raise an entry.
-Any ticket may lower or remove entries without asking in `dead-code-baseline.json`, `shape-baseline.json`
-and `source-size-ceilings.json` under `tests/architecture/tooling/helpers/` for findings its own changes
-resolve. Add no entries to those files. List each baseline edit in the PR body.
+Any ticket may lower or remove entries for its fixes without asking in `dead-code-baseline.json`,
+`duplication-baseline.json`, `shape-baseline.json` and `source-size-ceilings.json` under
+`tests/architecture/tooling/helpers/`. Ask before adding entries. List each edit in the PR body.
 Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baselines).
 
 ## Testing instructions

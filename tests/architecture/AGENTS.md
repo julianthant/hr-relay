@@ -34,7 +34,9 @@ Use the matching guard and baseline for the finding.
 - Keep every recorded value equal to the checkout's measurement. On checks targeting `development`,
   keep each entry and each rule or size-kind total at or below its value at the merge base with
   `origin/development`. Checks on the `development` branch use the first parent.
-- In the PR that fixes the finding, set the entry to the lower number reported by the guard. Remove
-  an entry when the finding reaches zero, the source-size item meets its budget or the item is gone.
+- A ticket may lower or remove entries in all four baselines above without asking, including
+  `duplication-baseline.json`, for findings its own changes resolve. Set each entry to the lower
+  number reported by the guard. Remove an entry when the finding reaches zero, the source-size
+  item meets its budget or the item is gone. Ask the operator before adding any entry.
 - Follow the [root baseline rules](../../AGENTS.md#code-shape) for ownership and the PR body. Validate
   the lowered entries in the architecture shards of task CI.
