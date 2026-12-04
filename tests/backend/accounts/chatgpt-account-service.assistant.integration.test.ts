@@ -76,8 +76,8 @@ it("preserves disabled, refresh, quota, token-bound auth and signout behavior", 
     await f.connected(false); await assert.rejects(f.service.inferAssistant(request), { code: "CHATGPT_PLAN_DISABLED" });
     await f.connected(); f.clock.advanceWall(3_600_000); f.setSse(completedAssistantStream(turn));
     assert.equal((await f.service.inferAssistant(request)).output[0]?.type, "function_call");
-    f.setResponse(() => Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded" } }, { status: 429 }));
-    await assert.rejects(f.service.inferAssistant(request), { code: "CHATGPT_USAGE_LIMIT" });
+    f.setResponse(() => Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded", resets_at: 1_800_000_000 } }, { status: 429 }));
+    await assert.rejects(f.service.inferAssistant(request), { code: "CHATGPT_USAGE_LIMIT", resetAtSeconds: 1_800_000_000 });
     f.setResponse(() => Response.json({ detail: "private failure withheld" }, { status: 401 }));
     await assert.rejects(f.service.inferAssistant(request), { code: "CHATGPT_ACCOUNT_EXPIRED" }); assert.equal(f.service.readAccount().state, "expired");
     await f.service.signOut(); await assert.rejects(f.service.inferAssistant(request), { code: "CHATGPT_ACCOUNT_EXPIRED" });

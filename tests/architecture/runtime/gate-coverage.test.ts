@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
+import { z } from "zod";
 import oxlintConfig from "../../../.oxlintrc.json" with { type: "json" };
 import { gitVisibleFiles, repoRelative, REPO_ROOT } from "../support/helpers/guard-files.js";
 
@@ -13,6 +14,7 @@ const tsconfig = JSON.parse(readFileSync(join(REPO_ROOT, "tsconfig.json"), "utf8
   include: string[];
   exclude?: string[];
 };
+const OxlintPackageSchema = z.object({ bin: z.object({ oxlint: z.string().min(1) }) });
 
 /** Every root this repo authors code in. Adding one means gating it. */
 const AUTHORED_ROOTS = ["src", "tests", "scripts", "electron"] as const;
@@ -83,8 +85,10 @@ describe("gate coverage", () => {
     assert.doesNotMatch(Object.values(pkg.scripts).join("\n"), /--no-error-on-unmatched-pattern/);
 
     const args = EXACT_GATE_COMMANDS.lint.split(" ").slice(1);
+    const oxlintRoot = join(REPO_ROOT, "node_modules", "oxlint");
+    const { bin } = OxlintPackageSchema.parse(JSON.parse(readFileSync(join(oxlintRoot, "package.json"), "utf8")));
     const actual = execFileSync(process.execPath, [
-      join(REPO_ROOT, "node_modules/oxlint/bin/oxlint"), ...args, "--debug", "files",
+      join(oxlintRoot, bin.oxlint), ...args, "--debug", "files",
     ], { cwd: REPO_ROOT, encoding: "utf8" }).trimEnd().split(/\r?\n/u)
       .map((file) => repoRelative(resolve(REPO_ROOT, file)));
     const authored = gitVisibleFiles(AUTHORED_ROOTS).filter((file) => LINT_EXTENSIONS.has(extname(file)));

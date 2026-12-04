@@ -6,12 +6,12 @@ import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.j
 import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { noSymlinkAncestry } from "../../src/backend/storage/configuration/credential-safe-file.js";
+import { noSymlinkAncestry, withOperationProof } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import type { DirectoryIdentity } from "../../src/backend/storage/file-identity.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
-import { notificationTitle } from "../../src/models/dashboard/projection.js";
+import { notificationTitle } from "../../src/models/dashboard/notification-wire.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/types.js";
 import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/models/notifications/notifications.js";
@@ -25,6 +25,7 @@ import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/star
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
+import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
@@ -33,6 +34,7 @@ import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.j
 import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 
 const CopyProfileSchema = z.enum(["development", "staging"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -44,7 +46,7 @@ type LiveState = typeof liveStates[number];
 type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; day: string }>
   | Readonly<{ workflow: AnyWorkflowDescriptor; state: LiveState; day: string; live: Readonly<{ order: number; workerId?: string; sessionId?: string }> }>;
 const dayMs = 86_400_000;
-const workflowSources = z.record(z.string(), z.enum(["served", "hidden"])).parse(configuredWorkflowSources);
+const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
 /** The instant today began in Pacific time; on a DST day wall-clock hours and elapsed hours differ by one. */
 export function pacificDayStart(now: Date): number {
@@ -180,6 +182,7 @@ const seedInputs = new Map<string, unknown>([
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",
   }],
+  [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor): RunRecord["input"] {
@@ -219,7 +222,7 @@ function seedParkedWrite({ run, nodeId, parked, id, at }: Readonly<{ run: RunRec
   return { intent, attempt, nodeId: NodeIdSchema.parse(nodeId) };
 }
 
-function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string) {
+function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, input: RunRecord["input"], todayStart: number) {
   const { workflow, day, state } = slot;
   const live = "live" in slot ? slot.live : undefined;
   const key = `${profileId}/${workflow.id}/${day}/${live === undefined ? "" : live.sessionId === undefined ? "live/" : "batch/"}${state}`;
@@ -229,7 +232,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string) 
   const minuteOffsetMs = Number.parseInt(hash.slice(8, 12), 16) % 3_600_000;
   // A live run started minutes ago, never before today began in Pacific time.
   const timeMs = live === undefined ? Math.min(now.getTime(), Date.parse(`${day}T19:00:00.000Z`) + minuteOffsetMs)
-    : Math.max(pacificDayStart(now), now.getTime() - (live.order + 2) * 240_000);
+    : Math.max(todayStart, now.getTime() - (live.order + 2) * 240_000);
   const enqueuedAt = new Date(timeMs).toISOString();
   const settledAt = new Date(Math.min(now.getTime(), timeMs + durationMs)).toISOString();
   const runId = id("run");
@@ -279,7 +282,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string) 
     envelope: { runId, workflow: workflow.id, itemId: id("item"), traceId, descriptorVersion: workflow.version,
       contractFingerprint: workflow.contractFingerprint, buildId, configFingerprint: seedDigest,
       configSnapshotId: id("config"), resolvedInstance: {}, shape: "single", priority: "interactive", dryRun: writeNode === undefined, attempt: 1, enqueuedAt },
-    input: seedInput(workflow),
+    input,
     lifecycle, claimGeneration: state === "queued" ? 0 : 1, displayName: title,
     ...(live?.sessionId === undefined ? {} : { sessionId: live.sessionId }),
     ...(state === "cancelling" ? { cancelRequested: true } : {}),
@@ -392,7 +395,7 @@ async function withStoppedCopy<T>(profile: CopyProfile, work: (admission: Runtim
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new SeedCopyError("seed-copy-signin-required: sign in to the copy and stop its dashboard");
       const admission = machine.admitProfile(activeProfileId);
-      try { return await work(admission); }
+      try { return await withOperationProof(() => work(admission)); }
       finally { admission.release(); }
     } finally { machine.release(); }
   } catch (error) {
@@ -408,8 +411,17 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
   capabilities: QueueCapabilities; profileId: string; buildId: string }>) {
   const { now, profileId } = input;
   const descriptors = input.modules.map(({ descriptor }) => descriptor);
-  const live = planLiveRuns(now, descriptors.filter(descriptor => workflowSources[descriptor.id] === "served"), input.capabilities, profileId);
-  const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => seedRun(slot, profileId, now, input.buildId));
+  const live = planLiveRuns(now, descriptors.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id])), input.capabilities, profileId);
+  const todayStart = pacificDayStart(now);
+  const seedInputsByWorkflow = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
+  const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => {
+    let canonical = seedInputsByWorkflow.get(slot.workflow);
+    if (canonical === undefined) {
+      canonical = seedInput(slot.workflow);
+      seedInputsByWorkflow.set(slot.workflow, canonical);
+    }
+    return seedRun(slot, profileId, now, input.buildId, canonical, todayStart);
+  });
   const notifications = seedNotifications(runs, profileId, now);
   const batches = live.batches.map(({ sessionId, workflow }) => {
     const startedAt = runs.find(row => row.run.sessionId === sessionId)?.run.envelope.enqueuedAt;

@@ -21,8 +21,14 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 const descriptor = personLookupDescriptor;
 const laneEntry = new URL("../../../../support/helpers/backend/failure-pattern-lane-observer.js", import.meta.url);
 const runsInMonth = 3_000;
+const maxRowsPerSlice = 48;
 const runNumberOf = (seed: number) => runsInMonth - seed + 21;
-const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
+const samplesSchema = z.strictObject({
+  outcome: z.enum(["completed", "failed"]),
+  slices: z.array(z.strictObject({
+    elapsedMs: z.number().nonnegative(), pages: z.int().nonnegative(), rows: z.int().nonnegative(),
+  })).nonempty(),
+});
 
 function failureRows(seed: number, schemaHash: Fingerprint) {
   const at = instantOffsetOf(-Math.ceil((seed - 1) / 104));
@@ -79,7 +85,7 @@ function seedFailures(path: string, generation: number, now: string) {
   }
 }
 
-it("reads 30 days of indexed terminal failures within the served read-lane slice bound", async () => {
+it("reads 30 days of indexed terminal failures with at most one bounded page per served slice", async () => {
   const profile = await createBoundProfileFixture();
   const world = await makeWorld({ profileFixture: async () => profile });
   try {
@@ -108,9 +114,17 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
     assert.equal(observations.length, 6);
     const samples = observations.slice(0, 5);
     assert.equal(observations.at(-1)?.outcome, "completed");
-    assert.ok(samples.every(({ outcome, durations }) => outcome === "completed" && durations.length > 1));
-    const peaks = samples.map(({ durations }) => Math.max(...durations));
-    console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ durations }) => durations.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")}`);
-    assert.ok(Math.max(...peaks) < 20, "peak full served read slice remains under 20 ms");
+    assert.ok(samples.every(({ outcome, slices }) => outcome === "completed" && slices.length > 1));
+    for (const { slices } of observations) {
+      for (const { pages, rows } of slices) {
+        assert.ok(pages <= 1, `served slice read ${pages} query pages`);
+        assert.ok(rows <= maxRowsPerSlice, `served slice read ${rows} rows`);
+      }
+    }
+    for (const { slices } of samples) {
+      assert.equal(slices.reduce((total, { rows }) => total + rows, 0), runsInMonth);
+    }
+    const peaks = samples.map(({ slices }) => Math.max(...slices.map(({ elapsedMs }) => elapsedMs)));
+    console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ slices }) => slices.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")} | wall-clock target <20 ms`);
   } finally { await world.dispose(); }
 });

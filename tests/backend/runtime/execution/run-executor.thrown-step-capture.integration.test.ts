@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
+import { dirname, join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { createRunBrowserScreenshotCapture } from "../../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { CreateRunRequestSchema, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { createTimeoutDeadlineScheduler } from "../../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
+import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
+import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { SearchPersonOrg } from "../../../../src/models/systems/ucpath/search-person-org.js";
+import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
+import { createPreflightAdmission, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import type { BrowserScreenshotEvidence } from "../../../../src/workflow-kit/session.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { createRunExecutorTestWorld, registryWithUcpathSearch } from "../../../support/helpers/backend/run-executor-world.js";
 import { happySessionHarness, personLookupQueuedRun, type SessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
@@ -85,13 +98,57 @@ async function runThrownStep(page: Page, options: Readonly<{ notes?: "saved" | "
     return writer.emitRunAction(input, run);
   } } }, { ...claimed, signal: SIGNAL });
   const failure = database.authority.failures.listByRun(claimed.run.envelope.runId)[0];
-  const stepCaptures = database.authority.timelineEvents.page({}).flatMap(event => event.payload.kind === "note"
+  const stepCaptures = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note"
     && event.payload.note.action?.kind === "screenshot" && event.payload.note.action.targetId === "ucpath.task-capture"
     ? [{ spanPath: event.payload.note.spanPath, value: event.payload.note.action.value }] : []);
   return { outcome, failure, stepCaptures, database, attempt: claimed.run.envelope.attempt };
 }
 
 describe("a task that throws", () => {
+  it("closes a failed task before its run and admits the next start", async () => {
+    const h = await executorHarness({ stores: registryWithUcpathSearch(thrownTask("declared")) });
+    const { database, clock, profile, path, stateRoot } = h.authority;
+    const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun({ dryRun: true }), clock.now().toISOString());
+    const publish = (run: typeof claimed.run) => emitter.emit(runQueuedSpanEvent({
+      run, actorId: ActorIdSchema.parse("local-operator"), title: "Person lookup fixture",
+    }));
+    publish(claimed.run);
+    const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "failed");
+
+    const { runId, itemId: _item, traceId: _trace, attempt: _attempt, enqueuedAt: _enqueued, buildId: _build,
+      contractFingerprint, configFingerprint, configSnapshotId, ...start } = claimed.run.envelope;
+    const scope = PreflightAdmissionScopeSchema.parse({
+      configSnapshotId, configFingerprint, descriptorFingerprint: contractFingerprint, requestedCapabilities: ["executor.run"],
+    });
+    const health = new AuthorityHealthPreflightRunner(profile.admission, {
+      stateRootTrustAnchor: dirname(stateRoot), stateRoot, authorityPath: path,
+      backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250,
+    }, clock, boundProfileCredentials(profile.admission), database);
+    const preflight = createPreflightAdmission({
+      clock, scheduler: createTimeoutDeadlineScheduler(clock), validate: () => undefined,
+      runners: scope => requiredPreflightChecks(scope.requestedCapabilities).map(check => {
+        if (check === health.check) return health;
+        const spec = PREFLIGHT_CHECKS.find(candidate => candidate.id === check);
+        assert.ok(spec);
+        return { check, kind: spec.runner, async run() { return { check, state: "healthy", summary: "Fixture check passed" }; } };
+      }),
+    });
+    const service = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
+      admitQueuedRun: () => preflight.assertReady(scope) });
+    await preflight.prepare(scope, SIGNAL);
+    const next = service.create(CreateRunRequestSchema.parse({
+      ...start, configSnapshotId, configFingerprint, contractFingerprint,
+      commandId: "99999999-9999-4999-8999-999999999999", code: "pl", matchKey: "next-fixture",
+      runtimeConfig: selectRunRuntime(database.authority), input: claimed.run.input,
+    }));
+    assert.equal(next.state, "applied");
+    const ends = h.emitter.events().flatMap(event => event.t === "span.ended" && "runId" in event
+      && event.runId === runId && event.outcome === "failed" ? [event.kind] : []);
+    assert.deepEqual(ends, ["task", "run"]);
+  });
+
   it("records the page its step stopped on as that step's screenshot, beside the task's own failure", async () => {
     const { outcome, failure, stepCaptures, database, attempt } = await runThrownStep("available");
     assert.equal(outcome.state, "failed");

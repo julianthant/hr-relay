@@ -1,10 +1,12 @@
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { hasOnlyInitialWorkbookType, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { createWorkbookLibraryService, readRetainedWorkbookReference, verifyRetainedNamedWorkbookReference } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { bindRunWorkbookReference, encodeSavedWorkbook, parseRunWorkbookReference, WorkbookOperationReceiptSchema, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
@@ -357,6 +359,7 @@ it("scans a retained worksheet linearly across a batch of late keys", () => {
 it("checks duplicate person matches in physical row order with one worksheet scan", async () => {
   const clock = manualClock(new Date(NOW));
   const f = await openBoundDatabaseFixture("retained-workbook-person-check", clock);
+  bindFixtureLogQueue(f.database);
   try {
     const { authority } = f.database, repository = authority.workbooks;
     const runtimeConfig = authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

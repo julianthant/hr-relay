@@ -116,7 +116,7 @@ it("durably creates, corrects and approves an operator-added record through nati
     const command = CommandRequestSchema.parse({ ...f.command(type, revision), payload: { recordId: manual.recordId } });
     assert.equal(f.canonical.kernel.execute(command).state, "applied"); changes.push(command);
   }
-  const rows = readOcrQueueMembers(repositories, f.canonical.lifecycle, runId, () => "OCR"); assert.ok(rows);
+  const rows = readOcrQueueMembers(repositories, f.canonical.lifecycle, runId, f.resolve); assert.ok(rows);
   assert.equal(rows.members.filter(row => row.kind === "record").length, 3);
   assert.equal(rows.members.find(row => row.kind === "record" && row.record.recordId === manual.recordId)?.statusLabel, "Ready");
   const approval = f.approval([manual.recordId]);

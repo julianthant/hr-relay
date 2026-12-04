@@ -6,10 +6,8 @@ import {
 activityReportCsv,
 activityReportCsvFileName,
 } from "../../../../src/backend/runs/queries/activity-export.js";
-import {
-activityReportCaveats,
-ActivityReportWireSchema
-} from "../../../../src/models/dashboard/activity.js";
+import { ActivityReportWireSchema } from "../../../../src/models/dashboard/activity.js";
+import { activityReportCaveats } from "../../../../src/rules/activity/activity-stats.js";
 
 const { EMPTY, FILLED } = createActivityReportFixtures();
 
@@ -73,13 +71,9 @@ describe("the Activity report's CSV export", () => {
     assert.equal(absentRows.includes("Distinct people,0"), false);
   });
 
-  it("quotes a cell that carries a comma rather than rewriting it", () => {
+  it("keeps registration diagnostics out of workflow labels", () => {
     const csv = activityReportCsv(FILLED);
-    assert.ok(csv.includes(
-      '"workflow retired-workflow is no longer registered; its label, and its category, are unavailable"',
-    ));
-    // And an unregistered workflow never exports an id dressed as a label.
-    assert.equal(csv.includes("retired-workflow,retired-workflow"), false);
+    assert.ok(csv.includes("unavailable-workflow,,Unavailable workflow,,"));
   });
 
   it("states the write ledger's seam in the file, and says so when nothing was filed", () => {
@@ -102,7 +96,7 @@ describe("the Activity report's CSV export", () => {
     assert.ok(csv.includes("Needs attention,Typical time: successful root mean (ms),Successful roots measured,Successful roots unmeasured"));
     assert.ok(csv.includes(",1,12000,1,0\r\n"));
     assert.ok(csv.includes("Code,Runs,Transient,Sample run ids,Workflow,Label,Reason"));
-    assert.ok(csv.includes("retired-workflow,workflow registration is unavailable,Relay did not recognize this failure. Open the run in Logs."));
+    assert.ok(csv.includes("unavailable-workflow,Unavailable workflow,Relay did not recognize this failure. Open the run in Logs."));
     const absent = ActivityReportWireSchema.parse({ ...FILLED, workflows: FILLED.workflows.map(workflow => ({ ...workflow,
       typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 1,
         meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } })) });

@@ -35,7 +35,7 @@ import type { createRunSearchIndex } from "./run-search-index.js";
 import type { AuthenticatedRunContinuation, continuationDelegationGroups } from "./run-continuation-delegation.js";
 import type { RunClaimOutcome, RunHeartbeatOutcome, RunUpdateOutcome, StartPlanConsumeOutcome, WorkerPoolPlanOutcome, RunAdmission } from "./run-store-contracts.js";
 import type { createTransactionHistory } from "./transaction-history.js";
-import type { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
+import type { WorkbookLibrary } from "./workbook-library.js";
 import type { DryRunScenarioResult } from "../../../models/trust/dry-run-scenario-result.js";
 import type { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
@@ -102,6 +102,7 @@ type CommandAuditRepository = Readonly<{
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   /** Parked-write check audits for one run, oldest first. */
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
+  parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
 
 type RunLifecycleJournalRepository = Readonly<{
@@ -507,7 +508,7 @@ export type AuthorityRepositories = Readonly<{
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;
-  workbooks: ReturnType<typeof createWorkbookLibraryRepository>;
+  workbooks: WorkbookLibrary;
   artifactOutbox: ArtifactOutboxRepository;
   artifactSinkHeads: ArtifactSinkHeadRepository;
 }>;

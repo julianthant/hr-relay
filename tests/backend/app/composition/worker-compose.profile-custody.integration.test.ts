@@ -7,7 +7,8 @@ import { fixtureDuoCeremonyGates } from "../../../support/helpers/duo-ceremony-f
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeWorkerRuntime } from "../../../../src/backend/app/composition/worker-compose.js";
-import { composeSelectedProfileStorage, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -17,6 +18,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { happySessionHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 
 for (const failure of ["none", "artifact", "artifact-and-close"] as const) it(`owns every bound worker startup stage with ${failure} failure`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
@@ -57,6 +59,7 @@ for (const failure of ["none", "artifact", "artifact-and-close"] as const) it(`o
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(store);
         database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, store);
+        bindFixtureLogQueue(database);
         return database;
       },
       closeDatabase: database => {

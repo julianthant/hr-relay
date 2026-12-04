@@ -1,8 +1,4 @@
-// pdfjs transfers its input buffer; copy it for each render. Wire its installed JBIG2 wasm decoder for scanned pages.
 import { Buffer } from "node:buffer";
-import { createRequire } from "node:module";
-import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import { pdf } from "pdf-to-img";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
@@ -14,12 +10,6 @@ import {
 // The pinned 2× render scale preserves small handwriting and deterministic output.
 const RENDER_SCALE = 2;
 const PAGE_MEDIA_TYPE = "image/png";
-
-/** Resolved from the installed pdfjs-dist so it can never name a stale copy. */
-function pdfjsWasmUrl(): string {
-  const require = createRequire(import.meta.url);
-  return pathToFileURL(`${dirname(require.resolve("pdfjs-dist/package.json"))}/wasm/`).href;
-}
 
 async function readArtifactBytes(open: () => Promise<NodeJS.ReadableStream>): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -40,10 +30,7 @@ export const extractPdfPagesTask = defineTask(ExtractPdfPages, {
     let document;
     try {
       // A fresh copy: pdfjs detaches what it is given.
-      document = await pdf(new Uint8Array(bytes), {
-        scale: RENDER_SCALE,
-        docInitParams: { wasmUrl: pdfjsWasmUrl() },
-      });
+      document = await pdf(new Uint8Array(bytes), { scale: RENDER_SCALE });
     } catch (error) {
       return ctx.fail(
         "unreadable-pdf",

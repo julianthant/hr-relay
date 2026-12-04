@@ -1,6 +1,9 @@
 import { jobRowFromCells } from "./ucpath-job-rows.js";
-import { type IdentityEvidencePacket, buildIdentityEvidencePacket } from "../../../src/rules/separations/identity-evidence.js";
-import { SeparationWritePlanSchema } from "../../../src/rules/separations/write-plan.js";
+import {
+  type IdentityEvidencePacket,
+  buildIdentityEvidencePacket,
+  SeparationWritePlanSchema,
+} from "../../../src/rules/separations/index.js";
 import { uuidOf } from "./backend/dashboard-harness.js";
 
 

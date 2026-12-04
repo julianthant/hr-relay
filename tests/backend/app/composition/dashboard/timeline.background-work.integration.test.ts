@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
@@ -29,19 +30,65 @@ import { declareProjectionWorker, DESCRIPTOR_SET_HASH, runRecordOf, workerMember
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { bindFixtureLogFiles, captureLogs } from "../../../../support/helpers/storage/captured-logs.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
+
+const COPY_OBSERVATION = `INSERT INTO run_evidence(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
+  SELECT ?,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,
+    json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='run_evidence'))
+  FROM run_evidence WHERE id=?`;
+type Fixture = Awaited<ReturnType<typeof trustWorld>>;
+function fixtureProjection(f: Fixture, workerMembers?: Parameters<typeof createOperatorProjection>[0]["workerMembers"]) {
+  return createOperatorProjection({ database: f.database, reader: f.service, clock: f.world.clock, stateRoot: f.profile.stateRoot,
+    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
+    ledger: createTransactionHistory(f.database.authority), ...(workerMembers === undefined ? {} : { workerMembers }) });
+}
+
+function startFixtureTimeline(f: Fixture, projection: ReturnType<typeof createOperatorProjection>, startupCleanups: StartupCleanup[],
+  options?: Partial<Pick<Parameters<typeof composeDashboardTimeline>[0], "logs" | "debugEvents">>) {
+  const { database, world: { clock } } = f;
+  const loggingRepository = database.authority.timelineEvents;
+  return composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission, lifecycle: f.service,
+    loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }), ...options });
+}
+
+it("persists diagnostic retention failures without private exception text", async () => {
+  const f = await trustWorld();
+  const { database, world: { projection } } = f;
+  const { debug, unbind } = captureLogs(database);
+  const startupCleanups: StartupCleanup[] = [];
+  const fail = vi.spyOn(database, "sweepOrdinaryDiagnostics").mockImplementation(() => {
+    throw new Error("synthetic failure reading /private-fixture/retained-attachment");
+  });
+  try {
+    startFixtureTimeline(f, projection, startupCleanups);
+    const records = debug().filter(({ payload }) =>
+      payload.kind === "debug" && payload.event.area === "diagnostic-retention");
+    expect(records).toHaveLength(1);
+    expect(records[0]?.payload).toMatchObject({ kind: "debug", event: {
+      category: "boot", phase: "failed", area: "diagnostic-retention", reason: "purge-failed",
+    } });
+    expect(JSON.stringify(records)).not.toMatch(/private-fixture|synthetic failure reading/u);
+  } finally {
+    for (const cleanup of startupCleanups.reverse()) await cleanup();
+    fail.mockRestore();
+    unbind();
+    await f.dispose();
+  }
+});
 
 it("closes the timeline on an operator-sized synthetic store without using its cold read", async () => {
   const f = await trustWorld();
-  const { database, world: { clock } } = f;
+  const { database, profile, world: { clock } } = f;
+  const faults: Error[] = [];
+  const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => faults.push(error) });
+  const unbind = database.bindLogPublisher(logs.publish, "writer-thread");
   const loggingRepository = database.authority.timelineEvents;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
-  const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build: "test" });
+  const debugEvents = createDebugEventWriter({ enqueue: logs.appendDebug, clock, build: "test" });
   const startupCleanups: StartupCleanup[] = [];
   const start = () => {
-    const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: f.profile.stateRoot,
-      appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-      ledger: createTransactionHistory(database.authority) });
+    const projection = fixtureProjection(f);
     const poll = projection.pollBackground.bind(projection);
     let readMs: number | undefined;
     vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, changed) => poll(async request => {
@@ -50,12 +97,12 @@ it("closes the timeline on an operator-sized synthetic store without using its c
       readMs ??= performance.now() - started;
       return page;
     }, now, changed));
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs, debugEvents });
     return { runtime, projection, readMs: () => readMs };
   };
   try {
     const runCount = 1600, notesPerRun = 13;
+    await logs.ready;
     database.withAuthorityTransaction(repositories => {
       for (let seed = 1; seed <= runCount; seed++) {
         const run = runRecordOf({ seed, enqueuedAt: clock.now().toISOString() });
@@ -66,22 +113,28 @@ it("closes the timeline on an operator-sized synthetic store without using its c
         }
       }
     });
+    await logs.flush();
+    using sidecar = new DatabaseSync(join(profile.stateRoot, "timeline.db"), { readOnly: true });
+    expect(sidecar.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note'").get()?.count).toBe(runCount * notesPerRun);
     const first = start();
     await first.runtime.settled();
     expect(first.projection.health().state).toBe("live");
     expect(first.readMs()).toBeDefined();
     await first.runtime.stopTimeline();
-
     const cold = start(), began = performance.now();
     await cold.runtime.stopTimeline();
     const stopMs = performance.now() - began;
     console.info("Timeline cold-read and stop timings", { runs: runCount, notes: runCount * notesPerRun,
       firstReadMs: first.readMs(), stopMs, stoppedReadMs: cold.readMs() });
     expect(cold.readMs()).toBeUndefined();
+    expect(faults).toEqual([]);
   } finally {
-    for (const cleanup of startupCleanups.reverse()) await cleanup();
-    vi.restoreAllMocks();
-    await f.dispose();
+    try { for (const cleanup of startupCleanups.reverse()) await cleanup(); }
+    finally {
+      vi.restoreAllMocks();
+      unbind();
+      try { await logs.close(); } finally { await f.dispose(); }
+    }
   }
 });
 
@@ -89,16 +142,14 @@ it("publishes a committed worker note while the timeline read is in flight", asy
   const f = await trustWorld();
   const { database, world: { clock }, profile } = f;
   const loggingRepository = database.authority.timelineEvents;
-  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
+  const projection = fixtureProjection(f);
   const startupCleanups: StartupCleanup[] = [];
   const faults: Error[] = [];
   const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => faults.push(error) });
   const child = createWorkerLogChannel();
   const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
-  const unbind = database.bindLogPublisher(child.publish);
+  const unbind = database.bindLogPublisher(mutation => (mutation.kind === "append" ? child.publish : logs.publish)(mutation));
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const poll = projection.pollBackground.bind(projection);
   vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, revisions) => poll(async request => {
@@ -114,8 +165,7 @@ it("publishes a committed worker note while the timeline read is in flight", asy
       run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run",
     }));
     await child.flush();
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: profile.admission,
-      lifecycle: f.service, loggingRepository, logs, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs });
     await entered.promise;
     const published: string[] = [];
     const unsubscribe = projection.onChange(change => {
@@ -152,9 +202,8 @@ it("publishes a committed worker note while the timeline read is in flight", asy
 it("replays a count-neutral background task step across a dashboard reconnect", async () => {
   const f = await trustWorld();
   const { database, world: { clock } } = f;
-  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: f.profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
+  const fileLogs = bindFixtureLogFiles(database, f.profile);
+  const projection = fixtureProjection(f);
   const loggingRepository = database.authority.timelineEvents;
   const startupCleanups: StartupCleanup[] = [];
   const detected = vi.fn(() => { throw new Error("step-only reconnect created a backfill gap"); });
@@ -164,8 +213,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const run = f.create(823), { runId, traceId, attempt, workflow } = run.envelope;
     const writer = createTimelineEmitter({ repository: loggingRepository, clock });
     writer.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run" }));
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     await runtime.settled();
     projection.refreshRun(runId);
     const claim = database.authority.runs.claimNext({ workflow, workerId: f.workerId, now: clock.now().toISOString() });
@@ -175,7 +223,6 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const first = await hub.connect({ day });
     const lastEventId = projection.cursor(), lastProjectionGeneration = projection.generation();
     first.close();
-
     clock.advanceWall(20);
     const fence = RunClaimTokenSchema.parse({ workerId: f.workerId, claimGeneration: claim.run.claimGeneration });
     database.authority.runStateFacts.step(runId, fence, { kind: "step-started", attempt, execution: `${traceId}/searching#1`,
@@ -188,7 +235,6 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     expect(resumed.initial.map(event => event.type)).toEqual(["hello", "health", "change", "change"]);
     expect(detected).not.toHaveBeenCalled();
     resumed.close();
-
     const publications: string[] = [];
     const unsubscribe = projection.onChange(change => { if (change.kind !== "runs") publications.push(change.kind); });
     const cancelRequested = f.cancel(claim.run, 825);
@@ -283,6 +329,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     hub.close();
     for (const cleanup of startupCleanups.reverse()) await cleanup();
     vi.useRealTimers();
+    fileLogs.close();
     await f.dispose();
   }
 });
@@ -290,9 +337,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
 it("folds a peer timeline commit on the next tick while the first worker page is pending", async () => {
   const f = await trustWorld();
   const { database, world: { clock } } = f;
-  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: f.profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
+  const projection = fixtureProjection(f);
   const loggingRepository = database.authority.timelineEvents;
   const startupCleanups: StartupCleanup[] = [];
   const release = Promise.withResolvers<void>();
@@ -305,17 +350,20 @@ it("folds a peer timeline commit on the next tick while the first worker page is
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const run = f.create(824), { workflow, runId, traceId, attempt } = run.envelope;
-    createNoteTimelineWriter({ repository: loggingRepository, clock }).emitNote({ workflow,
-      address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message: "Initial note" });
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    createTimelineEmitter({ repository: loggingRepository, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run" }));
+    const sourceId = randomUUID(), ts = clock.now().toISOString();
+    createTimelineEmitter({ repository: loggingRepository, clock, uuid: () => sourceId }).emit({
+      t: "data.observed", ts, observedAt: ts, runId, workflow, traceId, attempt,
+      spanPath: `${traceId}/searching#1.1`, nodeId: "searching", taskId: "ucpath/search-person-org",
+      points: [{ direction: "read", field: "selection", values: [
+        { key: "selection.status", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "resolved" },
+      ] }],
+    });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups);
     const touched: string[][] = [];
     const unsubscribe = projection.onChange(change => { if (change.kind === "runs") touched.push([...change.runIds]); });
     const eventId = randomUUID(), started = performance.now();
-    expect(peer.prepare(`INSERT INTO timeline_events(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
-      SELECT ?,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,
-        json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='timeline_events'))
-      FROM timeline_events WHERE run_id=? AND kind='note'`).run(eventId, eventId, runId).changes).toBe(1);
+    expect(peer.prepare(COPY_OBSERVATION).run(eventId, eventId, sourceId).changes).toBe(1);
     vi.advanceTimersByTime(250);
     expect(touched).toEqual([[runId]]);
     expect(250 + performance.now() - started).toBeLessThanOrEqual(1000);
@@ -335,11 +383,8 @@ it("folds a peer timeline commit on the next tick while the first worker page is
 
 it("recovers after a background worker exits and stops cleanly after the replacement exits", async () => {
   const f = await trustWorld();
-  const { database, world: { clock } } = f;
-  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: f.profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
-  const loggingRepository = database.authority.timelineEvents;
+  const { world: { clock } } = f;
+  const projection = fixtureProjection(f);
   const startupCleanups: StartupCleanup[] = [];
   const post: unknown = Reflect.get(Worker.prototype, "postMessage");
   if (typeof post !== "function") throw new Error("fixture worker postMessage missing");
@@ -354,8 +399,7 @@ it("recovers after a background worker exits and stops cleanly after the replace
   });
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups);
     await runtime.settled();
     const generation = projection.generation();
     const crash = async () => {
@@ -486,10 +530,9 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   const { database, world: { clock } } = f;
   declareProjectionWorker(f.world.authority, f.workerId, 1);
   const member = workerMemberOf(f.world.authority, { workerId: f.workerId });
-  const projection = createOperatorProjection({ database, reader: f.service, clock, workerMembers: () => [member], stateRoot: f.profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
+  const projection = fixtureProjection(f, () => [member]);
   const startupCleanups: StartupCleanup[] = [];
+  const fileLogs = bindFixtureLogFiles(database, f.profile);
   const loggingRepository = database.authority.timelineEvents;
   const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build: "test" });
   const pollBackground = projection.pollBackground.bind(projection);
@@ -514,8 +557,7 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   try {
     const debug = () => debugEvents.emit({ category: "boot", phase: "settled", correlationId: randomUUID(), area: "timeline", reason: "fixture" });
     debug();
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     const startupCursor = projection.cursor();
     await runtime.settled();
     expect(projection.cursor()).toBe(startupCursor);
@@ -528,7 +570,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     tick(250);
     expect(poll).not.toHaveBeenCalled();
     expect(revisionReads).toBe(0);
-
     execFileSync(process.execPath, ["--input-type=module", "-e", `
       import { DatabaseSync } from "node:sqlite";
       const db = new DatabaseSync(process.argv[1]);
@@ -536,25 +577,19 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
       db.prepare("DELETE FROM debug_events WHERE id LIKE 'peer-%'").run();
       db.close();
       if (copy.changes !== 1) throw new Error("expected one committed peer debug row");
-    `, f.profile.path]);
+    `, join(f.profile.stateRoot, "dashboard.db")]);
     tick(250);
     expect(poll).not.toHaveBeenCalled();
     expect(revisionReads).toBe(0);
-
     runtime.noteWriter.emitNote({ workflow: "person-lookup", address: { workerId: f.workerId, spanPath: f.workerId }, level: "step", message: "fixture" });
-    const first = loggingRepository.page({ after: loggingRepository.highWaterMark() - 1 })[0];
+    const first = fileLogs.reader.page({ after: fileLogs.reader.highWaterMark() - 1, limit: 1 })[0];
     expect(first?.payload.kind).toBe("note");
     tick(250);
     expect(poll).toHaveBeenCalledTimes(1);
     await runtime.settled();
 
-    execFileSync(process.execPath, ["--input-type=module", "-e", `
-      import { DatabaseSync } from "node:sqlite";
-      const db = new DatabaseSync(process.argv[1]);
-      const { changes } = db.prepare("DELETE FROM timeline_events WHERE id=?").run(process.argv[2]);
-      db.close();
-      if (changes !== 1) throw new Error("expected one committed timeline deletion");
-    `, f.profile.path, first?.eventId ?? ""]);
+    loggingRepository.pruneLogs({ timelineBefore: "2099-01-01" });
+    expect(fileLogs.reader.page({ after: 0, limit: 500 }).some(record => record.eventId === first?.eventId)).toBe(false);
     tick(250);
     expect(poll).toHaveBeenCalledTimes(2);
     await runtime.settled();
@@ -606,7 +641,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     expect(database.changeKey()).toEqual(beforeExpiry);
     expect(leaseChanges).toEqual(["snapshot"]);
     expect(poll).toHaveBeenCalledTimes(5);
-
     const touched: string[][] = [];
     const off = projection.onChange(change => { if (change.kind === "runs") touched.push([...change.runIds]); });
     runtime.noteWriter.emitNote({ workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "fixture" });
@@ -615,7 +649,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     off();
     expect(touched).toEqual([[runId]]);
     expect(poll).toHaveBeenCalledTimes(6);
-
     const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     poll.mockImplementationOnce((read, now) => pollBackground(async request => {
       const page = await read(request);
@@ -631,21 +664,19 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
       execFileSync(process.execPath, ["--input-type=module", "-e", `
         import { DatabaseSync } from "node:sqlite";
         const db = new DatabaseSync(process.argv[1]);
-        const { changes } = db.prepare(\`
-          INSERT INTO timeline_events(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
-          SELECT ?,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,
-            json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='timeline_events'))
-          FROM timeline_events WHERE id=?
-        \`).run(process.argv[2], process.argv[2], process.argv[3]);
+        const { changes } = db.prepare(${JSON.stringify(COPY_OBSERVATION)}).run(process.argv[2], process.argv[2], process.argv[3]);
         db.close();
         if (changes !== 1) throw new Error("expected one peer observation");
       `, f.profile.path, peerId, eventId]);
+      const source = fileLogs.reader.page({ after: 0, limit: 500 }).find(record => record.eventId === eventId);
+      if (source === undefined) throw new Error("expected the observation in the timeline file");
+      const { cursor: _cursor, ...mirrored } = source;
+      fileLogs.publish({ kind: "append", record: { ...mirrored, eventId: peerId } });
       tick(250);
     } finally { release.resolve(); }
     await runtime.settled();
     expect(projection.runLogSnapshot(runId).entries.at(-1)?.line.file.path).toBe(`timeline:${peerId}`);
     expect(250 + performance.now() - beforePeer).toBeLessThanOrEqual(1000);
-
     const nextId = randomUUID();
     createTimelineEmitter({ repository: loggingRepository, clock, uuid: () => nextId }).emit(observation);
     tick(250);
@@ -713,6 +744,7 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   } finally {
     for (const cleanup of startupCleanups.reverse()) await cleanup();
     vi.useRealTimers(); vi.restoreAllMocks();
+    fileLogs.close();
     await f.dispose();
   }
 });
@@ -720,16 +752,14 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
 it("degrades on a refused peer snapshot and rebuilds after the peer repairs it", async () => {
   const f = await trustWorld();
   const { database, world: { clock } } = f;
-  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: f.profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
-    ledger: createTransactionHistory(database.authority) });
+  const projection = fixtureProjection(f);
   const loggingRepository = database.authority.timelineEvents;
   const startupCleanups: StartupCleanup[] = [];
   const peer = new DatabaseSync(f.profile.path);
+  const fileLogs = bindFixtureLogFiles(database, f.profile);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     const startupCursor = projection.cursor();
     const run = f.create(821);
     await runtime.settled();
@@ -764,6 +794,7 @@ it("degrades on a refused peer snapshot and rebuilds after the peer repairs it",
     peer.exec("DROP TABLE IF EXISTS unexpected_peer_table");
     peer.close();
     vi.useRealTimers();
+    fileLogs.close();
     await f.dispose();
   }
 });

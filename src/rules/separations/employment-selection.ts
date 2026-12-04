@@ -34,8 +34,8 @@ export const EMPLOYMENT_SELECTION_REFUSAL_CODES = [
   /** No row carries the title the form names, and no single student job stands in for it. */
   "requested-title-not-found",
 ] as const;
-export const EmploymentSelectionRefusalCodeSchema = z.enum(EMPLOYMENT_SELECTION_REFUSAL_CODES);
-export type EmploymentSelectionRefusalCode = z.infer<typeof EmploymentSelectionRefusalCodeSchema>;
+const EmploymentSelectionRefusalCodeSchema = z.enum(EMPLOYMENT_SELECTION_REFUSAL_CODES);
+type EmploymentSelectionRefusalCode = z.infer<typeof EmploymentSelectionRefusalCodeSchema>;
 
 export const SelectedEmploymentSchema = z.strictObject({
   /** The row's position in the grid as rendered — its read identity. */
@@ -56,9 +56,8 @@ export const SelectedEmploymentSchema = z.strictObject({
   /** How many employment rows the grid held — the context for "exactly one". */
   rowCount: z.number().int().positive(),
 });
-export type SelectedEmployment = z.infer<typeof SelectedEmploymentSchema>;
 
-export const EmploymentSelectionSchema = z.discriminatedUnion("state", [
+const EmploymentSelectionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("selected"), employment: SelectedEmploymentSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -66,7 +65,7 @@ export const EmploymentSelectionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type EmploymentSelection = z.infer<typeof EmploymentSelectionSchema>;
+type EmploymentSelection = z.infer<typeof EmploymentSelectionSchema>;
 
 /** What the Kuali form says about WHICH job ends: its Student Title Code and the comments that may name a STDT level. */
 export const EmploymentRequestSchema = z.strictObject({

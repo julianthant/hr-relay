@@ -134,7 +134,7 @@ export function runStartPlanRequest(
 
 export function runStartGates(
   { referenceSelections, valueDrafts }: launchDraft.LaunchDraft,
-  { requiredTypes }: ReturnType<typeof useRunStartSpreadsheets>,
+  { requiredTypes, checkPending }: ReturnType<typeof useRunStartSpreadsheets>,
   { rowCapability }: ReturnType<typeof useRunStartWorkbookRows>,
   { spreadsheetGone, spreadsheetsError, spreadsheetsReading, referencesUnavailable }: ReturnType<typeof runStartSpreadsheetReadiness>,
   { workflowId, inputRun, pdfSurface, pdfInput, preview, declaredInput, openRows, customizeSteps, stepOmissions, handOffReason,
@@ -194,7 +194,7 @@ export function runStartGates(
   /** A dry source whose workflow has no dry run any more would run live. */
   const dryRunGone = snapshot?.source.dryRun === true && !supportsDryRun;
   const gates: LaunchGates = {
-    next: nextStage, inputBlocked: blockedReason !== null, stepsBlocked: stepsBlockedReason !== null, optionsBlocked: optionsBlockedReason !== null,
+    next: nextStage, inputBlocked: blockedReason !== null || checkPending, stepsBlocked: stepsBlockedReason !== null, optionsBlocked: optionsBlockedReason !== null,
     rerunInputBlocked: dryRunGone || !interrupted && (rerunInputBlocked || rerunInputGone || spreadsheetsError || spreadsheetsReading),
     checksBlocked: runChecksBlocked(checks.state),
     referencesUnavailable: !interrupted && referencesUnavailable,

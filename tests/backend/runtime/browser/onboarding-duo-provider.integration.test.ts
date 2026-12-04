@@ -24,14 +24,23 @@ import { createProfileOnboardingDuoProvider, duoScreenSnapshot, ProfileOnboardin
 import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onboarding-duo.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
-import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/full-page-capture.js";
-
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
+
+const onboardingDebug = (machine: { admitProfile(profileId: string): RuntimeAdmission }, profileId: string) => {
+  const admission = machine.admitProfile(profileId);
+  try {
+    const reader = openDashboardLogReader(admission.stateRoot, admission.profileBinding, 500);
+    try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
+  } finally { admission.release(); }
+};
 
 // Warm the owned Chromium launch path before the provider's 5 s launch window.
 beforeAll(async () => {
@@ -91,7 +100,10 @@ for (const pendingClose of [false, true]) it(pendingClose
       const focusWorker = context.serviceWorkers().find(worker => worker.url().endsWith("/src/relay-background.js"))
         ?? await context.waitForEvent("serviceworker", { predicate: worker => worker.url().endsWith("/src/relay-background.js"), timeout: 5000 });
       await focusWorker.evaluate("globalThis.relayFocusCalls = []; const originalWindowUpdate = chrome.windows.update.bind(chrome.windows); chrome.windows.update = async (windowId, options) => { relayFocusCalls.push({ windowId, focused: options.focused }); return originalWindowUpdate(windowId, options); };");
-      await focusWorker.evaluate("globalThis.relayCreatedTabs = []; const createWindow = chrome.windows.create.bind(chrome.windows), createTab = chrome.tabs.create.bind(chrome.tabs); chrome.windows.create = async options => { const window = await createWindow(options); for (const tab of window.tabs) relayCreatedTabs.push({ id: tab.id, windowId: window.id }); return window; }; chrome.tabs.create = async options => { const tab = await createTab(options); relayCreatedTabs.push({ id: tab.id, windowId: tab.windowId }); return tab; };");
+      await focusWorker.evaluate(`globalThis.relayCreatedTabs = [];
+        const createWindow = chrome.windows.create.bind(chrome.windows), createTab = chrome.tabs.create.bind(chrome.tabs);
+        chrome.windows.create = async options => { const window = await createWindow(options); for (const tab of window.tabs) relayCreatedTabs.push({ id: tab.id, windowId: window.id }); return window; };
+        chrome.tabs.create = async options => { const tab = await createTab(options); relayCreatedTabs.push({ id: tab.id, windowId: tab.windowId, requestedUrl: options.url }); return tab; };`);
       return context;
     } },
   });
@@ -100,9 +112,9 @@ for (const pendingClose of [false, true]) it(pendingClose
       owner = draft;
       await provider.showBrowser(draft);
     } } });
-  const draft = profile.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator", email: "synthetic-user@ucsd.edu", password: "synthetic-password", createdAt: systemClock.now().toISOString() }));
+  const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator", email: "synthetic-user@ucsd.edu", password: "synthetic-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("fixture draft required");
-  const read = () => profile.session.readOnboarding(draft.token, draft.operationId);
+  const read = () => profile.storage.session.readOnboarding(draft.token, draft.operationId);
   const finishManualSignIn = async (action: Promise<unknown>): Promise<void> => {
     await expect.poll(() => context?.pages().find(page => page.url() === SSO)).toBeTruthy();
     const form = context?.pages().find(page => page.url() === SSO);
@@ -117,7 +129,7 @@ for (const pendingClose of [false, true]) it(pendingClose
   };
   let failure: unknown;
   try {
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     assert.ok(context);
     assert.equal(launches, 1); assert.equal(context.pages().length, 1); assert.equal(submissions, 0); assert.equal(read().methods.key.state, "idle");
     const focusWorker = context.serviceWorkers().find(worker => worker.url().endsWith("/src/relay-background.js")); assert.ok(focusWorker);
@@ -129,7 +141,7 @@ for (const pendingClose of [false, true]) it(pendingClose
     await expect(setup.getByRole("heading", { name: "Relay sign-in method", exact: true })).toBeVisible();
     await expect(setup.locator(".brand small")).toHaveText("Relay sign-in setup");
     await expect(setup.locator("footer")).toHaveCount(0);
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId); assert.equal(launches, 1);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId); assert.equal(launches, 1);
     assert.equal((await focusCalls()).length, 2);
     await finishManualSignIn(setup.getByRole("button", { name: "Set up Security key", exact: true }).click());
     await expect(setup.getByRole("button", { name: "Show Duo", exact: true })).toBeEnabled();
@@ -146,28 +158,28 @@ for (const pendingClose of [false, true]) it(pendingClose
     assert.equal(new Set(window.tabs.map(tab => tab.id)).size, 2);
     await expect(portal.getByRole("heading", { name: "Duo device management" })).toBeVisible();
     assert.equal(portal.url(), "https://duo.ucsd.edu/devices"); assert.equal(submissions, 0); assert.equal(read().methods.key.state, "pending");
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     assert.equal(await worker.evaluate("chrome.tabs.query({ active: true }).then(tabs => tabs[0].id)"), createdTabs[0].id);
     await setup.getByRole("button", { name: "Cancel setup", exact: true }).click();
     await expect(setup.getByRole("button", { name: "Set up Security key", exact: true })).toBeEnabled();
     assert.equal(read().methods.key.state, "idle");
     await context.route("https://duo.ucsd.edu/devices", route => route.fulfill({ contentType: "text/html", body: "<h1>Duo device management</h1>" }));
     await portal.goto("https://duo.ucsd.edu/devices");
-    await profile.session.openOnboardingPortal(draft.token, draft.operationId); assert.equal(context.pages().length, 2);
+    await profile.storage.session.openOnboardingPortal(draft.token, draft.operationId); assert.equal(context.pages().length, 2);
     assert.equal(portal.url(), "https://duo.ucsd.edu/devices"); assert.equal(submissions, 0);
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     await setup.locator('.relay-method-card[data-method="key"]').click();
     await setup.getByRole("button", { name: "Set up Security key", exact: true }).click();
     await expect(setup.getByRole("button", { name: "Cancel setup", exact: true })).toBeEnabled();
     assert.equal(read().methods.key.state, "pending");
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     await setup.getByRole("button", { name: "Cancel setup", exact: true }).click();
     await expect(setup.getByRole("button", { name: "Set up Security key", exact: true })).toBeEnabled();
     assert.equal(read().methods.key.state, "idle");
     assert.equal(launches, 1); assert.equal(submissions, 0);
     await context.route("https://foreign.invalid/**", route => route.fulfill({ contentType: "text/html", body: "Foreign page" }));
     await portal.goto("https://foreign.invalid/");
-    await assert.rejects(profile.session.openOnboardingPortal(draft.token, draft.operationId));
+    await assert.rejects(profile.storage.session.openOnboardingPortal(draft.token, draft.operationId));
     assert.equal(submissions, 0); assert.equal(context.pages().length, 2);
     await setup.getByRole("button", { name: "Set up Security key", exact: true }).click();
     const portalFailure = "Relay could not trust this Duo page. Do not enter your password. Close the Duo tab, then try Show Duo again.";
@@ -183,13 +195,14 @@ for (const pendingClose of [false, true]) it(pendingClose
     await expect(setup.getByRole("button", { name: "Set up Security key", exact: true })).toBeEnabled();
     const methodsBeforeReopen = read().methods;
     await setup.close();
-    await Promise.all([profile.session.showOnboardingBrowser(draft.token, draft.operationId), profile.session.showOnboardingBrowser(draft.token, draft.operationId)]);
+    await Promise.all([profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId), profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId)]);
     assert.equal(launches, 1); assert.equal(context.pages().length, 2);
+    expect(await worker.evaluate("relayCreatedTabs.slice(2).map(tab => tab.requestedUrl)")).toEqual([expect.stringMatching(/^about:blank#relay-target=[\da-f-]{36}$/u)]);
     setup = context.pages().find(page => page !== portal)!; assert.ok(setup);
     await expect(setup.getByRole("heading", { name: "Relay sign-in method", exact: true })).toBeVisible();
     assert.equal(submissions, 0); assert.deepEqual(read().methods, methodsBeforeReopen);
     await context.close();
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     assert.equal(launches, 2); assert.equal(context.pages().length, 1);
     assert.equal(submissions, 0); assert.deepEqual(read().methods, methodsBeforeReopen);
     await expect(context.pages()[0].getByRole("heading", { name: "Relay sign-in method", exact: true })).toBeVisible();
@@ -222,16 +235,14 @@ for (const pendingClose of [false, true]) it(pendingClose
       assert.equal(captured.portalAccepted, false); assert.equal(captured.operatorConfirmed, false);
       assert.equal(captured.exactCredentialRequestObserved, false);
       await context.close();
-      await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+      await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
       assert.equal(launches, 3); assert.equal(context.pages().length, 1);
       const retained = read().methods.key;
       assert.equal(retained.state, "unknown"); assert.equal(retained.attemptId, captured.attemptId);
       const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "operations", `${draft.operationId}.json`), "utf8")));
       assert.deepEqual(operation.onboarding?.attempts.find(entry => entry.attemptId === captured.attemptId)?.failure, { kind: "unknown", causeTag: "browser-lifetime" });
-      const debugAdmission = machine.admitProfile(draft.profileId);
-      try {
-        AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-          const events = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 });
+      {
+          const events = onboardingDebug(machine, draft.profileId);
           const failure = events.find(entry => entry.payload.kind === "debug" && entry.payload.event.correlationId === captured.attemptId);
           assert.ok(failure); assert.equal(failure.payload.kind, "debug");
           if (failure.payload.kind !== "debug") throw new Error("onboarding debug event missing");
@@ -239,28 +250,23 @@ for (const pendingClose of [false, true]) it(pendingClose
           assert.equal(failure.payload.event.pinned, true);
           assert.deepEqual(JSON.parse(failure.payload.event.message ?? ""), { method: "key", kind: "unknown", causeTag: "browser-lifetime" });
           assert.doesNotMatch(JSON.stringify(events), /synthetic-password|synthetic-user@ucsd.edu|privateKey|stack/);
-        });
-      } finally { debugAdmission.release(); }
+      }
       assert.equal(retained.ceremonyObserved, true); assert.equal(retained.portalAccepted, false);
       assert.equal(retained.operatorConfirmed, false); assert.equal(retained.exactCredentialRequestObserved, false);
       assert.equal(submissions, 0);
       await expect(context.pages()[0].locator("#accountList")).toContainText("Not confirmed");
       assert.equal(read().methods.key.state, "unknown"); assert.equal(read().methods.key.attemptId, captured.attemptId); assert.equal(launches, 3);
-      assert.deepEqual(await profile.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
-      assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
-      assert.equal(machine.readProfileRegistry().profiles.length, 0);
-    } else {
-      assert.deepEqual(await profile.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
-      assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
-      assert.equal(machine.readProfileRegistry().profiles.length, 0);
     }
+    assert.deepEqual(await profile.storage.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
+    assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
+    assert.equal(machine.readProfileRegistry().profiles.length, 0);
     assert.equal(launches, pendingClose ? 3 : 2); assert.equal(nativeProbes, launches);
     assert.equal(nativeClosures, nativeProbes); assert.equal(nativeContexts.size, 0);
   } catch (error) {
     failure = error;
     if (context && !context.isClosed()) failure = new Error(`onboarding native boundary: ${JSON.stringify({ submissions, pages: context.pages().map(page => page.url()) })}`, { cause: error });
   }
-  try { await profile.close(); }
+  try { await profile.logout.close(); }
   catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding fixture and cleanup failed"); }
   try { await context?.close(); }
   catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding browser cleanup failed"); }
@@ -287,17 +293,17 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
     } },
   });
   const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
-  const draft = profile.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Enrollment", email: "synthetic-enrollment@ucsd.edu",
+  const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Enrollment", email: "synthetic-enrollment@ucsd.edu",
     password: "synthetic-enrollment-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding");
   if (draft.state !== "onboarding") throw new Error("synthetic draft missing");
   let failure: unknown, finished = false;
   try {
-    await profile.session.showOnboardingBrowser(draft.token, draft.operationId);
+    await profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId);
     assert.ok(context);
     const page = await context.newPage();
     await page.goto("https://enrollment.duosecurity.com/");
-    await profile.session.startOnboardingDuo(draft.token, draft.operationId, "key");
+    await profile.storage.session.startOnboardingDuo(draft.token, draft.operationId, "key");
     await page.bringToFront();
     assert.equal(await page.evaluate(() => document.hasFocus()), true);
     const outcome = await page.evaluate(async scenario => {
@@ -329,43 +335,40 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       assert.equal(outcome.name, scenario === "abort" ? "AbortError" : "NotAllowedError");
       await expect.poll(() => SignUpOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "operations", `${draft.operationId}.json`), "utf8"))).onboarding?.attempts[0]?.failure)
         .toEqual({ kind: "refused", causeTag: scenario === "abort" ? "aborted" : "timed-out" });
-      const failed = profile.session.readOnboarding(draft.token, draft.operationId).methods.key;
+      const failed = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key;
       assert.equal(failed.state, "idle");
-      await profile.session.startOnboardingDuo(draft.token, draft.operationId, "key");
-      const restarted = profile.session.readOnboarding(draft.token, draft.operationId).methods.key;
+      await profile.storage.session.startOnboardingDuo(draft.token, draft.operationId, "key");
+      const restarted = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key;
       assert.equal(restarted.state, "pending"); assert.notEqual(restarted.attemptId, failed.attemptId);
     } else {
       assert.deepEqual(outcome, { state: "created", attachment: "cross-platform" });
-      const state = profile.session.readOnboarding(draft.token, draft.operationId).methods.key;
+      const state = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key;
       assert.equal(state.state, "pending"); assert.equal(state.ceremonyObserved, true); assert.equal(state.operatorConfirmed, false);
       await page.evaluate(heading => { const element = document.createElement("h2"); element.textContent = heading; document.body.append(element); },
         "Added security key (Relay Work Key (Laptop))");
-      await expect.poll(() => profile.session.readOnboarding(draft.token, draft.operationId).methods.key.state).toBe("complete");
-      const done = profile.session.readOnboarding(draft.token, draft.operationId).methods.key;
+      await expect.poll(() => profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.state).toBe("complete");
+      const done = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key;
       assert.equal(done.portalAccepted, true); assert.equal(done.operatorConfirmed, false);
     }
-    const debugAdmission = machine.admitProfile(draft.profileId);
-    try {
-      AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-        const events = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 });
+    {
+        const events = onboardingDebug(machine, draft.profileId);
         const reasons = events.flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
         assert.ok(reasons.includes("intercepted"));
         if (scenario === "software") {
           for (const reason of ["forwarded", "backend-received", "replied"]) assert.ok(reasons.includes(reason), reason);
         } else assert.ok(reasons.includes(scenario === "abort" ? "aborted" : "timed-out"));
         assert.doesNotMatch(JSON.stringify(events), /synthetic-enrollment@ucsd.edu|synthetic-enrollment-password|synthetic-handle|synthetic-enrollment-challenge|privateKey|publicKey|stack/);
-      });
-    } finally { debugAdmission.release(); }
+    }
     if (scenario === "software") {
-      const attemptId = profile.session.readOnboarding(draft.token, draft.operationId).methods.key.attemptId;
+      const attemptId = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.attemptId;
       assert.ok(attemptId);
-      const ready = profile.session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attemptId);
+      const ready = profile.storage.session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attemptId);
       assert.ok(ready.state === "onboarding" && ready.step === "ready");
       assert.equal(machine.readProfileRegistry().profiles.some(row => row.profileId === draft.profileId), false);
-      const active = await profile.session.completeOnboarding(draft.token, draft.operationId);
+      const active = await profile.storage.session.completeOnboarding(draft.token, draft.operationId);
       finished = true;
       assert.equal(active.profileId, draft.profileId);
-      assert.deepEqual(profile.session.readDuoKeys(active.token).keys.map(key => key.name), ["Relay Work Key (Laptop)"]);
+      assert.deepEqual(profile.storage.session.readDuoKeys(active.token).keys.map(key => key.name), ["Relay Work Key (Laptop)"]);
       assert.equal(machine.readProfileRegistry().profiles.filter(row => row.profileId === draft.profileId).length, 1);
       const owner = machine.admitProfile(draft.profileId);
       let stored: unknown;
@@ -375,23 +378,17 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       assert.deepEqual(rows.map(row => [row.state, row.authenticator?.transport]), [["ready", "usb"]]);
     }
   } catch (error) {
-    failure = error;
     try {
-      const debugAdmission = machine.admitProfile(draft.profileId);
-      try {
-        AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-          const reasons = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 })
-            .flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
-          failure = new Error(`enrollment fixture ${scenario}: ${reasons.join(", ")}`, { cause: error });
-        });
-      } finally { debugAdmission.release(); }
+      const reasons = onboardingDebug(machine, draft.profileId)
+        .flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
+      failure = new Error(`enrollment fixture ${scenario}: ${reasons.join(", ")}`, { cause: error });
     } catch (diagnosticError) { failure = new AggregateError([error, diagnosticError], "enrollment fixture and diagnostics failed"); }
   }
   try {
-    if (!finished && profile.session.readOnboarding(draft.token, draft.operationId).methods.key.state === "unknown") {
-      await assert.rejects(profile.close(), error => error instanceof RuntimeCustodyUncertainError
+    if (!finished && profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.state === "unknown") {
+      await assert.rejects(profile.logout.close(), error => error instanceof RuntimeCustodyUncertainError
         && error.errors.some(cause => cause instanceof AggregateError && cause.message === "profile-onboarding-custody-unproved"));
-    } else await profile.close();
+    } else await profile.logout.close();
   } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and profile cleanup failed"); }
   try { await context?.close(); }
   catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and browser cleanup failed"); }
@@ -447,15 +444,15 @@ it("copy enrollment clicks the owned Duo tab after arming and records the Fast D
     } },
   });
   const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
-  let opening: ReturnType<typeof profile.session.openOnboardingPortal> | undefined;
+  let opening: ReturnType<typeof profile.storage.session.openOnboardingPortal> | undefined;
   try {
     const fields = { firstName: "Synthetic", lastName: "Copy", email: "synthetic-copy@fixture-mail.example.org", password: "synthetic-copy-password",
       ucpathUsername: "synthetic-copy@ucsd.edu", ucpathPassword: "synthetic-copy-ucpath-password", createdAt: systemClock.now().toISOString() };
-    const draft = profile.session.signUp(fields);
+    const draft = profile.storage.session.signUp(fields);
     if (draft.state !== "onboarding") throw new Error("fixture draft required");
-    opening = profile.session.openOnboardingPortal(draft.token, draft.operationId);
+    opening = profile.storage.session.openOnboardingPortal(draft.token, draft.operationId);
     void opening.catch(() => undefined);
-    const read = () => profile.session.readOnboarding(draft.token, draft.operationId);
+    const read = () => profile.storage.session.readOnboarding(draft.token, draft.operationId);
     await Promise.race([opening, expect.poll(() => read().step, { timeout: 10_000 }).toBe("ready")]);
     const ready = await opening;
     assert.deepEqual(Object.keys(ready.methods), ["key"]);
@@ -463,7 +460,7 @@ it("copy enrollment clicks the owned Duo tab after arming and records the Fast D
     assert.equal(ready.methods.key.ceremonyObserved, true);
     assert.equal(ready.methods.key.portalAccepted, true);
   } finally {
-    try { await profile.close(); }
+    try { await profile.logout.close(); }
     finally {
       try { await context?.close(); await opening?.catch(() => undefined); }
       finally { machine.release(); }
@@ -543,7 +540,6 @@ it("keeps headed evidence independent of native window size and gives resizing b
       ...(sampleLabels === undefined ? {} : { sampleLabels }),
       mask: frame => [frame.locator("[data-mask]")], afterCapture: async () => {},
     });
-
     const opening = await page.evaluate(() => ({ width: window.outerWidth, height: window.outerHeight,
       workWidth: screen.availWidth, workHeight: screen.availHeight }));
     assert.ok(opening.width <= opening.workWidth && opening.height <= opening.workHeight);
@@ -567,13 +563,11 @@ it("keeps headed evidence independent of native window size and gives resizing b
     };
     assert.equal(page.viewportSize(), null);
     await expect.poll(dimensions).toEqual(small);
-
     await resize(850, 650);
     await expect.poll(async () => (await dimensions()).width).toBeGreaterThan(small.width);
     const large = await dimensions();
     await matchesBaseline();
     await expect.poll(dimensions).toEqual(large);
-
     const connect = context.newCDPSession.bind(context);
     let resized = false, disturbMask = false;
     context.newCDPSession = async target => {

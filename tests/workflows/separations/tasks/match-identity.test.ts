@@ -2,11 +2,13 @@ import { createSeparationTaskFixtures, TaskRefusal } from "../../../support/help
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { EidSchema, FingerprintSchema } from "../../../../src/rules/identity/ids.js";
-import { IdentityEvidencePacketSchema } from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
+import {
+  IdentityEvidencePacketSchema,
+  noSeparationWritePlan,
+  verifyIdentityApproval,
+} from "../../../../src/rules/separations/index.js";
 import type { DataPoint } from "../../../../src/rules/workflow/task-provenance.js";
 import { matchIdentityTask } from "../../../../src/workflows/separations/tasks/match-identity.js";
-import { verifyIdentityApproval } from "../../../../src/rules/separations/identity-approval.js";
 
 const { DOCUMENT, EID, NAME, NOW, taskContext, jobRow, jobSummary, nameSelection } = createSeparationTaskFixtures();
 

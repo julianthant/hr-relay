@@ -22,6 +22,8 @@ import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/lo
 import { preselectionBadge, sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
+import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -39,18 +41,19 @@ function assertNewProfilePreview(preview: ReturnType<typeof RunDryRunPreviewResu
     { nodeId: "i9-remote-create", state: "unavailable", reason: "requires-unsubmitted-output" });
 }
 
-function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>) {
+function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>, timeline: typeof h.database.authority.timelineEvents) {
   const reader = testRunService(h.database, h.clock);
   const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor : undefined };
-  const projection = createOperatorProjection({ database: h.database, stateRoot: h.stateRoot, clock: h.clock, reader,
+  const projection = createOperatorProjection({ database: h.database, timeline, stateRoot: h.stateRoot, clock: h.clock, reader,
     appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
   projection.ingestFromTimeline();
-  return createOperatorRunDetail({ database: h.database, stateRoot: h.stateRoot, projection, runReader: reader,
+  return createOperatorRunDetail({ database: h.database, timeline, stateRoot: h.stateRoot, projection, runReader: reader,
     canonical: { database: h.database, reader, descriptors } });
 }
 
 async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
-  const panel = await readRunPanel(operatorRunDetail(h), runId, signal());
+  using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
+  const panel = await readRunPanel(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }), runId, signal());
   return projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps;
 }
 
@@ -96,7 +99,9 @@ describe("public onboarding write execution", () => {
     const omittedMaster = deriveEvidenceEntryId(receipt.receiptId, "output", "rosterAccess.step");
     assert.partialDeepStrictEqual(receipt.output.find(entry => entry.id === omittedMaster), { value: { value: "master-results" } });
 
-    const rerun = composeDataQueries(operatorRunDetail(h)).rerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
+    using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
+    const rerun = composeDataQueries(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }))
+      .rerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
     assert.ok(rerun.state === "available", JSON.stringify(rerun));
     assert.equal(rerun.snapshot.typed?.some(entry => entry.step === "crm-data"), false);
     assert.ok(rerun.snapshot.typed?.some(entry => entry.step === "i9-search" && entry.facts.i9Status === "Not found"));
@@ -170,6 +175,95 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [null, "T009000001"]);
     assert.equal(h.repository.runOperations(root.envelope.runId).length, 1);
     assert.equal(h.repository.list().length, 1);
+  });
+
+  it("starts from the second worksheet's picked row, files one hire and fills every agreeing copy", async () => {
+    const h = await world.executionFixture(false, { match: "unique", second: "worksheet", selectedRow: "archive", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
+    const root = h.start();
+    assert.deepEqual(root.input.workbookReferences?.map(bound => RunWorkbookSelectedRowReferenceSchema.parse(bound.value).request.selectedRow),
+      [undefined, { sheetId: "archive", rowId: "archive-person" }]);
+    const review = await h.rawExecution.execute(root, signal());
+    assert.ok(review.run?.lifecycle.state === "parked-gate" && review.run.lifecycle.gateId === ONBOARDING_WRITE_REVIEW_GATE);
+    assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [] }).state, "applied");
+    terminal(await h.rawExecution.execute(root, signal()));
+    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
+    const output = OnboardingResultSchema.parse(stored.result.value);
+    assert.equal(output.state, "filed");
+    assert.ok(output.rosterAccess.state === "batch-recorded");
+    assert.deepEqual(output.rosterAccess.rows.map(row => [row.sheetId, row.state === "recorded" ? row.receiptState : row.code]),
+      [["archive", "applied"], ["people", "applied"]]);
+    assert.deepEqual(h.library.read(h.id).workbook.sheets.map(sheet => sheet.rows[1].cells.slice(3).map(cell => cell.value)),
+      [["10800000", "T009000001"], ["10800000", "T009000001"]]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+    assert.equal(h.repository.runOperations(root.envelope.runId).length, 2);
+  });
+
+  it("fills the gate-chosen row and its agreeing copy, leaving the disagreeing row untouched", async () => {
+    const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
+    assert.ok(h.secondId);
+    const root = h.start();
+    assert.equal((await h.rawExecution.step(root, signal())).outcome.state, "parked-gate");
+    const resolution = h.section(root).referenceChoices?.[0]?.resolution;
+    assert.ok(resolution?.state === "available");
+    const legal = resolution.candidates.map(candidate => candidate.values.find(cell => cell.fieldId === "fullName")?.value);
+    assert.deepEqual([...legal].sort(), ["Fixture Hire", "Fixture Hire", "Other Hire"]);
+    const picked = resolution.candidates.findIndex((candidate, index) => candidate.sheetId === "people" && legal[index] === "Fixture Hire");
+    assert.equal(h.kernel.execute(h.choice(root, picked)).state, "applied");
+    terminal(await h.execution.execute(root, signal()));
+    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
+    const output = OnboardingResultSchema.parse(stored.result.value);
+    assert.equal(output.state, "filed");
+    assert.ok(output.rosterAccess.state === "batch-recorded");
+    assert.deepEqual(output.rosterAccess.rows.map(row => [row.libraryId, row.sheetId, row.state === "recorded" ? row.receiptState : row.code]),
+      [[h.id, "people", "applied"], [h.id, "archive", "applied"]]);
+    assert.deepEqual(h.library.read(h.id).workbook.sheets.map(sheet => sheet.rows[1].cells.slice(3).map(cell => cell.value)),
+      [["10800000", "T009000001"], ["10800000", "T009000001"]]);
+    assert.deepEqual(h.library.read(h.secondId).workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [null, null]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+  });
+
+  it("refuses a copy that stopped agreeing while the roster choice was parked and fills only the chosen row", async () => {
+    const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
+    const root = h.start();
+    assert.equal((await h.rawExecution.step(root, signal())).outcome.state, "parked-gate");
+    const outdated = h.choice(root);
+    h.edit(workbook => { workbook.sheets[1].rows[1].cells[1].value = "Renamed Hire"; });
+    assert.equal(h.kernel.execute(outdated).state, "rejected");
+    const resolution = h.section(root).referenceChoices?.[0]?.resolution;
+    assert.ok(resolution?.state === "available");
+    const picked = resolution.candidates.findIndex(candidate => candidate.sheetId === "people"
+      && candidate.values.some(cell => cell.fieldId === "fullName" && cell.value === "Fixture Hire"));
+    assert.equal(h.kernel.execute(h.choice(root, picked)).state, "applied");
+    terminal(await h.execution.execute(root, signal()));
+    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
+    const output = OnboardingResultSchema.parse(stored.result.value);
+    assert.ok(output.rosterAccess.state === "batch-recorded");
+    assert.deepEqual(output.rosterAccess.rows.map(row => [row.libraryId, row.sheetId, row.state === "recorded" ? row.receiptState : row.code]),
+      [[h.id, "people", "applied"], [h.id, "archive", "WORKBOOK_VERSION_CONFLICT"]]);
+    assert.deepEqual(h.library.read(h.id).workbook.sheets.map(sheet => sheet.rows[1].cells.slice(1).map(cell => cell.value)),
+      [["Fixture Hire", null, "10800000", "T009000001"], ["Renamed Hire", null, null, null]]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+  });
+
+  it("reports the workbook row that conflicts and keeps the verified fill for the other copy", async () => {
+    const h = await world.executionFixture(false, { match: "unique", second: "same", selectedRow: true });
+    assert.ok(h.secondId);
+    const root = h.start();
+    await h.rawExecution.execute(root, signal());
+    const before = h.library.read(h.secondId), edited = structuredClone(before.workbook);
+    edited.sheets[0].rows[1].cells[4].value = "T009000007";
+    h.library.save(h.secondId, before.version, edited);
+    assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [] }).state, "applied");
+    terminal(await h.rawExecution.execute(root, signal()));
+    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
+    const output = OnboardingResultSchema.parse(stored.result.value);
+    assert.equal(output.state, "master-review-required");
+    assert.ok(output.rosterAccess.state === "batch-recorded");
+    assert.deepEqual(output.rosterAccess.rows.map(row => [row.libraryId, row.state === "recorded" ? row.receiptState : row.code]),
+      [[h.id, "applied"], [h.secondId, "resolve-required"]]);
+    assert.equal(h.library.read(h.id).workbook.sheets[0].rows[1].cells[4].value, "T009000001");
+    assert.equal(h.library.read(h.secondId).workbook.sheets[0].rows[1].cells[4].value, "T009000007");
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
   });
 
   it("previews Rerun of a run cancelled after it filed a hire, warning on the filed hire only", async () => {

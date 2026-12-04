@@ -152,7 +152,7 @@ describe("secrets single source", () => {
       'const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");\n  captureBuildId();\n  const { runSecureEnvironmentBootstrap } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");\n  await runSecureEnvironmentBootstrap(args);',
       'const { runSecureEnvironmentBootstrap } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");\n  await runSecureEnvironmentBootstrap(args);\n  const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");\n  captureBuildId();',
     );
-    for (const candidate of [wrapper + '\nawait runSecureEnvironmentBootstrap();', wrapper.replace('entryPath !== undefined &&', ''), wrapper.replace('bootstrap/secure-env-bootstrap.js', 'bootstrap/forged.js'), missingCapture, lateCapture]) {
+    for (const candidate of [wrapper + '\nawait runSecureEnvironmentBootstrap();', wrapper.replace('isBackendEntrypoint(import.meta.url)', 'true'), wrapper.replace('bootstrap/secure-env-bootstrap.js', 'bootstrap/forged.js'), missingCapture, lateCapture]) {
       assert.notEqual(candidate, wrapper);
       assert.ok(auditSoleRunnerInvocation([{ path, content }, { path: wrapperPath, content: candidate }]).length > 0);
     }
@@ -308,6 +308,29 @@ describe("secrets single source", () => {
       auditSoleRunnerInvocation(sources).join("\n"),
       /vite-support\/nested-config\.ts:1: admitted runner is reachable outside src\/backend\/app\/bootstrap\/secure-env-bootstrap\.ts/u,
     );
+  });
+
+  it("reads helpers behind computed local imports in package-declared Vite configs", () => {
+    const files: Readonly<Record<string, string>> = {
+      "vite.dashboard.config.ts": [
+        'const prefix = "./vite-support/";',
+        'const specifier = prefix + "nested-config.js";',
+        "export default (await import(specifier)).default;",
+      ].join("\n"),
+      "vite-support/nested-config.ts": "export default {};",
+    };
+    const reads: string[] = [];
+    packageDeclaredExternalProductionSources(
+      { web: "vite --config vite.dashboard.config.ts" },
+      (path) => {
+        reads.push(path);
+        const content = files[path];
+        if (content === undefined) throw new Error("ENOENT");
+        return content;
+      },
+    );
+
+    assert.deepEqual(reads, ["vite.dashboard.config.ts", "vite-support/nested-config.ts"]);
   });
 
   it("scans CommonJS and TypeScript import-equals requires from cts Vite configs", () => {

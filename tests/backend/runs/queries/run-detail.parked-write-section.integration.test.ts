@@ -3,7 +3,9 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { availableSections, buildRunDetail, buildRunSection, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { availableSections, buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -82,13 +84,13 @@ const PARKED_LIFECYCLE = {
 } as const;
 
 
-function depsOf(w: DashboardWorld, writeContracts?: RunDetailWriteContractView[]): RunDetailQueryDeps {
+function depsOf(w: DashboardWorld, writeContracts: RunDetailWriteContractView[] | null = []): RunDetailQueryDeps {
   return { runReader: w.runReader, timeline: w.timeline,
     stateRoot: w.stateRoot,
     projection: w.projection,
     authority: w.authority,
     descriptors: {
-      resolve: () => (writeContracts === undefined ? undefined : { details: [], writeContracts }),
+      resolve: () => (writeContracts === null ? undefined : { details: [], writeContracts }),
     },
   };
 }
@@ -138,6 +140,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       scope: { kind: "run", runId: RUN_ID }, occurredAt: NOW, recordedAt: NOW, retentionDate: "2026-07-31",
       source: { kind: "native" }, payload: { kind: "write-parked", workflow: "person-lookup", runId: RUN_ID,
         attempt: 1, traceId: run.envelope.traceId, nodeId: "termination", writeIntentId: INTENT_ID, generation: 1 } });
+    if (appended.state === "queued") throw new Error("expected evidence");
     assert.deepEqual(parkedSection(w).native, { eventId: appended.record.eventId, order: appended.record.cursor,
       runId: RUN_ID, attempt: 1, traceId: run.envelope.traceId, nodeId: "termination" });
   });
@@ -244,17 +247,37 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.deepEqual(contract.fields.map((field) => field.path), ["kind", "transactionId"]);
     });
 
-    it("names the missing descriptor rather than serving a form for a workflow it cannot describe", async () => {
+    it("serves retained parked evidence without execution choices when the descriptor is missing", async () => {
       const w = await world();
-      seed(w);
-      const contract = parkedSection(w).proofContract;
+      const { traceId } = runRecordOf({ seed: 1 }).envelope;
+      const proof = { ...SUBJECT_PROOF, runId: RUN_ID, afterPrepareSpanPath: `${traceId}/termination/prepare` };
+      seed(w, { intent: parkedIntentOf({ proof }) });
+      w.timeline.append({ schemaVersion: 1, eventId: uuidOf(9801), workflow: "person-lookup",
+        scope: { kind: "run", runId: RUN_ID }, occurredAt: NOW, recordedAt: NOW, retentionDate: "2026-07-31",
+        source: { kind: "native" }, payload: { kind: "write-parked", workflow: "person-lookup", runId: RUN_ID,
+          attempt: 1, traceId, nodeId: "termination", writeIntentId: INTENT_ID, generation: 1 } });
+      const panel = await readRunPanel(depsOf(w, null), RUN_ID, new AbortController().signal);
+      assert.equal(panel.detail.header.workflowUnavailable, true);
+      const parked = panel.sections.find(section => section.section === "parked-write");
+      assert.ok(parked?.section === "parked-write");
+      const contract = parked.payload.proofContract;
       assert.equal(contract.state, "unavailable");
       if (contract.state !== "unavailable") throw new Error("unreachable");
-      assert.match(contract.reason, /person-lookup/);
       assert.match(contract.reason, /no registered descriptor/);
-
-      assert.ok(parkedSection(w).actions.some((action) =>
-        action.kind === "command" && action.command === "resolve-write-absent"));
+      assert.equal(parked.payload.workflowUnavailable, true);
+      assert.deepEqual(parked.payload.actions, []);
+      assert.deepEqual(parked.payload.decision?.options, []);
+      assert.equal(parked.payload.check?.state, "unavailable");
+      assert.equal(parked.payload.writeIntentId, INTENT_ID);
+      assert.deepEqual(parked.payload.subject, { state: "unavailable" });
+      assert.equal(parked.payload.lastCheck, undefined);
+      assert.equal(panel.detail.header.workflowId, "unavailable-workflow");
+      assert.doesNotMatch(JSON.stringify([panel.detail.header, parked.payload]), new RegExp(`person-lookup|displaySuffix|${SUBJECT_PROOF.proofId}`, "u"));
+      assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parked.payload, workflowUnavailable: undefined }).success, false);
+      const projection = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+      const entry = projection.steps.find(step => step.id === INTENT_ID)?.entries[0];
+      assert.ok(entry?.kind === "decision");
+      assert.equal(entry.decision.served, undefined);
     });
 
     it("names the missing transaction node when no contract commits this task", async () => {
@@ -355,7 +378,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.ok(record);
       const row = w.projection.runFold(RUN_ID);
       assert.ok(row);
-      assert.ok(!availableSections(row, record).includes("parked-write"));
+      assert.ok(!availableSections(true, record).includes("parked-write"));
       assert.throws(
         () => buildRunSection(depsOf(w), RUN_ID, "parked-write"),
         /is not available for run/,

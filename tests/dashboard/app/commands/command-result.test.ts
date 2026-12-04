@@ -437,6 +437,7 @@ const RUN_ID = "1a000000-0000-4000-8000-000000000002";
 
 const context = {
   targetRunId: RUN_ID,
+  partitionDay: "2026-08-03",
   expectedVersion: 3,
   commandId: COMMAND_ID,
   subject: "Jordan Reyes",

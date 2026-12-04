@@ -22,15 +22,16 @@ const AUTH = "https://auth.openai.com", RESOURCE = "https://api.openai.com/v1";
 const MODEL_CATALOG_MAX_BYTES = 2 * 1024 * 1024;
 const PLAN_SCOPES = ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"];
 type ChatGptAccountCode = Exclude<Extract<ErrorCatalogCode, `CHATGPT_${string}`>, `CHATGPT_CREDENTIAL_${string}`>;
+const ProviderErrorSchema = z.object({ code: z.string().nullish(), resets_at: z.number().int().positive().max(253_402_300_799).nullish().catch(undefined) });
 export class ChatGptAccountError extends Error {
-  constructor(readonly code: ChatGptAccountCode) { super(ERROR_CATALOG[code].text); this.name = "ChatGptAccountError"; }
+  constructor(readonly code: ChatGptAccountCode, readonly resetAtSeconds?: number, options?: ErrorOptions) { super(ERROR_CATALOG[code].text, options); this.name = "ChatGptAccountError"; }
 }
 export class ChatGptResourceClosureUnprovedError extends ChatGptAccountError {
   constructor(cause: unknown) { super("CHATGPT_RESOURCE_CLOSURE_UNPROVED"); this.name = "ChatGptResourceClosureUnprovedError"; this.cause = cause; }
 }
 /** The Responses POST may have reached the provider, and neither a complete answer nor a provider refusal came back. */
 export class ChatGptDeliveryUncertainError extends ChatGptAccountError {
-  constructor(code: ChatGptAccountCode) { super(code); }
+  constructor(code: ChatGptAccountCode, options?: ErrorOptions) { super(code, undefined, options); }
 }
 const fault = (code: ChatGptAccountCode) => new ChatGptAccountError(code);
 export interface ChatGptAuthorization {
@@ -228,7 +229,7 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
         code: error instanceof ChatGptAccountError || error instanceof ChatGptCredentialError ? error.code : http?.route === "/v1/responses" ? "CHATGPT_OCR_FAILED" : "CHATGPT_AUTH_UNAVAILABLE" });
     } catch (cause) {
       if (error instanceof ChatGptResourceClosureUnprovedError) throw new ChatGptResourceClosureUnprovedError(new AggregateError([error, cause], "ChatGPT response closure and diagnostics failed"));
-      throw fault("CHATGPT_DIAGNOSTICS_UNAVAILABLE");
+      throw diagnostic.operation === "assistant" && error instanceof ChatGptDeliveryUncertainError ? new ChatGptDeliveryUncertainError(error.code, { cause }) : fault("CHATGPT_DIAGNOSTICS_UNAVAILABLE");
     }
   }
   const requests = new Set<AbortController>();
@@ -671,11 +672,11 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     readonly credentials: ChatGptCredentialRecord;
     readonly epoch: number;
     readonly authority: ChatGptAccountAuthority;
-    assertCurrent(this: void): void;
+    assertCurrent(this: void, recordedQuota?: boolean): void;
     advance(record: ChatGptCredentialRecord): void;
     close(): void;
   }
-  async function beginInference(signal?: AbortSignal, assertCurrent: () => void = () => options.admission.assertProfileRuntime(), kind: "ocr" | "assistant" | "account" = "ocr"): Promise<InferenceOperation> {
+  async function beginInference(signal?: AbortSignal, assertCurrent: (recordedQuota?: boolean) => void = () => options.admission.assertProfileRuntime(), kind: "ocr" | "assistant" | "account" = "ocr"): Promise<InferenceOperation> {
     const cancelled = () => signal?.aborted === true;
     active();
     const completion = Promise.withResolvers<void>();
@@ -702,8 +703,8 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       const operation: InferenceOperation = {
         credentials, epoch,
         get authority() { return authority; },
-        assertCurrent() {
-          active(); assertCurrent();
+        assertCurrent(recordedQuota) {
+          active(); assertCurrent(recordedQuota);
           if (!live || signal?.aborted === true || epoch !== lifecycle.epoch || !inferenceAuthorityCurrent(authority)) throw fault("CHATGPT_OCR_CANCELLED");
         },
         advance(record) {
@@ -746,11 +747,10 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   }
   async function persistPlanUsage(operation: InferenceOperation, usage: "available" | "limit-reached" | "unavailable") {
     operation.assertCurrent();
-    const observed = repository.read();
-    operation.assertCurrent();
+    const observed = repository.read(); operation.assertCurrent();
     if (observed?.session?.usage === usage && !(usage === "available" && planFailureToken !== undefined
       && operation.credentials.session !== null && privateEqual(operation.credentials.session.accessToken, planFailureToken))) return;
-    await repository.withLock(async transaction => {
+    const recordedQuota = await repository.withLock(async transaction => {
       operation.assertCurrent();
       const current = transaction.read();
       if (current?.session == null || operation.credentials.session === null || current.clientId !== operation.credentials.clientId
@@ -763,16 +763,17 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       const clearFailure = usage === "available" && planFailureToken !== undefined && privateEqual(operation.credentials.session.accessToken, planFailureToken);
       if (clearFailure) planFailureToken = undefined;
       if (next !== current || clearFailure) operation.advance(next);
-      operation.assertCurrent();
+      const recordedQuota = next !== current && usage === "limit-reached";
+      operation.assertCurrent(recordedQuota); return recordedQuota;
     });
-    operation.assertCurrent();
+    operation.assertCurrent(recordedQuota);
   }
-  async function rejectProviderCode(code: string | undefined, operation: InferenceOperation): Promise<void> {
-    if (code === "subscription_sharing_usage_limit_exceeded") { await persistPlanUsage(operation, "limit-reached"); throw fault("CHATGPT_USAGE_LIMIT"); }
+  async function rejectProviderCode(code: string | undefined, operation: InferenceOperation, resetAtSeconds?: number): Promise<void> {
+    if (code === "subscription_sharing_usage_limit_exceeded") { await persistPlanUsage(operation, "limit-reached"); throw new ChatGptAccountError("CHATGPT_USAGE_LIMIT", resetAtSeconds); }
     if (code === "subscription_sharing_usage_unavailable") { await persistPlanUsage(operation, "unavailable"); throw fault("CHATGPT_USAGE_UNAVAILABLE"); }
     if (code === "model_not_found") throw fault("CHATGPT_MODEL_UNAVAILABLE");
     if (code === "rate_limit_exceeded") throw fault("CHATGPT_RATE_LIMITED");
-    if (code === "insufficient_quota") throw fault("CHATGPT_USAGE_LIMIT");
+    if (code === "insufficient_quota") throw new ChatGptAccountError("CHATGPT_USAGE_LIMIT", resetAtSeconds);
     if (code !== undefined && ["subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported", "invalid_request_error",
       "unsupported_value", "unsupported_parameter", "missing_required_parameter", "invalid_value", "invalid_type"].includes(code)) throw fault("CHATGPT_REQUEST_REJECTED");
   }
@@ -784,19 +785,19 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     operation.assertCurrent();
     const invokedAccessToken = operation.credentials.session?.accessToken;
     if (invokedAccessToken === undefined) throw fault("CHATGPT_PLAN_DISABLED");
-    let code: string | undefined;
+    let failure: z.infer<typeof ProviderErrorSchema> | undefined;
     if (diagnostic !== undefined) diagnostic.path = "http-error-body";
     try {
-      const body = z.object({ detail: z.union([z.string(), z.object({ code: z.string().nullish() })]).optional(), error: z.object({ code: z.string().nullish() }).nullish() })
+      const body = z.object({ detail: z.union([z.string(), ProviderErrorSchema]).optional(), error: ProviderErrorSchema.nullish() })
         .parse(await boundedJson(new Response(response.body, { status: 200 })));
-      code = body.error?.code ?? (typeof body.detail === "object" ? body.detail.code : undefined) ?? undefined;
+      failure = body.error?.code != null ? body.error : typeof body.detail === "object" ? body.detail : undefined;
     } catch (error) {
       if (error instanceof ChatGptResourceClosureUnprovedError) throw error;
       operation.assertCurrent(); throw fault(failureCode);
     }
-    operation.assertCurrent();
+    operation.assertCurrent(); const code = failure?.code ?? undefined;
     if (diagnostic !== undefined) { diagnostic.path = "http-error"; recordProviderCode(diagnostic, code); }
-    await rejectProviderCode(code, operation);
+    await rejectProviderCode(code, operation, failure?.resets_at ?? undefined);
     if (response.status === 401) {
       rejectedSessionToken = invokedAccessToken;
       const expired = fault("CHATGPT_ACCOUNT_EXPIRED");
@@ -1040,8 +1041,8 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     }, signal, 160_000, { reasoning: parsed.data.reasoning, tools: parsed.data.tools, parallel_tool_calls: false, include: ["reasoning.encrypted_content"] }, operation);
   }
   /** `assertCurrent` fences every credential await, the provider POST and each stream chunk; this caller owns the operation's close. */
-  async function inferAssistant(input: AssistantInferenceRequest, signal?: AbortSignal, assertCurrent: () => void = () => {}) {
-    const operation = await beginInference(signal, () => { options.admission.assertProfileRuntime(); assertCurrent(); }, "assistant");
+  async function inferAssistant(input: AssistantInferenceRequest, signal?: AbortSignal, assertCurrent: (recordedQuota?: boolean) => void = () => {}) {
+    const operation = await beginInference(signal, recordedQuota => { options.admission.assertProfileRuntime(); assertCurrent(recordedQuota); }, "assistant");
     try { return await inferBoundAssistant(input, signal, operation); }
     finally { operation.close(); }
   }
@@ -1165,16 +1166,16 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
                 if (eventType.success && eventType.data === "response.completed") diagnostic.terminalShape = inferenceTerminalShape(value);
                 diagnostic.path = "stream-schema";
                 const event = z.object({ type: z.string(), delta: z.string().optional(), output_index: z.number().optional(), content_index: z.number().optional(),
-                  code: z.string().nullish(), error: z.object({ code: z.string().nullish() }).nullish(),
-                  response: z.object({ error: z.object({ code: z.string().nullish() }).nullish() }).passthrough().optional() }).parse(value);
+                  ...ProviderErrorSchema.shape, error: ProviderErrorSchema.nullish(),
+                  response: z.object({ error: ProviderErrorSchema.nullish() }).passthrough().optional() }).parse(value);
                 diagnostic.path = "stream-incomplete";
                 if (completed) throw fault("CHATGPT_OCR_INCOMPLETE");
-                const failureCode = event.response?.error?.code ?? event.error?.code ?? event.code ?? undefined;
                 if (event.type === "error" || event.type === "response.failed" || event.type === "response.incomplete") {
+                  const failure = event.response?.error?.code != null ? event.response.error : event.error?.code != null ? event.error : event;
                   definite = true;
                   diagnostic.path = event.type === "error" ? "stream-error" : event.type === "response.failed" ? "response-failed" : "response-incomplete";
-                  recordProviderCode(diagnostic, failureCode);
-                  await rejectProviderCode(failureCode, operation);
+                  recordProviderCode(diagnostic, failure.code ?? undefined);
+                  await rejectProviderCode(failure.code ?? undefined, operation, failure.resets_at ?? undefined);
                 }
                 if (event.type.includes("refusal")) diagnostic.path = "stream-refusal";
                 if (event.type === "error" || event.type.includes("refusal")) throw fault(assistant !== undefined && event.type.includes("refusal") ? "CHATGPT_ASSISTANT_REFUSED" : "CHATGPT_OCR_FAILED");
@@ -1330,9 +1331,9 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       });
     } catch (error) {
       if (error instanceof ChatGptResourceClosureUnprovedError) diagnostic.path = "resource-closure";
-      recordFailure(error, diagnostic, { method: "POST", route: "/v1/responses" });
-      if (posted && !definite && error instanceof ChatGptAccountError && !(error instanceof ChatGptResourceClosureUnprovedError)) throw new ChatGptDeliveryUncertainError(error.code);
-      throw error;
+      const failure = posted && !definite && error instanceof ChatGptAccountError && !(error instanceof ChatGptResourceClosureUnprovedError) ? new ChatGptDeliveryUncertainError(error.code) : error;
+      recordFailure(failure, diagnostic, { method: "POST", route: "/v1/responses" });
+      throw failure;
     } finally { if (capturedOperation === undefined) operation.close(); }
   }
   async function close(): Promise<void> {
@@ -1356,7 +1357,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   return Object.freeze({ setDebugEvents, readAccount, readStatus, checkStatus, checkedModelAvailable, readAssistantModels, checkConnection, readAuthority, revalidateAuthority, signIn, signOut: disconnect, extractText, withOcrOperation, listAssistantModels, prepareAssistantModelPreference, inferAssistant, close });
 }
 export type ChatGptAccountService = ReturnType<typeof createChatGptAccountService>;
-
 /** Media parts must carry canonical Base64, so decoded lengths are exact. */
 function canonicalMedia(item: AssistantInferenceRequest["input"][number]): boolean {
   return assistantUserParts(item).every(part => {

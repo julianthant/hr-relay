@@ -3,7 +3,7 @@ import { releaseSeededWriteOwners } from "./timeline-write-fixture.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "./admission-fixture.js";
 import assert from "node:assert/strict";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
-import { readTimelineRecords } from "../../../src/backend/storage/events/timeline-reader.js";
+import { fixtureLogPosition, readFixtureTimeline } from "./storage/captured-logs.js";
 import { ExecutorSpanEventSchema } from "../../../src/backend/logs/span-emitter.js";
 import type { ProtectedInputBinding } from "../../../src/models/write-safety/protected-input.js";
 
@@ -40,11 +40,12 @@ import { ReadOnboardingRecordOutputSchema } from "../../../src/models/systems/cr
 import { AuthorityDatabase } from "./synthetic-database-admission.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../src/backend/systems/crm/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
-import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
-import { PersonLookupCanonicalInput } from "../../../src/workflows/person-lookup/workflow.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { PersonLookupCanonicalInput, personLookupWorkflow } from "../../../src/workflows/person-lookup/workflow.js";
 import { QUEUED_RUN } from "../fixtures/phase1f-run-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../fixtures/phase1c-contract-fixtures.js";
-import { personLookupDescriptor } from "./registered-workflows.js";
+
+const personLookupDescriptor = compileWorkflow(personLookupWorkflow).descriptor;
 
 export const EXECUTOR_EID = EidSchema.parse("10873698");
 export const EXECUTOR_WORKER_ID = WorkerIdSchema.parse("person-lookup-worker-1");
@@ -178,9 +179,10 @@ export function recordingEmitter(): RecordingEmitter {
 export function recordingTimelineEmitter(database: AuthorityDatabase, clock: TestClock): RecordingEmitter {
   const repository = database.authority.timelineEvents;
   const after = repository.highWaterMark();
+  const logPosition = fixtureLogPosition(database);
   return {
     emitter: createTimelineEmitter({ repository, clock }),
-    events: () => Object.freeze(readTimelineRecords(repository, after).records.flatMap((record) => {
+    events: () => Object.freeze(readFixtureTimeline(database, after, logPosition).flatMap((record) => {
       if (record.payload.kind !== "span") return [];
       const { pid: _pid, ...event } = record.payload.event;
       return [ExecutorSpanEventSchema.parse(event)];
@@ -380,6 +382,7 @@ export async function sessionManagerFor(
   duoCeremony?: DuoCeremonyGateFactory,
   screenshotCapture?: NonNullable<ConstructorParameters<typeof WorkerSessionManager>[0]["browserScreenshotCapture"]>,
 ): Promise<WorkerSessionManager> {
+  const { taskStoreRegistry } = await import("../../../src/backend/app/registries/task-registry.js");
   const manager = new WorkerSessionManager({
     workerId: EXECUTOR_WORKER_ID,
     workflowId: EXECUTOR_WORKFLOW_ID,

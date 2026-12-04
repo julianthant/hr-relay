@@ -40,4 +40,24 @@ describe("canonical input snapshots", () => {
       /decision-bearing record/,
     );
   });
+
+  it("rejects nested overwrite checks and string trimming", () => {
+    const schema = z.strictObject({
+      people: z.array(z.strictObject({
+        name: z.string().trim().min(1),
+        included: z.boolean().overwrite(value => !value),
+      })),
+    });
+    const issues = auditCanonicalInputSchema(schema, "canonicalInput");
+    assert.match(issues.join("\n"), /canonicalInput\.people\[\]\.name uses overwrite/);
+    assert.match(issues.join("\n"), /canonicalInput\.people\[\]\.included uses overwrite/);
+  });
+
+  it("accepts checks that only validate", () => {
+    const schema = z.strictObject({
+      name: z.string().min(1).refine(value => value === value.trim()),
+      count: z.number().int().positive(),
+    });
+    assert.deepEqual(auditCanonicalInputSchema(schema, "canonicalInput"), []);
+  });
 });

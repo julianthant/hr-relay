@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, migrationTableNames } from '../../../../src/backend/storage/sqlite/migrations.js';
-import { createWorkbookLibraryRepository, validateWorkbookLibrary, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
 import { removeSchema36WorkbookSyncStatus, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
 
@@ -27,9 +28,9 @@ function schema35Store() {
 const rows = (database: DatabaseSync) => database.prepare('SELECT * FROM workbook_library_state ORDER BY id').all().map(row => ({ ...row }));
 const upgrade = (database: DatabaseSync) => applyAuthorityMigrationsAfter(database, 35, { now: '2026-11-18T00:00:00.000Z', captureFile: () => { throw new Error('no capture expected'); } });
 
-it('is schema version 36, under the current schema 54, and adds no table', () => {
+it('is schema version 36, under the current schema 56, and adds no table', () => {
   expect(WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version).toBe(36);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(54);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(57);
   expect(migrationTableNames(36)).toEqual(migrationTableNames(35));
 });
 

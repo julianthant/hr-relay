@@ -48,14 +48,15 @@ export function useRunStartSpreadsheets(
     const pick = checkPicks[entry.libraryId];
     return pick === undefined || pick.versionId === entry.currentVersionId ? [] : [{ libraryId: entry.libraryId, versionId: pick.versionId }];
   }), [checkLibraries, checkPicks]);
-  const checkVersionSheets = useCheckVersionSheets(client, commandBinding?.authority.epoch ?? client, historicalChecks, workbookCheck?.keyFieldId);
+  const { byKey: checkVersionSheets, retry: retryCheckVersion } = useCheckVersionSheets(client, commandBinding?.authority.epoch ?? client, historicalChecks, workbookCheck?.keyFieldId);
   const checkSheets = useMemo((): readonly CheckSheet[] => checkLibraries.map(entry => {
     const pick = checkPicks[entry.libraryId];
     const versionId = pick?.versionId ?? entry.currentVersionId;
-    const loaded = versionId === entry.currentVersionId ? { state: "ready" as const, sheets: entry.currentSheets } : checkVersionSheets[checkVersionKey(entry.libraryId, versionId)] ?? { state: "loading" as const, sheets: [] };
+    const loaded = versionId === entry.currentVersionId ? { state: "ready" as const, sheets: entry.currentSheets } : checkVersionSheets?.[checkVersionKey(entry.libraryId, versionId)] ?? { state: "loading" as const, sheets: [] };
     return { libraryId: entry.libraryId, name: entry.name, pinned: entry.pinned, versions: entry.versions, versionId, versionName: entry.versions.find(version => version.id === versionId)?.name ?? "",
-      worksheets: loaded.sheets, worksheetsState: loaded.state, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }) };
-  }), [checkLibraries, checkPicks, checkVersionSheets]);
+      worksheets: loaded.sheets, worksheetsState: loaded.state, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }),
+      ...(loaded.state === "error" ? { onRetry: () => retryCheckVersion(entry.libraryId, versionId) } : {}) };
+  }), [checkLibraries, checkPicks, checkVersionSheets, retryCheckVersion]);
   /** The picks that can be sent: named version read, at least one of its worksheets chosen. */
   const pickedChecks = checkSheets.filter(sheet => sheet.pickedSheetIds !== undefined && sheet.worksheetsState === "ready"
     && sheet.worksheets.some(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId)));
@@ -88,12 +89,14 @@ export function useRunStartWorkbookRows(
   const rowLibrary = library.catalog.find(entry => entry.libraryId === rowReference?.libraryId && entry.state.origin.kind === "local" && !entry.state.removed);
   const rowVersion = rowLibrary?.state.versions.find(version => version.id === rowReference?.versionId);
   const rowReadReady = !library.catalogLoading && !library.catalogRefreshing && !library.catalogError && rowLibrary !== undefined && rowVersion !== undefined
-    && versionSources.state === 'ready' && versionSources.sources.some(source => source.libraryId === rowReference?.libraryId && source.versionId === rowReference?.versionId && source.sheetId === rowReference?.sheetIds[0]);
+    && versionSources.state === 'ready' && rowReference !== undefined && rowReference.sheetIds.length > 0
+    && rowReference.sheetIds.every(sheetId => versionSources.sources.some(source => source.libraryId === rowReference.libraryId && source.versionId === rowReference.versionId && source.sheetId === sheetId));
   const rowIdentity = canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
   const workbookRows = useWorkbookRows(client, rowIdentity, commandBinding?.authority.epoch ?? client, open && rowCapability !== undefined,
-    rowReadReady, rowReference?.libraryId ?? "", rowVersion, workbookReference?.keyFieldId, rowReference?.sheetIds[0]);
-  const rowSource = canonicalJsonStringify([rowReference?.libraryId ?? null, rowReference?.versionId ?? null, rowReference?.sheetIds[0] ?? null]);
-  const rowSelectionFresh = selectedWorkbookRows === undefined || selectedWorkbookRows.source === rowSource;
+    rowReadReady, rowReference?.libraryId ?? "", rowVersion, workbookReference?.keyFieldId, rowReference?.sheetIds);
+  const rowSource = canonicalJsonStringify([rowReference?.libraryId ?? null, rowReference?.versionId ?? null]);
+  const rowSelectionFresh = selectedWorkbookRows === undefined || selectedWorkbookRows.source === rowSource
+    && selectedWorkbookRows.choices.every(row => rowReference?.sheetIds.includes(row.sheetId));
   const rowChoices = rowSelectionFresh ? workbookRows.choices : selectedWorkbookRows?.choices ?? [];
   return { rowCapability, rowReference, rowLibrary, rowVersion, rowIdentity, workbookRows, rowSource, rowSelectionFresh, rowChoices };
 }

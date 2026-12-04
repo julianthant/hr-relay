@@ -34,7 +34,7 @@ import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixt
 import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { NOW as NOW_m2, foundationFixture as baseFoundationFixture_m2, failure as failure_m2, id as id_m2, terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
-import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 import { AuthorityDatabase as AuthorityDatabase_m2 } from "../../../support/helpers/synthetic-storage-admission.js";
 
@@ -87,7 +87,7 @@ afterEach(_afterEachFixture0);
   it("reads bounded native same-item history across a tombstone and a later current attempt",async ()=>{
     const f=await fixture();expect(f.service.delete({commandId:UUID_5,runId:f.run.envelope.runId,expectedVersion:f.run.version}).state).toBe("deleted");
     const next=RunRecordSchema.parse({...f.run,envelope:{...f.run.envelope,runId:UUID_3,attempt:2}});f.seed(next);
-    const reader=f.restart();const query=createItemAttemptHistoryQuery({database:f.db,reader});
+    const reader=f.restart();const query=createItemAttemptHistoryQuery({database:f.db,reader,descriptors:{resolve:()=>({})}});
     const first=query.read(f.run.envelope.runId,{limit:1});
     expect(first.state).toBe("available");if(first.state !== "available")throw new Error("native history unavailable");
     expect(first.page.totalEntries).toBe(2);expect(first.page.entries.map(row=>row.disposition)).toEqual(["deleted"]);
@@ -312,7 +312,8 @@ function kernel(f:Awaited<ReturnType<typeof fixture>>,fault?:"audit"|"mismatch",
   };
   const lifecycle=new RunRecordService({database:f.db,clock:capturedInstantClock(LATER),ids:sequentialIdFactory("b"),publishQueued:()=>{}});
   const instance=createCommandKernel({authority:f.db,lifecycle,clock:capturedInstantClock(LATER),ids:sequentialIdFactory(),appVersion:"1.0.0",
-    descriptors:{resolve:()=>undefined},configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
+    descriptors:{resolve:id=>id === f.run.envelope.workflow ? {...separationsDescriptor,id:f.run.envelope.workflow} : undefined},
+    configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
     intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
     workerRuntime:{pool:unusedWorkerPool(unused)},
     writeResolution:{recheck:present ? prepare : unused,resolveAbsent:present ? unused : prepare}});
@@ -512,7 +513,7 @@ afterEach(_afterEachFixture0);
   });
   it.each(["checkpoint","timeline","attempt","audit"])("refuses altered acknowledged authority: %s",async fault=>{
     const f=await fixture();positive(f).apply();
-    const table=fault === "checkpoint" ? "run_checkpoints" : fault === "timeline" ? "timeline_events" : fault === "attempt" ? "write_attempts" : "command_audits";
+    const table=fault === "checkpoint" ? "run_checkpoints" : fault === "timeline" ? "run_evidence" : fault === "attempt" ? "write_attempts" : "command_audits";
     let payloads: { rowKey: number | bigint; payload_json: string }[] = [];
     f.rawMutation(raw=>{
       payloads=raw.prepare(`SELECT rowid AS rowKey, payload_json FROM ${table}`).all() as { rowKey: number | bigint; payload_json: string }[];
@@ -639,7 +640,7 @@ function cancellation(f: Awaited<ReturnType<typeof foundationFixture>>) {
   return {service,request};
 }
 function rawState(path:string) {
-  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","timeline_events"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
+  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","run_evidence"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
 }
 function trust(db:AuthorityDatabase_m2,f:Awaited<ReturnType<typeof foundationFixture>>){return createReceiptService({database:db,
   runReader:sqliteRunReader(db,f.clock),descriptors:[personLookupDescriptor]});}

@@ -25,6 +25,7 @@ import type { WorkbookLibraryChangeSchema } from "../../../../src/models/dashboa
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
 import { REFERENCE_CHECK_ID, ReadReferenceFieldsRequestSchema } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
+import { ocrRecordSourcePages } from "../../../../src/models/ocr/review-record.js";
 import { answersFingerprint } from "../../../../src/models/ocr/extraction.js";
 import { OcrApprovalReferenceSchema } from "../../../../src/models/workflows/ocr/result.js";
 import { buildOcrSourceManifest, ocrPageInputs } from "../../../../src/models/workflows/ocr/source-manifest.js";
@@ -52,7 +53,7 @@ import type { z } from "zod";
 export function createI9CheckStartWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, /** `checks` are extra library spreadsheets picked as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
-  async fixture(options: Readonly<{ dryRun?: boolean; nameSearch?: "none" | "multiple";
+  async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple"; singlePdf?: boolean;
     selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
     checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
     const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
@@ -95,10 +96,16 @@ export function createI9CheckStartWorld() {
     const artifactReader = createServerVerifiedArtifactReader({ admission }); await artifactReader.ready;
     const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
     const columns = [...I9_CHECK_REFERENCE.fields];
-    const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: [{ id: "history", name: "Action History", width: 4, hidden: [], headerRow: 1,
-      columnBindings: columns.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
-      rows: [{ id: "header", cells: columns.map(value => ({ value })) }, ...candidates.map((candidate, index) => ({ id: `person-${index}`,
-        cells: [candidate.emplId, "000012345", "2024-01-01", "TER"].map(value => ({ value })) }))] }] });
+    const rosterSheet = (id: string, name: string, indices: readonly number[]) => ({ id, name, width: 4, hidden: [], headerRow: 1,
+      columnBindings: columns.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
+      rows: [{ id: "header", cells: columns.map(value => ({ value })) }, ...indices.map(index => {
+        const ppsId = id === "history" && options.multiSheet === "blank-pps-id" ? null
+          : id === "archive" && index === 0 && typeof options.multiSheet === "string" ? "000067890" : "000012345";
+        return { id: `person-${index}`, cells: [candidates[index].emplId, ppsId, "2024-01-01", "TER"].map(value => ({ value })) };
+      })] });
+    const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
+      ? [rosterSheet("history", "Action History", [0]), rosterSheet("archive", "Archive", [0, 1])]
+      : [rosterSheet("history", "Action History", [0, 1])] });
     database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
     library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
     const referenceChange = async (change: z.infer<typeof WorkbookLibraryChangeSchema>) => {
@@ -131,7 +138,7 @@ export function createI9CheckStartWorld() {
               fieldReads.push({ runId: run.envelope.runId, key: command.key });
               return runWorkbooks.readReferenceFields(run, command);
             }, read: request => {
-              assert.equal(request.typeId, I9_CHECK_REFERENCE.typeId); assert.deepEqual(request.keys, [...expected.values()]);
+              assert.equal(request.typeId, I9_CHECK_REFERENCE.typeId); assert.deepEqual(request.keys, candidates.map(candidate => candidate.emplId));
               for (const [name, captured] of [
                 ["missing run", { ...run, envelope: { ...run.envelope, runId: randomUUID() } }],
                 ["foreign claim", { ...run, claimGeneration: Number(run.claimGeneration) + 1 }],
@@ -154,18 +161,22 @@ export function createI9CheckStartWorld() {
     }
     const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader, assertCurrent: () => admission.assertProfileRuntime() });
     const image = await artifacts.put(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64"), { mediaType: "image/png" });
-    const documents = [], expected = new Map<string, string>();
-    for (const [index, candidate] of candidates.entries()) {
+    const pagesByPerson = candidates.map((candidate, index): readonly I9FixturePage[] => [
+      { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section1", dob: "01/15/2000" },
+      { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
+    ]);
+    const documents = [], pagesByDocument = new Map<string, readonly I9FixturePage[]>();
+    const packets = options.singlePdf === true ? [pagesByPerson.flat()] : pagesByPerson;
+    for (const [index, facts] of packets.entries()) {
       const upload = await sources.upload({ actorId: "local-operator", fileName: `source-${index}.pdf`, mediaType: "application/pdf",
         bytes: new TextEncoder().encode(`%PDF-1.7\nSynthetic I-9 ${index}\n%%EOF`) });
-      const rendered = { pageCount: 2, pages: [{ sourcePage: 1, image }, { sourcePage: 2, image }] }; pages.set(upload.artifact.id, rendered);
+      const rendered = { pageCount: facts.length, pages: facts.map((_, pageIndex) => ({ sourcePage: pageIndex + 1, image })) };
+      pages.set(upload.artifact.id, rendered);
+      pagesByDocument.set(upload.artifact.sha256, facts);
       const manifest = buildOcrSourceManifest(upload.artifact, rendered), readingId = randomUUID();
-      const facts: I9FixturePage[] = [{ eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section1", dob: "01/15/2000" },
-        { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" }];
       const assertions = ocrPageInputs(manifest, readingId, "i9").map((page, pageIndex) => ({ sourcePage: page.sourcePage,
         extraction: bindManualOcrPageReading(page, "local-operator", { ...i9PageSubmission(page, facts[pageIndex]), source: { kind: "operator", actorId: "local-operator" } }).extraction }));
       documents.push({ document: upload.artifact, fileName: upload.fileName, readingId, reading: { kind: "manual" as const, actorId: "local-operator", assertions } });
-      expected.set(upload.artifact.sha256, candidate.emplId);
     }
     const input = I9CheckStartInput.parse({ documents, asOf: "2026-11-01", reviewerName: "Example Reviewer" });
     const checks = (options.checks ?? []).map(check => {
@@ -175,9 +186,9 @@ export function createI9CheckStartWorld() {
       return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, versionId: library.libraryVersion(extra.libraryId).version.id,
         sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
     });
-    const run = canonical.start(root.descriptor, input, { dryRun: options.dryRun ?? false, ...options.selection, workbookReferences: [{ entry: 1,
-      libraryId: saved.libraryId, versionId: selectedReference.versionId, sheetId: "history",
-      expectedVersion: library.read(saved.libraryId).version }, ...checks] });
+    const run = canonical.start(root.descriptor, input, { dryRun: options.dryRun ?? false, ...options.selection, workbookReferences: [
+      ...saved.workbook.sheets.map(({ id: sheetId }) => ({ entry: 1, libraryId: saved.libraryId, versionId: selectedReference.versionId,
+        sheetId, expectedVersion: library.read(saved.libraryId).version })), ...checks] });
     const changeReference = async () => {
       const current = library.read(saved.libraryId), workbook = structuredClone(current.workbook);
       for (const row of workbook.sheets[0].rows.slice(1)) row.cells[1].value = "999999999";
@@ -198,8 +209,11 @@ export function createI9CheckStartWorld() {
     const approveNext = () => {
       const child = database.authority.runs.listChildren(run.envelope.runId).find(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate"); assert.ok(child);
       let review = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(review);
-      const eid = expected.get(review.seed.review.accounting.manifest.document.sha256); assert.ok(eid);
-      for (const record of review.records) {
+      const { records, seed } = review;
+      const pageFacts = pagesByDocument.get(seed.review.accounting.manifest.document.sha256); assert.ok(pageFacts);
+      for (const record of records) {
+        const [sourcePage] = ocrRecordSourcePages(seed.review.records, record); assert.ok(sourcePage);
+        const eid: string | undefined = pageFacts[sourcePage - 1]?.eid; assert.ok(eid);
         const answers = record.fields.answers.map(answer => answer.path === "dateOfBirth" && answer.state === "read"
           ? { ...answer, raw: "02/03/2001", value: "2001-02-03" } : answer);
         const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };

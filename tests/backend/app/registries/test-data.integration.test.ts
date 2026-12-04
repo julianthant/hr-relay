@@ -5,17 +5,22 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join as join_m0, relative } from "node:path";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { absentTestDataInputSource, assertNoDuplicateKeys, createTestDataInputSource, parseTestDataSharedConfig, planTestDataLocalMerge, readTestDataFileBytes, readTestDataLocalConfig, readTestDataShared, TEST_DATA, testDataFile, testDataInputSourceFrom, testDataLocalFilePath, testDataLocalPath, testDataLocalPresence, testDataSamples, writeTestDataLocalConfig, type TestDataLocalWriteAccess } from "../../../../src/backend/app/registries/test-data.js";
 import { resolveWorkflowDryRunCanary, TEST_TARGET_REGISTRY } from "../../../../src/backend/app/registries/test-target-registry.js";
 import { TEST_DATA_CONFIG_PATH, TEST_DATA_INPUT_NAMES, TEST_DATA_LOCAL_CONFIG_PATH, TEST_DATA_LOCAL_MAXIMUM_BYTES, TestDataConfigError, TestDataLocalConfigError, TestDataLocalConfigSchema, TestDataSharedConfigSchema } from "../../../../src/models/config/test-data.js";
 import { KualiDocumentNumberSchema } from "../../../../src/models/ui/kuali-document-identity.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 
-import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import * as runtimeIsolation from "../../../../src/backend/app/config/runtime-isolation.js";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { checkPersonLookupCanaryUnderReleaseLock } from "../../../../src/cli.js";
 
 import { TEST_DATA_USAGE } from "../../../../src/backend/runs/provenance/test-data-usage.js";
 import { composeTestDataCommand, type TestDataComposeDependencies } from "../../../support/helpers/synthetic-storage-admission.js";
+
+const { rebuildRuntimeIsolation } = runtimeIsolation;
 
 {
 
@@ -441,6 +446,31 @@ function noValues(report: unknown): void {
 
 describe("cli test-data", () => {
 afterEach(_afterEachFixture0);
+
+  it("checks the fixed release canary while borrowing a real lifetime lock", async () => {
+    const root = checkout();
+    const workspace = realpathSync(mkdtempSync(join_m0(tmpdir(), "hr-release-test-data-")));
+    roots.push(workspace);
+    const resolveWorkspace = vi.spyOn(runtimeIsolation, "applicationDataWorkspace").mockReturnValue(workspace);
+    const lifetime = await acquireRuntimeLifetimeLock(0);
+    try {
+      const blocked = await checkPersonLookupCanaryUnderReleaseLock(lifetime, root);
+      assert.equal(blocked.exitCode, 1);
+      assert.match(blocked.output, /"state": "blocked"/u);
+      writeFileSync(testDataLocalPath(root), JSON.stringify({
+        schemaVersion: 1, files: {}, inputs: { personLookupCanaryEid: { value: SYNTHETIC_EID, valueId: VALUE_EID, updatedAt: NOW } },
+      }), { mode: 0o600 });
+      const ready = await checkPersonLookupCanaryUnderReleaseLock(lifetime, root);
+      assert.equal(ready.exitCode, 0);
+      assert.match(ready.output, /"state": "ready"/u);
+      noValues(blocked.output);
+      noValues(ready.output);
+      acquireEntrypointAdmission(workspace, "exclusive", lifetime).release();
+    } finally {
+      resolveWorkspace.mockRestore();
+      await lifetime.close();
+    }
+  });
 
   it("refuses unknown or incomplete options with exit 2 before any work, naming the usage", async () => {
     const root = checkout();

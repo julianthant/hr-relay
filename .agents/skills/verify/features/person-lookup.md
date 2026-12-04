@@ -22,5 +22,5 @@ Run reaches Done with a served outcome word (Active, Inactive or Not found). Log
 
 ## Gotchas
 
-- Stale backend after a workflow edit refuses the run; restart per hr-manage.
+- A stale backend refuses the run after a workflow edit. Follow Cleanup and Launch in [verify](../SKILL.md) to restart the runtime.
 - A down system (UCPath or CRM): record it, skip, continue.

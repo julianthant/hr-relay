@@ -6,7 +6,7 @@ import { MemberRunControls } from "./log-member-controls.js";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
-import { Badge, Banner, Button, Card, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import { Badge, Banner, Button, Panel, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { LogPanel } from "../log-panel.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
@@ -21,6 +21,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
 import { RunStateChips, StartedByLine } from "../run-state-chips.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { queueRowTitle } from "../../queue/queue-model.js";
 import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
 import { elapsedSecondsBetween } from "../../shared/status/format.js";
@@ -116,7 +117,8 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);
   const records = useMemo(() => reviewAvailable && recordCount !== undefined && onReview !== undefined ? { count: recordCount, open: onReview } : undefined, [reviewAvailable, recordCount, onReview]);
   const headerActions = useMemo(() => <MemberRunControls selection={selection} onAction={onAction} />, [selection, onAction]);
-  const status = useMemo(() => <RunStateChips row={selection.row} />, [selection.row]);
+  const status = useMemo(() => <>{selection.row.workflowUnavailable === true
+    && <span className="text-caption text-ui-muted">{UNAVAILABLE_WORKFLOW_LABEL}</span>}<RunStateChips row={selection.row} /></>, [selection.row]);
   const parentRun = selection.row.parent;
   const toolbar = useMemo(() => <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`} aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`} className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}{resource.snapshot?.detail.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}{resource.snapshot?.detail.childRetry !== undefined && <IconButton size="md" label={resource.snapshot.detail.childRetry.label}
     icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onChildRetry === undefined} onClick={resource.onChildRetry} />}
@@ -134,8 +136,8 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
 export function FullDryRunPreview({ stages, facts }: { stages: readonly DryRunPreviewStage[]; facts: readonly { label: string; value: string; sample?: boolean }[] }) {
   const applicable = stages.filter(stage => stage.state !== "skipped");
   const exercised = applicable.filter(stage => stage.state === "exercised" || stage.state === "not-clicked").length;
-  return <Card role="region" aria-label="Full dry-run preview" className="max-w-[560px] overflow-hidden">
+  return <Panel variant="card" role="region" aria-label="Full dry-run preview" className="max-w-[560px] overflow-hidden">
     <header className="flex items-center justify-between gap-3 border-b border-ui-stroke px-4 py-3"><h4 className="m-0 text-control font-medium">Dry run result</h4><span className="text-caption text-ui-muted">{exercised} of {applicable.length} steps exercised</span></header>
     <dl className="m-0 divide-y divide-ui-stroke">{facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{fact.label}</dt><dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted"><span className="tabular-nums">{fact.value}</span>{fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}</dd></div>)}{stages.filter(stage => stage.state !== "exercised").map(stage => <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt><dd className="m-0"><Badge tone={stage.state === "unavailable" ? "warning" : "neutral"}>{stage.state === "not-clicked" ? "Not clicked" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}</Badge></dd></div>)}</dl>
-  </Card>;
+  </Panel>;
 }

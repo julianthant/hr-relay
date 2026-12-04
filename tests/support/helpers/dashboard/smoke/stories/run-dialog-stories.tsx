@@ -9,15 +9,18 @@ import type { RunStartStage } from "../../../../../../src/dashboard/surfaces/run
 import type { LaunchActivity, LaunchRecovery, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { PreflightCheckIdSchema } from "../../../../../../src/models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
+import { RerunValuesResponseSchema } from "../../../../../../src/models/dashboard/rerun-values.js";
 import type { StartRefusalCode } from "../../../../../../src/models/run/start-refusal.js";
 import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import {
   RUN_DIALOG_ACTOR, RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG, RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, RUN_DIALOG_WORKFLOW,
   never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning, runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
-  RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
+  RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
 } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { RUN_DIALOG_CRM_SHAPE, RUN_DIALOG_REFERENCE_READS, runDialogReferenceReads } from "../../../../fixtures/dashboard/run-dialog-reference-fixtures.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/fixture-chatgpt-account.js";
+import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
+import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
 import { StoryFrame } from "./story-frame.js";
@@ -163,7 +166,7 @@ const pdfStage = (title: string, served: Partial<DashboardClient>, at: RunStartS
   stage(title, () => runDialogClient({ uploadOcrSource: runDialogUpload, ...served }), at, { catalog: RUN_DIALOG_PDF_CATALOG, ...(then === undefined ? {} : { then }) });
 const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await attach(...files)(page); await dialog(page).getByText(/PDFs? selected|Choose valid|refused|could not/u).first().waitFor(); };
 const PDF = {
-  none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input"),
+  none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input", page => dialog(page).getByRole("button", { name: "Add PDFs" }).waitFor()),
   reading: pdfStage("PDFs being read", { uploadOcrSource: never }, "Input", attach(pdfFile("first.pdf"))),
   selected: pdfStage("One PDF chosen", {}, "Input", afterAttach(pdfFile("first.pdf"))),
   several: pdfStage("Seven PDFs chosen, the list capped", {}, "Input", afterAttach(...Array.from({ length: 7 }, (_unused, index) => pdfFile(`scan-${index + 1}.pdf`, `%PDF-1.4 ${index}`)))),
@@ -185,11 +188,11 @@ const PDF = {
 } satisfies Record<PdfInputState, Story>;
 
 /** What the dialog shows when the reference spreadsheets a workflow reads cannot be read or checked. */
-type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "version-chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "start";
+type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "version-chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "two-start" | "two-rerun" | "start";
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
 const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
   stage(title, () => runDialogClient({ workbookTypes: async () => [], ...served }), "Input", { catalog, ...extra });
-const READING = { slowFetch: { region: '[aria-label="Loading reference data"]' } };
+const READING = { ready: '[role="status"][aria-label="Loading reference data"]' };
 const chooseRoster = async (page: Page) => {
   await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
   await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
@@ -202,6 +205,20 @@ const chooseThree = async (page: Page) => { await chooseRoster(page);
   await dialog(page).getByRole("button", { name: /worksheets, /u }).click(); await worksheetSearch(page).waitFor();
   for (const name of ["Nov. 16", "Nov 9"]) await page.getByRole("menuitemcheckbox", { name }).click(); };
 const several = (title: string, then: (page: Page) => Promise<void>) => reference(title, runDialogReferenceReads(SHEETS, "onboarding-roster", RUN_DIALOG_CRM_SHAPE), RUN_DIALOG_SEVERAL_SHEETS_CATALOG, { then, workflowId: RUN_DIALOG_CRM });
+const onboarding = compileWorkflow(onboardingWorkflow).descriptor;
+const onboardingReference = onboarding.workbookReference;
+if (onboardingReference === undefined) throw new Error("The Onboarding story requires saved roster input");
+const onboardingReads = runDialogReferenceReads(["People", "Archive"], onboardingReference.id, {
+  workflowId: onboarding.id, label: onboarding.label, keyFieldId: onboardingReference.keyFieldId,
+  fields: onboarding.requiredWorkbookFields, writableFields: onboardingReference.writableFields,
+  row: ["hire@example.test", "Example Hire", null, null, null],
+});
+const twoWorksheetPicker = (page: Page) => dialog(page).getByRole("button", { name: "Roster worksheets, 2 worksheets" });
+const waitForTwoWorksheets = async (page: Page) => {
+  for (const name of ["People", "Archive"]) {
+    await page.getByRole("menuitemcheckbox", { name, checked: true }).waitFor();
+  }
+};
 export const LONG_NAME = "Roster of all onboarding and separation candidates for the fall quarter 2026 final reviewed edition v3 (do not edit).xlsx";
 const REFERENCE = {
   "none-added": reference("The reference field before any spreadsheet is picked", RUN_DIALOG_REFERENCE_READS),
@@ -220,18 +237,48 @@ const REFERENCE = {
   "long-name-menu": reference("The Add spreadsheet menu open on a spreadsheet with a very long name", runDialogReferenceReads(["First"], "roster-type", undefined, LONG_NAME), RUN_DIALOG_REFERENCE_CATALOG, { knownFailures: { "named-and-focusable": "#532" }, then: async page => {
     await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click(); await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster"); await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor(); } }),
   "worksheet-menu": reference("The chosen spreadsheet's worksheet menu open", runDialogReferenceReads(SHEETS), RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page);
-    await dialog(page).getByRole("button", { name: /worksheet, /u }).click(); await page.getByRole("searchbox", { name: "Find a worksheet" }).waitFor(); } }),
+    await dialog(page).getByRole("button", { name: /worksheets, /u }).click(); await page.getByRole("searchbox", { name: "Find a worksheet" }).waitFor(); } }),
   "one-of-several": several("A reference that takes several worksheets, one chosen", chooseRoster),
   "three-worksheets": several("Three reference worksheets chosen, the menu closed", async page => { await chooseThree(page); await page.keyboard.press("Escape"); await worksheetSearch(page).waitFor({ state: "hidden" }); }),
   "several-menu": several("The worksheet menu of a several-worksheet reference, three checked", chooseThree),
+  "two-start": reference("Onboarding Start with People and Archive selected", onboardingReads, RUN_DIALOG_ONBOARDING_CATALOG, { workflowId: onboarding.id, then: async page => {
+    await chooseRoster(page);
+    await dialog(page).getByRole("checkbox", { name: /^Select Archive/u }).click();
+    await dialog(page).getByRole("button", { name: "Roster worksheets, Archive" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "People" }).click();
+    await waitForTwoWorksheets(page);
+  } }),
+  "two-rerun": stage("Onboarding Rerun with both retained worksheets shown", () => runDialogClient({ ...onboardingReads, rerunValues: async () => RerunValuesResponseSchema.parse({
+    state: "available", snapshot: {
+      source: { runId: RUN_DIALOG_RERUN_SOURCE.runId, version: RUN_DIALOG_RERUN_SOURCE.expectedVersion, workflow: onboarding.id,
+        descriptorVersion: onboarding.version, contractFingerprint: onboarding.contractFingerprint, outcome: "failed", dryRun: false, priority: "interactive", browserMode: "headless" },
+      sourceInput: { state: "available", value: { email: "hire@example.test", mode: "new-hire" } }, values: [], transactions: [],
+      spreadsheets: ["first", "sheet-1"].map(sheetId => ({ typeId: onboardingReference.id, libraryId: "roster", versionId: "version", sheetId })),
+      steps: onboarding.timeline.map(({ key, nodes }) => ({ key, state: "unfinished", nodes: nodes.map(({ id }) => ({ nodeId: id, state: "unfinished", reason: "not-recorded" })) })),
+    },
+  }) }), "Steps", { catalog: RUN_DIALOG_ONBOARDING_CATALOG, workflowId: onboarding.id, rerun: true, then: async page => {
+    const includeEntrySheet = dialog(page).getByRole("switch", { name: "Include Read entry sheet" });
+    if (!await includeEntrySheet.isEnabled()) throw new Error("The Onboarding entry sheet step must be editable");
+    await twoWorksheetPicker(page).click();
+    await waitForTwoWorksheets(page);
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("menuitemcheckbox", { name: "Archive", checked: true, disabled: true }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Space");
+    await waitForTwoWorksheets(page);
+    await page.keyboard.press("Escape");
+    await worksheetSearch(page).waitFor({ state: "hidden" });
+  } }),
   start: reference("Start, with the chosen spreadsheet", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page); await dialog(page).locator("textarea").first().fill(RUN_DIALOG_TYPED); await press(page, "Next"); await at(page, "Start"); } }),
 } satisfies Record<ReferenceState, Story>;
 
-/** Saved onboarding rows: the spreadsheet is listed and checked, but the version behind its row list cannot be read. */
+/** Saved onboarding rows while their spreadsheet version loads or when it cannot be read. */
 const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: async () => unreadable() });
 const SAVED_ROWS = {
+  loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
+    then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
+  }),
   unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster (Reviewed): This could not load."' }),
-} satisfies Record<"unavailable", Story>;
+} satisfies Record<"loading" | "unavailable", Story>;
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;
 const toggle = (page: Page, name: string) => dialog(page).getByRole("switch", { name: `Include ${name}`, exact: true }).click();

@@ -22,17 +22,18 @@ import { serializeDashboardRows } from "../../../storage/sqlite/dashboard-read-s
 import type { AuthorityTableName } from "../../../../models/config/authority.js";
 
 const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
+const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id);
 // All three search reads share the BFF's key, including after a lane restart.
 const laneSigningKey = { signingKey: FingerprintSchema };
 const [SearchExportSelectionSchema] = OperatorXlsxExportRequestSchema.shape.selection.options;
-const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "timeline_events"] as const satisfies readonly AuthorityTableName[];
+const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "run_evidence"] as const satisfies readonly AuthorityTableName[];
 type SearchDocumentDependencies = Parameters<typeof collectSearchDocument>[0];
 
 function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, read: (deps: SearchDocumentDependencies) => Result, exportSelection = false): Result {
   const { history, nowMs } = context;
   const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: context.start.binding });
   const search = createAuthorityCrossDateSearchService({ database: history, sourceIdentity, clock: { now: () => new Date(nowMs) },
-    cursorSigningKey: Buffer.from(signingKey, "hex"), descriptors: searchDescriptors,
+    cursorSigningKey: Buffer.from(signingKey, "hex"), descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(history, runId), ...(exportSelection ? { exportPageSize: 8 } : {}) });
   return withSearchSelectionRefusals(() => read({ search, sourceIdentity,
     withSearchSnapshot: work => history.withAuthorityReadSnapshot(work) }));
@@ -115,7 +116,7 @@ export function composeShell(input: Pick<BootstrapQueryDeps,
   const sourceIdentity = database.getSourceDatabaseIdentity();
   const cursorSigningKey = randomBytes(32);
   const lane = input.readLanes === undefined ? undefined : composeShellLaneReads(input.readLanes, cursorSigningKey);
-  const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors,
+  const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
   const localSearch = { search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
   return {

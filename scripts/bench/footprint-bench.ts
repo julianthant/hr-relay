@@ -1,9 +1,9 @@
 import { execFile, execFileSync, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants, cpSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { arch, availableParallelism, loadavg, release, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -14,9 +14,11 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import type { Page } from "playwright";
+import { applyLaunchSeams, clonePrefix, profile, refuseKeychainWrites, serveClone } from "./footprint-serve.js";
 
 const usage = `npm run web:build
-node --import tsx scripts/bench/footprint-bench.ts
+node --import tsx scripts/bench/footprint-bench.ts [--built]
+--built builds the backend and starts the bundled dashboard entry with plain node; without it the backend runs from source through tsx.
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
 (prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
 per trial on the day of the recorded Logs run: idle 120 s, read Queue, Logs, Search and
@@ -29,14 +31,12 @@ Uses one already-recorded run for the Logs read. Starts no workflows.
 Saved output paths that leave the clone are reset to its defaults.
 RSS sums include shared pages. Private charge is macOS phys_footprint (kernel task accounting).
 The tables exclude the harness and its measurement utilities.`;
-const profile = "development";
 const ports = runtimeProfiles[profile];
 const timeoutMs = 30_000;
 const initialIdleMs = 120_000;
 const settleWindowMs = 30_000;
 const settleTimeoutMs = 180_000;
 const settlePollMs = 5_000;
-const clonePrefix = "relay-footprint-";
 const exec = promisify(execFile);
 const checkpoints = ["idle after ready", "after dashboard reads", "five minutes after reads"] as const;
 
@@ -93,12 +93,12 @@ export function classifyProcesses(ps: string, backendPid: number, dashboardDirec
       if (database !== undefined && within(workspace, database)) throw new Error("footprint-orphaned-Chromium-crash-handler");
       return [];
     }
-    const worker = /\/secure-env-bootstrap\.ts cli worker ([\w-]+) /u.exec(row.command)?.[1];
-    const settings = /\/profile-settings-processes\.ts .* (editor|ordinary-command)(?:\s|$)/u.exec(row.command)?.[1];
+    const worker = /\/secure-env-bootstrap\.[jt]s cli worker ([\w-]+) /u.exec(row.command)?.[1];
+    const settings = /\/profile-settings-processes\.[jt]s .* (editor|ordinary-command)(?:\s|$)/u.exec(row.command)?.[1];
     const role = pid === backendPid ? "dashboard backend"
       : worker !== undefined ? `workflow worker (${worker})`
       : settings !== undefined ? `profile settings (${settings})`
-      : /\/backup-inspection-worker\.ts(?:\s|$)/u.test(row.command) ? "backup inspection"
+      : /\/backup-inspection-worker\.[jt]s(?:\s|$)/u.test(row.command) ? "backup inspection"
         : /\/caffeinate(?:\s|$)/u.test(row.command) ? "keep-awake"
         : /\/esbuild(?:\s|$)/u.test(row.command) ? "TypeScript loader service" : undefined;
     if (role === undefined) throw new UnstableProcessSampleError(`footprint-unclassified-process ${String(pid)}`);
@@ -190,16 +190,10 @@ async function measure(rows: Classified[], signal: AbortSignal): Promise<Measure
 
 async function cloneProfile(source: string, workspace: string) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
+  const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
-    cpSync(join(source, ".tracker"), join(workspace, ".tracker"), {
-      recursive: true, mode: constants.COPYFILE_FICLONE,
-      filter(path) {
-        if (lstatSync(path).isSymbolicLink()) throw new Error("footprint-source-symlink");
-        return true;
-      },
-    });
+    copyDisposableProfile(source, workspace, "tracker");
     rebindControlWorkspace(workspace, workspace);
   } finally { await lock.close(); }
 }
@@ -214,7 +208,7 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
   const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
   const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
@@ -299,48 +293,28 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   }
 }
 
-async function refuseKeychainWrites() {
-  const { Entry } = await import("@napi-rs/keyring");
-  const refuseKeychainWrite = (): never => { throw new Error("footprint-keychain-write-refused"); };
-  Entry.prototype.setPassword = refuseKeychainWrite;
-  Entry.prototype.deletePassword = refuseKeychainWrite;
+const serveBuild = fileURLToPath(new URL("../../dist/footprint-bench", import.meta.url));
+let builtServe = "";
+
+/** The bundled serve child, with its launch seams applied at build time; workers start from the regular backend build. */
+async function buildServe() {
+  const { buildBackend, buildRelay } = await import("../build/backend.js");
+  const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
+  // Pinned for this process, so publishes by other profiles during the trials cannot prune the generation the serve bundle starts workers from.
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
+  builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
+    (url, source) => applyLaunchSeams("process.argv[2]", url, source), workers), "footprint-serve.js");
 }
 
-async function serveClone(workspace: string) {
-  if (process.send === undefined || dirname(workspace) !== realpathSync(tmpdir())
-    || !basename(workspace).startsWith(clonePrefix) || realpathSync(workspace) !== workspace) {
-    throw new Error("footprint-backend-clone-required");
-  }
-  const config = new URL("../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href;
-  const cli = new URL("../../src/cli.ts", import.meta.url).href;
+async function serveSource(workspace: string) {
   const hook = registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== config && url !== cli) return loaded;
-    if (typeof loaded.source !== "string") throw new Error("footprint-loader-source-refused");
-    const replace = (source: string, seam: RegExp, replacement: string) => {
-      if (source.split(seam).length !== 2) throw new Error("footprint-launch-seam-changed");
-      return source.replace(seam, replacement);
-    };
-    if (url === config) {
-      return { ...loaded, source: replace(loaded.source, /host\s*\?\?=\s*currentApplicationDataHostFacts\(\);/u,
-        `if (host === undefined && profile === runtimeProfile) return ${JSON.stringify(workspace)};\nhost ??= currentApplicationDataHostFacts();`) };
-    }
-    // Run the clone's normal quit backup inside its lifetime lock before deleting the clone.
-    const source = replace(loaded.source, /composeStorageCommand,\s*detachedShutdownBackup/u,
-      "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown");
-    return { ...loaded, source: replace(source,
-      /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u,
-      "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };
+    // A seam module without string source fails the seam check instead of loading unpatched.
+    const source = typeof loaded.source === "string" ? loaded.source : "";
+    const patched = applyLaunchSeams(JSON.stringify(workspace), url, source);
+    return patched === source ? loaded : { ...loaded, source: patched };
   } });
-  try {
-    const { applicationDataWorkspace, runtimeProfile } = await import("../../src/backend/app/config/runtime-isolation.js");
-    if (runtimeProfile !== profile || applicationDataWorkspace() !== workspace) throw new Error("footprint-clone-binding-unproved");
-    const { runSecureEnvironmentEntrypoint } = await import("../dev/secure-env-bootstrap.js");
-    await runSecureEnvironmentEntrypoint(["cli", "dashboard", "--prod"]);
-  } finally {
-    hook.deregister();
-    if (process.connected) process.disconnect?.();
-  }
+  try { await serveClone(workspace); } finally { hook.deregister(); }
 }
 
 export function dashboardDayUrl(origin: string, day: string): URL {
@@ -398,7 +372,7 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 }
 
 async function trial(workspace: string, { profileId, logTarget }: Awaited<ReturnType<typeof admitCopy>>,
-  signal: AbortSignal, retainClone: () => void): Promise<Trial> {
+  built: boolean, signal: AbortSignal, retainClone: () => void): Promise<Trial> {
   const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
   const { operatorCredentials, resumeKey } = await import("../profiles/copy-signin.js");
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
@@ -407,8 +381,8 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
   const credentials = operatorCredentials();
   const ready = Promise.withResolvers<void>();
   const startLoad = loadavg(), start = systemClock.monotonicMs();
-  const child = fork(fileURLToPath(import.meta.url), ["--serve", workspace], {
-    execArgv: ["--import", "tsx"], env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],
+  const child = fork(built ? builtServe : fileURLToPath(import.meta.url), built ? [workspace] : ["--serve", workspace], {
+    execArgv: built ? [] : ["--import", "tsx"], env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   const closed = new Promise<boolean>(resolve => child.once("close", (code, exitSignal) => resolve(code === 0 && exitSignal === null)));
   child.once("error", () => ready.reject(new Error("footprint-backend-start-failed")));
@@ -642,7 +616,7 @@ function printTrial(index: number, run: Trial) {
   }
 }
 
-async function runBenchmark() {
+async function runBenchmark(built: boolean) {
   if (process.platform !== "darwin") throw new Error("footprint-mac-required");
   const repo = fileURLToPath(new URL("../..", import.meta.url));
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
@@ -652,12 +626,13 @@ async function runBenchmark() {
   const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   const source = applicationDataWorkspace(undefined, profile);
   if (realpathSync(source) !== source) throw new Error("footprint-development-source-refused");
+  if (built) await buildServe();
   const stop = new AbortController();
   const abort = () => stop.abort(new Error("footprint-benchmark-interrupted"));
   process.once("SIGTERM", abort);
   process.once("SIGINT", abort);
   const runs: Trial[] = [];
-  process.stdout.write(`Commit ${commit} | origin/development ${upstream} | macOS ${release()} ${arch()} | ${String(availableParallelism())} CPUs | Node ${process.version}\n`);
+  process.stdout.write(`${built ? "Built" : "Source"} backend | commit ${commit} | origin/development ${upstream} | macOS ${release()} ${arch()} | ${String(availableParallelism())} CPUs | Node ${process.version}\n`);
   try {
     for (let i = 1; i <= 3; i++) {
       stop.signal.throwIfAborted();
@@ -668,7 +643,7 @@ async function runBenchmark() {
       try {
         await cloneProfile(source, workspace);
         const admitted = await admitCopy(workspace, retainClone);
-        const run = await trial(workspace, admitted, stop.signal, retainClone);
+        const run = await trial(workspace, admitted, built, stop.signal, retainClone);
         printTrial(i, run);
         if (run.failure === undefined) runs.push(run);
         else process.stderr.write(`Trial ${String(i)} incomplete: ${run.failure}\n`);
@@ -702,13 +677,13 @@ async function runBenchmark() {
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
   try {
-    const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" } } });
+    const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" }, built: { type: "boolean" } } });
     if (values.help) process.stdout.write(`${usage}\n`);
     else {
       process.env[RUNTIME_PROFILE_ENV] = profile;
       await refuseKeychainWrites();
-      if (values.serve !== undefined) await serveClone(values.serve);
-      else await runBenchmark();
+      if (values.serve !== undefined) await serveSource(values.serve);
+      else await runBenchmark(values.built === true);
     }
   } catch (error) {
     const ownError = error instanceof Error ? /^footprint-[\w-]+(?: \d+)?$/u.exec(error.message)?.[0] : undefined;

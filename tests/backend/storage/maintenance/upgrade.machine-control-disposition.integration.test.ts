@@ -30,7 +30,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { releaseStoppedMachineControlUpgrade, upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { assertClosedWorkspace, createHistoricalIncompleteProfileFixture, historicalIncompleteProfileFields } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
@@ -216,12 +216,12 @@ it("converts only stopped machine-control format while keeping an incomplete his
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   assert.throws(() => machine.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts, clock: systemClock });
-  const signed = profile.session.signIn({ email: historicalIncompleteProfileFields.email, password: historicalIncompleteProfileFields.password,
+  const signed = profile.storage.session.signIn({ email: historicalIncompleteProfileFields.email, password: historicalIncompleteProfileFields.password,
     at: new Date().toISOString() });
   assert.equal(signed.state, "refused");
   if (signed.state !== "refused") throw new Error("fixture historical runtime hold required");
   assert.equal(signed.code, "PROFILE_TRANSITION_BLOCKED");
-  await profile.close(); machine.release();
+  await profile.logout.close(); machine.release();
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   await f.close();
 });

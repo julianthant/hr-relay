@@ -1,4 +1,4 @@
-import { RuntimeCustodyUncertainError } from "../storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { type DashboardComposeInput,type DashboardRuntime,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
 
 

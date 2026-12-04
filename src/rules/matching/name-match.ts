@@ -2,9 +2,13 @@
 import { z } from "zod";
 import { levenshteinDistance } from "./levenshtein.js";
 
+function normalizeName(value: string): string {
+  return value.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
 export function matchesExactPersonName(displayed: string, requested: string): boolean {
   const key = (name: string): string => {
-    const parts = name.toLowerCase().trim().replace(/\.(?=\s|,|$)/gu, "").split(",").map(part => part.trim());
+    const parts = normalizeName(name).trim().replace(/\.(?=\s|,|$)/gu, "").split(",").map(part => part.trim());
     return (parts.length === 2 ? `${parts[1]} ${parts[0]}` : parts.join(" ")).replace(/\s+/gu, " ");
   };
   return key(displayed) === key(requested);
@@ -18,11 +22,7 @@ export const NameMatchResultSchema = z.strictObject({
 export type NameMatchResult = z.infer<typeof NameMatchResultSchema>;
 
 function tokenizeName(value: string): string[] {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z\s]/gu, " ")
-    .split(/\s+/u)
-    .filter(Boolean);
+  return normalizeName(value).match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
 }
 
 // Two distinct tokens per name prevent spurious token-set matches.

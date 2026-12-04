@@ -3,7 +3,7 @@ import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../model
 import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
-import { readTimelineRecords } from "../../../storage/events/timeline-reader.js";
+import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { FailureRetryWireSchema, projectFailureDisplay } from "../../../../models/dashboard/failure-display.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
@@ -35,7 +35,8 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types.js";
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
-import { availableSections } from "./availability.js";
+import { availableSections, runWorkflowAvailable } from "./availability.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -45,12 +46,13 @@ export function buildReceiptFailureSection(
   section: ReceiptFailureSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(undefined, authority, deps.trust);
+  const registered = runWorkflowAvailable(deps, authority);
+  const served = availableSections(registered, authority, deps.trust);
   if (!served.includes(section)) {
     if (section === "receipt") {
       return RunDetailSectionResponseSchema.parse({
         section,
-        payload: { state: "missing", reason: receiptAbsenceReason(authority, deps.trust) },
+        payload: { state: "missing", reason: registered ? receiptAbsenceReason(authority, deps.trust) : UNAVAILABLE_WORKFLOW_LABEL },
       });
     }
     return RunDetailSectionResponseSchema.parse({
@@ -91,7 +93,7 @@ export function buildReceiptFailureSection(
   }
   assertTrustEvidenceIdentity(authority, failure, "failure");
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
-  const records = readTimelineRecords(deps.timeline, 0, runId).records;
+  const records = readStoredRunTimeline(deps, authority);
   const events = records.filter(record =>
     record.payload.kind === "span" && record.payload.event.t === "span.ended"
     && record.payload.event.kind === "run" && record.payload.event.failureId === failureId);
@@ -107,7 +109,7 @@ export function buildReceiptFailureSection(
     ...(failure.nodeId === undefined ? {} : { nodeId: failure.nodeId }),
   } };
   const recovery = failureRecovery(deps, authority, failure);
-  const value = FailureDetailWireSchema.parse({ ...native,
+  const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,
       failure,
@@ -116,7 +118,7 @@ export function buildReceiptFailureSection(
       deps.captures,
     ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
     retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
-  });
+  }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
     payload: { state: "available", value: { ...value, decision: failureDecision(value) } },

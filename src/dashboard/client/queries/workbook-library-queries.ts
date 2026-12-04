@@ -10,12 +10,16 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { schemaError } from "../errors.js";
 import type { DashboardTransport } from "../transport.js";
 import { parseOrThrow } from "./query-parse.js";
-import { WorkbookCloneRequestSchema, WorkbookSharePointImportRequestSchema, WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionResultSchema, WorkbookLibraryActionStatusSchema, WorkbookLibraryVersionViewSchema,
+import type { EditableWorkbook } from "../../../rules/spreadsheets/workbook-io.js";
+import { WorkbookCloneRequestSchema, WorkbookLibraryImportRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId, WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionResultSchema, WorkbookLibraryActionStatusSchema, WorkbookLibraryVersionViewSchema,
   type WorkbookLibraryEntry, type WorkbookLibraryAction, type WorkbookLibraryActionResult } from "../../../models/dashboard/workbook-library.js";
+
+type WorkbookImport = (Omit<z.input<typeof WorkbookLocalImportRequestSchema>, 'workbook'> & { workbook: EditableWorkbook })
+  | z.input<typeof WorkbookSharePointImportRequestSchema>;
 
 export interface WorkbookLibraryQueries {
   workbookClone(libraryId: string, request: z.infer<typeof WorkbookCloneRequestSchema>): Promise<z.infer<typeof WorkbookImportResultSchema>>;
-  workbookImportSharePoint(request: z.infer<typeof WorkbookSharePointImportRequestSchema>): Promise<z.infer<typeof WorkbookImportResultSchema>>;
+  workbookImport(request: WorkbookImport): Promise<z.infer<typeof WorkbookImportResultSchema>>;
   workbookCatalog(): Promise<readonly WorkbookLibraryEntry[]>;
   workbookCompatibility(): Promise<z.infer<typeof WorkbookCompatibilitySchema>>;
   workbookTypes(): Promise<readonly z.infer<typeof WorkbookTypeSchema>[]>;
@@ -75,10 +79,16 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
       const request = parseOrThrow(WorkbookCloneRequestSchema, path, value);
       return parseOrThrow(WorkbookImportResultSchema, path, await transport.requestJson(path, { method: 'POST', body: JSON.stringify(request) }));
     },
-    async workbookImportSharePoint(value: z.infer<typeof WorkbookSharePointImportRequestSchema>) {
+    async workbookImport(value: WorkbookImport) {
       const path = '/api/v1/workbooks/import';
-      const request = parseOrThrow(WorkbookSharePointImportRequestSchema, path, value);
-      return parseOrThrow(WorkbookImportResultSchema, path, await transport.requestJson(path, { method: 'POST', body: JSON.stringify(request) }));
+      const request = parseOrThrow(WorkbookLibraryImportRequestSchema, path, 'workbook' in value ? { ...value, workbook: encodeWorkbook(value.workbook) } : value);
+      const result = parseOrThrow(WorkbookImportResultSchema, path, await transport.requestJson(path, { method: 'POST', body: JSON.stringify(request) }));
+      if ('workbook' in request) {
+        const { libraryId, version, workbook } = result.workbook;
+        if (version !== 1 || (request.importId !== undefined && libraryId !== workbookLocalImportLibraryId(request.importId))
+          || canonicalContent(workbook) !== canonicalContent({ ...request.workbook, libraryId })) throw schemaError(path, 'imported workbook differs from request');
+      }
+      return result;
     },
     async workbookLibraryAction(libraryId: string, value: WorkbookLibraryAction) {
       const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/library-actions`;

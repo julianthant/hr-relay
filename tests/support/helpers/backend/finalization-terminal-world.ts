@@ -15,7 +15,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { SeparationsMatchDepartmentOption } from "../../../../src/models/workflows/separations/match-department-option.js";
 import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";

@@ -51,7 +51,7 @@ describe("the §7.4 dashboard perf fixture", () => {
   });
 
   it("writes a note corpus above the declared floor, through the real writer", () => {
-    const lines = readTimelineRecords(fixture.database.authority.timelineEvents).records.filter(record => record.payload.kind === "note");
+    const lines = readTimelineRecords(fixture.runDetail.timeline).records.filter(record => record.payload.kind === "note");
     assert.equal(lines.length, fixture.seeded.noteLines);
     assert.ok(
       lines.length >= PERF_FIXTURE_PROFILE.minimumNoteLines,

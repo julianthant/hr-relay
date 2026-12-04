@@ -13,10 +13,13 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 
 {
 
@@ -35,6 +38,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       const event = { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: "a".repeat(64) };
       const report = await inbox.publish(event); inbox.markRead(report.notification.notificationId, 1);
       db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: true, occurrence: 1, samples: [], observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString() }));
+      const captured = captureLogs(db);
       createNoteTimelineWriter({ repository: db.authority.timelineEvents, clock }).emitNote({
         workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" },
         level: "step", message: "Present in the backup",
@@ -42,6 +46,8 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       createDebugEventWriter({ repository: db.authority.timelineEvents, clock, build: "test" }).emit({
         category: "worker", phase: "settled", area: "restore-test", correlationId: randomUUID(),
       });
+      const logFiles = openLogDatabases(f.path, f.root);
+      try { logFiles.reconcile(); logFiles.apply(captured.mutations); } finally { logFiles.close(); }
       const expected = { row: inbox.get(report.notification.notificationId), sources: db.authority.notificationPublications.list(), health: db.authority.notificationHealth.get("disk-space") };
       db.close();
       const backupDb = open();
@@ -159,7 +165,7 @@ describe("assistant history through backup and restore", () => {
       }
       assert.deepEqual(Object.values(assistantRows(profile.path, phaseOneChat)).map(rows => rows.length), [0, 0, 0, 0, 0, 0]);
       const manifest = backup.manifests[0]; assert.ok(manifest);
-      assert.equal(manifest.schemaVersion, 54);
+      assert.equal(manifest.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       const manifestPath = join(root, "backups", "authority", `${manifest.backupFileName}.manifest.json`);
       const verified = await verifyBackupManifestAtPath(admission, manifestPath);
       assert.deepEqual(assistantRows(verified.backupPath, phaseOneChat), expectedRows);

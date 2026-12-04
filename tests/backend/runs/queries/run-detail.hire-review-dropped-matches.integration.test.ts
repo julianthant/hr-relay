@@ -1,3 +1,5 @@
+import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -66,7 +68,9 @@ describe("the run-detail route at Onboarding's hire review", () => {
       displayName: `${lastName}, ${firstName} lookup`, now: f.clock.now().toISOString() }).state, "applied");
     const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
     const reader = testRunService(f.database, f.clock);
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    using logFiles = bindFixtureLogFiles(f.database, { path: f.profilePath, stateRoot: f.stateRoot, admission: boundProfileAdmission(f.profilePath) }, true);
+    const timeline = { ...f.database.authority.timelineEvents, ...logFiles.reader };
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority),
       descriptors: { resolve: id => [descriptor, lookup].find(candidate => candidate.id === id) } });
     projection.ingestFromTimeline();
@@ -117,10 +121,12 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
     const descriptors = { resolve: (id: string) => [descriptor, lookup].find(candidate => candidate.id === id) };
     const reader = testRunService(f.database, f.clock);
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    using logFiles = bindFixtureLogFiles(f.database, { path: f.profilePath, stateRoot: f.stateRoot, admission: boundProfileAdmission(f.profilePath) }, true);
+    const timeline = { ...f.database.authority.timelineEvents, ...logFiles.reader };
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    const deps = createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } });
     const [queued] = readTimelineRecords(f.database.authority.timelineEvents, 0, runId).records.flatMap(({ payload }) =>
       payload.kind === "span" && payload.event.t === "run.queued" ? [payload.event] : []);
@@ -152,10 +158,12 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.ok(parked.run?.lifecycle.state === "parked-gate" && parked.run.lifecycle.gateId === "hire-review");
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    using logFiles = bindFixtureLogFiles(f.database, { path: f.profilePath, stateRoot: f.stateRoot, admission: boundProfileAdmission(f.profilePath) }, true);
+    const timeline = { ...f.database.authority.timelineEvents, ...logFiles.reader };
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const detail = await readRunDetail(createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    const detail = await readRunDetail(createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), root.envelope.runId);
     assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined, "the served gate carries its decision packet");
     assert.equal(detail.gate.nodeId, "hire-review");
@@ -192,11 +200,13 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.ok(observed.some(value => value.key === "personalEmail" && value.state === "redacted"));
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    using logFiles = bindFixtureLogFiles(f.database, { path: f.profilePath, stateRoot: f.stateRoot, admission: boundProfileAdmission(f.profilePath) }, true);
+    const timeline = { ...f.database.authority.timelineEvents, ...logFiles.reader };
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
     const trust = createReceiptService({ database: f.database, runReader: reader, descriptors: [descriptor] });
-    const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader, trust,
+    const deps = createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader, trust,
       canonical: { database: f.database, reader, descriptors } });
     const detail = await readRunDetail(deps, runId);
     assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined);

@@ -10,6 +10,11 @@ export const SESSION_CHIP_STATE = {
   cancelling: "stopping", done: "finished", cancelled: "finished", partial: "finished", failed: "failed",
 } as const satisfies Record<z.infer<typeof QueueStatusSchema>, SessionChipState>;
 
+export const SESSION_STATUS_LABEL = {
+  queued: "Queued", running: "Running", blocked: "Blocked", "awaiting-approval": "Awaiting approval",
+  cancelling: "Stopping", done: "Done", cancelled: "Stopped", partial: "Partially done", failed: "Failed",
+} as const satisfies Record<z.infer<typeof QueueStatusSchema>, string>;
+
 export type SessionStop = NonNullable<AssistantSessionView["stop"]>;
 
 type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" | "plan" }>;

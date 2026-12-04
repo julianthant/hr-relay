@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { buffer } from "node:stream/consumers";
 import { ARTIFACT_COLLECTION_MEDIA_TYPE } from "../../../src/models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -54,7 +55,7 @@ import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-s
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE, crmDocumentWorkbookFixture } from "../../support/fixtures/crm-doc-download.js";
 
-async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-failed" | "cancelled" | "split" | "manual-search" | "manual-package" | "manual-reference",
+async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-failed" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -65,6 +66,9 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       assert.ok(publication);
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: f.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
     } });
+    const manualOmission = mode === "manual-package" || mode === "manual-reference";
+    using files = manualOmission ? bindFixtureLogFiles(f.db, f.profile) : undefined;
+    using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
     let libraryId: string, workbookReferences: { entry: number; libraryId: string; versionId: string; sheetId: string; expectedVersion: number }[];
@@ -90,14 +94,27 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
     } else {
       const workbook = crmDocumentWorkbookFixture(mode === "ambiguous");
       const selectedSheet = workbook.sheets[0], secondSheet = workbook.sheets[1]; assert.ok(selectedSheet && secondSheet);
-      selectedSheet.rows.push(...structuredClone(secondSheet.rows.slice(1)));
-      if (mode === "ambiguous") { const row = secondSheet.rows[1]; assert.ok(row); selectedSheet.rows.push({ ...structuredClone(row), id: "duplicate-two" }); }
+      if (mode === "split-blank") {
+        const first = selectedSheet.rows[1]; assert.ok(first);
+        secondSheet.rows.push(structuredClone(first));
+        first.cells[1] = { value: null };
+      } else {
+        selectedSheet.rows.push(...structuredClone(secondSheet.rows.slice(1)));
+      }
+      if (mode === "ambiguous") {
+        const first = selectedSheet.rows.find(row => row.id === "duplicate"), second = secondSheet.rows[1]; assert.ok(first && second);
+        first.cells[1] = { value: "Different" };
+        const conflict = { ...structuredClone(second), id: "duplicate-two" };
+        conflict.cells[1] = { value: "Different" };
+        selectedSheet.rows.push(conflict);
+      }
       if (mode === "missing") { const row = workbook.sheets[0]?.rows[1]; assert.ok(row); row.cells[0] = { value: "missing@example.test" }; }
       const saved = library.create(workbook);
       libraryId = saved.libraryId;
       library.putType({ id: ONBOARDING_ROSTER_TYPE_ID, name: "Onboarding roster", keyFieldId: "email", fields: [...CRM_DOCUMENT_ROSTER_FIELDS], defaultWorkbookId: null });
       library.operatorOperation(libraryId, "type", { kind: "metadata", expectedVersion: saved.version, metadata: { typeId: ONBOARDING_ROSTER_TYPE_ID, sharePoint: null } });
       workbookReferences = [{ entry: 1, libraryId, versionId: "original", sheetId: selectedSheet.id, expectedVersion: library.read(libraryId).version }];
+      if (mode === "complete" || mode === "split-blank") workbookReferences.push({ ...workbookReferences[0], sheetId: secondSheet.id });
     }
     const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: f.clock, ids: h.plannerIds,
       descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined }, planTtlMs: 600000, workbooks: library, plannedBy: "local-operator",
@@ -140,7 +157,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
     assert.equal(plan.planned.length, 1); assert.deepEqual(plan.refused, []);
     const entry = plan.planned[0]; assert.ok(entry?.workbookReferences);
     if (mode === "manual-package" || mode === "manual-reference") assert.equal(entry.outputs, undefined);
-    if (mode === "split") assert.equal(entry.workbookReferences.length, 2);
+    if (mode === "split" || mode === "split-blank" || mode === "complete") assert.equal(entry.workbookReferences.length, 2);
     const start = h.kernel.execute({ ...world.startCommand(plan), requestedAt: f.clock.now().toISOString() });
     const runId = singleAppliedRunId(start);
     const current = library.read(libraryId), edited = structuredClone(current.workbook), firstName = edited.sheets[0]?.rows[1]?.cells[1]; assert.ok(firstName);
@@ -158,7 +175,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       return { ...driver, async findDocumentRecord(request: Parameters<typeof driver.findDocumentRecord>[0]) {
         assert.notEqual(mode, "manual-search", "manual records must replace the browser search");
         const captured = f.db.authority.runs.get(runId); assert.ok(captured); assert.equal(captured.lifecycle.state, "running");
-        const reader = createRunWorkbookService({ database: f.db, clock: f.clock }), command = { typeId: ONBOARDING_ROSTER_TYPE_ID, keys: ["one@example.test"] };
+        const reader = createRunWorkbookService({ database: f.db, clock: f.clock }), command = { typeId: ONBOARDING_ROSTER_TYPE_ID,
+          keys: [mode === "complete" ? "two@example.test" : "one@example.test"] };
         const read = reader.read(captured, command);
         if (mode === "split") {
           assert.equal(read.sources.length, 2);
@@ -167,7 +185,14 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
           capturedDigests = read.sources.map(source => source.referenceDigest);
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows.flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.worksheets), [[{ sheetId: "csv", name: "Sheet 1" }], [{ sheetId: "csv", name: "Sheet 1" }]]);
-        } else assert.equal(read.reference.snapshot.versionId, "original");
+        } else {
+          assert.equal(read.reference.snapshot.versionId, "original");
+          if (mode === "complete" || mode === "split-blank") {
+            assert.deepEqual(read.sources.map(source => source.reference.snapshot.worksheets[0]?.name), ["July 6", "August 2"]);
+            assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows[0]?.matches[0]?.values.firstName),
+              mode === "split-blank" ? [null, "Legal"] : ["Second", "Second"]);
+          }
+        }
         for (const changed of [
           { ...captured, claimGeneration: Number(captured.claimGeneration) + 1 },
           { ...captured, envelope: { ...captured.envelope, traceId: "cd-000001-9999" } },
@@ -203,7 +228,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       providers: selected.providers, artifacts, artifactProjector: composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock }) },
       context = { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: controller.signal };
     let result = await executeClaimedRun(execution, context);
-    if (mode === "manual-package" || mode === "manual-reference") {
+    if (manualOmission) {
       const failures = f.db.authority.failures.listByRun(runId);
       assert.equal(result.state, "done", JSON.stringify(failures.map(failure => failure.summary)));
       const run = f.db.authority.runs.get(runId), terminal = f.db.authority.runResults.get(runId);
@@ -224,16 +249,45 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         assert.deepEqual(f.db.authority.gateResults.listByRun(runId), []);
       }
       const reader = testRunService(f.db, f.clock), descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-      const projection = createOperatorProjection({ database: f.db, reader, descriptors, stateRoot: f.root, clock: f.clock,
+      assert.ok(files);
+      const timeline = { ...f.db.authority.timelineEvents, ...files.reader };
+      const projection = createOperatorProjection({ database: f.db, reader, descriptors, stateRoot: f.root, timeline, clock: f.clock,
         appVersion: "fixture", descriptorSetHash: descriptor.contractFingerprint, ledger: createTransactionHistory(f.db.authority) });
       projection.ingestFromTimeline();
-      const deps = createOperatorRunDetail({ database: f.db, runReader: reader, projection, stateRoot: f.root });
+      const deps = createOperatorRunDetail({ database: f.db, runReader: reader, projection, timeline, stateRoot: f.root });
       const logs = buildRunSection(deps, runId, "logs"); assert.equal(logs.section, "logs");
       const view = projectRunLogs({ detail: buildRunDetail(deps, runId), logs: logs.payload, sections: [], unavailableEvidence: [] },
         { artifactUrl: id => `/artifact/${id}` });
       const packageLog = view.steps.find(step => step.title === "Package worksheet archives");
       assert.ok(packageLog?.entries.some(log => log.kind === "note" && log.message === "Skipped · Done outside Relay"));
       return;
+    }
+    if (mode === "split-blank") {
+      assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
+      const parked = f.db.authority.runs.get(runId);
+      assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "document-row-choice");
+      const choice = buildRunWorkbookSection(f.db.authority, parked).referenceChoices?.[0]; assert.ok(choice?.resolution.state === "available");
+      const { candidates, target } = choice.resolution;
+      assert.deepEqual(candidates.map(candidate => [candidate.sheetId, candidate.values.find(cell => cell.fieldId === "firstName")?.value]),
+        [["july", null], ["august", "Legal"]]);
+      const [blank, valid] = candidates; assert.ok(blank && valid);
+      const pick = (candidate: typeof valid) => CommandRequestSchema.parse({ commandId: world.nextCommandId(), family: "run",
+        type: "resolve-workbook-reference-row", source: "run-detail", requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+        target, payload: { sheetId: candidate.sheetId, rowId: candidate.rowId,
+          referenceDigest: candidate.referenceDigest, workbookVersion: candidate.workbookVersion } });
+      const refused = h.kernel.execute(pick(blank));
+      assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+      assert.match(refused.message, /name cells are invalid/u);
+      const stillParked = f.db.authority.runs.get(runId);
+      assert.deepEqual(stillParked?.lifecycle, parked.lifecycle);
+      assert.equal(stillParked?.version, parked.version);
+      assert.equal(f.db.authority.gateResults.get(`${runId}:document-row-choice`), undefined);
+      assert.equal(h.kernel.execute(pick(valid)).state, "applied");
+      const queued = f.db.authority.runs.get(runId); assert.ok(queued?.lifecycle.state === "queued");
+      const gate = f.db.authority.gateResults.get(`${runId}:document-row-choice`); assert.ok(gate);
+      const chosen = CrmDocumentRowChoiceSchema.parse(gate.result.value).people[0]?.resolution;
+      assert.ok(chosen?.state === "resolved"); assert.equal(chosen.selected.row.names.legalName.firstName, "Legal");
+      assert.equal(chosen.selected.row.worksheetId, "august");
     }
     if (mode === "split") {
       assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
@@ -357,16 +411,19 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
             commandAudits: { ...repositories.commandAudits, findByCommand: () => undefined } }, current));
         }
       }
+    }
+    if (mode === "ambiguous" || mode === "split-blank") {
       manager.releaseRunConfigFingerprint();
       const resumed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: slot.workerId });
       assert.equal(resumed.state, "applied"); if (resumed.state !== "applied") throw new Error("resolved batch was not claimable");
+      assert.equal(resumed.run.envelope.runId, runId);
       const resumedResources = resources.forRun(resumed.run);
       manager.bindRunConfigFingerprint(resumed.run.envelope.configFingerprint, resumedResources.defaultBrowserMode, { runId, descriptorFingerprint: descriptor.contractFingerprint });
       result = await executeClaimedRun({ ...execution, providers: resumedResources.providers }, { ...context, run: resumed.run,
         claim: { workerId: slot.workerId, claimGeneration: resumed.run.claimGeneration } });
     }
     const failures = f.db.authority.failures.listByRun(runId);
-    if (mode === "complete" || mode === "ambiguous" || mode === "manual-search") {
+    if (mode === "complete" || mode === "ambiguous" || mode === "manual-search" || mode === "split-blank") {
       assert.equal(result.state, "done", JSON.stringify(failures.map(failure => failure.summary)));
       const terminal = f.db.authority.runResults.get(runId); assert.ok(terminal);
       if (descriptor.id === "crm-doc-download-reference") {
@@ -377,11 +434,15 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       }
       const output = ReadCrmWorksheetArchives.output.parse(terminal.result.value);
       assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
-      assert.deepEqual(output.collection.files.map(file => file.relativePath), ["July 6/July 6.zip"]);
+      const worksheetName = mode === "split-blank" ? "August 2" : "July 6";
+      const relativePath = `${worksheetName}/${worksheetName}.zip`;
+      assert.deepEqual(output.collection.files.map(file => file.relativePath), [relativePath]);
       assert.equal(output.worksheets.length, 1);
       const sheet = output.worksheets[0]; assert.ok(sheet);
-      assert.equal(sheet.relativePath, "July 6/July 6.zip");
-      assert.equal(sheet.worksheetId, "july"); assert.equal(sheet.worksheetName, "July 6");
+      assert.equal(sheet.relativePath, relativePath);
+      assert.equal(sheet.worksheetId, mode === "split-blank" ? "august" : "july");
+      assert.equal(sheet.worksheetName, worksheetName);
+      if (mode === "split-blank") assert.deepEqual(sheet.people.map(person => person.rowId), ["row-0", "row-1"]);
       assert.deepEqual(sheet.people.map(person => ({ identity: person.identity, folderName: person.folderName, documentCount: person.documentCount })),
         CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => ({ identity: person.identity,
           folderName: `Fixture, ${index === 0 ? "Legal" : "Second"} EID`, documentCount: 1 })));
@@ -395,7 +456,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         const bytes = await document.async("nodebuffer");
         assert.deepEqual(bytes, Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
       }
-      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, "August 2", "August 2.zip")), false);
+      const otherWorksheet = mode === "split-blank" ? "July 6" : "August 2";
+      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, otherWorksheet, `${otherWorksheet}.zip`)), false);
       for (const nodeId of ["document-records", "workbook-reference", "document-rows", "document-pdfs", "worksheet-archives"]) {
         const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId); assert.ok(checkpoint);
         assert.equal(checkpoint.runId, runId); assert.ok(checkpoint.provenance.length > 0);
@@ -428,9 +490,10 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
   } finally { await manager?.closeAll("worker-stop"); await resources?.stop(); for (const database of world.openDatabases.splice(0)) database.close(); await f.dispose(); }
 }
 
-it("crm-doc-download/worksheet-archives — executes registered CRM sessions, run-bound references and both PDFs in the selected worksheet ZIP", () => runCrm("complete"));
+it("crm-doc-download/worksheet-archives — reads two selected sheets, collapses agreeing rows and puts both PDFs in one worksheet ZIP", () => runCrm("complete"));
 it("retains multiple operator row choices and resumes the same batch to publish both exact PDFs in one worksheet archive", () => runCrm("ambiguous"));
 it("reads two General CSVs that share csv/row-1, records the chosen source, and publishes both archives", () => runCrm("split"));
+it("keeps the gate open after a blank first-sheet name and publishes the second worksheet archive", () => runCrm("split-blank"));
 it("publishes nothing and logs Done outside Relay when worksheet packaging is off", () => runCrm("manual-package"));
 it("uses operator-entered CRM records for the workbook lookup and downloads", () => runCrm("manual-search"));
 it("requires dependent omissions when worksheet row resolution is entered by hand", () => runCrm("manual-reference"));

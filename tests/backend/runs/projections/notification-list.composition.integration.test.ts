@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { ActorIdSchema, CommandIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 import { registerNotificationRoutes } from "../../../../src/backend/transports/http/routes/notifications.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { afterAll, afterEach, it, vi } from "vitest";
@@ -61,7 +61,7 @@ it("serves the same storage group through the inbox route and stream row, keepin
     const original = z.array(NotificationWireSchema).parse(await first.json());
     const debug = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "0.1.0" });
     assert.equal(debug.emit({ category: "boot", phase: "failed", correlationId: ids.uuid(),
-      area: "integration", reason: "unrelated-timeline-write" }).state, "inserted");
+      area: "integration", reason: "unrelated-timeline-write" }).state, "queued");
     const repeat = await read(tag);
     assert.equal(repeat.status, 304);
     assert.equal(await repeat.text(), "");
@@ -254,6 +254,43 @@ it("refreshes a streamed storage notice when only its concern's health clears", 
     connection.close();
   } finally {
     hub.close();
+    await observer.stop();
+  }
+});
+
+it("publishes a retired workflow's gate notice neutral beside a registered one", async () => {
+  const w = await world();
+  const { database, clock } = w;
+  let seed = 500;
+  const ids = { uuid: () => uuidOf(++seed) };
+  const lifecycle = new RunRecordService({ database, clock, ids, publishQueued: () => undefined });
+  const descriptors = { resolve: (id: string) => id === "person-lookup" ? personLookupDescriptor : undefined as never };
+  const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: w.runReader, actorId: "local-operator" });
+  queuedEventOf(w, { seed: 74, descriptor: personLookupDescriptor });
+  queuedEventOf(w, { seed: 75, workflow: "retired-workflow" });
+  const observer = {
+    ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
+    healthDueAt: () => Infinity,
+  };
+  const input = { database, clock, lifecycle, descriptors };
+  const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
+    notificationTarget: () => ({ kind: "storage" }) });
+  const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
+  const emitted: NotificationPublication[] = [];
+  const unsubscribe = publications.subscribe(publication => emitted.push(publication));
+  try {
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(74), workflowId: "person-lookup", gateId: "registered-gate" });
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(75), workflowId: "retired-workflow", gateId: "retired-gate" });
+    assert.equal(emitted.length, 2);
+    const [registered, retired] = emitted.map(publication => publications.project(publication));
+    assert.ok(registered !== undefined && retired !== undefined);
+    assert.ok(registered.publication.notification.kind === "notification" && retired.publication.notification.kind === "notification");
+    assert.match(registered.publication.notification.summary ?? "", /registered-gate/u);
+    assert.equal(retired.publication.notification.summary, "Unavailable workflow. Open the run for details.");
+    assert.doesNotMatch(JSON.stringify(retired), /retired-workflow|retired-gate/u);
+    assert.doesNotMatch(JSON.stringify(routes.snapshot("local-operator")), /retired-workflow|retired-gate/u);
+  } finally {
+    unsubscribe();
     await observer.stop();
   }
 });

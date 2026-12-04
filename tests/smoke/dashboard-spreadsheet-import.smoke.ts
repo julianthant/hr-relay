@@ -9,10 +9,14 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
   await expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible();
 
   const file = page.locator('input[type="file"][aria-label="Spreadsheet file"]').first();
-  const inputs = [{ name: "Small smoke roster", rows: 3 }, { name: "Large smoke roster", rows: 5_000 }];
-  for (const { name, rows } of inputs) await test.step(`Import and open the ${rows}-row CSV`, async () => {
-    const lastEid = String(10_000_000 + rows);
-    const csv = ["Employee ID", ...Array.from({ length: rows }, (_, index) => String(10_000_001 + index))].join("\n");
+  const inputs = [
+    { name: "Small smoke roster", rows: 3, windowed: false },
+    { name: "Large smoke roster", rows: 5_000, windowed: true },
+  ];
+  for (const { name, rows, windowed } of inputs) await test.step(`Import and open the ${rows}-row CSV`, async () => {
+    const firstEid = 10_000_001;
+    const lastEid = String(firstEid + rows - 1);
+    const csv = ["Employee ID", ...Array.from({ length: rows }, (_, index) => String(firstEid + index))].join("\n");
     await page.getByRole("button", { name: "Import", exact: true }).first().click();
     await expect(page.getByRole("menuitem", { name: /From this computer/u })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -25,7 +29,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await expect(save).toBeEnabled();
     const release = Promise.withResolvers<void>();
     let received = false;
-    await page.route("**/api/v1/workbooks", async route => {
+    await page.route("**/api/v1/workbooks/import", async route => {
       if (route.request().method() !== "POST") { await route.fallback(); return; }
       received = true;
       await release.promise;
@@ -34,7 +38,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     try {
       await save.click();
       await expect(save).toBeDisabled();
-      await expect.poll(() => received, { message: "The local CSV reached the workbook create route" }).toBe(true);
+      await expect.poll(() => received, { message: "The local CSV reached the workbook import route" }).toBe(true);
       await expect(page.getByText(`Added ${name}`, { exact: true })).toBeHidden();
     } finally {
       release.resolve();
@@ -46,7 +50,14 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await expect(entry).toHaveCount(1);
     await entry.click();
     await expect(dashboard.pageHeading(name)).toBeVisible();
-    await expect(page.getByRole("row")).toHaveCount(rows + 1);
+    if (windowed) {
+      const table = page.getByRole("region", { name: "Preview", exact: true }).getByRole("table");
+      await expect(table).toHaveAttribute("aria-rowcount", String(rows + 1));
+      await expect(table.getByRole("cell", { name: String(firstEid), exact: true })).toBeVisible();
+      expect(await table.locator("tr").count()).toBeLessThan(100);
+    } else {
+      await expect(page.getByRole("row")).toHaveCount(rows + 1);
+    }
     await page.getByRole("searchbox", { name: "Search this sheet" }).fill(lastEid);
     await expect(page.getByRole("cell", { name: lastEid, exact: true })).toBeVisible();
     await expect(page.getByRole("row")).toHaveCount(2);

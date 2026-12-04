@@ -30,7 +30,8 @@ function save(expectedRevision: number, patch: Record<string, unknown>) {
     target: { expectedRevision }, payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } };
 }
 function tables(database: DatabaseSync) {
-  return Object.fromEntries(migrationTableNames(34).map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
+  return Object.fromEntries(migrationTableNames(34).filter(table => table !== "timeline_events")
+    .map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
 }
 function snapshots(database: DatabaseSync) {
   return database.prepare("SELECT payload_json FROM settings_snapshots ORDER BY id").all().map(row => ObjectSchema.parse(JSON.parse(PayloadSchema.parse(row).payload_json)));
@@ -62,9 +63,9 @@ async function schema34Store() {
   return { ...f, raw };
 }
 
-it("converts settings records in migration 35, under the current schema 54", () => {
+it("converts settings records in migration 35", () => {
   assert.ok(SQLITE_MIGRATIONS.find(migration => migration.version === 35)?.statements.includes(SEND_SHORTCUT_CONVERSION_MARKER));
-  assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 54);
+  assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 57);
   assert.deepEqual(migrationTableNames(35), migrationTableNames(34));
 });
 
@@ -72,6 +73,7 @@ it("upgrades a schema-34 store: every stored snapshot gains the Enter send short
   const f = await schema34Store();
   try {
     const before = tables(f.raw), priorSnapshots = snapshots(f.raw);
+    assert.deepEqual(f.raw.prepare("SELECT * FROM timeline_events").all(), []);
     assert.ok(priorSnapshots.length >= 2 && priorSnapshots.every(snapshot => !Object.hasOwn(ObjectSchema.parse(snapshot.preferences), "sendShortcut")));
     assert.throws(() => readAppSettings(f.raw), /does not match this build's/u);
     assert.equal(inspectNativeAuthority(f.raw, 34).schemaVersion, 34);
@@ -81,6 +83,7 @@ it("upgrades a schema-34 store: every stored snapshot gains the Enter send short
     upgrade(f.raw);
 
     assert.equal(inspectNormalAuthority(f.raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
+    assert.deepEqual(f.raw.prepare("SELECT * FROM run_evidence").all(), []);
     const after = tables(f.raw);
     for (const [table, rows] of Object.entries(before)) {
       if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));

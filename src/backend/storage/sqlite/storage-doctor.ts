@@ -18,6 +18,7 @@ type SpanEventWire,
 } from "../../../models/events/types.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
+import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -49,6 +50,7 @@ import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityF
 import { TimelineRecordError } from "./timeline-repository.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
+import { visitTimelineLogSpans } from "./profile-local-databases.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -197,6 +199,12 @@ function spanFileLabel(fileName: string): string {
   return `sha256:${createHash("sha256").update(fileName).digest("hex").replace(/(.{4})(?=.)/gu, "$1-")}`;
 }
 
+type PriorFailedRunEnd = Readonly<{
+  pid: number;
+  claimGeneration: number;
+  priorTimestampMs: number;
+}>;
+
 type MutableSpanAuthorityRoot = {
   readonly queued: RunQueuedWire;
   finalAttempt: number;
@@ -204,7 +212,8 @@ type MutableSpanAuthorityRoot = {
   readonly streamIssues: string[];
   lastTimestampMs: number;
   terminal: boolean;
-  readonly taskSpans: Set<string>;
+  priorFailedRunEnd: PriorFailedRunEnd | undefined;
+  readonly taskSpans: Map<string, number>;
 };
 
 function addStreamIssue(root: MutableSpanAuthorityRoot, issue: string): void {
@@ -227,85 +236,69 @@ function validateRunEventAgainstRoot(
   fileName: string,
   lineNumber: number,
   lastAttemptByItem: Map<string, number>,
-  allowSameAttemptRequeue = false,
+  native = false,
 ): void {
   if (!("runId" in event)) return;
   if (event.t === "transaction.fenced") root.possibleExternalWrite = true;
   const location = `${spanFileLabel(fileName)}:${String(lineNumber)}`;
-  if (allowSameAttemptRequeue && event.t === "run.requeued") root.terminal = false;
-  if (root.terminal) addStreamIssue(root, `${event.t} at ${location} appears after its terminal run span`);
-  const timestampMs = Date.parse(event.ts);
-  if (timestampMs < root.lastTimestampMs) {
-    addStreamIssue(root, `${event.t} at ${location} precedes the prior run event timestamp`);
-  }
-  root.lastTimestampMs = timestampMs;
-  if (event.t === "span.started" && event.kind === "task") {
-    const key = `${String(event.attempt)}\0${event.spanPath}`;
-    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
-    root.taskSpans.add(key);
-  }
-  if (event.t === "span.ended" && event.kind === "task") {
-    const key = `${String(event.attempt)}\0${event.spanPath}`;
-    if (!root.taskSpans.delete(key)) addStreamIssue(root, `task span at ${location} ends before its matching start`);
-  }
-  if (event.t === "span.ended" && event.kind === "run") root.terminal = true;
-  if (event.workflow !== root.queued.workflow) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} workflow does not match root workflow`,
-    );
-  }
-  if (event.traceId !== root.queued.traceId) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} traceId ${event.traceId} does not match root ${root.queued.traceId}`,
-    );
-  }
-  if (event.attempt !== root.finalAttempt) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} attempt ${String(event.attempt)} does not match current root attempt ${String(root.finalAttempt)}`,
-    );
-  }
+  const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location} ${detail}`);
+  const task = (event.t === "span.started" || event.t === "span.ended") && event.kind === "task";
+  const key = task ? `${String(event.attempt)}\0${event.spanPath}` : undefined;
   const expectedRootPath = root.queued.spanPath;
-  const taskScoped = (event.t === "span.started" && event.kind === "task")
-    || (event.t === "span.ended" && event.kind === "task")
-    || event.t === "transaction.fenced"
-    || event.t === "data.observed";
-  if (taskScoped && event.parentSpanPath !== root.queued.traceId) {
-    addStreamIssue(root, `${event.t} at ${location} parentSpanPath must equal run root traceId`);
+  const rootPrefix = `${expectedRootPath}/`;
+  const timestampMs = Date.parse(event.ts);
+  const failedEnd = root.priorFailedRunEnd;
+  root.priorFailedRunEnd = undefined;
+  const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
+    ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
+  // A matching late task end must fit immediately before the failed run end.
+  const lateFailedTaskEnd = native
+    && failedEnd !== undefined
+    && key !== undefined
+    && event.t === "span.ended" && event.outcome === "failed"
+    && failedEnd.pid === event.pid && root.taskSpans.get(key) === event.pid
+    && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
+    && PositiveIntSchema.safeParse(Number(taskPath[3])).success
+    && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
+  if (native && event.t === "run.requeued") root.terminal = false;
+  if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
+  if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
+  if (key !== undefined && event.t === "span.started") {
+    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
+    root.taskSpans.set(key, event.pid);
   }
+  if (key !== undefined && event.t === "span.ended" && !root.taskSpans.delete(key)) {
+    addStreamIssue(root, `task span at ${location} ends before its matching start`);
+  }
+  if (event.t === "span.ended" && event.kind === "run") {
+    root.terminal = true;
+    if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
+      root.priorFailedRunEnd = {
+        pid: event.pid,
+        claimGeneration: event.claimGeneration,
+        priorTimestampMs: root.lastTimestampMs,
+      };
+    }
+  }
+  if (!lateFailedTaskEnd) root.lastTimestampMs = timestampMs;
+  if (event.workflow !== root.queued.workflow) issue("workflow does not match root workflow");
+  if (event.traceId !== root.queued.traceId) issue(`traceId ${event.traceId} does not match root ${root.queued.traceId}`);
+  if (event.attempt !== root.finalAttempt) issue(`attempt ${String(event.attempt)} does not match current root attempt ${String(root.finalAttempt)}`);
+  const taskScoped = task || event.t === "transaction.fenced" || event.t === "data.observed";
+  if (taskScoped && event.parentSpanPath !== root.queued.traceId) issue("parentSpanPath must equal run root traceId");
   if (isRootLevelRunEvent(event)) {
-    if (event.parentSpanPath !== undefined) {
-      addStreamIssue(root, `${event.t} at ${location} unexpectedly names a root parentSpanPath`);
-    }
-    if (event.spanPath !== expectedRootPath) {
-      addStreamIssue(
-        root,
-        `${event.t} at ${location} spanPath does not match the run root spanPath`,
-      );
-    }
-  } else if (!event.spanPath.startsWith(`${expectedRootPath}/`)) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} spanPath is not beneath the run root spanPath`,
-    );
+    if (event.parentSpanPath !== undefined) issue("unexpectedly names a root parentSpanPath");
+    if (event.spanPath !== expectedRootPath) issue("spanPath does not match the run root spanPath");
+  } else if (!event.spanPath.startsWith(rootPrefix)) {
+    issue("spanPath is not beneath the run root spanPath");
   }
-  if (event.parentSpanPath !== undefined
-    && event.parentSpanPath !== expectedRootPath
-    && !event.parentSpanPath.startsWith(`${expectedRootPath}/`)) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} parentSpanPath is outside the run root spanPath`,
-    );
+  if (event.parentSpanPath !== undefined && event.parentSpanPath !== expectedRootPath && !event.parentSpanPath.startsWith(rootPrefix)) {
+    issue("parentSpanPath is outside the run root spanPath");
   }
   if (event.t === "run.requeued") {
-    if (allowSameAttemptRequeue && event.nextAttempt === event.attempt) return;
+    if (native && event.nextAttempt === event.attempt) return;
     if (event.nextAttempt <= event.attempt) {
-      addStreamIssue(
-        root,
-        `run.requeued at ${location} next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`,
-      );
+      issue(`next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`);
       return;
     }
     const itemKey = `${root.queued.workflow}\u0000${root.queued.itemId}`;
@@ -349,18 +342,7 @@ function immutableSpanRoot(root: MutableSpanAuthorityRoot): SpanAuthorityRunRoot
   });
 }
 
-type SpanAuthorityCorpus = Readonly<
-  | { state: "present"; roots: readonly SpanAuthorityRunRoot[] }
-  | { state: "missing"; roots: readonly [] }
->;
-
-function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number, includeRecoveryEvidence = false): SpanAuthorityCorpus & Readonly<{
-  authorityGeneration: number; authorityContentFingerprint: string;
-  databaseBytes: number;
-  recoveryEvidence: ReturnType<typeof AuthorityDatabase.inspectTimelineReadOnly>["recoveryEvidence"];
-}> {
-  const file = fileStatus(authorityPath);
-  if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
+function spanAuthorityFold(sidecar = false) {
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
@@ -380,8 +362,16 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
       else pending.set(event.runId, row.cursor);
       return;
     }
-    const root: MutableSpanAuthorityRoot = { queued: event, finalAttempt: event.attempt, possibleExternalWrite: false,
-      streamIssues: [], lastTimestampMs: Date.parse(event.ts), terminal: false, taskSpans: new Set() };
+    const root: MutableSpanAuthorityRoot = {
+      queued: event,
+      finalAttempt: event.attempt,
+      possibleExternalWrite: false,
+      streamIssues: [],
+      lastTimestampMs: Date.parse(event.ts),
+      terminal: false,
+      priorFailedRunEnd: undefined,
+      taskSpans: new Map(),
+    };
     roots.push(root);
     if (event.spanPath !== event.traceId) addStreamIssue(root, "run.queued root spanPath does not equal traceId");
     if (event.parentSpanPath !== undefined) addStreamIssue(root, "run.queued root unexpectedly names parentSpanPath");
@@ -403,21 +393,38 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
     if (lastPrior !== undefined) {
       if (event.repair !== undefined) {
         const repair = event.repair;
-        if (repair.kind === "timeline-authority-reconstruction" && lastPrior > repair.priorCursor) {
+        if (!sidecar && repair.kind === "timeline-authority-reconstruction" && lastPrior > repair.priorCursor) {
           addStreamIssue(root, "timeline repair does not cover the preceding event cursor");
         }
         earlier(event.runId, row.cursor, (entry) => validate(root, entry));
       } else addStreamIssue(root, "run.queued appears after prior run event(s) without authority-reconstruction repair");
     }
   };
-  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, visit, busyTimeoutMs, includeRecoveryEvidence);
+  return { visit, roots: () => roots.map(immutableSpanRoot) };
+}
+
+function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number,
+  { includeRecoveryEvidence, includeLogDiagnostics }: Readonly<{ includeRecoveryEvidence: boolean; includeLogDiagnostics: boolean }>) {
+  const file = fileStatus(authorityPath);
+  if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
+  const authority = spanAuthorityFold();
+  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
-  // Retention may remove an ordinary queued root while retaining later events.
-  // The canonical reconciliation reports that missing root without inventing it.
-  return { state: "present", roots: roots.map(immutableSpanRoot),
-    authorityGeneration: snapshot.authorityGeneration, authorityContentFingerprint: snapshot.authorityContentFingerprint,
-    databaseBytes: privateFileNumber(file.size), recoveryEvidence: snapshot.recoveryEvidence };
+  let roots = authority.roots();
+  if (includeLogDiagnostics) {
+    const diagnostics = spanAuthorityFold(true);
+    visitTimelineLogSpans(".", admission.profileBinding, busyTimeoutMs, diagnostics.visit);
+    const byRun = new Map(diagnostics.roots().map(root => [root.runId, root]));
+    roots = roots.map(root => {
+      const log = byRun.get(root.runId);
+      if (log === undefined) return root;
+      const issues = log.traceId === root.traceId && log.workflow === root.workflow ? log.streamIssues
+        : ["timeline log root identity disagrees with durable run evidence"];
+      return { ...root, streamIssues: [...new Set([...root.streamIssues, ...issues])] };
+    });
+  }
+  return { roots, ...snapshot, databaseBytes: privateFileNumber(file.size) };
 }
 
 /** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
@@ -503,6 +510,7 @@ function reconcileSpanAuthority(
   stateRoot: string,
   authorityPath: string,
   busyTimeoutMs: number,
+  includeLogDiagnostics: boolean,
 ): Readonly<{
   reconciliation: z.infer<typeof SpanAuthorityReconciliationSchema>;
   tombstoneOrdinalFindings?: SpanAuthorityReadSnapshot["tombstoneOrdinalFindings"];
@@ -516,7 +524,8 @@ function reconcileSpanAuthority(
       if (authorityName !== basename(authorityName) || authorityName === "." || authorityName === "..") {
         throw new SafeSpanCorpusError("timeline authority must be a direct state-root file");
       }
-      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, existsSync(join("backups", "suspects")));
+      const includeRecoveryEvidence = existsSync(join("backups", "suspects"));
+      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, { includeRecoveryEvidence, includeLogDiagnostics });
       displaced = displacedAuthorityProblems(admission, current, busyTimeoutMs);
       return current;
     });
@@ -564,23 +573,6 @@ function reconcileSpanAuthority(
     return { reconciliation: SpanAuthorityReconciliationSchema.parse({ state: "unavailable",
       cause: { code: "span-authority-unavailable", summary: "timeline and run authority changed between read snapshots; inspect again" },
     }) };
-  }
-  if (corpus.state === "missing" && snapshot.malformedRecords.length === 0
-    && snapshot.liveRunCount > 0) {
-    return {
-      reconciliation: SpanAuthorityReconciliationSchema.parse({
-        state: "unavailable",
-        cause: {
-          code: "span-stream-invalid",
-          summary: "span corpus directory spans is missing while authority holds "
-            + `${String(snapshot.liveRunCount)} live run(s)`,
-        },
-      }),
-      authorityIdentity: {
-        authorityGeneration: snapshot.authorityGeneration,
-        authorityContentFingerprint: snapshot.authorityContentFingerprint,
-      },
-    };
   }
   const resolutions = snapshot.resolutions;
   const liveRunCount = resolutions.filter(({ state }) => state === "live").length;
@@ -717,7 +709,6 @@ export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthor
     summary: `span/authority reconciliation is unavailable: ${reconciliation.cause.code}`,
   });
 }
-
 
 /** One verified candidate's eligibility, decided only while the admission that inspected it is live. */
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
@@ -884,6 +875,7 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       stateRoot,
       authorityPath,
       options.busyTimeoutMs,
+      !readiness,
     );
     const spanAuthority = spanAuthorityRead.reconciliation;
     const spanAuthorityBecameIdentifiable = initialAuthorityIdentity === undefined

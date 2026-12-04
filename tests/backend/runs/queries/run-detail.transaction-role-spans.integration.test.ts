@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
-import { readRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
@@ -33,7 +33,7 @@ it.each([false, true])("serves sequencer transaction role spans through run deta
   assert.deepEqual(starts.map(event => event.spanPath), roles.map(role => `${run.envelope.traceId}/submit-write/${role}#${String(claim.claimGeneration)}`));
   const current = h.database.authority.runs.get(run.envelope.runId);
   assert.ok(current);
-  const w = await makeWorld({ reader: sqliteRunReader(h.database, h.clock) }); worlds.push(w);
+  const w = await makeWorld({ reader: sqliteRunReader(h.database, h.clock), descriptors: { resolve: () => writeFixtureSaveDescriptor } }); worlds.push(w);
   w.authority.put(current);
   w.writer.emit({ t: "run.queued", kind: "run", ts: run.envelope.enqueuedAt,
     workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,

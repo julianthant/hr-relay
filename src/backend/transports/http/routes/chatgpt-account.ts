@@ -1,10 +1,11 @@
 import type { ChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { randomUUID } from "node:crypto";
+import type { z } from "zod";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { ChatGptAccountError, type ChatGptAccountService, type ChatGptAuthorization } from "../../../accounts/chatgpt-account-service.js";
 import { ChatGptCredentialError } from "../../../storage/configuration/chatgpt-credential-repository.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
+import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantAccessView, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
   ChatGptOcrTestResultSchema, ChatGptSignInCompletionSchema, ChatGptSignOutResultSchema, ChatGptSignInRequestSchema, ChatGptSignInStartResultSchema,
   type ChatGptAccountStatus, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
 import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
@@ -15,6 +16,7 @@ import { wireError } from "./failure-status.js";
 export interface ChatGptAccountRouteDeps {
   readonly debugEvents?: ShellRouteDeps["debugEvents"];
   readonly chatGptAccount?: Pick<ChatGptAccountService, "checkStatus" | "signIn" | "signOut" | "readStatus">;
+  readonly assistantAccess?: { read(): AssistantAccessView; set(input: z.infer<typeof AssistantAccessChangeSchema>): AssistantAccessView | undefined };
   readonly chatGptOcrModel?: string;
   readonly chatGptOcrTest?: ChatGptOcrTestService;
 }
@@ -54,11 +56,12 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
   const statusBody = async (read: () => ChatGptAccountStatus | Promise<ChatGptAccountStatus>): Promise<ChatGptAccountStatus> => {
     try {
       const status = await read(), account = status.account;
-      return ChatGptAccountStatusSchema.parse({ ...status, account: latest?.authorization.signingIn === true
+      return ChatGptAccountStatusSchema.parse({ ...status, assistantAccess: deps.assistantAccess?.read(), account: latest?.authorization.signingIn === true
         ? { state: "signing-in", attemptId: latest.id, expiresAt: latest.authorization.expiresAt, authorizationUrl: latest.authorization.authorizationUrl, account } : account });
     } catch (error) {
       const result = failure(error, true, "CHATGPT_CONNECTION_FAILED");
       return ChatGptAccountStatusSchema.parse({
+        assistantAccess: deps.assistantAccess?.read(),
         account: { state: "unavailable", code: result.code, message: result.message },
         connection: { state: result.state, checkedAt: deps.clock.now().toISOString(), failureCode: result.code },
         usage: { state: "unavailable", reason: result.code === "CHATGPT_SERVICE_CLOSED" ? "closed" : "unavailable" },
@@ -68,6 +71,19 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
   app.get("/api/v1/settings/chatgpt-account", async c => {
     c.header("Cache-Control", "no-store");
     return c.json(await statusBody(() => service().readStatus()));
+  });
+  app.use("/api/v1/settings/chatgpt-account/assistant-access", operatorMutationIngressGuard);
+  app.post("/api/v1/settings/chatgpt-account/assistant-access", async c => {
+    c.header("Cache-Control", "no-store");
+    if (deps.assistantAccess === undefined) return c.notFound();
+    const invalid = "CHATGPT_AUTH_INVALID";
+    let input: unknown;
+    try { input = await c.req.json(); } catch { return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400); }
+    const parsed = AssistantAccessChangeSchema.safeParse(input);
+    if (!parsed.success) return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400);
+    const saved = deps.assistantAccess.set(parsed.data);
+    return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
+      : c.json(AssistantAccessViewSchema.parse(saved));
   });
   app.use("/api/v1/settings/chatgpt-account/check", operatorMutationIngressGuard);
   app.post("/api/v1/settings/chatgpt-account/check", async c => {

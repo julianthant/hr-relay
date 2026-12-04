@@ -16,7 +16,8 @@ import { FixedLayoutRefusedError } from "../../storage/maintenance/fixed-layout.
 import { assertDashboardBuildCurrent } from "../composition/dashboard/build-identity.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
 import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
-import { AutomaticPersonRepairRefusedError,FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,RegisteredPersonUpgradeRefusedError,removePendingShutdownBackup,RuntimeCustodyUncertainError,writePendingShutdownBackup } from "../composition/storage-compose.js";
+import { FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,removePendingShutdownBackup,writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
+import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
@@ -94,15 +95,16 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
  * Completes the recorded quit-time backup: the finisher passes `only` and lets errors propagate, a starting dashboard passes `warn` and keeps the record on failure.
  * Only people backed up here leave the record, so a delayed finisher never drops people a later quit recorded.
  */
-export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<void>;
+export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
   remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
   try {
     const record = deps.read();
     if (record === undefined) return;
     const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
     if (people.size === 0) return;
-    await deps.backup(people);
-    const remaining = [...record].filter(person => !people.has(person));
+    const verified = await deps.backup(people);
+    if (verified.size === 0) return;
+    const remaining = [...record].filter(person => !verified.has(person));
     if (remaining.length === 0) deps.remove(); else deps.write(remaining);
   } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
 }
@@ -197,17 +199,17 @@ async function runAdmittedEnvironmentBootstrap(
   if (entrypoint === "cli" && entrypointArgs[0] === "storage" && entrypointArgs[1] === FINISH_SHUTDOWN_BACKUP) {
     const [target, ...people] = entrypointArgs.slice(2);
     if (target !== workspace) throw new Error("shutdown-backup-workspace-mismatch");
-    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/storage-compose.js");
+    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     const only = new Set(z.array(z.uuid()).min(1).parse(people));
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), only, remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
-      backup: done => backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, done) });
+      backup: people => backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people) });
     return;
   }
   if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
     const { sweepLeakedReadonlyAuthorityCopies } = await import("../../storage/sqlite/readonly-authority-snapshot.js");
     sweepLeakedReadonlyAuthorityCopies();
-    const { prepareApplicationDataWorkspace } = await import("../composition/storage-compose.js");
+    const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
     try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay))); }
     catch (error) {
       if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
@@ -215,9 +217,9 @@ async function runAdmittedEnvironmentBootstrap(
     }
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    const { initializeRegisteredPersonStores } = await import("../composition/storage-compose.js");
+    const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
     await initializeRegisteredPersonStores(workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
-    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/storage-compose.js");
+    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
       backup: people => { process.stderr.write("[dashboard] finishing the last quit-time backup.\n"); return backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people); },
@@ -240,7 +242,7 @@ async function runAdmittedEnvironmentBootstrap(
     const admission = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, rootLifetime());
     let retainCustody = false;
     try {
-      const { composeStorageCommand } = await import("../composition/storage-compose.js");
+      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
       const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, workspace, admission);
       process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
       if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;

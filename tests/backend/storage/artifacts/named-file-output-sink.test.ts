@@ -2,7 +2,7 @@ import { NamedFileArtifactOutputSchema } from "../../../../src/models/artifacts/
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
@@ -10,6 +10,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { ArtifactSinkConflictError } from "../../../../src/backend/storage/artifacts/artifact-sink.js";
 import { createNamedFileOutputSink, type NamedFilePublicationPoint } from "../../../../src/backend/storage/artifacts/named-file-output-sink.js";
+import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { ArtifactOutboxStorageRecordSchema } from "../../../../src/models/artifacts/generated-artifact.js";
 import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
 import { fixtureArtifactCollection } from "../../../support/fixtures/backend/artifact-collection.js";
@@ -59,6 +60,67 @@ it("publishes both worksheet archives and prepares their immutable collection ma
     assert.deepEqual(f.prepared(), f.output.artifact);
     assert.deepEqual(readFileSync(f.firstPath), f.bytes); assert.deepEqual(readFileSync(f.secondPath), f.secondBytes);
     assert.deepEqual(readdirSync(f.directory).sort(), ["August 2", "July 6"]);
+  } finally { f.close(); }
+});
+
+it("publishes the full collection when the same outbox row retries after partial staging", async () => {
+  const f = await collectionFixture();
+  const failure = new Error("interrupted after the first file staged");
+  let interrupted = false;
+  const request = { ...f.request, async assertCurrent() {
+    await f.request.assertCurrent();
+    if (!interrupted && readdirSync(f.directory).filter(name => name.endsWith(".tmp")).length === 1) {
+      interrupted = true;
+      throw failure;
+    }
+  } };
+  try {
+    await assert.rejects(f.sink.project(request), error => error === failure);
+    assert.equal(f.prepared(), undefined);
+    assert.equal(existsSync(f.firstPath), false);
+    assert.equal(existsSync(f.secondPath), false);
+    assert.deepEqual(await f.sink.project(request), { contentSha256: f.output.artifact.sha256, artifact: f.output.artifact });
+    assert.deepEqual(f.prepared(), f.output.artifact);
+    assert.deepEqual(readFileSync(f.firstPath), f.bytes);
+    assert.deepEqual(readFileSync(f.secondPath), f.secondBytes);
+    assert.deepEqual(readdirSync(f.directory).sort(), ["August 2", "July 6"]);
+  } finally { f.close(); }
+});
+
+it("keeps a foreign stage while releasing files staged by the failed attempt", async () => {
+  const f = await collectionFixture();
+  const foreignName = `.relay-${f.request.row.outboxId}-1.tmp`;
+  const foreignPath = join(f.directory, foreignName);
+  try {
+    writeFileSync(foreignPath, "operator file", { flag: "wx" });
+    await assert.rejects(f.sink.project(f.request), { code: "EEXIST" });
+    assert.equal(f.prepared(), undefined);
+    assert.deepEqual(readdirSync(f.directory), [foreignName]);
+    assert.equal(readFileSync(foreignPath, "utf8"), "operator file");
+  } finally { f.close(); }
+});
+
+it("preserves a substituted stage even when its bytes match", async () => {
+  const f = await fixture(point => { if (point === "staged") replaceStage(); });
+  const stage = join(f.directory, `.relay-${f.request.row.outboxId}-0.tmp`);
+  const replaceStage = () => {
+    renameSync(stage, join(f.root, "owned-stage"));
+    writeFileSync(stage, f.bytes, { flag: "wx" });
+  };
+  try {
+    await assert.rejects(f.sink.project(f.request), /staged-bytes-changed/u);
+    assert.equal(f.prepared(), undefined);
+    assert.deepEqual(readFileSync(stage), f.bytes);
+  } finally { f.close(); }
+});
+
+it("preserves staged files when the pre-prepare failure reports unproved custody", async () => {
+  const failure = retainAuthoritySourceClosure([new Error("close unproved")], { directory: {} });
+  const f = await collectionFixture(point => { if (point === "staged") throw failure; });
+  try {
+    await assert.rejects(f.sink.project(f.request), error => error === failure);
+    assert.equal(f.prepared(), undefined);
+    assert.deepEqual(readdirSync(f.directory).sort(), [0, 1].map(index => `.relay-${f.request.row.outboxId}-${String(index)}.tmp`));
   } finally { f.close(); }
 });
 
@@ -124,6 +186,7 @@ it("refuses a racing destination without overwriting it", async () => {
     await assert.rejects(f.sink.project(f.request), ArtifactSinkConflictError);
     assert.deepEqual(readFileSync(f.path), Buffer.from("racing operator content"));
     assert.deepEqual(f.prepared(), f.artifact);
+    assert.deepEqual(readFileSync(join(f.directory, `.relay-${f.request.row.outboxId}-0.tmp`)), f.bytes);
   } finally { f.close(); }
 });
 

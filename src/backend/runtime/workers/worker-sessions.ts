@@ -1,5 +1,6 @@
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
 import { WorkerControlRefusal, WorkerBrowserObservationSchema, type WorkerBrowserObservation } from "../../../models/run/worker-control.js";
+import { isOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 
 import { z } from "zod";
 import type {
@@ -152,16 +153,18 @@ function effectiveResourceBrowserMode(
   );
 }
 
+type PendingAcquisition = Readonly<{ owner: AbortSignal; result: Promise<WorkerBrowserResource> }>;
+
 /**
  * One system's browser session: `state` is its lifecycle, and each other field is what that state
- * carries. `browser` lives from the open until its close proves, `acquisition` while it starts,
+ * carries. `browser` lives from the open until its close proves, `acquisition` until settlement and cleanup,
  * `stopLogin` while it signs in, and `failure` (rethrown to every later lease) with `failed`.
  * `turn` serializes the system's operations; it is a lock, not a lifecycle.
  */
 interface SystemSession {
   state: WorkerSessionState;
   browser?: Readonly<{ resource: WorkerBrowserResource; openedAt: string; factory: WorkerBrowserSessionFactory; acquireMs: number; duo: DuoCeremonyGateFactory; defaultMode: BrowserPresentationMode }>;
-  acquisition?: Promise<WorkerBrowserResource>;
+  acquisition?: PendingAcquisition;
   stopLogin?: (reason: "parked" | "worker-stop") => void;
   failure?: Error;
   turn?: Promise<void>;
@@ -237,7 +240,7 @@ function observeAbandonedAcquisition(error: unknown): void {
   void error;
 }
 
-// Observe late acquisition settlement and prove cleanup even after its deadline wins.
+// Bound the wait independently of the acquisition's settlement.
 async function waitForAcquisition<Result>(
   acquisition: Promise<Result>,
   signal: AbortSignal,
@@ -686,7 +689,8 @@ export class WorkerSessionManager {
           throw new Error(`${need.system} was already acquired by this claim`);
         }
       }
-      if (need.session === "fresh") {
+      // Pending acquisitions settle and prove their own closure before the next launch.
+      if (need.session === "fresh" && session.acquisition === undefined) {
         await this.#closeSystem(need.system, "fresh-boundary");
       }
       let resource: WorkerBrowserResource;
@@ -758,15 +762,19 @@ export class WorkerSessionManager {
         await this.#resetLease(resource, signal);
         return result;
       } catch (leaseError) {
+        // After owner loss only cleanup and closure custody run; the same refusal leaves unchanged.
+        const ownerLost = isOwnerLost(leaseError);
         const failures: unknown[] = [leaseError];
         const failedSteps = ["operation"];
         if (diagnosticsActive) {
           resource.endDiagnostics?.();
-          try {
-            await withBrowserActionSession(resource.sessionId, () => this.#captureLeaseScreenshot(resource, { kind: "lease-end", outcome: "failed" }, configFingerprint, undefined, screenshotOwner?.sampleLabels));
-          } catch (captureError) {
-            failures.push(captureError);
-            failedSteps.push("selected browser screenshot");
+          if (!ownerLost) {
+            try {
+              await withBrowserActionSession(resource.sessionId, () => this.#captureLeaseScreenshot(resource, { kind: "lease-end", outcome: "failed" }, configFingerprint, undefined, screenshotOwner?.sampleLabels));
+            } catch (captureError) {
+              failures.push(captureError);
+              failedSteps.push("selected browser screenshot");
+            }
           }
         }
         let retainedResource: WorkerBrowserResource | undefined;
@@ -795,7 +803,7 @@ export class WorkerSessionManager {
           failure = new AggregateError(failures, `${need.system} ${summary}`, { cause: leaseError });
         }
         if (retainedResource === undefined) acquisitions?.set(need.system, { error: failure });
-        throw failure;
+        throw ownerLost ? leaseError : failure;
       }
     });
   }
@@ -859,7 +867,8 @@ export class WorkerSessionManager {
       // A pending login's context is closed instead of awaited, so the login ends and closure is proved.
       for (const system of systems) this.#session(system).stopLogin?.(reason);
       for (const system of systems) {
-        const starting = this.#session(system).acquisition;
+        const session = this.#session(system);
+        const starting = session.acquisition;
         try {
           await this.#withSystemTurn(
             system,
@@ -872,7 +881,7 @@ export class WorkerSessionManager {
                   try { this.#loseCustody(system, { type: "acquisition-close-timeout" }, timeout); }
                   finally { closing.abort(timeout); }
                 });
-                try { await waitForAcquisition(starting, closing.signal, system); }
+                try { await waitForAcquisition(starting.result, closing.signal, system); }
                 catch (error) {
                   if (error === timeout) throw error;
                   if ((error instanceof BrowserSessionClosureUnprovedError || error instanceof DuoCeremonyReleaseFailedError)
@@ -881,9 +890,9 @@ export class WorkerSessionManager {
                   handle.cancel();
                 }
               }
-              await this.#closeSystem(system, reason);
-              const cleanupFailure = this.#session(system).failure;
-              if (cleanupFailure !== undefined) failures.push(cleanupFailure);
+              try { await this.#closeSystem(system, reason); }
+              finally { if (session.acquisition === starting) session.acquisition = undefined; }
+              if (session.failure !== undefined) failures.push(session.failure);
             },
           );
         } catch (error) {
@@ -924,7 +933,6 @@ export class WorkerSessionManager {
     }
   }
 
-
   async #acquireBounded(
     need: SessionNeed,
     instance: string | undefined,
@@ -933,83 +941,80 @@ export class WorkerSessionManager {
     signal: AbortSignal,
     replacesSessionId?: string,
   ): Promise<WorkerBrowserResource> {
+    const session = this.#session(need.system);
     const acquisition = new AbortController();
-    const forwardAbort = (): void => {
-      acquisition.abort(signal.reason instanceof Error ? signal.reason : abortError(need.system));
-    };
+    const forwardAbort = () => acquisition.abort(signal.reason instanceof Error ? signal.reason : abortError(need.system));
     if (signal.aborted) forwardAbort();
     signal.addEventListener("abort", forwardAbort, { once: true });
-    let expiry: Error | undefined;
     let deadlineMonotonicMs = this.#clock.monotonicMs() + this.#acquireDeadlineMs;
-    const arm = () => this.#scheduler.schedule(
-      deadlineMonotonicMs,
-      () => {
-        expiry = new SessionAcquisitionTimeoutError(need.system, this.#acquireDeadlineMs);
-        acquisition.abort(expiry);
-      },
-    );
+    const arm = () => this.#scheduler.schedule(deadlineMonotonicMs,
+      () => acquisition.abort(new SessionAcquisitionTimeoutError(need.system, this.#acquireDeadlineMs)));
     let handle = arm();
-    // The acquisition runs under the ACQUISITION signal, so a cooperative
-    // login recipe aborts itself at the bound instead of only being raced.
     let staleRequestRecovered = false;
-    const started = this.#getOrStart(need, instance, configFingerprint, browserMode, acquisition.signal, {
-      deadlineMonotonicMs: () => deadlineMonotonicMs,
-      extend: () => {
-        handle.cancel();
-        deadlineMonotonicMs = this.#clock.monotonicMs() + this.#acquireDeadlineMs;
-        handle = arm();
-      },
-      cancel: (reason) => acquisition.abort(reason),
-      claimStaleRequestRecovery: () => {
-        if (staleRequestRecovered) return false;
-        staleRequestRecovered = true;
-        return true;
-      },
-      ...(replacesSessionId === undefined ? {} : { replacesSessionId }),
-    });
     try {
-      return await waitForAcquisition(started, acquisition.signal, need.system);
-    } catch (error) {
-      if (expiry !== undefined) {
-        this.#abandonAcquisition(need.system, started);
-        throw expiry;
+      const pending = session.acquisition;
+      if (pending !== undefined && session.failure === undefined && !closureUnproved(session.state)) {
+        if (!pending.owner.aborted) throw new Error(`${need.system} browser acquisition still has an active owner`);
+        await this.#closeAbandonedAcquisition(need.system, pending, acquisition.signal);
       }
-      throw error;
+      acquisition.signal.throwIfAborted();
+      const started = this.#getOrStart(need, instance, configFingerprint, browserMode, acquisition.signal, {
+        deadlineMonotonicMs: () => deadlineMonotonicMs,
+        extend: () => {
+          handle.cancel();
+          deadlineMonotonicMs = this.#clock.monotonicMs() + this.#acquireDeadlineMs;
+          handle = arm();
+        },
+        cancel: (reason) => acquisition.abort(reason),
+        claimStaleRequestRecovery: () => {
+          if (staleRequestRecovered) return false;
+          staleRequestRecovered = true;
+          return true;
+        },
+        ...(replacesSessionId === undefined ? {} : { replacesSessionId }),
+      });
+      const resource = await waitForAcquisition(started, acquisition.signal, need.system);
+      acquisition.signal.throwIfAborted();
+      return resource;
     } finally {
       handle.cancel();
       signal.removeEventListener("abort", forwardAbort);
+      const pending = session.acquisition;
+      if (pending?.owner === acquisition.signal) {
+        if (acquisition.signal.aborted) this.#abandonAcquisition(need.system, pending);
+        else session.acquisition = undefined;
+      }
     }
   }
 
-  // A late acquisition is uncertain; poison-close its session instead of reusing it.
-  #abandonAcquisition(system: BrowserSystemId, started: Promise<WorkerBrowserResource>): void {
-    void this.#closeAbandonedAcquisition(system, started);
+  #abandonAcquisition(system: BrowserSystemId, pending: PendingAcquisition): void {
+    const session = this.#session(system);
+    void pending.result.catch(observeAbandonedAcquisition).then(async () => {
+      await session.turn;
+      if (session.acquisition !== pending) return;
+      const signal = new AbortController().signal;
+      await this.#withSystemTurn(system, signal, () => this.#closeAbandonedAcquisition(system, pending, signal));
+    });
   }
 
-  async #closeAbandonedAcquisition(
-    system: BrowserSystemId,
-    started: Promise<WorkerBrowserResource>,
-  ): Promise<void> {
-    let resource: WorkerBrowserResource;
+  // The caller holds the system turn through proof of closure.
+  async #closeAbandonedAcquisition(system: BrowserSystemId, pending: PendingAcquisition, signal: AbortSignal): Promise<void> {
+    const session = this.#session(system);
+    if (session.acquisition !== pending) return;
+
+    const resource = await waitForAcquisition(pending.result, signal, system).catch(error => {
+      if (signal.aborted) throw error;
+      // A failed start report can leave the owning acquisition's browser authenticated.
+      return session.state.state === "authenticated" ? heldResource(session) : undefined;
+    });
     try {
-      resource = await started;
-    } catch (error) {
-      // A failed abandoned acquisition already owns cleanup; preserve poison state when that cleanup cannot prove closure.
-      observeAbandonedAcquisition(error);
-      this.#onFailure?.({ system, reason: "abandoned-acquisition-failed" });
-      return;
-    }
-    if (heldResource(this.#session(system)) !== resource) return;
-    try {
-      await this.#withSystemTurn(
-        system,
-        new AbortController().signal,
-        () => this.#closeSystem(system, "poisoned"),
-      );
-    } catch (error) {
-      // Mark poison before closing and clear it only after proven closure; later leases must refuse uncertain ownership.
-      observeAbandonedAcquisition(error);
-      this.#onFailure?.({ system, reason: "abandoned-session-close-failed", sessionId: resource.sessionId });
+      if (resource === undefined || heldResource(session) !== resource) return;
+      await this.#closeSystem(system, "poisoned").catch(error => {
+        observeAbandonedAcquisition(error);
+        this.#onFailure?.({ system, reason: "abandoned-session-close-failed", sessionId: resource.sessionId });
+      });
+    } finally {
+      session.acquisition = undefined;
     }
   }
 
@@ -1028,7 +1033,6 @@ export class WorkerSessionManager {
     }
     const existing = heldResource(session);
     if (existing !== undefined) {
-
       if (existing.instance !== instance
         || existing.configFingerprint !== configFingerprint
         || effectiveResourceBrowserMode(existing, this.#defaultBrowserMode) !== browserMode) {
@@ -1043,10 +1047,10 @@ export class WorkerSessionManager {
         return existing;
       }
     }
-    if (session.acquisition !== undefined) return session.acquisition;
+    signal.throwIfAborted();
     this.#apply(need.system, { type: "launch" });
     const started = this.#openAndLogin(need, instance, configFingerprint, browserMode, signal, envelope);
-    session.acquisition = started;
+    session.acquisition = { owner: signal, result: started };
     try {
       return await started;
     } catch (error) {
@@ -1057,9 +1061,10 @@ export class WorkerSessionManager {
       else if (error instanceof BrowserSessionClosureUnprovedError && heldResource(session) === undefined) {
         this.#loseCustody(need.system, { type: "launch-uncertain" }, error);
       }
+      if (signal.aborted) {
+        this.#onFailure?.({ system: need.system, reason: "abandoned-acquisition-failed" });
+      }
       throw error;
-    } finally {
-      if (session.acquisition === started) session.acquisition = undefined;
     }
   }
 

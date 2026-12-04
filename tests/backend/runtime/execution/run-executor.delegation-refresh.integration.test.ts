@@ -10,6 +10,7 @@ import { authorizeWorkflowDelegationRefresh,assertWorkflowDelegationRefreshAutho
 import { currentDelegationManifests,readDelegationEvidence,readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { childSettledReviewModules,childSettledObservationModules,childRevisedMembershipModules,childRevisedExpiringModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { Plan1Input,Plan1Output,plan1ExpiringFailureStores,plan1ControlledFailureStores,plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
 const world = createDelegationExecutionWorld(childSettledReviewModules);
@@ -145,6 +146,7 @@ it("revises lookup membership after a page retry and reuses only the unchanged r
 for (const scenario of ["blank","group","replace","empty"] as const) it(`authenticates ${scenario} record membership after a page retry`, async () => {
   let fail = true;
   const f = await fixture(plan1ControlledFailureStores(input => fail && input.mode === "fail"),"fail",childRevisedMembershipModules,scenario);
+  const logs = captureLogs(f.database);
   await f.execution.execute(f.run,world.SIGNAL);
   await f.execution.execute(f.run,world.SIGNAL);
   const parent = f.database.authority.runs.get(f.run.envelope.runId); assert.ok(parent?.completion?.kind === "done");
@@ -161,8 +163,8 @@ for (const scenario of ["blank","group","replace","empty"] as const) it(`authent
   assert.equal(revised.children.length,scenario === "empty" ? 0 : 1);
   assert.notEqual(revised.invocationCommandId,original.invocationCommandId);
   assert.equal(revised.manifest.revision?.previousManifestId,original.manifest.manifestId);
-  const joinEnds = f.database.authority.timelineEvents.page({ runId: parent.envelope.runId, limit: 1000 }).flatMap(({ payload }) =>
-    payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task" && payload.event.spanPath.startsWith(`${parent.envelope.traceId}/lookups#`) ? [payload.event] : []);
+  const joinEnds = logs.timeline().flatMap(({ scope, payload }) =>
+    scope.kind === "run" && scope.runId === parent.envelope.runId && payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task" && payload.event.spanPath.startsWith(`${parent.envelope.traceId}/lookups#`) ? [payload.event] : []);
   assert.deepEqual(joinEnds.map(end => end.outcome),["done",scenario === "empty" ? "skipped" : "done"],"each lookups manifest records its own settlement once");
   assert.equal(joinEnds[0]?.ts,joinEnds[1]?.ts,"the refreshed manifest settles at the same instant as the earlier one");
   assert.deepEqual(joinEnds.map(end => end.spanPath.slice(end.spanPath.lastIndexOf("#join-") + "#join-".length)),[original.manifest.manifestId,revised.manifest.manifestId]);

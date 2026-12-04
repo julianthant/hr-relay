@@ -2,6 +2,7 @@ import type {
   ActivityPeopleTotal,
   ActivityReportWire,
 } from "../../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../../rules/activity/activity-stats.js";
 import { plural } from "../shared/status/format.js";
 
 /** The activity report's range vocabulary — the one shape the URL carries. */
@@ -47,23 +48,9 @@ export function resolveActivityWho(
   return {
     runId,
     name: { state: "present", value: row.displayName.state === "present" ? row.displayName.value : row.title },
-    workflowLabel: registration?.state === "registered" ? registration.label : row.workflowId,
+    workflowLabel: activityWorkflowLabel(registration),
     traceId: row.traceId,
   };
-}
-
-/** The compact people-axis phrase shared by the panel header and its tiles. */
-export function activityPeopleMeta(people: ActivityPeopleTotal): string {
-  return people.state === "present"
-    ? plural(people.distinct, "distinct person", "distinct people")
-    : "distinct people unavailable";
-}
-
-/** A tile note whose absent arm can never be mistaken for a measured zero. */
-export function activityPeopleNote(people: ActivityPeopleTotal): string {
-  return people.state === "present"
-    ? `${plural(people.distinct, "distinct person", "distinct people")} touched`
-    : "Distinct people unavailable";
 }
 
 /** The Runs tile's explanation of the server-internal people count. */

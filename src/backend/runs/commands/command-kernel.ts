@@ -1,3 +1,4 @@
+import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../../models/config/dashboard-workflow-sources.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import { AssistantActionManifestSchema } from "../../../models/profiles/assistant-permissions.js";
@@ -27,7 +28,7 @@ import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
-import { lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, resolveDescriptorOrReject, type WorkflowDescriptorResolver } from "./run-command-context.js";
+import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
 import { executeBump, executeCancel, executeDelete, executePresentation, executeRetry } from "./run-lifecycle-commands.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, readStartPlan, type RunConfigIdentity } from "./start-command.js";
@@ -75,7 +76,7 @@ export interface CommandKernelDependencies {
   readonly authorityInstallationId?: string;
   readonly prepareAssistantModelPreference?: (request: z.infer<typeof AssistantModelPreferenceCommandRequestSchema>) => Promise<() => true>;
   readonly assistantSurface?: () => readonly Readonly<{ method: string; path: string }>[];
-  readonly workflowSources?: Readonly<Record<string, "served" | "hidden">>;
+  readonly workflowSources?: WorkflowSourcePolicy;
   /** The pinned assistant workflow facts; a change stales every outstanding assistant proposal. */
   readonly assistantFactsSha256?: () => string;
   readonly assistantRevalidate?: (command: CommandRequest) => void;
@@ -140,6 +141,7 @@ function dispatchActive(
       const changes: VersionChange[] = [];
       for (const run of active) {
         if (run.lifecycle.state === "parked-write") continue;
+        requireStoredRunWorkflow(dependencies, request, run);
         const next = lifecycleRun(request, dependencies.lifecycle.pause({
           commandId: lifecycleCommandId("application-pause", { commandId: request.commandId, runId: run.envelope.runId }),
           runId: run.envelope.runId, expectedVersion: run.version,
@@ -161,8 +163,7 @@ function dispatchActive(
       if (request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
       const current = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
       if (current === undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-      const descriptors = dependencies.readableDescriptors ?? dependencies.descriptors;
-      const descriptor = resolveDescriptorOrReject({ ...dependencies, descriptors }, request, current.run.envelope.workflow);
+      const descriptor = requireOcrReviewDescriptor(dependencies, repositories, request, current.run);
       requireDescriptorMatchesEnvelope(request, descriptor, current.run);
       if (readOcrSnapshotsAuthority(repositories, current).length > 0) throw new OcrReviewRefusedError();
       if (current.revision.revision !== request.target.expectedRevision) conflict(request, current.revision.revision, ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
@@ -182,6 +183,8 @@ function dispatchActive(
         case "pause":
         case "resume": {
           const current = requireRun(repositories, request, request.target.runId);
+          if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
+          requireStoredRunWorkflow(dependencies, request, current);
           const resumeEvidence = request.type === "resume" ? captureDelegationResume(repositories, current.envelope.runId) : [];
           if (resumeEvidence === undefined) reject(request, "policy-refused", "Child retries must settle before resuming their parent.");
           const next = lifecycleRun(request, dependencies.lifecycle[request.type === "pause" ? "pause" : "resumePaused"]({
@@ -201,6 +204,7 @@ function dispatchActive(
         case "rename": return executePresentation(dependencies, repositories, request, now);
         case "resolve-workbook-reference-row": {
           if (dependencies.workbookRows?.resolveReference === undefined) return reject(request, "capability-unavailable", "Workbook reference row choices are unavailable.");
+          requireStoredRunWorkflow(dependencies, request, requireRun(repositories, request, request.target.runId));
           const result = dependencies.workbookRows.resolveReference(repositories, request, now);
           if ("state" in result) return applied(request, [{ family: "gate", runId: request.target.runId, gateId: request.target.gateId }, runTarget(request.target.runId)], []);
           return executeResolveGate(dependencies, repositories, {
@@ -210,7 +214,7 @@ function dispatchActive(
           }, now, "workbook-reference");
         }
         case "resolve-workbook-row": {
-          requireRun(repositories, request, request.target.runId);
+          requireStoredRunWorkflow(dependencies, request, requireRun(repositories, request, request.target.runId));
           if (dependencies.workbookRows === undefined) return reject(request, "capability-unavailable", "Workbook row choices are unavailable.");
           dependencies.workbookRows.resolve(repositories, request);
           return applied(request, [runTarget(request.target.runId)], []);
@@ -242,7 +246,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
     if (family === "settings") return dependencies.settings !== undefined;
     if (family === "failure-resolution") return dependencies.failureResolution !== undefined;
     if (family === "start" || family === "intake") return dependencies.workflowSources !== undefined
-      && Object.entries(dependencies.workflowSources).some(([id, source]) => source === "served" && dependencies.descriptors.resolve(id) !== undefined
+      && Object.entries(dependencies.workflowSources).some(([id, source]) => (family === "start" ? servesWorkflowRuns(source) : source === "served") && dependencies.descriptors.resolve(id) !== undefined
         && (family !== "intake" || dependencies.intakeProjections.resolve(id) !== undefined));
     return true;
   });

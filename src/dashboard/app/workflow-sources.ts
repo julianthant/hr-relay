@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import { z } from "zod";
 import type { BulkBatchOutcome } from "./commands/bulk-dispatch.js";
 import type { CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
 import type { DashboardClient } from "../client/index.js";
@@ -16,17 +15,26 @@ import type { SessionsHarness } from "../surfaces/sessions/use-sessions.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { DashboardActionHandler } from "../surfaces/shared/actions/actions.js";
 import type { ActivityReportHook } from "../surfaces/activity/activity.js";
+import { WorkflowSourcePolicySchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
 
-/** "hidden" workflows run and serve data for their host but have no catalog, queue or assistant entry. */
-export type WorkflowSource = "served" | "hidden";
-export type WorkflowSourcePolicy = Readonly<Record<string, WorkflowSource>>;
+export type { WorkflowSource, WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
+export { servesWorkflowRuns } from "../../models/config/dashboard-workflow-sources.js";
 
-export const WORKFLOW_SOURCES = Object.freeze(z.record(z.string(), z.enum(["served", "hidden"])).parse(configuredSources));
+export const WORKFLOW_SOURCES = Object.freeze(WorkflowSourcePolicySchema.parse(configuredSources));
+
+export function readWorkflowSource(id: string, policy: WorkflowSourcePolicy): WorkflowSource | "unavailable" {
+  return Object.hasOwn(policy, id) ? policy[id] ?? "unavailable" : "unavailable";
+}
 
 export function workflowSource(id: string, policy: WorkflowSourcePolicy = WORKFLOW_SOURCES): WorkflowSource {
-  const source = policy[id];
-  if (source === undefined) throw new Error(`WORKFLOW_SOURCE_UNDECLARED: ${id}`);
+  const source = readWorkflowSource(id, policy);
+  if (source === "unavailable") throw new Error(`WORKFLOW_SOURCE_UNDECLARED: ${id}`);
   return source;
+}
+
+export function storedRunWorkflowSource(row: QueueSurfaceWire, policy: WorkflowSourcePolicy): WorkflowSource | "unavailable" {
+  if (row.workflowUnavailable === true) return "unavailable";
+  return row.parent === null ? readWorkflowSource(row.workflowId, policy) : "served";
 }
 
 export type RunNavigationContext = Readonly<{ client: DashboardClient; day: string; rows: readonly QueueSurfaceWire[]; canSelectWorkflowId: (id: string) => boolean; canOpenRegisteredWorkflow: (id: string, row: QueueSurfaceWire) => boolean }>;

@@ -26,17 +26,15 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes, lifecycle, debugEvents } = input;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
 
-  // Ordinary timeline and notes retain their 30-day append-day window, unpinned debug entries their shorter one.
-  // Confirmed operation events remain until explicit owner deletion.
+  // Log rows keep their 30-day append-day window, unpinned debug entries their shorter one; the log writer removes them.
+  // Run evidence in state.db remains until its run is deleted.
   const cutoff = (days: number) => localDatePart(new Date(clock.nowMs() - days * 24 * 60 * 60 * 1000));
-  const pruneTimeline = () => database.authority.timelineEvents.pruneBefore(cutoff(EVENT_STREAM_RETENTION_DAYS));
-  const pruneDebug = () => database.authority.timelineEvents.pruneDebugBefore(cutoff(DEBUG_EVENT_RETENTION_DAYS));
-  pruneTimeline();
-  pruneDebug();
+  const pruneLogs = () => { database.authority.timelineEvents.pruneLogs({
+    timelineBefore: cutoff(EVENT_STREAM_RETENTION_DAYS), debugBefore: cutoff(DEBUG_EVENT_RETENTION_DAYS) }); };
+  pruneLogs();
 
-  const reportRetentionFailure = (area: string, error: unknown) => debugEvents.emit({
+  const reportRetentionFailure = (area: string) => debugEvents.emit({
     category: "boot", phase: "failed", correlationId: randomUUID(), area, reason: "purge-failed",
-    message: error instanceof Error ? error.message : String(error),
   });
   const retention = createDiagnosticRetentionSweep({ authority: database.authority, clock, lifecycle });
   const sweepDiagnostics = () => {
@@ -59,18 +57,13 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
         return true;
       });
       retention.sweep(eligible);
-    } catch (error) {
-      reportRetentionFailure("diagnostic-retention", error);
+    } catch {
+      reportRetentionFailure("diagnostic-retention");
     }
   };
   sweepDiagnostics();
   const diagnosticRetentionTimer = setInterval(() => {
-    try {
-      if (pruneTimeline() > 0) projection.rebuildFromTimeline();
-    } catch (error) {
-      reportRetentionFailure("timeline-retention", error);
-    }
-    try { pruneDebug(); } catch (error) { reportRetentionFailure("debug-retention", error); }
+    try { pruneLogs(); } catch { reportRetentionFailure("log-retention"); }
     sweepDiagnostics();
   }, RETENTION_SWEEP_MS);
   diagnosticRetentionTimer.unref();
@@ -78,9 +71,9 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
 
   // Capture positions before the initial fold so a peer commit during startup remains visible.
   const workerTables = ["runs", "deleted_runs", "worker_slots", "worker_pools", "run_batches", "auth_leases", "write_intents"] as const;
-  const revision = database.trackAuthorityTables(["timeline_events", ...workerTables], "poll-hint");
+  const revision = database.trackAuthorityTables(["run_evidence", ...workerTables], "poll-hint");
   const workerRevision = database.trackAuthorityTables(workerTables, "poll-hint");
-  const startupTimelineRevision = database.trackAuthorityTables(["timeline_events"], "poll-hint");
+  const startupTimelineRevision = database.trackAuthorityTables(["run_evidence"], "poll-hint");
   let key: ReturnType<AuthorityDatabase["capturedChangeKey"]> | { state: "retry" } = database.pollCapturedChangeKey();
   const startupWorkers = workerRevision();
   let startupTimeline = startupTimelineRevision();

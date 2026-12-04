@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
@@ -64,7 +65,7 @@ function heldDescriptor(id: string) {
 }
 const descriptor = heldDescriptor("separations");
 
-const disposers: (() => Promise<void>)[] = [];
+const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); });
 function screenshotFor(clock: Clock, sessionId: BrowserSessionId) {
   return async () => ({ state: "available" as const, sessionId, pageVersion: 1, observedAt: clock.now().toISOString(),
@@ -76,6 +77,8 @@ async function fixture(rows: number, workflowId: string = descriptor.id) {
   const clock = manualClock(new Date(NOW));
   const opened = await openBoundDatabaseFixture("parked-read-check", clock, undefined, undefined, undefined, undefined, profileFixtures.create);
   disposers.push(() => opened.close());
+  const logs = bindFixtureLogFiles(opened.database, opened.profile);
+  disposers.push(() => logs.close());
   const template = RunRecordSchema.parse(writeFixtureQueuedRun());
   const queued = RunRecordSchema.parse({ ...template, envelope: { ...template.envelope, workflow: active.id, descriptorVersion: active.version,
     contractFingerprint: active.contractFingerprint, resolvedInstance: { ucpath: "prod" }, dryRun: false },
@@ -112,7 +115,7 @@ async function fixture(rows: number, workflowId: string = descriptor.id) {
   assert.equal(parked.state, "applied");
   const run = authority.runs.get(owner.envelope.runId); assert.ok(run);
   const attempt = authority.writeAttempts.get(UUID_5); assert.ok(attempt?.outcome.state === "parked");
-  const timeline = authority.timelineEvents;
+  const timeline = { ...authority.timelineEvents, ...logs.reader };
   const repositories = authority;
   const identity = opened.database.getMeta(); assert.ok(identity.installationId && identity.profileId);
   const target = ParkedWriteCheckTargetSchema.parse({ workerId: claim.workerId, lifetimeId: UUID_1, expectedVersion: 1,

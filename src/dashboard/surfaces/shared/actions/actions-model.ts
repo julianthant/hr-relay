@@ -59,6 +59,8 @@ export function outcomeAction(actions: readonly ActionDescriptorWire[]): ActionD
 export interface CommandResultFeedEntry {
   readonly id: string;
   readonly targetRunId: string;
+  /** The day the command ran: the run's own partition day. */
+  readonly partitionDay: string;
   readonly expectedVersion: number;
   readonly subject: string;
   readonly workflowLabel: string;
@@ -71,6 +73,7 @@ export interface CommandResultFeedEntry {
 export function commandResultFeedEntry(input: {
   readonly settlement: CommandSettlement;
   readonly targetRunId: string;
+  readonly partitionDay: string;
   readonly expectedVersion: number;
   /** The result's own durable identity. A replay deliberately replaces the
  * same feed card rather than looking like a second refusal. */
@@ -85,6 +88,7 @@ export function commandResultFeedEntry(input: {
   return {
     id: input.commandId,
     targetRunId: input.targetRunId,
+    partitionDay: input.partitionDay,
     expectedVersion: input.expectedVersion,
     subject: input.subject,
     workflowLabel: input.workflowLabel,

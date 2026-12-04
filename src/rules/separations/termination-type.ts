@@ -3,10 +3,10 @@ import { z } from "zod";
 
 /** The UCPath termination template the transaction is filed under. */
 export const UcpathTerminationTemplateSchema = z.enum(["UC_VOL_TERM", "UC_INVOL_TERM"]);
-export type UcpathTerminationTemplate = z.infer<typeof UcpathTerminationTemplateSchema>;
+type UcpathTerminationTemplate = z.infer<typeof UcpathTerminationTemplateSchema>;
 
 export const TerminationClassificationSchema = z.enum(["voluntary", "involuntary"]);
-export type TerminationClassification = z.infer<typeof TerminationClassificationSchema>;
+type TerminationClassification = z.infer<typeof TerminationClassificationSchema>;
 
 /** Preserve exact DOM option order, including the blank option, to detect a different control. */
 export const KUALI_TERMINATION_TYPE_OPTIONS: readonly string[] = Object.freeze([
@@ -81,7 +81,7 @@ const TERMINATION_TYPE_MAP: Readonly<Record<string, TerminationTypeEntry>> = Obj
   "Appointment Expired": involuntary("Appointment Expired"),
 });
 
-export const TerminationTypeResolutionSchema = z.discriminatedUnion("state", [
+const TerminationTypeResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("resolved"),
     /** The Kuali option text this resolution was keyed by, verbatim. */
@@ -99,7 +99,7 @@ export const TerminationTypeResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type TerminationTypeResolution = z.infer<typeof TerminationTypeResolutionSchema>;
+type TerminationTypeResolution = z.infer<typeof TerminationTypeResolutionSchema>;
 
 /** Resolve one verbatim Kuali termination type; EXACT match only — nothing trims, lowercases, or normalizes before matching, so there is no second, quieter fuzzy match. */
 export function resolveTerminationType(terminationType: string): TerminationTypeResolution {
@@ -148,7 +148,7 @@ export function auditTerminationTypeMapCoverage(): readonly string[] {
   return issues;
 }
 
-export const TerminationTypeOptionAuditSchema = z.discriminatedUnion("state", [
+const TerminationTypeOptionAuditSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("matches") }),
   z.strictObject({
     state: z.literal("drifted"),
@@ -157,7 +157,7 @@ export const TerminationTypeOptionAuditSchema = z.discriminatedUnion("state", [
     reordered: z.boolean(),
   }),
 ]);
-export type TerminationTypeOptionAudit = z.infer<typeof TerminationTypeOptionAuditSchema>;
+type TerminationTypeOptionAudit = z.infer<typeof TerminationTypeOptionAuditSchema>;
 
 /** Compare the option list a run actually observed against the captured one, so the FIRST run that stands in front of a changed control refuses and names the difference — including a pure REORDER. */
 export function auditTerminationTypeOptionList(

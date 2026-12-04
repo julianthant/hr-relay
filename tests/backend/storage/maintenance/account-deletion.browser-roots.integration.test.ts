@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -37,11 +37,11 @@ async function fixture(commands = false) {
     hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   const retainedBrowsers: BrowserRoot[] = [];
   async function signup(email: string) {
-    const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
       password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() })));
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("actual signup required");
     if (commands) {
-      const context = runtime.selectedContext(active.token), profileRoot = join(context.admission.stateRoot, "browsers");
+      const context = runtime.storage.selectedContext(active.token), profileRoot = join(context.admission.stateRoot, "browsers");
       const capability = admitCommandBrowser(context.admission, { profileRoot, commandId: randomUUID(), requestDigest: "a".repeat(64) });
       const directory = commandProfileDirectory(profileRoot), roots = createBrowserRoots(context.admission);
       const input = { profileId: active.profileId, profileRoot, profileDirectory: directory,
@@ -53,16 +53,16 @@ async function fixture(commands = false) {
       await roots.withUnused(directory, { signal: new AbortController().signal, async probe() {} }, async ({ remove }) => { remove(); }, input);
       fs.rmdirSync(join(profileRoot, "commands"));
     }
-    await runtime.drainForLogout(active.token);
-    const pending = runtime.session.logOut(active.token, { at: systemClock.now().toISOString() });
+    await runtime.logout.drainForLogout(active.token);
+    const pending = runtime.storage.session.logOut(active.token, { at: systemClock.now().toISOString() });
     if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("actual logout required");
-    await runtime.awaitClosurePreparation(active.profileId);
-    assert.equal(runtime.session.resumeLogout(pending.operationId).state, "signed-out");
+    await runtime.logout.awaitClosurePreparation(active.profileId);
+    assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
     return { profileId: active.profileId, operationId: pending.operationId };
   }
   const other = await signup("other@ucsd.edu"), target = await signup("fixture@ucsd.edu");
   let closed = false;
-  const stop = async () => { if (!closed) { await runtime.close(); machine.release(); closed = true; } };
+  const stop = async () => { if (!closed) { await runtime.logout.close(); machine.release(); closed = true; } };
   return { workspace, stateRoot, runtime, other, target, root: join(stateRoot, "profiles", target.profileId), otherRoot: join(stateRoot, "profiles", other.profileId),
     retainedBrowsers, browserPath: join(stateRoot, "machine", "browser-roots.json"), journal: join(workspace, ".tracker", "control", "account-deletion.json"),
     get machine() { return machine; }, stop,
@@ -87,7 +87,7 @@ for (const partial of [false, true]) it(`continues a captured predecessor deleti
     return unlink(path);
   }); syncBuiltinESMExports();
   try {
-    assert.throws(() => f.runtime.session.deleteLoggedOutAccount(f.target.operationId)); assert.ok(boundary);
+    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.target.operationId)); assert.ok(boundary);
     spy.mockRestore(); syncBuiltinESMExports();
     const captured = AccountDeletionSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
     assert.equal(captured.pending, true); assert.equal(captured.cursor, 0); assert.equal(existsSync(boundary), !partial);

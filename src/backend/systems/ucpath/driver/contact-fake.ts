@@ -8,10 +8,16 @@ import { UcpathContactRefusedError } from "../../../../models/systems/ucpath/eme
 import type { UcpathEmergencyContactDriver } from "../../../../models/ui/ucpath-emergency-contact.js";
 
 export function deterministicContactOperations(port?: UcpathContactPagePort, save?: UcpathContactSavePort): UcpathEmergencyContactDriver {
-  return createContactOperations(async () => {
+  const operations = createContactOperations(async () => {
     if (port === undefined) throw new Error("UCPath fixture requires explicit contact page observations");
     return port;
   }, save);
+  return {
+    ...operations,
+    async readContactsWithOtherPhones() {
+      throw new Error("UCPath fixture requires explicit Other Phone Numbers observations");
+    },
+  };
 }
 
 export function createDeterministicUcpathContactPage(options: Readonly<{

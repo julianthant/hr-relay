@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { attemptUnresolved } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import { listedAhead, upsertListedRow, NotificationWireSchema, type NotificationWire } from "../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
+import { listedAhead, upsertListedRow, NotificationWireSchema, type NotificationWire } from "../../models/dashboard/notification-wire.js";
 import type { NotificationArrival } from "../../models/dashboard/subscription.js";
 import type { HeldNotificationStatus } from "../client/subscriptions/row-store.js";
 import type { NotificationCollectionTarget } from "../../models/notifications/notifications.js";
@@ -72,7 +73,8 @@ const historyKey = (row: ListedRow, key: string) => row.readOnlyHistory === true
 function foldKey(row: ListedRow): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  if (row.trigger === "failed" && row.context.state === "available") return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${notificationDetail(row) ?? ""}`;
+  // Unavailable workflows share one label, so their failures fold per run.
+  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${notificationDetail(row) ?? ""}`;
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
 

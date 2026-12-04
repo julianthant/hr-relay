@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { ActorIdSchema, LocalDateSchema, FingerprintSchema, ProjectionCursorSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { DashboardWireVersionSchema, ProjectionGenerationSchema, RowRevisionSchema, WireErrorSchema } from "./primitives.js";
-import { DashboardDayWireSchema, NotificationWireSchema, QueueSurfaceWireSchema, type NotificationWire } from "./projection.js";
+import { DashboardDayWireSchema, QueueSurfaceWireSchema } from "./projection.js";
+import { NotificationWireSchema, type NotificationWire } from "./notification-wire.js";
 import { NativeRunEventWireSchema, NotePageSchema, NoteWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "./run-detail.js";
 import { NotificationObservationStatusSchema } from "../notifications/notifications.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../notifications/notification-target.js";

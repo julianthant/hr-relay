@@ -4,8 +4,8 @@ import { describe,it } from "vitest";
 import {
 CANONICAL_FIELDS,
 CANONICAL_FIELD_IDS,
-normalizeHeader,
 } from "../../../src/models/fields/registry.js";
+import { normalizeHeader } from "../../../src/models/fields/header.js";
 
 describe("ref data-intake-and-edit-data §1 canonical field registry shape", () => {
   it("exposes one entry per declared id, keyed by that id", () => {

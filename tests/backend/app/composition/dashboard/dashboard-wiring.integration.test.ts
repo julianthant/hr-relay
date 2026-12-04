@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
-import { DashboardWorkflowSourceRefusedError } from "../../../../../src/backend/app/composition/dashboard/dashboard-wiring.js";
+import { DashboardWorkflowSourceRefusedError } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 
 const configured = vi.hoisted(() => {
@@ -30,3 +30,10 @@ for (const value of ["mock", "visible"]) it(`dashboard start refuses a "${value}
     return true;
   });
 });
+
+it.each([["separations", "assistant-only"], ["ucpath-check", "served"]])(
+  "refuses source %s=%s when it disagrees with Assistant-only admission", async (workflowId, value) => {
+    configured.sources[workflowId] = value;
+    await assert.rejects(startAdmissionFixture(), { name: "DashboardWorkflowSourceRefusedError", workflowId, value });
+  },
+);

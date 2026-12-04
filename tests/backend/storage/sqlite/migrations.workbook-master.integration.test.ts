@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { SQLITE_MIGRATIONS } from '../../../../src/backend/storage/sqlite/migrations.js';
-import { createWorkbookLibraryRepository, WORKBOOK_MASTER_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_MASTER_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 
 const at = '2026-11-02T00:00:00.000Z';
 const databases: DatabaseSync[] = [];

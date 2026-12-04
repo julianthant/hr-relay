@@ -4,7 +4,7 @@ import type { PublicProfileState } from "../../../models/profiles/public-profile
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { Check, CircleDashed, CircleHelp, PanelTop, PanelTopClose, TriangleAlert, KeyRound, LoaderCircle, X } from "lucide-react";
-import { duoMethodLabels, duoSummary, signInSentence, useDuoBrowser, useWaitStage, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoMethodLabels, duoSummary, profileFailureSentence, signInSentence, useDuoBrowser, useWaitStage, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
 import "./onboarding.css";
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, SecretField } from "../../ds/ui.js";
 import { AppLockup } from "./app-lockup.js";
@@ -44,7 +44,9 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   useEffect(() => { const lifetime = submitted; submitted.current++; setBusy(false); setCompletionUnknown(false); return () => { lifetime.current++; }; }, [draft?.operationId]);
   const [loginError, setLoginError] = useState("");
   const [dismissed, setDismissed] = useState<string>();
-  const error = loginError || problem || (signInProblem !== dismissed ? signInProblem : undefined);
+  /** The answer to the last sign-in; `problem` still applies beside it. */
+  const formError = loginError || (signInProblem !== dismissed ? signInProblem : undefined);
+  const error = loginError || problem || formError;
   const clearError = () => { setLoginError(""); setDismissed(signInProblem); };
   const focusPassword = useRef(false);
   const [resuming, setResuming] = useState(resumable);
@@ -188,7 +190,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
             }
             if (result.state === "cancelling" || result.state === "refused" && result.code === "PROFILE_LOGOUT_BLOCKED") return;
             if (signup || result.state !== "active") {
-              setLoginError(signInSentence(result.state === "refused" || result.state === "error" ? result.code : "PROFILE_LOGOUT_BLOCKED"));
+              setLoginError(result.state === "refused" || result.state === "error" ? profileFailureSentence(result) : operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
               if (!signup) { setForms(current => ({ ...current, login: { ...current.login, password: "" } })); focusPassword.current = true; }
               return;
             }
@@ -201,7 +203,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
           {signup && !ucpath && <div className="name-row">{field("firstName", "First name", "text", "given-name")}{field("lastName", "Last name", "text", "family-name")}</div>}
           {!ucpathStep && <>{field("email", "Work email", "email", "username")}{field("password", "Password", "password", signup ? "new-password" : "current-password")}</>}
           {ucpathStep && <>{field("ucpathUsername", "UCPath username", "text", "off")}{field("ucpathPassword", "UCPath password", "password", "off")}</>}
-          <p className="form-error" role="alert">{error}</p>{ucpathStep ? <footer className="actions"><Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={() => { clearError(); setUcpath(false); }}>Back</Button>{submitButton}</footer> : submitButton}
+          {problem && <p className="form-error" role="alert">{problem}</p>}<p className="form-error" role="alert">{formError}</p>{ucpathStep ? <footer className="actions"><Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={() => { clearError(); setUcpath(false); }}>Back</Button>{submitButton}</footer> : submitButton}
         </form><div className="switch-row"><span>{signup ? "Already have a profile?" : "New to Relay?"}</span><a tabIndex={0} className="text-link" aria-disabled={submitting || undefined} href={`?onboarding=${signup ? "login" : "signup"}`} onClick={async event => { event.preventDefault(); await navigate(signup ? "login" : "signup"); }}>{signup ? "Log in" : "Sign up"}</a></div></> : step === "duo" ? <>
           <ul className="method-list" aria-label="Duo methods"><li><span className="method-name"><KeyRound className="icon" aria-hidden />Security key</span><DuoMethodPill state={keyState ?? (methods.key ? "complete" : "idle")} /></li></ul>
           <p className="sr-only" role="status">{duoSummary(methods, draft)}</p>{error && setupWindow?.state !== "failed" && !port.unavailable && <p className="form-error" role="alert">{error}</p>}{setupWindow && <div className="window-state" role={setupWindow.state === "failed" ? "alert" : "status"}><WindowIcon className="icon" aria-hidden /><div><strong>{windowTitle}</strong>{windowDescription && <p>{windowDescription}</p>}</div></div>}<footer className="actions"><Button variant="ghost" size="lg" disabled={submitting || completionUnknown || (draft === undefined || port.unavailable)} aria-busy={cancelInFlight.current || undefined} onClick={event => requestCancellation("login", event.currentTarget)}>{cancelInFlight.current && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{cancelInFlight.current ? "Cancelling…" : "Cancel sign-up"}</Button>{keyAdded && reopen && <Button variant="secondary" size="lg" disabled={opening || submitting || recoveryBlocked} onClick={() => browser.open(true)}>Reopen</Button>}<Button variant="primary" size="lg" type="button" aria-busy={opening || keyAdded && finishing || undefined} disabled={submitting || (keyAdded ? completionUnknown : recoveryBlocked) || opening || keyAdded && port.unavailable} onClick={() => keyAdded ? finish() : browser.open(reopen)}>{(opening || keyAdded && finishing) && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{keyAdded ? finishing ? "Finishing…" : "Finish setup" : opening ? setupWindow?.state === "reopening" ? "Reopening…" : "Opening…" : reopen ? "Reopen" : "Show window"}</Button></footer>

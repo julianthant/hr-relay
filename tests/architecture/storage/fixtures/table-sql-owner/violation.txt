@@ -1,0 +1,11 @@
+const externalRead = `SELECT id FROM /* join metadata */ main."FIXTURE_ROWS"`;
+const orphan = "CREATE TEMP TABLE unowned_rows(id INTEGER)";
+const rename = "ALTER TABLE fixture_rows RENAME TO unowned_replacement";
+const batched = "PRAGMA query_only=ON; /* next statement */ BeGiN transaction";
+const savepoint = `SAVEPOINT ${name}`;
+const dynamic = `SELECT * FROM ${table} WHERE id=?`;
+const ddl = "CREATE INDEX fixture_idx ON fixture_rows(id)";
+const foreignKey = "CREATE TABLE new_child(id REFERENCES [fixture_rows](id))";
+const commaJoin = "SELECT * FROM json_each(?), fixture_rows";
+const splitSql = "select * fr" + "om another_unowned_table";
+const triggerThenBegin = "CREATE TRIGGER fixture_capture AFTER INSERT ON fixture_rows BEGIN SELECT 1; END; BEGIN";

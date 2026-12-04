@@ -23,6 +23,7 @@ function isNetworkOwner(path: string): boolean {
   if (path.startsWith("src/backend/processing/providers/")) return true;
   // The ChatGPT account service owns OAuth loopback and bounded OpenAI transport.
   if (path === "src/backend/accounts/chatgpt-account-service.ts") return true;
+  if (path === "src/backend/accounts/assistant-api-key-account.ts") return true;
   // The local Vite probe checks the dashboard's owned development server; it
   // is a host resource, not a provider adapter.
   if (path === "src/backend/app/host/local-vite-probe.ts") return true;
@@ -169,6 +170,7 @@ describe("provider capability boundary", () => {
       gitVisibleFiles(["src/backend/processing/providers"]).map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/")),
       [
         "src/backend/processing/providers/chatgpt-ocr-adapter.ts",
+        "src/backend/processing/providers/chatgpt-ocr-policy.ts",
         "src/backend/processing/providers/geocode-adapters.ts",
         "src/backend/processing/providers/nominatim-owner.ts",
         "src/backend/processing/providers/ocr-approved-snapshot-adapter.ts",
@@ -239,6 +241,7 @@ describe("provider capability boundary", () => {
     const path = resolve(root, "src/backend/processing/ocr/tasks/bad.ts");
     const accountOwner = resolve(root, "src/backend/accounts/chatgpt-account-service.ts");
     const accountSibling = resolve(root, "src/backend/accounts/chatgpt-account-service-peer.ts");
+    const apiKeySibling = resolve(root, "src/backend/accounts/assistant-api-key-account-peer.ts");
     try {
       mkdirSync(dirname(path), { recursive: true });
       mkdirSync(dirname(accountOwner), { recursive: true });
@@ -248,6 +251,7 @@ describe("provider capability boundary", () => {
       );
       writeFileSync(accountOwner, 'import "node:https";\nexport async function request() { return fetch("https://example.invalid"); }\n');
       writeFileSync(accountSibling, 'import "node:https";\nexport async function request() { return fetch("https://example.invalid"); }\n');
+      writeFileSync(apiKeySibling, 'export async function request() { return fetch("https://example.invalid"); }\n');
       const issues = auditProviderCapabilityBoundary(root).join("\n");
       assert.match(issues, /raw network\/provider module/);
       assert.match(issues, /raw fetch/);
@@ -255,6 +259,7 @@ describe("provider capability boundary", () => {
       assert.doesNotMatch(issues, /chatgpt-account-service\.ts:/);
       assert.match(issues, /chatgpt-account-service-peer\.ts: raw network\/provider module/);
       assert.match(issues, /chatgpt-account-service-peer\.ts: raw fetch/);
+      assert.match(issues, /assistant-api-key-account-peer\.ts: raw fetch/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

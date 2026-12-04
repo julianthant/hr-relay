@@ -120,22 +120,16 @@ function delegationJoin(...args: Parameters<typeof resolveDelegationEvidenceOutp
   }
 }
 
-/** Transaction nodes whose prepare task span ended done in this run; the timeline keeps it even when execution refused before the fence. */
+/** Transaction nodes whose prepare step finished done in this run; the run's step facts keep it even when execution refused before the fence. */
 function preparedBySpan(repositories: AuthorityDatabase["authority"], run: RunRecord, nodes: readonly RuntimeFlowNode[]): ReadonlySet<string> {
   const prefixes = new Map(nodes.flatMap((node) => node.kind === "transaction" ? [[`${run.envelope.traceId}/${String(node.id)}/prepare#`, String(node.id)] as const] : []));
   const prepared = new Set<string>();
   if (prefixes.size === 0) return prepared;
-  for (let after = 0; ;) {
-    const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: 1000 });
-    for (const record of page) {
-      const event = record.payload.kind === "span" ? record.payload.event : undefined;
-      if (event?.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") continue;
-      for (const [prefix, nodeId] of prefixes) if (event.spanPath.startsWith(prefix)) prepared.add(nodeId);
-    }
-    const last = page.at(-1);
-    if (page.length < 1000 || last === undefined) return prepared;
-    after = last.cursor;
+  for (const { fact } of repositories.runStateFacts.list(run.envelope.runId)) {
+    if (fact.kind !== "step-finished" || fact.outcome !== "done") continue;
+    for (const [prefix, nodeId] of prefixes) if (fact.execution.startsWith(prefix)) prepared.add(nodeId);
   }
+  return prepared;
 }
 
 function unitKey(nodeId: string, phase?: "prepare" | "commit"): string { return phase === undefined ? nodeId : `${nodeId}#${phase}`; }
@@ -152,8 +146,6 @@ function childUnitFacts(repositories: AuthorityDatabase["authority"], descriptor
   const failureId = run.lifecycle.state === "terminal" ? run.lifecycle.failureId : undefined;
   const failed = failureId === undefined ? undefined : repositories.failures.listByRun(runId).find((failure) => failure.failureId === failureId)?.nodeId;
   const intents = repositories.writeIntents.listByRun(runId);
-  const settledTasks = new Set(intents.filter(({ status }) => status === "committed" || status === "observed-present").map(({ taskId }) => String(taskId)));
-  const preparedTasks = new Set(intents.map(({ taskId }) => String(taskId)));
   const result = repositories.runResults.get(runId);
   const previews = new Map((result === undefined ? undefined : readRunPreviewResult(result))?.steps
     .flatMap((step) => step.state === "transaction-preview" ? [[String(step.nodeId), step.preview.outcome.state] as const] : []));
@@ -171,10 +163,12 @@ function childUnitFacts(repositories: AuthorityDatabase["authority"], descriptor
       continue;
     }
     if (node.kind === "transaction") {
-      const taskId = String(node.commit.uses.id);
-      const settled = checkpoint !== undefined || settledTasks.has(taskId) || previews.get(nodeId) === "already-present";
+      const preparePath = `${run.envelope.traceId}/${nodeId}/prepare`;
+      const nodeIntents = intents.filter((intent) => intent.status !== "observed-present" && intent.runId === runId
+        && intent.taskId === node.commit.uses.id && intent.bindingProof.afterPrepareSpanPath === preparePath);
+      const settled = checkpoint !== undefined || nodeIntents.some(({ status }) => status === "committed") || previews.get(nodeId) === "already-present";
       const previewed = previews.get(nodeId) === "would-prepare";
-      const prepared = settled || previewed || preparedTasks.has(taskId) || preparedSpans.has(nodeId);
+      const prepared = settled || previewed || nodeIntents.length > 0 || preparedSpans.has(nodeId);
       const prepare: Pick<NodeFact, "state" | "reason"> = settled ? { state: "completed", reason: checkpoint !== undefined ? "checkpoint" : previews.has(nodeId) ? "already-present" : "settled-transaction" }
         : prepared ? { state: "completed", reason: previewed ? "previewed" : "prepared" }
           : failed === nodeId ? { state: "failed", reason: "failure" } : { state: "unfinished", reason: "not-recorded" };

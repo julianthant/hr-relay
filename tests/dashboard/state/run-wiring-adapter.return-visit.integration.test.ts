@@ -8,7 +8,8 @@ import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboa
 import { dropKeptResults } from "../../../src/dashboard/state/async-resource.js";
 import { mockQueueSurface } from "../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
 import { initialMockDraft } from "../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
-import { KEPT_RUN_LOGS_LIMIT, useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { KEPT_RUN_LOGS_LIMIT } from "../../../src/dashboard/state/run-log-adapter.js";
+import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NotePageSchema, NativeRunEventWireSchema, RunDetailWireSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";

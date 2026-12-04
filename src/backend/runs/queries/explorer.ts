@@ -135,18 +135,24 @@ function taskSourceOwner(binding: ExplorerTaskBindingWire) {
   return { model: `src/models/${directory}/${namespace}`, implementation: `src/backend/${directory}/${namespace}/tasks` };
 }
 
+const TASK_SOURCE_FILENAMES = new Map<string, { contract: string; implementation?: string }>([
+  ["normalization/read-contact-advice", { contract: "normalize-contact" }],
+  ["ucpath/search-person-org-assignments", { contract: "search-person-org", implementation: "search-person-org" }],
+  ["workbooks/read-reference-fields", { contract: "reference-fields", implementation: "compare-reference-fields" }],
+  ["workbooks/read-worksheet-row-choice", { contract: "read-reference", implementation: "read-reference" }],
+]);
+
 function contractSourceLink(taskId: string, binding: ExplorerTaskBindingWire): SourceLinkWire {
   const owner = taskSourceOwner(binding);
   if (owner === undefined) return unresolved("src/models", "no registered task store declares this contract's source owner");
-  // The workbook comparison retained the task ID used by historical runs.
-  const file = taskId === "workbooks/read-reference-fields" ? "reference-fields" : taskId.slice(taskId.indexOf("/") + 1);
+  const file = TASK_SOURCE_FILENAMES.get(taskId)?.contract ?? taskId.slice(taskId.indexOf("/") + 1);
   return sourceLink(`${owner.model}/${file}.ts`, "no contract source exists at this path");
 }
 
 function implSourceLink(taskId: string, binding: ExplorerTaskBindingWire): SourceLinkWire {
   const owner = taskSourceOwner(binding);
   if (owner === undefined) return unresolved("src", "no registered task store declares this implementation's source owner");
-  const file = taskId === "workbooks/read-reference-fields" ? "compare-reference-fields" : taskId.slice(taskId.indexOf("/") + 1);
+  const file = TASK_SOURCE_FILENAMES.get(taskId)?.implementation ?? taskId.slice(taskId.indexOf("/") + 1);
   return sourceLink(`${owner.implementation}/${file}.ts`, "no implementation exists in the task's owner directory");
 }
 

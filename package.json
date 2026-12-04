@@ -16,11 +16,14 @@
     "profile:development": "tsx scripts/profiles/profile-copy.ts development",
     "dashboard": "tsx scripts/dev/dashboard.ts",
     "backend": "tsx scripts/dev/dashboard.ts --backend-only",
-    "dashboard:prod": "tsx scripts/dev/secure-env-bootstrap.ts cli dashboard --prod",
+    "dashboard:prod": "node scripts/dev/relay-start.ts serve",
     "web": "tsx scripts/dev/dashboard.ts --web-only",
     "web:build": "vite build --config vite.dashboard.config.ts",
     "app": "electron electron/main.ts",
+    "app:package:mac": "tsx scripts/build/mac-package.ts",
     "web:preview": "vite preview --config vite.dashboard.config.ts",
+    "build": "npm run build:backend",
+    "build:backend": "tsx scripts/build/backend.ts",
     "smoke:test-target-document-number": "tsx scripts/dev/secure-env-bootstrap.ts test-target-document-number",
     "typecheck": "node node_modules/@typescript/native/bin/tsc --noEmit",
     "release": "tsx scripts/release/cli.ts",
@@ -42,8 +45,7 @@
     "precli": "npm run build:observer-policy",
     "predashboard": "npm run build:observer-policy",
     "prebackend": "npm run build:observer-policy",
-    "predashboard:prod": "npm run web:build",
-    "preapp": "npm run build:observer-policy && npm run web:build",
+    "preapp": "npm run build:observer-policy",
     "presmoke:test-target-document-number": "npm run build:observer-policy",
     "preperf:dashboard": "npm run build:observer-policy"
   },
@@ -58,8 +60,12 @@
     "@vitejs/plugin-react": "6.3.0",
     "@vitest/coverage-v8": "~5.1.1",
     "electron": "45.5.0",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "graceful-fs": "4.2.11",
+    "jscpd": "5.4.3",
     "jsdom": "^31.0.1",
+    "knip": "6.51.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2008",
     "tailwindcss": "4.3.5",
@@ -113,6 +119,7 @@
     "koffi": false
   },
   "overrides": {
+    "@electron/universal": { "minimatch": "11.0.1" },
     "minimatch@^10.0.0": "11.0.1"
   }
 }

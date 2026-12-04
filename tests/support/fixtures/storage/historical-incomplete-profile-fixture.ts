@@ -6,7 +6,7 @@ import { restoreEmptyPreMasterWorkbookFixture } from "../../helpers/workbooks/pr
 import { SavedWorkbookSchema, encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import { restoreLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { initializeLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { SQLITE_MIGRATIONS, AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -194,7 +194,9 @@ function historicalAuthorityArchive(profileRoot: string, binding: { installation
   if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
     const stage = mkdtempSync(join(directory, ".fixture-logs-"));
     try {
-      restoreLogDatabases(path, stage);
+      const stagedAuthority = join(stage, "state.db");
+      writeFileSync(stagedAuthority, bytes, { mode: 0o600, flag: "wx" });
+      initializeLogDatabases(stagedAuthority, stage);
       const publish = (name: string) => {
         const sourcePath = join(stage, `${name}.db`), bytes = readFileSync(sourcePath);
         renameSync(sourcePath, `${path}.${name}.db`);
@@ -243,7 +245,7 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
   const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock });
   const fields = { ...historicalIncompleteProfileFields, createdAt: new Date().toISOString() };
   const signup = { ...fields, ucpathUsername: fields.email, ucpathPassword: fields.password };
-  const draft = profile.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
+  const draft = profile.storage.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
@@ -260,7 +262,7 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
   const nativeKey = FakeKeyringEntry.snapshot().find(([storedAccount]) => storedAccount === `Relay:${account}`);
   assert.ok(nativeKey); const secret = nativeKey[1], key = Buffer.from(secret, "base64");
   assert.equal(key.length, 32); assert.equal(createHash("sha256").update(key).digest("hex"), head.key.keyDigest);
-  admission.release(); await profile.close(); machine.release();
+  admission.release(); await profile.logout.close(); machine.release();
   assertClosedWorkspace(root);
 
   const priorRegistry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));

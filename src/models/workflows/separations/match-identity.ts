@@ -5,8 +5,8 @@ import { EidSchema, FingerprintSchema, taskId } from "../../../rules/identity/id
 import {
   IdentityEidSourceSchema,
   IdentityEvidencePacketSchema,
-} from "../../../rules/separations/identity-evidence.js";
-import { SeparationWritePlanSchema } from "../../../rules/separations/write-plan.js";
+  SeparationWritePlanSchema,
+} from "../../../rules/separations/index.js";
 import { UcpathPersonSelectionSchema } from "../../systems/ucpath/search-person-org.js";
 import { UcpathJobSummarySchema } from "../../ui/ucpath-job-summary.js";
 import { KualiEidFieldSchema } from "../../ui/kuali-separation-document.js";

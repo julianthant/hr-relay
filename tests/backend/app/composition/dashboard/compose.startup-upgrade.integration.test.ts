@@ -1,3 +1,4 @@
+import { assertRelocatedFixtureLogRows } from "../../../../support/helpers/storage/ready-bound-upgrade.js";
 import { removeSchema16PersonPreferences, prePreferencesSettingsRow } from "../../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCatalog, removeEmptySchema17OcrReview, removeSchema15RunPause, removeEmptyExclusiveSessionLeaseFixture } from "../../../../support/fixtures/storage/historical-run-schema.js";
 import { restoreEmptyPreMasterWorkbookFixture } from '../../../../support/helpers/workbooks/pre-master-schema.js';
@@ -14,7 +15,8 @@ import { composeDashboardApplication,composeDashboardRuntime } from "../../../..
 import * as notificationHealthOwner from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as notificationOwner from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import * as credentialInventoryOwner from "../../../../../src/backend/app/composition/profile-credential-inventory.js";
-import { prepareApplicationDataWorkspace,composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
+import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
 import { requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -65,7 +67,9 @@ import { FakeKeyringEntry } from "../../../../support/helpers/credential-keychai
 import { runCredentialSourceRetentionCase } from "../../../../support/helpers/credential-source-retention.js";
 
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
-import { backupRegisteredPeopleAtCleanShutdown,initializeRegisteredPersonStores,RegisteredPersonUpgradeRefusedError,upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../../../src/backend/app/composition/shutdown-backup.js";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
+import { RegisteredPersonUpgradeRefusedError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { migrationTableNames } from "../../../../../src/backend/storage/sqlite/migrations.js";
 
@@ -78,9 +82,9 @@ async function assertStartupHeld(workspace: string, lifetime: RuntimeLifetimeLoc
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
   try {
-    assert.throws(() => runtime.session.signIn({ ...login, at: systemClock.now().toISOString() }),
+    assert.throws(() => runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === code && cause(error.cause));
-  } finally { await runtime.close("shutdown"); machine.release(); }
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
 }
 function post(port: number) {
   return fetch(`http://127.0.0.1:${port}/api/v1/profile/sign-in`, { method: "POST", headers: {
@@ -103,6 +107,17 @@ function custodyConverted(table: string, after: Readonly<Record<string, unknown>
   return DROPPED_WORKER_TABLES.has(table) || table === "worker_slots";
 }
 
+function assertStartupUpgradeRows(path: string, before: ReturnType<typeof rows>, after: ReturnType<typeof rows>): void {
+  for (const [table, previous] of Object.entries(before)) {
+    if (custodyConverted(table, after)) continue;
+    if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(path, table, previous); continue; }
+    if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
+    else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+    else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
+    else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
+  }
+}
+
 it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered schema %s before the first HTTP listener or sign-in", async sourceVersion => {
   const profile = await createHistoricalRegisteredProfileFixture({ sourceVersion });
   const machineRoot = join(profile.workspace, ".tracker", "data"), protectedPath = join(profile.stateRoot, "credentials", "protected.json");
@@ -117,13 +132,7 @@ it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered sche
     await upgradeRegisteredPersonStores(profile.workspace, profile.lifetime, hostFacts);
     assert.equal(starts, 0); assert.equal(readProfileDatabaseBinding(profile.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     const after = rows(profile.path, sourceVersion);
-    for (const [table, previous] of Object.entries(before)) {
-      if (custodyConverted(table, after)) continue;
-      if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
-      else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-    }
+    assertStartupUpgradeRows(profile.path, before, after);
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.equal(digest(protectedPath), protectedBefore); assert.equal(digest(keyPath), keyBefore);
     const directory = join(profile.stateRoot, "backups", "authority"), names = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
@@ -237,9 +246,9 @@ it("drains startup producers before inventory when the real HTTP listener cannot
     });
     const address = blocker.address(); assert.ok(address !== null && typeof address !== "string");
     sourceClosed = false;
-    const active = runtime.session.signIn({ ...login, at: systemClock.now().toISOString() });
+    const active = runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() });
     assert.ok(active.state === "active");
-    const context = runtime.selectedContext(active.token);
+    const context = runtime.storage.selectedContext(active.token);
     startup = composeDashboardRuntime({ lifetimeLock: controllerLock, admission: f.machine, profile: { runtime, token: active.token }, isolation: rebuildRuntimeIsolation,
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
       httpServerStarter: async input => {
@@ -274,7 +283,7 @@ it("drains startup producers before inventory when the real HTTP listener cannot
       catch (error) { sourceClosed = false; cleanupFailures.push(error); }
     }
     if (sourceClosed) {
-      try { await runtime.close(); await f.close(); } catch (error) { sourceClosed = false; cleanupFailures.push(error); }
+      try { await runtime.logout.close(); await f.close(); } catch (error) { sourceClosed = false; cleanupFailures.push(error); }
     }
   }
   const failures = [...(primary === undefined ? [] : [primary.error]), ...cleanupFailures];
@@ -458,22 +467,16 @@ it("upgrades a pending sign-up database before onboarding recovery without publi
     await upgradeRegisteredPersonStores(f.workspace, lifetime, hostFacts);
     assert.deepEqual(readFileSync(operationPath), operation);
     const after = rows(f.path, 10);
-    for (const [table, previous] of Object.entries(before)) {
-      if (custodyConverted(table, after)) continue;
-      if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
-      else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-    }
+    assertStartupUpgradeRows(f.path, before, after);
     machine = acquireSharedRuntimeAdmission(f.workspace, lifetime);
     assert.equal(machine.readProfileRegistry().profiles.some(row => row.profileId === profileId), false);
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });
-    await runtime.session.recoverOnboarding();
+    await runtime.storage.session.recoverOnboarding();
     assert.equal(existsSync(operationPath), false); assert.equal(existsSync(f.stateRoot), false);
-    const resumed = runtime.session.signUp(withFixtureUcpath({ ...login, firstName: "Fixture", lastName: "Example", createdAt: new Date().toISOString() }));
+    const resumed = runtime.storage.session.signUp(withFixtureUcpath({ ...login, firstName: "Fixture", lastName: "Example", createdAt: new Date().toISOString() }));
     assert.equal(resumed.state, "onboarding");
     assert.notEqual("profileId" in resumed ? resumed.profileId : undefined, profileId);
-  } finally { await runtime?.close(); machine?.release(); await f.close(); await lifetime.close(); }
+  } finally { await runtime?.logout.close(); machine?.release(); await f.close(); await lifetime.close(); }
 });
 
 for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["done", false], ["done", true]] as const) it(
@@ -537,12 +540,12 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       else {
         assert.equal(machine.readProfileRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");
         runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
-        assert.equal(runtime.session.resumeLogout(pending.operationId).state, "cancelling");
-        await runtime.awaitClosurePreparation(profileId);
-        assert.equal(runtime.session.resumeLogout(pending.operationId).state, "signed-out");
+        assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "cancelling");
+        await runtime.logout.awaitClosurePreparation(profileId);
+        assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
       }
       assert.equal(existsSync(operationPath), false);
       assert.equal(machine.readProfileRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "ready");
-    } finally { convert.mockRestore(); await runtime?.close(); source?.close(); sourceAdmission?.release(); session.close(); machine?.release(); await f.close(); await lifetime.close(); if (target !== undefined) rmSync(target, { recursive: true, force: true }); }
+    } finally { convert.mockRestore(); await runtime?.logout.close(); source?.close(); sourceAdmission?.release(); session.close(); machine?.release(); await f.close(); await lifetime.close(); if (target !== undefined) rmSync(target, { recursive: true, force: true }); }
   },
 );

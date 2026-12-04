@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
@@ -9,6 +10,7 @@ import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
+import { parseCommand } from '../../../../rules/commands/parse-command.js';
 import { CrossDateSearchQuerySchema, SearchCoverageSchema } from '../../../../models/dashboard/search.js';
 import { buildRunDetail, type RunDetailQueryDeps } from '../../../runs/queries/run-detail.js';
 import type { CrossDateSearchQueryService } from '../../../runs/queries/search.js';
@@ -18,18 +20,33 @@ import { createAssistantEditApply, type AssistantEditOwner, type LocalEditComman
 import { canonicalJsonStringify } from '../../../../rules/validation/canonical-json.js';
 import type { AssistantPluginDeps } from '../../../assistant/plugins/registry.js';
 import type { AssistantWorkflowFacts } from '../../../assistant/plugins/workflows/facts.js';
-import type { NotificationWire } from '../../../../models/dashboard/projection.js';
+import type { NotificationWire } from '../../../../models/dashboard/notification-wire.js';
 import type { WorkbookLibraryService } from '../../../workbooks/workbook-library-service.js';
 import type { Clock } from '../../../../rules/time/clock.js';
 import type { RunRecordService } from '../../../runs/lifecycle/run-record-service.js';
 import type { RunRecord } from '../../../../models/run/record.js';
 import { PersonLookupCanonicalInput, personLookupWorkflow } from '../../../../workflows/person-lookup/workflow.js';
+import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 import { directIdentifierDisplay } from '../../../../rules/redaction/redaction.js';
 import { parseCanonicalInputSnapshot } from '../../../../models/workflow/canonical-input.js';
 import { searchPartitionDay } from '../../../../models/dashboard/search-calendar.js';
 import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
+import { readCrossCheckResult, readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
+import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
+import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
+
+function liveAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string): RunRecord | undefined {
+  const found = runs.read(runId);
+  return found.state === 'present' && found.disposition === 'live' && found.run.envelope.runId === runId ? found.run : undefined;
+}
+
+function versionedAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string, version: number): RunRecord {
+  const run = liveAssistantRun(runs, runId);
+  if (run?.version !== version) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
+  return run;
+}
 
 function lookupEid(row: RunRecord): string | undefined {
   if (row.envelope.workflow !== personLookupWorkflow.id || (row.envelope.shape !== 'single' && row.envelope.shape !== 'operation-member')
@@ -38,6 +55,13 @@ function lookupEid(row: RunRecord): string | undefined {
     const input = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
     return input.mode === 'search' && 'emplId' in input ? input.emplId : undefined;
   } catch { throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE'); }
+}
+
+function assistantRunLabel(row: RunRecord, workflow: () => string): string {
+  return protectedSubjectDisplay(row.input.parsed.protectedBindings, () => {
+    const eid = lookupEid(row);
+    return { title: `${workflow()}${row.runNumber === undefined ? '' : ` #${String(row.runNumber)}`}${eid === undefined ? '' : ` · EID ${directIdentifierDisplay(eid)}`}` };
+  }).title;
 }
 
 export function createAssistantPluginDeps(options: Readonly<{
@@ -55,10 +79,7 @@ export function createAssistantPluginDeps(options: Readonly<{
 }>): AssistantPluginDeps {
   const current = <T>(read: () => T): T => { options.assertCurrent(); const value = read(); options.assertCurrent(); return value; };
   const { clock } = options;
-  const label = (row: RunRecord) => protectedSubjectDisplay(row.input.parsed.protectedBindings, () => {
-    const eid = lookupEid(row), workflow = options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow;
-    return { title: `${workflow}${row.runNumber === undefined ? '' : ` #${String(row.runNumber)}`}${eid === undefined ? '' : ` · EID ${directIdentifierDisplay(eid)}`} · ${row.envelope.enqueuedAt} · attempt ${String(row.envelope.attempt)}` };
-  }).title;
+  const label = (row: RunRecord) => assistantRunLabel(row, () => options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow);
   return {
     findLookupRuns: eid => current(() => options.database.withAuthorityReadSnapshot(() => {
       const exact = EidSchema.parse(eid), matches: RunRecord[] = [];
@@ -89,6 +110,8 @@ export function createAssistantPluginDeps(options: Readonly<{
     })),
     search: query => current(() => options.search().search(CrossDateSearchQuerySchema.parse(query))),
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
+    ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
+      readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
     workbooks: () => { const library = options.workbooks();
       return { catalog: () => current(() => library.catalog()), read: libraryId => current(() => library.read(libraryId)), types: () => current(() => library.types()) }; },
@@ -148,6 +171,7 @@ export function composeAssistant(options: Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
+  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult> }>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>) {
@@ -160,6 +184,15 @@ export function composeAssistant(options: Readonly<{
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
   const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
+      service.owner();
+      const run = liveAssistantRun(options.starts.runs, runId);
+      if (run === undefined) return { state: 'ineligible' };
+      const binding = readSaveDecisionBinding(database.authority, run, options.starts.descriptors.resolve(run.envelope.workflow));
+      if (typeof binding === 'string') return { state: binding };
+      const check = checkId === null ? undefined : liveAssistantRun(options.starts.runs, checkId);
+      return check === undefined ? { state: 'no-proof' } : compareSaveDecision(binding, check, database.authority, ucpathCheckWorkflow);
+    }),
     workflowChoices: () => service.facts().facts,
     plannedInputs: startPlanId => {
       const record = database.authority.startPlans.get(startPlanId);
@@ -189,6 +222,28 @@ export function composeAssistant(options: Readonly<{
   });
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+  const crossCheck = options.crossCheck, observe = options.onRunChange;
+  const crossCheckPorts: CrossCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
+    clock: service.clock, workbooks: crossCheck.workbooks, runs: {
+      observe,
+      read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
+      result: (runId, version) => database.withAuthorityReadSnapshot(() => {
+        service.owner();
+        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version), ucpathCheckWorkflow);
+      }),
+      async cancel(run) {
+        service.owner();
+        const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
+        if (current === undefined || current.envelope.workflow !== ucpathCheckWorkflow.id || current.envelope.attempt !== run.envelope.attempt) return false;
+        if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
+        const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
+          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));
+        service.owner();
+        const after = liveAssistantRun(options.starts.runs, runId);
+        return result.state === 'applied' || after?.lifecycle.state === 'terminal' || after?.cancelRequested === true;
+      },
+    },
+  };
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
@@ -218,6 +273,8 @@ export function composeAssistant(options: Readonly<{
     },
   });
   const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
+    ...(crossCheckPorts === undefined ? {} : { crossCheck: crossCheckPorts }),
+    startedRunLabel: row => assistantRunLabel(row, () => options.starts.descriptors.resolve(row.envelope.workflow)?.label ?? row.envelope.workflow),
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
     tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });

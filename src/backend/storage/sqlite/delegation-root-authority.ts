@@ -88,7 +88,7 @@ export function authenticateRunPriority(repositories: AuthorityRepositories, run
   const proofs = repositories.commands.listRunBumpCommands(run.envelope.runId).filter(source => {
     if (source.family !== "run" || source.type !== "bump" || source.target.runId !== run.envelope.runId || source.requestedBy !== actorId) return false;
     const audit = repositories.commandAudits.findByCommand(source.commandId);
-    if (audit?.result.state !== "applied" || !same(audit.request, source)) return false;
+    if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId || !same(audit.request, source)) return false;
     const changes = audit.versionChanges;
     if (changes.length !== 1 || changes[0]?.target.family !== "run" || changes[0].target.runId !== run.envelope.runId
       || Number(changes[0].before) !== Number(source.target.expectedVersion) || changes[0].after !== source.target.expectedVersion + 1
@@ -125,7 +125,7 @@ export function authenticateStartPlanRun(repositories: AuthorityRepositories, ru
     || command.payload.canonicalInputSchemaHash !== plan.canonicalInputSchemaHash
     || command.payload.inputFingerprint !== plan.inputFingerprint
     || command.requestedBy !== session.origin.actorId || plan.plannedBy !== session.origin.actorId
-    || audit === undefined || !same(audit.request, command)
+    || audit === undefined || audit.result.commandId !== command.commandId || !same(audit.request, command)
     || audit.completedAt !== plan.consumedBy.consumedAt || audit.result.state !== "applied"
     || !audit.result.affectedTargets.some(target => target.family === "run" && target.runId === run.envelope.runId)
     || !audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === run.envelope.runId
@@ -222,7 +222,7 @@ function authenticateRoot(repositories: AuthorityRepositories, candidate: RunRec
       || previous.version < request.expectedVersion || source?.family !== "run" || source.type !== (origin.operation === "recover" ? "recover-run" : origin.operation)
       || source.target.runId !== previous.envelope.runId || source.target.expectedVersion !== request.expectedVersion
       || origin.commandId !== lifecycleCommandId(origin.operation === "recover" ? "operator-recover-run" : `operator-${origin.operation}`, source.commandId)
-      || audit?.result.state !== "applied" || !same(audit.request, source)
+      || audit?.result.state !== "applied" || audit.result.commandId !== source.commandId || !same(audit.request, source)
       || !audit.result.affectedTargets.some(target => target.family === "run" && target.runId === run.envelope.runId)
       || !audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === run.envelope.runId
         && change.before === 0 && change.after === 1)

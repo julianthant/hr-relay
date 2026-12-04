@@ -6,7 +6,7 @@ KUALI_TERMINATION_TYPE_OPTIONS,
 auditTerminationTypeMapCoverage,
 auditTerminationTypeOptionList,
 resolveTerminationType,
-} from "../../../src/rules/separations/termination-type.js";
+} from "../../../src/rules/separations/index.js";
 
 describe("separations termination-type map (§4a)", () => {
   it("is exhaustive over the captured termination-type options in both directions", () => {

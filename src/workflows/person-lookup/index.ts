@@ -5,13 +5,12 @@ import { personLookupCrmDatesDefinition } from "./steps/crm-dates/step.js";
 import { personLookupCrossVerifyDefinition } from "./steps/cross-verify/step.js";
 import { personLookupReferenceCheckDefinition } from "./steps/reference-check/step.js";
 import { personLookupSearchingDefinition } from "./steps/searching/step.js";
-import { personLookupStore } from "./task-registry.js";
 import { personLookupWorkflow } from "./workflow.js";
 
 export const registration = deepFreeze({
   definition: personLookupWorkflow,
   queueCapabilities: { sessionItemScope: true, groupedBatchLayout: true, retryBatchMembers: true },
-  store: personLookupStore,
+  loadStore: async () => (await import("./task-registry.js")).personLookupStore,
   proofs: [
     defineStepProof(personLookupWorkflow, personLookupSearchingDefinition),
     defineStepProof(personLookupWorkflow, personLookupCrossVerifyDefinition),

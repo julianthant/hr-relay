@@ -1,4 +1,4 @@
-import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -15,7 +15,7 @@ import { createRowStore } from "../../../../src/dashboard/client/subscriptions/r
 import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 
-const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRunQueueProjectionTestWorld();
+const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createLogFoldedProjectionWorld();
 
 
 afterEach(cleanup);
@@ -72,7 +72,7 @@ describe("THE run/queue projection", () => {
 
       let served = detail;
       const unused = () => { throw new Error("not read by read_run_logs"); };
-      const tool = runsPlugin({ runDetail: () => served, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
+      const tool = runsPlugin({ runDetail: () => served, ucpathCheckResult: unused, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
         notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
         .tools.find(candidate => candidate.name === "read_run_logs");
       assert.ok(tool?.kind === "read");
@@ -123,6 +123,46 @@ describe("THE run/queue projection", () => {
         assert.deepEqual(w.projection.queueSurface(runId)?.pipeline, pipeline);
       }
     });
+
+  it("keeps a recorded reference check in Historical steps when its source was removed", async () => {
+    const source = "crm-source", comparison = "reference-fields-crm-source", gate = "reference-field-review-crm-source";
+    const original = onboardingModule.descriptor;
+    const descriptor = { ...original, version: original.version + 1,
+      timeline: original.timeline.map(step => ({ ...step,
+        nodes: step.nodes.filter(node => ![source, comparison, gate].includes(node.id)),
+      })),
+    };
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, workflow: original.id, descriptor: original });
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, source, "done");
+    taskEventsOf(w, 1, comparison, "done");
+    const runId = uuidOf(1), traceId = traceOf(1), at = w.clock.now().toISOString();
+    w.writer.emit({ t: "gate.opened", ts: at, workflow: original.id, runId, attempt: 1, traceId, spanPath: traceId, gate });
+    const enqueuedAt = w.authority.getRun(runId)?.envelope.enqueuedAt;
+    assert.ok(enqueuedAt);
+    w.authority.put(runRecordOf({ seed: 1, workflow: original.id, descriptor: original, enqueuedAt,
+      lifecycle: { state: "parked-gate", gateId: gate, parkedAt: at, resumeAt: gate }, claimGeneration: 1, version: 3 }));
+
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, runId);
+    const historical = detail.timeline.steps?.filter(step => step.label === "Historical steps") ?? [];
+    const referenceEvents = detail.timeline.events.filter(event =>
+      event.native?.nodeId === comparison || event.native?.nodeId === gate);
+    const queueStep = w.projection.queueSurface(runId)?.pipeline.find(step => step.id === "historical-steps");
+    assert.deepEqual({
+      categories: historical.map(step => step.key),
+      members: (historical[0]?.members ?? []).map(member => [member.nodeId, member.state]).sort(),
+      events: referenceEvents.map(event => [event.native?.nodeId, event.categoryKey]),
+      queue: [queueStep?.label, queueStep?.state],
+    }, {
+      categories: ["historical-steps"],
+      members: [[source, "done"], [gate, "blocked"], [comparison, "done"]],
+      events: [[comparison, "historical-steps"], [gate, "historical-steps"]],
+      queue: ["Historical steps", "blocked"],
+    });
+  });
 
   it("keeps a re-run node's chip on the CURRENT run attempt when the span path repeats", async () => {
 

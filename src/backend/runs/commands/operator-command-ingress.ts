@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
-import { CommandAdmissionRequestSchema, CommandIdentityConflictError, BulkRunCommandRequestSchema, CommandResultSchema, CommandRequestSchema, GateArmAnswerRequestSchema, type GateArmAnswerRequest, IdentityGateAnswerRequestSchema, type IdentityGateAnswerRequest, ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema, deriveBulkRunCommandFingerprint, type BulkRunCommandAcceptanceRecord, type BulkRunCommandRequest, type BulkRunCommandResponse, type CommandResult, type CommandRequest } from "../../../rules/commands/commands.js";
+import { CommandAdmissionRequestSchema, CommandIdentityConflictError, BulkRunCommandRequestSchema, CommandResultSchema, GateArmAnswerRequestSchema, type GateArmAnswerRequest, IdentityGateAnswerRequestSchema, type IdentityGateAnswerRequest, ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema, deriveBulkRunCommandFingerprint, type BulkRunCommandAcceptanceRecord, type BulkRunCommandRequest, type BulkRunCommandResponse, type CommandResult, type CommandRequest } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { SETTINGS_SCHEMA_HASH, deriveRawSettingsPatchFingerprint } from "../../../models/config/settings.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
@@ -169,9 +170,9 @@ function stampOperatorCommand(
   journal: CommandJournalRead,
   protectedCommandAcceptedAt: (commandId: string) => string | undefined,
 ): CommandRequest {
-  const intent = CommandRequestSchema.parse(withOperatorProvenance(input, clock));
+  const intent = parseCommand(withOperatorProvenance(input, clock));
   const accepted = journal.get(intent.commandId);
-  return CommandRequestSchema.parse({
+  return parseCommand({
     ...intent,
     requestedAt: accepted?.requestedAt
       ?? (intent.family === "settings" && intent.type === "apply-protected-settings" ? protectedCommandAcceptedAt(intent.commandId) : undefined)

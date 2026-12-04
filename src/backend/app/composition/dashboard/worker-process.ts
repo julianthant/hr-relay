@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { spawn as spawnChildProcess } from "node:child_process";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
@@ -13,6 +14,7 @@ import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js"
 import type { IdFactory } from "../../../../rules/identity/identifiers.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import type { WorkerMemberState, WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { createNativeBrowserProbe } from "../../../runtime/browser/native-browser.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
@@ -25,6 +27,7 @@ import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 
 /** Refresh, reopen, parked-write checks and close-for-removal each get this long to reply. */
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -50,7 +53,8 @@ export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.Pr
     command: process.execPath,
     environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
       ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...(development ? ["--conditions=development"] : []), "--import", "tsx", join(repoRoot, "scripts", "dev", "secure-env-bootstrap.ts"), "cli"]),
+    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
+      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
     cwd: repoRoot,
   });
 }
@@ -108,7 +112,6 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (current === undefined || !respawnOpen || view.state !== "exited" || view.exit?.outcome !== "crashed" || view.exit.settlement !== "settled") return;
     if (respawned.has(view.member.workerId) || !queuedWork(view.member.workflowId)) return;
     respawned.add(view.member.workerId);
-    // onChange runs only after settleExit, so the replacement starts against a settled crash.
     void current.start(view.member).catch((error: unknown) => { input.onFault(fault(error), { workerId: view.member.workerId }); });
   };
   const pool = createWorkerPool({
@@ -272,7 +275,9 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
 }
 
 // Spawn absolute argv without a shell; inherited stderr keeps bootstrap failures visible.
-export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>, logWriter?: LogWriter): WorkerProcessSpawner {
+export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
+  logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
+  readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
     const child = spawnChildProcess(request.command, [...request.args], {
@@ -281,7 +286,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       stdio: ["inherit", "inherit", "inherit", "ipc"],
     });
     let workerMessage: (message: unknown) => void = () => undefined;
-    let exitReconciliation = Promise.resolve();
+    let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {
       let logEnabled = false;
       const failLog = (error: unknown) => {
@@ -313,11 +318,12 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
         workerMessage(message);
       });
       nominatim.attach(child, router);
-      child.once("exit", (code, signal) => {
-        if (logWriter !== undefined && (!logReceiver?.drained || code !== 0 || signal !== null)) {
-          exitReconciliation = logWriter.reconcile().catch(logWriter.reportFault);
-        }
-      });
+      if (readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, readOcrMode);
+      if (logWriter !== undefined) reconcileExit = async ({ code, signal }) => {
+        if (logReceiver?.drained && code === 0 && signal === null) return;
+        try { await logWriter.reconcile(); }
+        catch (error) { logWriter.reportFault(error); throw error; }
+      };
       child.once("close", () => router.close());
       let transfer: Promise<void>;
       try { transfer = lock.share(child); lock.observeOwnedChildClosure(child); }
@@ -334,7 +340,8 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       kill: signal => signal === undefined ? child.kill() : child.kill(signal),
       disconnect: () => { if (child.connected) child.disconnect(); },
       onDisconnect: listener => { child.on("disconnect", listener); },
-      onExit: listener => { child.on("exit", (code, signal) => { void exitReconciliation.then(() => listener(code, signal)); }); },
+      onExit: listener => { child.once("exit", listener); },
+      ...(reconcileExit === undefined ? {} : { reconcileExit }),
       onError: listener => { child.on("error", listener); },
       onWorkerMessage: listener => { workerMessage = listener; },
     };

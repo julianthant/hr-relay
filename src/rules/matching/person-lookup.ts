@@ -1,16 +1,28 @@
 import { selectPreferredUcpathCandidate } from "./ucpath-person.js";
 import { PersonLookupNotFoundError, PersonLookupMultipleMatchesError, PersonLookupMatchMultipleMatchesError, PersonLookupEmploymentStatusError, PersonLookupIdentityError } from "../../models/workflows/person-lookup/errors.js";
 import type { z } from "zod";
-import type { EidSchema } from "../identity/ids.js";
+import { DateOnlySchema, type EidSchema } from "../identity/ids.js";
 import type { SearchPersonOrgOutput, UcpathCandidate } from "../../models/systems/ucpath/search-person-org.js";
 import type { SearchPersonMatchOutputSchema } from "../../models/systems/ucpath/search-person-match.js";
 import { ReadResolvedIdentity, type ResolvedIdentity } from "../../models/workflows/person-lookup/read-resolved-identity.js";
 import { ReadActiveStatus, type ActiveStatusOutcome } from "../../models/workflows/person-lookup/read-active-status.js";
 import { personLookupSearchText } from "../../models/workflows/person-lookup/input.js";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const US_EMPLOYMENT_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(?:0?[1-9]|1[0-2]):[0-5]\d\s+(?:AM|PM))?$/iu;
+
+function employmentDay(value: string): number | undefined {
+  const text = value.trim();
+  const match = US_EMPLOYMENT_DATE.exec(text);
+  const iso = match === null ? text : `${match[3]}-${match[1].padStart(2, "0")}-${match[2].padStart(2, "0")}`;
+  const date = DateOnlySchema.safeParse(iso);
+  return date.success ? Date.parse(`${date.data}T00:00:00Z`) : undefined;
+}
+
 function dateWithinWeek(left: string, right: string): boolean {
-  const a = Date.parse(left); const b = Date.parse(right);
-  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 7 * 86400000;
+  const leftDay = employmentDay(left);
+  const rightDay = employmentDay(right);
+  return leftDay !== undefined && rightDay !== undefined && Math.abs(leftDay - rightDay) <= 7 * DAY_MS;
 }
 export function resolvePersonLookupIdentity({ input, person, match, crm }: z.output<typeof ReadResolvedIdentity.input>): ResolvedIdentity {
   const records = crm?.state === "checked" ? crm.records : [];

@@ -6,13 +6,14 @@ import { join, resolve } from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
+import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { createPrivateDirectory, fsyncPath } from "../private-path.js";
 import { isAuthorityInspectionIntegrityFailure } from "./authority-errors.js";
 import { inspectOpenDatabase, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupReadOnlyDatabase, readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
-import { restoreLogDatabases } from "./profile-local-databases.js";
+import { copyLiveLogDatabases, sealBackupLogDatabases } from "./log-database-maintenance.js";
 import { BackupCopyInspectionSchema } from "./recovery-contracts.js";
 
 const PROTOCOL = "relay.backup-inspection.v1";
@@ -23,7 +24,10 @@ const InspectionRequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), 
   busyTimeoutMs: z.number().int().nonnegative() });
 const CopyRequestSchema = z.strictObject({ protocol: z.literal(COPY_PROTOCOL), source: z.string().min(1), destination: z.string().min(1),
   busyTimeoutMs: z.number().int().positive() });
-const LogBackupRequestSchema = z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), source: z.string().min(1), destination: z.string().min(1) });
+const LogBackupRequestSchema = z.discriminatedUnion("step", [
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("copy"), live: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("seal"), source: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
+]);
 const FailedReplySchema = z.strictObject({ kind: z.literal("failed"), name: z.string(), message: z.string(), code: z.string().optional() });
 const InspectionReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inspected"), inspection: BackupCopyInspectionSchema }),
@@ -71,7 +75,7 @@ function runOnWorkerThread<Value>(request: unknown, signal: AbortSignal | undefi
         scratchDirectory = createScratchDirectory();
       } catch (error) { releaseTurn(); fail(new Error("backup-inspection-scratch-failed", { cause: error })); return; }
       try {
-        worker = new Worker(new URL("./backup-inspection-worker.js", import.meta.url), { name: "relay-backup-inspection", execArgv: workerExecArgv(),
+        worker = new Worker(backendEntry(new URL("./backup-inspection-worker.js", import.meta.url)), { name: "relay-backup-inspection", execArgv: workerExecArgv(),
           // os.tmpdir() reads the thread's own environment, so the snapshot copy lands in the folder removed on its exit.
           env: { ...workerBootstrapEnvironment(), TMPDIR: scratchDirectory, TMP: scratchDirectory, TEMP: scratchDirectory },
           workerData: request });
@@ -145,8 +149,18 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
   });
 }
 
-export async function buildBackupLogsOffThread(source: string, destination: string, signal?: AbortSignal): Promise<void> {
-  const request = LogBackupRequestSchema.parse({ protocol: LOG_BACKUP_PROTOCOL, source, destination });
+/** Copies the live log files while the backup holds its snapshot boundary. */
+export function copyLiveLogsOffThread(live: string, destination: string, stopped: boolean, signal?: AbortSignal): Promise<void> {
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped }, signal);
+}
+
+/** Reconciles the copied log files with the paired state snapshot and refuses a pair it cannot prove. */
+export function sealBackupLogsOffThread(source: string, destination: string, stopped: boolean, signal?: AbortSignal): Promise<void> {
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "seal", source, destination, stopped }, signal);
+}
+
+async function runLogBackup(input: z.input<typeof LogBackupRequestSchema>, signal: AbortSignal | undefined): Promise<void> {
+  const request = LogBackupRequestSchema.parse(input);
   await runOnWorkerThread<undefined>(request, signal, message => {
     const reply = CopyReplySchema.safeParse(message);
     if (!reply.success) return { error: new Error("log-backup-reply-invalid"), invalid: true };
@@ -157,17 +171,6 @@ export async function buildBackupLogsOffThread(source: string, destination: stri
 function abortReason(signal: AbortSignal | undefined): Error {
   const reason: unknown = signal?.reason;
   return reason instanceof Error ? reason : new DOMException("backup inspection stopped", "AbortError");
-}
-
-/** The worker needs the TypeScript loader explicitly: a test runner's fork has none to inherit, and a bare `tsx` would resolve from a changed cwd. */
-export function workerExecArgv(parentExecArgv: readonly string[] = process.execArgv): string[] {
-  const conditions: string[] = [];
-  for (let index = 0; index < parentExecArgv.length; index++) {
-    const argument = parentExecArgv[index];
-    if (argument.startsWith("--conditions=")) conditions.push(argument);
-    else if ((argument === "--conditions" || argument === "-C") && index + 1 < parentExecArgv.length) conditions.push(`--conditions=${parentExecArgv[++index]}`);
-  }
-  return [...conditions, "--import", import.meta.resolve("tsx")];
 }
 
 /** Named like the snapshot copies, so a folder left by a hard-killed process is removed by the next start's sweep. */
@@ -207,8 +210,10 @@ export function answerInspectionRequest(data: unknown): WorkerReply | Promise<Wo
   if (protocol.data.protocol === LOG_BACKUP_PROTOCOL) {
     const request = LogBackupRequestSchema.safeParse(data);
     if (!request.success) return { kind: "failed", name: "Error", message: "log-backup-request-invalid" };
-    try { restoreLogDatabases(request.data.source, request.data.destination); return { kind: "copied" }; }
-    catch (error) { return failedReply(error); }
+    const step = request.data;
+    return (step.step === "copy" ? copyLiveLogDatabases(step.live, step.destination, step.stopped)
+      : Promise.resolve().then(() => sealBackupLogDatabases(step.source, step.destination, step.stopped)))
+      .then((): WorkerReply => ({ kind: "copied" }), failedReply);
   }
   return undefined;
 }

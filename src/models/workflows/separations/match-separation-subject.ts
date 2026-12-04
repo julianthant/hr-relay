@@ -3,7 +3,7 @@ import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import {
   SEPARATION_SUBJECT_REFUSAL_CODES,
   SeparationSubjectSchema,
-} from "../../../rules/separations/separation-subject.js";
+} from "../../../rules/separations/index.js";
 import { KualiEidFieldSchema } from "../../ui/kuali-separation-document.js";
 import { UcpathPersonSelectionSchema } from "../../systems/ucpath/search-person-org.js";
 import { defineTaskContract } from "../../task/task-contract.js";

@@ -3,6 +3,10 @@ import { default as assert } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
+import { Hono } from "hono";
+import { registerTrustRoutes } from "../../../../src/backend/transports/http/routes/trust.js";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { projectFailureResolution } from "../../../../src/backend/runs/queries/failure-resolution.js";
 import { buildRunSection } from "../../../../src/backend/runs/queries/run-detail.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -19,6 +23,7 @@ import { EXIT_TERMINAL_AT, seedPersonLookupExitRun } from "../../../support/fixt
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { foldTrustGate, trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -109,6 +114,23 @@ function inbox(value: Awaited<ReturnType<typeof trustWorld>>) {
 describe("canonical trust linkage", () => {
 afterEach(_afterEachFixture0);
 
+  it("serves explicit receipt unavailability for a settled run without a declared workflow", async () => {
+    const f = await fixture();
+    f.world.clock.setWall(new Date(EXIT_TERMINAL_AT));
+    testWorkerPorts(f.database, f.world.clock, { path: f.profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
+    const { run } = seedPersonLookupExitRun(f.database);
+    const runId = run.envelope.runId;
+    const trust = createReceiptService({ database: f.database, runReader: f.reader, descriptors: [] });
+    const app: DashboardApp = new Hono();
+    registerTrustRoutes(app, { runDetail: { ...f.deps, descriptors: { resolve: () => undefined }, trust } });
+
+    assert.equal(f.database.authority.evidenceReceipts.findByRun(runId), undefined);
+    const response = await app.request(`/api/v1/runs/${runId}/receipt`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { section: "receipt", payload: { state: "missing", reason: "Unavailable workflow" } });
+    assert.equal(f.database.authority.evidenceReceipts.findByRun(runId), undefined);
+  });
+
   it("serves a real derived receipt and Explain by run or trace without any span fold", async () => {
     const f = await fixture();
     f.world.clock.setWall(new Date(EXIT_TERMINAL_AT));
@@ -124,29 +146,31 @@ afterEach(_afterEachFixture0);
 
   it("keeps no-fold log pages immutable and refuses retained lines after canonical deletion", async () => {
     const f = await fixture(); const run = f.create(1); const id = run.envelope.runId;
+    using logs = bindFixtureLogFiles(f.database, f.profile);
+    const deps = { ...f.deps, timeline: { ...f.deps.timeline, ...logs.reader } };
     const writer = createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.world.clock, pid: 999 });
     const append = (message: string) => writer.emitNote({ workflow: run.envelope.workflow,
       address: { runId: id, traceId: run.envelope.traceId, spanPath: run.envelope.traceId, attempt: run.envelope.attempt },
       level: "step", message });
     for (let i = 0; i < 201; i++) append(`trust note ${String(i)}`);
-    const first = buildRunSection(f.deps, id, "logs");
+    const first = buildRunSection(deps, id, "logs");
     assert.equal(first.section, "logs"); if (first.section !== "logs") throw new Error("wrong section");
     assert.ok(first.payload.rows);
     assert.equal(first.payload.rows.length, 200);
     const cursor = first.payload.nextCursor; assert.equal(cursor.state, "present");
     if (cursor.state !== "present") throw new Error("missing next page");
     append("late note");
-    const second = buildRunSection(f.deps, id, "logs", cursor.value);
+    const second = buildRunSection(deps, id, "logs", cursor.value);
     assert.equal(second.section, "logs"); if (second.section !== "logs") throw new Error("wrong section");
     assert.ok(second.payload.rows);
     assert.equal(second.payload.rows.length, 1);
-    const source = f.database.authority.timelineEvents.page({ runId: run.envelope.runId });
+    const source = logs.reader.page({ runId: id });
     assert.equal(source.filter(row => row.payload.kind === "note").length, 202);
     const terminal = f.cancel(run, 2);
     assert.equal(f.service.delete({ commandId: uuidOf(3), runId: id, expectedVersion: terminal.version }).state, "deleted");
-    assert.throws(() => buildRunSection(f.deps, id, "logs", cursor.value), /deleted/);
-    assert.deepEqual(f.database.authority.timelineEvents.page({ runId: run.envelope.runId }), []);
-    assert.throws(() => buildRunSection(f.deps, uuidOf(88), "logs"), /absent/);
+    assert.throws(() => buildRunSection(deps, id, "logs", cursor.value), /deleted/);
+    assert.deepEqual(logs.reader.page({ runId: id }), []);
+    assert.throws(() => buildRunSection(deps, uuidOf(88), "logs"), /absent/);
   });
 
   it("refuses a receipt's foreign identity and leaves its immutable source untouched", async () => {

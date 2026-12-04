@@ -317,7 +317,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           },
           readPlugins: () => scenario.chain === true ? [chainPeople]
             : activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
-            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
+            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
               appliedEdits: { clock, list: unused }, facts }, activity.readForModel, scenario.failurePatterns),
           service: { account, clock, actorId: "local-operator", owner, activity,

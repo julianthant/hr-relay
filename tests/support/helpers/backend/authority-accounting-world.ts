@@ -605,7 +605,9 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       mutate: (db) => { db.authority.operatorXlsxExports.insert(OPERATOR_XLSX_EXPORT); },
     },
     { table: "run_search", mutate: db=>{db.authority.runs.enqueue(QUEUED_RUN);} },
-    { table: "timeline_events", prepare:db=>{db.authority.runs.enqueue(QUEUED_RUN);},mutate:db=>{
+    { table: "run_state_facts", prepare: db => { db.authority.runs.enqueue(QUEUED_RUN); }, mutate: db => {
+      db.authority.runStateFacts.admit(QUEUED_RUN.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture", subtitle: null }); } },
+    { table: "run_evidence", prepare:db=>{db.authority.runs.enqueue(QUEUED_RUN);},mutate:db=>{
       const e=QUEUED_RUN.envelope;
       createTimelineEmitter({repository:db.authority.timelineEvents,clock:CLOCK,pid:4242}).emit({
         t:"run.queued",kind:"run",ts:NOW,workflow:e.workflow,runId:e.runId,attempt:e.attempt,traceId:e.traceId,
@@ -709,13 +711,6 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope,
         runId: RUN_CHECKPOINT.runId, itemId: RUN_CHECKPOINT.itemId, workflow: RUN_CHECKPOINT.workflowId } });
     }, mutate: (db) => { db.authority.runCheckpoints.insert(RUN_CHECKPOINT); } },
-    { table: "timeline_events", mutate: (db) => {
-      db.authority.timelineEvents.append({ schemaVersion: 1, eventId: UUID_8, workflow: "person-lookup",
-        scope: { kind: "worker", workerId: "timeline-worker" }, occurredAt: NOW, recordedAt: NOW,
-        retentionDate: NOW.slice(0, 10), source: { kind: "native" }, payload: { kind: "span", event: {
-          t: "span.started", kind: "worker", workflow: "person-lookup", ts: NOW, pid: 4242,
-          workerId: "timeline-worker", spanPath: "worker/timeline-worker", name: "Worker" } } });
-    } },
     { table: "run_requests", mutate: (db) => { db.authority.startPlans.create(START_PLAN); } },
     { table: "write_intents", mutate: (db) => { db.authority.writeIntents.recordObservedPresent(OBSERVED_PRESENT_WRITE_INTENT); } },
     { table: "write_attempts", prepare: (db) => { seedAtomicWriteOwner(db, ATOMIC_WRITE_COMMIT, databasePaths.get(db) ?? (() => { throw new Error("missing fixture path"); })()); }, mutate: (db) => { fenceWriteFixture(db, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }); } },

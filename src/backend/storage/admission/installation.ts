@@ -1,31 +1,27 @@
 import { appendProfileSelectionChange } from "../events/local-debug-log.js";
 import { FileIdentitySchema } from "../../../models/storage/file-identity.js";
-import { fileStatus, descriptorStatus, privateFileNumber, fileModified, fileChanged, fileTimestampMilliseconds } from "../file-identity.js";
+import { fileStatus, privateFileNumber, fileTimestampMilliseconds } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, captureAccountDeletion, publishAccountDeletion, resumeAccountDeletion } from "../maintenance/account-deletion.js";
 import { createHash,randomBytes,randomUUID } from "node:crypto";
-import {
-closeSync,constants,existsSync,fstatSync,
-lstatSync,openSync,readFileSync,
-readdirSync,realpathSync,renameSync,rmSync,rmdirSync,unlinkSync,writeFileSync
-} from "node:fs";
+import { existsSync,lstatSync,readdirSync,realpathSync,renameSync,rmSync,rmdirSync,unlinkSync,writeFileSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { basename,dirname,isAbsolute,join,relative,resolve } from "node:path";
+import { basename,dirname,isAbsolute,join,resolve } from "node:path";
 import { z } from "zod";
 import { ConfigSchema } from "../../../models/config/schema.js";
 import { profileInitials } from "../../../models/profiles/profile-identity.js";
 import { DuoReenrolOperationSchema,LogoutOperationSchema,ProfileDatabaseBindingSchema,ProfileOperationSchema,ProfileOnboardingCompletionSchema,ProfileRegistryDocumentSchema,ProfileRegistryRowSchema,ProfileVerifierDocumentSchema,SignUpDuoAttemptSchema,SignUpOnboardingSchema,SignUpOperationSchema,advanceProfileRegistryDocument,assertFinishedProfileOnboarding,deriveProfileNames,type ProfileOperation,type ProfileRegistryDocument,type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
 import { CanonicalCredentialConversionPlanSchema,CanonicalCredentialHeadSchema,canonicalCredentialHeadReading,CanonicalCredentialOperationSchema,CanonicalCredentialPublicationSourceSchema,CanonicalCredentialRestoreSnapshotSchema,CredentialMaintenanceHold,captureCanonicalCredentialStartupLocks,publishStoppedCanonicalCredentials,type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
 import { credentialKeyCustody } from "../configuration/credential-key-custody.js";
-import { sameDirectory, fileIdentityObservation, capturePriorPrivateFileLock,digestPrivateAuthorityFile,noSymlinkAncestry,outermostOperationProof,readPrivateFile,removeExactPath,unpublishedDraftAbortMembership,withOperationProof,withPrivateFileLock,type PrivateFileLock,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
+import { sameDirectory, fileIdentityObservation, capturePriorPrivateFileLock,digestPrivateAuthorityFile,noSymlinkAncestry,outermostOperationProof,readPrivateFile,removeExactPath,unpublishedDraftAbortMembership,withOperationProof,type PrivateFileLock,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
 import { createProfileVerifiers,preparedProfileVerifierPepperWitness,verifyPreparedProfileVerifier } from "../configuration/verifier-store.js";
 import { SourceRecordSchema,file as backupFile,hash as backupHash,profileAuthorityFileWitnesses,retainedStorageBackup } from "../maintenance/existing-data-backup-files.js";
 import { FlatStartCleanIntentSchema,assertFlatStartCleanCredentials,flatStartCleanAfter,assertFlatStartCleanFiles,flatStartCleanPlan,readFlatStartCleanSource,type FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
 import type { StoppedBackupClosure } from "../maintenance/profile-inventory.js";
-import { createPrivateDirectory,fsyncPath,privatePathRejects,replacePrivateFile,writePrivateStage } from "../private-path.js";
+import { createPrivateDirectory,fsyncPath,privatePathRejects,writePrivateStage } from "../private-path.js";
 import { windowsPathSecurityWitness } from "../windows-private-path.js";
-import { AuthoritySourceClosureUnprovedError,assertSourceClosuresProved,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
+import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
 import { inspectAuthorityBackupReadOnly,openAuthorityBackupSourceReadOnly } from "../sqlite/backup-inspection.js";
@@ -36,8 +32,9 @@ import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { OPENABLE_AUTHORITY_SCHEMA_VERSIONS, isOpenableAuthoritySchemaVersion, type OpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import { requireRuntimeAdmission } from "./admission-identity.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "./admission.js";
-import { OfflineMaintenanceOperationUnavailableError,RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,assertOfflineMaintenanceOperation,isOfflineMaintenanceOperationActive,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
+import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts,assertNoSymlinkComponents,lstatMaybe } from "./process-root.js";
+import { readProcessCustodyFile } from "./flat-worker-custody.js";
 
 import { systemClock } from "../../../rules/time/clock.js";
 import { credentialHeadStateOf } from "../../../rules/storage/credential-head.js";
@@ -51,11 +48,21 @@ import { StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,Stopp
 import { captureCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 
-import { FixedLayoutIntentSchema,assertFixedLayoutConfiguring,fixedLayoutAdmits,fixedLayoutUnfinished,assertFixedLayoutEntries,assertFixedLayoutMove,fixedLayoutBindingEntries,fixedLayoutEntries,fixedLayoutSourceFence,publishFixedLayoutIntent,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
+import { fixedLayoutAdmits,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { restoreRetainedFilesDigest, assertRestoreRootMembership } from "../maintenance/automatic-restore-files.js";
-import { proveProfileRootsUnused } from "../maintenance/process-closure.js";
-import { verifyStoppedBackupManifestAtPath } from "../sqlite/backup-service.js";
-import { offlineMaintenanceWorkspace } from "./lifetime-lock.js";
+import { atomicJson, DigestSchema, fail, privateDirectory, privateFile, readProfileEvidence, readStrict } from "./installation/control-files.js";
+import { prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+import { assertInstallationLease, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
+import { epochsOf, equalLocator, hasDefaultLayoutSource, InstallationSchema, LocatorSchema, rawLocator, RuntimeLocatorSchema } from "./installation/locator-records.js";
+import {
+  assertKnownDefaults, assertNoDefaultWitness, checkMarker, CONTROL, defaultEmpty, FENCE, fixedLockRoot, installMarker,
+  MARKER, markerPath, preflightPair, type RuntimePair,
+} from "./installation/root-ownership.js";
+
+export { consumeFixedLayoutPublication, fixedLayoutBindings, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+export { assertInstallationLease } from "./installation/lease-custody.js";
+export { withDefaultLayoutSource } from "./installation/locator-records.js";
+export { RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES, type RuntimePair } from "./installation/root-ownership.js";
 
 
 const ProfileOperationMutationSchema = z.union([z.strictObject({ kind: z.literal("write"), operation: ProfileOperationSchema }), z.strictObject({ kind: z.literal("delete"), operationId: z.uuid() })]);
@@ -160,33 +167,6 @@ const ProfilePublicationSchema = z.lazy(() => z.discriminatedUnion("kind", [
     document: ProfileRegistryDocumentSchema, operation: ProfileOperationMutationSchema.optional() }),
 ]));
 
-const PairSchema = z.strictObject({ stateRoot: z.string().min(1), artifactRoot: z.string().min(1) });
-const InstallationSchema = z.strictObject({ schemaVersion: z.literal(1), installationId: z.uuid(), workspace: z.string().min(1) });
-const LocatorSchema = z.strictObject({ schemaVersion: z.literal(3), installationId: z.uuid(), generation: z.literal(0) });
-const RuntimeLocatorSchema = LocatorSchema.extend(PairSchema.shape);
-const DefaultLayoutSourceLocatorSchema = z.discriminatedUnion("schemaVersion", [
-  z.strictObject({ schemaVersion: z.literal(1), installationId: z.uuid(), generation: z.literal(0), ...PairSchema.shape }),
-  z.strictObject({ schemaVersion: z.literal(2), installationId: z.uuid(), generation: z.literal(0), ...PairSchema.shape,
-    stateRootGeneration: z.literal(0), artifactRootGeneration: z.literal(0) }),
-  LocatorSchema,
-]);
-const defaultLayoutSources = new Map<string, RuntimeLifetimeLock>();
-
-export async function withDefaultLayoutSource<Result>(workspace: string, lifetime: RuntimeLifetimeLock,
-  run: () => Promise<Result>): Promise<Result> {
-  lifetime.assertExclusiveWorkspaceTarget(workspace);
-  if (defaultLayoutSources.has(workspace)) fail("fixed-layout-source-busy");
-  defaultLayoutSources.set(workspace, lifetime);
-  try { return await run(); }
-  finally { defaultLayoutSources.delete(workspace); }
-}
-
-const MarkerCommon = { installationId: z.uuid(), workspace: z.string(), role: z.enum(["state", "artifact"]), generation: z.number().int().nonnegative() };
-const MarkerSchema = z.discriminatedUnion("schemaVersion", [
-  z.strictObject({ schemaVersion: z.literal(1), ...MarkerCommon }),
-  z.strictObject({ schemaVersion: z.literal(2), ...MarkerCommon, operationId: z.uuid() }),
-]);
-const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const ControlUpgradeFileSchema = FileIdentitySchema.extend({ digest: DigestSchema });
 
 const ControlUpgradeCredentialPlansSchema = z.array(z.strictObject({ profileId: z.uuid(), plan: CanonicalCredentialConversionPlanSchema })).max(10_000);
@@ -217,7 +197,7 @@ const ControlUpgradeCommonSchema = z.strictObject({ schemaVersion: z.literal(3),
 export function controlUpgradeReceiptSchema<Browsers extends z.ZodType>(browsersSchema: Browsers) {
   const common = ControlUpgradeCommonSchema.extend({ browsers: browsersSchema });
   return z.discriminatedUnion("phase", [
-    common.extend({ phase: z.literal("preparing"), credentials: z.tuple([]), backups: z.tuple([]) }),
+    common.extend({ phase: z.literal("preparing"), browserStageDigest: DigestSchema.optional(), credentials: z.tuple([]), backups: z.tuple([]) }),
     common.extend({ phase: z.literal("backing-up"), browserStage: ControlUpgradeFileSchema, credentials: ControlUpgradeCredentialPlansSchema, backups: ControlUpgradeBackupsSchema }),
     common.extend({ phase: z.literal("publishing"), browserStage: ControlUpgradeFileSchema, credentials: ControlUpgradeCredentialPlansSchema, backups: ControlUpgradeVerifiedBackupsSchema }),
   ]);
@@ -241,9 +221,9 @@ const CONTROL_UPGRADE_TRANSITIONS = deepFreeze({
 export function controlUpgradeStep(phase: ControlUpgradePhase, event: ControlUpgradeEvent): "run" | "passed" | "refused" {
   return CONTROL_UPGRADE_TRANSITIONS[phase][event];
 }
-/** Credential publication and finish run only on a publishing receipt, whose every backup is verified. */
-const controlUpgradeRuns = (receipt: StoppedControlUpgradeReceipt, event: "publish-credentials" | "finish"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "publishing" }> =>
-  controlUpgradeStep(receipt.phase, event) === "run";
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "plan-browsers" | "stage-browsers"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "preparing" }>;
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "publish-credentials" | "finish"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "publishing" }>;
+function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: ControlUpgradeEvent): boolean { return controlUpgradeStep(receipt.phase, event) === "run"; }
 const GenerationSchema = z.number().int().nonnegative();
 const ProfileRestoreContextSchema = z.lazy(() => z.strictObject({ binding: ProfileDatabaseBindingSchema, continuity: ProfileContinuitySchema,
   credentials: CanonicalCredentialRestoreSnapshotSchema }));
@@ -304,7 +284,6 @@ const JournalSchema = z.discriminatedUnion("phase", [
   z.strictObject({ schemaVersion: z.literal(1), phase: z.literal("adopting"), installationId: z.uuid() }),
 
 ]);
-export type RuntimePair = z.infer<typeof PairSchema>;
 export type RuntimeLocator = z.infer<typeof RuntimeLocatorSchema>;
 export type ExistingAuthorityEvidence = Readonly<{ kind: "verified-existing"; pair: RuntimePair; authorityGeneration: number; databaseIdentity: string }>;
 export type AuthorityVerifier = (pair: RuntimePair) => ExistingAuthorityEvidence;
@@ -351,240 +330,11 @@ export type ExclusiveInstallationLease = InstallationLease & Readonly<{
   settleAuthorityRestore(input: AuthorityRestoreInput, verify: AuthorityRestoreVerifier, restore: OfflineMaintenanceOperation): void;
 }>;
 
-const CONTROL = ".tracker/control";
-const MARKER = ".runtime-owner.json";
-const FENCE = ".runtime-source-fence.json";
-export const RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES = Object.freeze([MARKER,FENCE]);
-
-const issuedLeases = new WeakSet<object>();
-
-export type FixedLayoutPublication = Readonly<{ operationId: string }>;
-const fixedLayoutPublications = new WeakMap<FixedLayoutPublication, { lifetime: RuntimeLifetimeLock; intent: FixedLayoutIntent; consumed: boolean }>();
-
-export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
-  assertInstallationLease(lease); lease.assertHeld();
-  const context = lease.readInstallationContext(), control = join(context.workspace, CONTROL);
-  return [
-    ...(["state", "artifact"] as const).map(role => ({ role, content: `${JSON.stringify({
-      ...readStrict(markerPath(role === "state" ? lease.locator.stateRoot : lease.locator.artifactRoot), MarkerSchema), workspace: targetWorkspace,
-    })}\n` })),
-    { role: "installation", content: `${JSON.stringify({ ...readStrict(join(control, "installation.json"), InstallationSchema), workspace: targetWorkspace })}\n` },
-    { role: "locator", content: `${JSON.stringify(LocatorSchema.parse({ schemaVersion: 3, installationId: lease.locator.installationId, generation: 0 }))}\n` },
-  ];
-}
-
-function issueFixedLayoutPublication(lifetime: RuntimeLifetimeLock, intent: FixedLayoutIntent): FixedLayoutPublication {
-  const proof = Object.freeze({ operationId: intent.operationId });
-  fixedLayoutPublications.set(proof, { lifetime, intent: readFixedLayoutIntent(intent.targetWorkspace) ?? (() => { throw new Error("fixed-layout-journal-missing"); })(), consumed: false });
-  return proof;
-}
-
-export async function prepareFixedLayoutPublication(lease: InstallationLease, machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
+export function prepareFixedLayoutPublication(lease: InstallationLease, machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
   input: FixedLayoutIntent, sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[]): Promise<FixedLayoutPublication> {
-  const { assertStoppedBackupClosure } = await import("../maintenance/profile-inventory.js");
-  assertInstallationLease(lease); lease.assertHeld(); lease.assertOfflineMaintenance(operation);
-  requireRuntimeAdmission(machine).assertExclusive();
-  assertMaintenanceCustodyAvailable("layout-migration");
-  if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("fixed-layout-root-required");
-  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.readStartupProfileIds();
-  if (intent.phase !== "moving" || intent.sourceWorkspace !== context.workspace || intent.operationId !== operation.operationId
-    || intent.installationId !== lease.locator.installationId || sources.length !== profiles.length
-    || intent.profiles.length !== profiles.length
-    || canonicalJsonStringify(intent.bindings) !== canonicalJsonStringify(fixedLayoutBindings(lease, intent.targetWorkspace))) fail("fixed-layout-source-unbound");
-  for (const name of ["journal.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json"]) if (lstatMaybe(join(context.workspace, CONTROL, name))) fail("fixed-layout-source-operation-pending");
-  for (const profileId of profiles) {
-    const source = sources.filter(source => source.admission.profileBinding.profileId === profileId), plan = intent.profiles.find(plan => plan.profileId === profileId);
-    if (source.length !== 1 || source[0] === undefined || plan === undefined) fail("fixed-layout-profile-membership-mismatch");
-    source[0].admission.assertReadyStoppedProfileLayoutOwner(machine);
-    assertStoppedBackupClosure(source[0].closure, source[0].admission, operation);
-    const manifestPath = join(source[0].admission.stateRoot, "backups", "authority", `${plan.backupFileName}.manifest.json`);
-    const backup = verifyStoppedBackupManifestAtPath(source[0].admission, manifestPath);
-    if (backup.manifest.installationId !== intent.installationId || backup.manifest.profileId !== profileId
-      || backup.manifest.sha256 !== plan.backupSha256 || backupHash(backupFile(manifestPath, "managed data").bytes) !== plan.backupManifestSha256
-      || backup.manifest.authorityGeneration !== plan.preAuthorityGeneration
-      || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) fail("fixed-layout-backup-changed");
-  }
-  proveProfileRootsUnused([lease.locator.stateRoot]);
-  assertFixedLayoutEntries(intent.data, fixedLayoutEntries(lease.locator.stateRoot));
-  assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(context.workspace, CONTROL)));
-  lease.assertOfflineMaintenance(operation); publishFixedLayoutIntent(operation, intent);
-  assertFixedLayoutMove(intent);
-  return issueFixedLayoutPublication(lease.lifetime, intent);
+  return prepareLayoutPublication({ lease, machine, operation, input, sources });
 }
 
-export function recoverFixedLayoutPublication(targetWorkspace: string, lifetime: RuntimeLifetimeLock): FixedLayoutPublication {
-  const intent = readFixedLayoutIntent(targetWorkspace);
-  if (intent === undefined || !fixedLayoutUnfinished(intent.phase)) fail("fixed-layout-recovery-missing");
-  lifetime.assertExclusiveWorkspaceTarget(intent.sourceWorkspace);
-  assertMaintenanceCustodyAvailable("layout-migration");
-  const operation = lifetime.beginOfflineMaintenance(intent.sourceWorkspace);
-  let retain = false;
-  try {
-    assertNoOldBuildRuntimeArtifacts(intent.sourceWorkspace);
-    if (intent.phase === "moving") assertFixedLayoutMove(intent); else assertFixedLayoutConfiguring(intent);
-    proveProfileRootsUnused([join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), join(targetWorkspace, rebuildRuntimeIsolation.stateRoot)]);
-    return issueFixedLayoutPublication(lifetime, intent);
-  } catch (error) {
-    retain = hasUnprovedSourceClosure(error);
-    if (retain) {
-      const failure = retainAuthoritySourceClosure([error], { restore: operation });
-      lifetime.retainSourceClosure(failure); throw failure;
-    }
-    throw error;
-  } finally { if (!retain) operation.release(); }
-}
-
-function moveFixedLayoutFiles(operation: OfflineMaintenanceOperation, intent: FixedLayoutIntent): FixedLayoutIntent {
-  if (offlineMaintenanceWorkspace(operation) !== intent.sourceWorkspace || intent.phase !== "moving"
-    || canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-move-unbound");
-  publishFixedLayoutIntent(operation, intent);
-  const source = join(intent.sourceWorkspace, ".tracker"), target = join(intent.targetWorkspace, ".tracker");
-  const held = () => { operation.assertHeld(); assertFixedLayoutMove(intent); proveProfileRootsUnused([join(source, "data"), join(target, "data")]); operation.assertHeld(); };
-  held();
-  if (lstatSync(join(target, "data"), { throwIfNoEntry: false }) === undefined) {
-    renameSync(join(source, "data"), join(target, "data")); fsyncPath(source); fsyncPath(target);
-  }
-  held();
-  if (lstatSync(join(source, "data"), { throwIfNoEntry: false }) === undefined) {
-    createPrivateDirectory(join(source, "data"), { mode: 0o700 }); fsyncPath(source);
-  }
-  const fence = join(source, "data", ".runtime-source-fence.json");
-  if (lstatSync(fence, { throwIfNoEntry: false }) === undefined) {
-    if (readdirSync(join(source, "data")).length !== 0) throw new Error("fixed-layout-source-fence-unknown");
-    writePrivateStage(fence, Buffer.from(fixedLayoutSourceFence(intent))); fsyncPath(dirname(fence));
-  }
-  held();
-  if (lstatSync(join(target, "control"), { throwIfNoEntry: false }) === undefined) {
-    renameSync(join(source, "control"), join(target, "control")); fsyncPath(source); fsyncPath(target);
-  }
-  held();
-  for (const binding of fixedLayoutBindingEntries(intent)) {
-    held(); const path = join(target, binding.tree, binding.path);
-    if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
-    const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
-    if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, Buffer.from(binding.content));
-    else if (backupHash(backupFile(stage, "managed data").bytes) !== binding.after) throw new Error("fixed-layout-binding-stage-changed");
-    replacePrivateFile(stage, path); fsyncPath(dirname(path));
-  }
-  operation.assertHeld(); assertFixedLayoutMove(intent, true);
-  return publishFixedLayoutIntent(operation, { ...intent, phase: "configuring" });
-}
-
-
-export function consumeFixedLayoutPublication(proof: FixedLayoutPublication, lifetime: RuntimeLifetimeLock): string {
-  const source = fixedLayoutPublications.get(proof);
-  if (source === undefined || source.lifetime !== lifetime || source.consumed) fail("fixed-layout-publication-unissued");
-  const intent = source.intent;
-  lifetime.assertExclusiveWorkspaceTarget(intent.sourceWorkspace);
-  assertMaintenanceCustodyAvailable("layout-migration");
-  if (activeAdmissions(join(intent.sourceWorkspace, CONTROL)).length !== 0 || activeAdmissions(join(intent.targetWorkspace, CONTROL)).length !== 0
-    || canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) fail("fixed-layout-publication-changed");
-  const operation = lifetime.beginOfflineMaintenance(intent.sourceWorkspace);
-  let retain = false;
-  try {
-    assertNoOldBuildRuntimeArtifacts(intent.sourceWorkspace);
-    if (intent.phase === "moving") moveFixedLayoutFiles(operation, intent);
-    else if (intent.phase !== "configuring") fail("fixed-layout-publication-phase-invalid");
-    const current = readFixedLayoutIntent(intent.targetWorkspace);
-    if (current === undefined || current.phase !== "configuring") fail("fixed-layout-publication-missing");
-    assertFixedLayoutConfiguring(current);
-    proveProfileRootsUnused([join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), join(intent.targetWorkspace, rebuildRuntimeIsolation.stateRoot)]);
-    source.consumed = true;
-  } catch (error) {
-    retain = hasUnprovedSourceClosure(error);
-    if (retain) {
-      const failure = retainAuthoritySourceClosure([error], { restore: operation });
-      lifetime.retainSourceClosure(failure); throw failure;
-    }
-    throw error;
-  } finally { if (!retain) operation.release(); }
-  return intent.targetWorkspace;
-}
-
-function fail(reason: string): never { throw new Error(`runtime-control: ${reason}`); }
-function epochsOf(_locator: RuntimeLocator): { state: number; artifact: number } {
-  return { state: 0, artifact: 0 };
-}
-function equalPair(left: RuntimePair, right: RuntimePair): boolean {
-  return left.stateRoot === right.stateRoot && left.artifactRoot === right.artifactRoot;
-}
-function fixedLockRoot(workspace: string): string { return resolve(workspace, rebuildRuntimeIsolation.processLockRoot); }
-function assertRestoreHeld(workspace: string, operation: OfflineMaintenanceOperation | undefined): void {
-  if (operation === undefined) fail("offline-maintenance-unissued");
-  assertOfflineMaintenanceOperation(operation, workspace);
-  assertNoOldBuildRuntimeArtifacts(workspace);
-}
-
-function inside(parent: string, child: string): boolean {
-  const part = relative(parent, child);
-  return part === "" || (part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(part));
-}
-function validatePair(workspace: string, pair: RuntimePair): RuntimePair {
-  PairSchema.parse({ stateRoot: pair.stateRoot, artifactRoot: pair.artifactRoot });
-  for (const path of [pair.stateRoot, pair.artifactRoot]) {
-    if (!isAbsolute(path) || resolve(path) !== path) fail("root must be canonical absolute path");
-    if (inside(path, workspace) || inside(path, join(workspace, CONTROL)) || inside(join(workspace, CONTROL), path)) fail("control overlaps a movable root");
-  }
-  if (pair.stateRoot === pair.artifactRoot || (inside(pair.artifactRoot, pair.stateRoot))) fail("invalid root overlap");
-  return pair;
-}
-function assertKnownDefaults(workspace: string, pair: RuntimePair): void {
-  validatePair(workspace, pair);
-  if (pair.stateRoot !== resolve(workspace, rebuildRuntimeIsolation.stateRoot) || pair.artifactRoot !== resolve(workspace, rebuildRuntimeIsolation.artifactRoot)) fail("first adoption requires the known default root pair");
-}
-function privateDirectory(path: string): void {
-  const stat = lstatSync(path, { bigint: true });
-  if (!stat.isDirectory() || privatePathRejects(path, stat, "directory-0700")) fail(`unsafe directory ${path}`);
-}
-function dataDirectory(path: string): void {
-  const stat = lstatSync(path, { bigint: true });
-  if (!stat.isDirectory() || privatePathRejects(path, stat, "owner-write-only")) fail(`unsafe data root ${path}`);
-}
-function privateFile(path: string): void {
-  const stat = lstatSync(path, { bigint: true });
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || privatePathRejects(path, stat, "file-0600")) fail(`unsafe file ${path}`);
-}
-function readStrict<T>(path: string, schema: z.ZodType<T>): T {
-  privateFile(path);
-  const expected = lstatSync(path, { bigint: true });
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  let result: { value: T } | undefined;
-  let primary: { error: unknown } | undefined;
-  let descriptorIdentity = expected;
-  try {
-    const stat = fstatSync(fd, { bigint: true }); descriptorIdentity = stat;
-    if (!stat.isFile() || stat.nlink !== 1n || privatePathRejects(path, stat, "file-0600")) fail(`unsafe file ${path}`);
-    result = { value: schema.parse(JSON.parse(readFileSync(fd, "utf8"))) };
-  } catch (error) { primary = { error }; }
-  try { closeSync(fd); }
-  catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
-    { descriptor: { descriptor: fd, identity: descriptorIdentity } }); }
-  if (primary !== undefined) throw primary.error;
-  if (result === undefined) throw new Error("installation-read-result-missing");
-  return result.value;
-}
-function atomicJson(path: string, value: unknown, parentKind: "control" | "data" = "control"): void {
-  const directory = resolve(path, "..");
-  if (parentKind === "control") privateDirectory(directory);
-  else dataDirectory(directory);
-  const temp = join(directory, `.${randomUUID()}.tmp`);
-  let primary: { error: unknown } | undefined;
-  try {
-    writePrivateStage(temp, Buffer.from(`${JSON.stringify(value)}\n`));
-    if (lstatMaybe(path)) privateFile(path);
-    replacePrivateFile(temp, path);
-    fsyncPath(directory);
-  } catch (error) { primary = { error }; }
-  if (primary?.error instanceof AuthoritySourceClosureUnprovedError) throw primary.error;
-  let cleanupFailure: { error: unknown } | undefined;
-  try { if (existsSync(temp)) unlinkSync(temp); }
-  catch (error) { cleanupFailure = { error }; }
-  if (cleanupFailure !== undefined) {
-    if (primary !== undefined) throw new AggregateError([primary.error, cleanupFailure.error], "installation-publication-cleanup-failed", { cause: primary.error });
-    throw cleanupFailure.error;
-  }
-  if (primary !== undefined) throw primary.error;
-}
 function prepareRegistryWrite(locator: RuntimeLocator, before: ProfileRegistryDocument, document: ProfileRegistryDocument,
   reason: ProfileSelectionChangeReason): () => void {
   const changed = before.activeProfileId !== document.activeProfileId;
@@ -594,49 +344,6 @@ function prepareRegistryWrite(locator: RuntimeLocator, before: ProfileRegistryDo
     atomicJson(join(locator.stateRoot, "machine", "profiles.json"), document);
     if (changed) appendProfileSelectionChange({ ...change, now: systemClock.now(), phase: "settled" });
   };
-}
-function preflightRoot(path: string): void {
-  assertNoSymlinkComponents(path);
-  if (lstatMaybe(path)) dataDirectory(path);
-}
-function preflightPair(pair: RuntimePair): void {
-  preflightRoot(pair.stateRoot);
-  preflightRoot(pair.artifactRoot);
-}
-function ensureRoot(path: string): void {
-  preflightRoot(path);
-  if (!lstatMaybe(path)) { createPrivateDirectory(path, { recursive: true, mode: 0o700 }); fsyncPath(resolve(path, "..")); }
-  dataDirectory(path);
-}
-function markerPath(root: string): string { return join(root, MARKER); }
-function assertNoDefaultWitness(pair: RuntimePair): void {
-  for (const root of [pair.stateRoot, pair.artifactRoot]) {
-    if (lstatMaybe(markerPath(root))) fail("existing ownership witness without locator");
-    if (lstatMaybe(join(root, FENCE))) fail("retained source fence without locator");
-  }
-}
-function checkMarker(root: string, installationId: string, workspace: string, role: "state" | "artifact", generation: number): void {
-  preflightRoot(root);
-  dataDirectory(root);
-  const marker = readStrict(markerPath(root), MarkerSchema);
-  if (marker.installationId !== installationId || marker.workspace !== workspace || marker.role !== role || marker.generation !== generation) fail(`root ownership mismatch: ${role}`);
-}
-function installMarker(root: string, installationId: string, workspace: string, role: "state" | "artifact", generation: number,
-  operationId?: string): void {
-  ensureRoot(root);
-  if (lstatMaybe(markerPath(root))) fail(`root already owned: ${role}`);
-  atomicJson(markerPath(root), operationId === undefined
-    ? { schemaVersion: 1, installationId, workspace, role, generation }
-    : { schemaVersion: 2, installationId, workspace, role, generation, operationId }, "data");
-}
-type LocalAdmission = Readonly<{ mode: "shared" | "exclusive" }>;
-const installationAdmissions = new Map<string, Set<LocalAdmission>>();
-function activeAdmissions(control: string): readonly LocalAdmission[] {
-  return [...(installationAdmissions.get(control) ?? [])];
-}
-function withInstallationControl<T>(control: string, callback: (held: PrivateFileLock) => T): T {
-  privateDirectory(control);
-  return withPrivateFileLock(control, ".installation-mutation.lock", callback);
 }
 class ActiveProfilePublicationRead {
   #active = true;
@@ -671,28 +378,10 @@ export function readProfilePublicationRegistry(scope: ProfilePublicationRead): P
   if (!(scope instanceof ActiveProfilePublicationRead)) fail("profile-publication-read-unissued");
   return scope.read();
 }
-function readInstallation(control: string, workspace: string): z.infer<typeof InstallationSchema> {
-  const installed = readStrict(join(control, "installation.json"), InstallationSchema);
-  if (installed.workspace !== workspace) fail("installation workspace mismatch");
-  return installed;
-}
-function equalLocator(left: RuntimeLocator, right: RuntimeLocator): boolean {
-  return left.installationId === right.installationId && left.generation === right.generation
-    && equalPair(left, right) && canonicalJsonStringify(epochsOf(left)) === canonicalJsonStringify(epochsOf(right));
-}
 function restoreFileBinding(path: string): z.infer<typeof RestoreFileBindingSchema> {
-  const custody = fileStatus(path);
-  if (!custody.isFile() || custody.isSymbolicLink() || privateFileNumber(custody.nlink) !== 1
-    || privatePathRejects(path, custody, "group-write")) fail("unsafe restore data file");
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const before = descriptorStatus(fd), bytes = readFileSync(fd), after = descriptorStatus(fd), current = fileStatus(path);
-    if (before.dev !== after.dev || before.ino !== after.ino || privateFileNumber(before.size) !== bytes.length
-      || after.size !== before.size || fileModified(after) !== fileModified(before)
-      || current.dev !== before.dev || current.ino !== before.ino) fail("restore file custody changed");
-    return RestoreFileBindingSchema.parse({ byteSize: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex") });
-  } finally { closeSync(fd); }
+  const file = digestPrivateAuthorityFile(path);
+  if (file === undefined) fail("restore data file is missing");
+  return RestoreFileBindingSchema.parse({ byteSize: privateFileNumber(file.stat.size), sha256: file.digest });
 }
 function sameRestoreFile(path: string, expected: z.infer<typeof RestoreFileBindingSchema>): void {
   if (canonicalJsonStringify(restoreFileBinding(path)) !== canonicalJsonStringify(expected)) fail("restore file binding mismatch");
@@ -775,36 +464,10 @@ function readLocator(control: string, workspace: string,
     checkRestoreInput(locator, journal.restore);
   } else if (restoreRecovery !== undefined) fail("restore-recovery-journal-missing");
   const epochs = epochsOf(locator);
-  checkMarker(locator.stateRoot, locator.installationId, workspace, "state", epochs.state);
-  checkMarker(locator.artifactRoot, locator.installationId, workspace, "artifact", epochs.artifact);
+  checkMarker(locator.stateRoot, { installationId: locator.installationId, workspace, role: "state", generation: epochs.state });
+  checkMarker(locator.artifactRoot, { installationId: locator.installationId, workspace, role: "artifact", generation: epochs.artifact });
   if (existsSync(join(locator.stateRoot, FENCE)) || existsSync(join(locator.artifactRoot, FENCE))) fail("locator points to a fenced source");
   return locator;
-}
-function rawLocator(control: string, workspace: string): RuntimeLocator {
-  const installation = readInstallation(control, workspace);
-  if (!lstatMaybe(join(control, "locator.json"))) fail("installation locator missing; offline recovery required");
-  const current = defaultLayoutSources.get(workspace);
-  if (current !== undefined) { current.assertHeld(); current.bindWorkspace(workspace); }
-  const persisted = current === undefined ? readStrict(join(control, "locator.json"), LocatorSchema)
-    : readStrict(join(control, "locator.json"), DefaultLayoutSourceLocatorSchema);
-  if (persisted.installationId !== installation.installationId) fail("locator installation mismatch");
-  const pair = { stateRoot: resolve(workspace, rebuildRuntimeIsolation.stateRoot), artifactRoot: resolve(workspace, rebuildRuntimeIsolation.artifactRoot) };
-  if (persisted.schemaVersion !== 3) assertKnownDefaults(workspace, persisted);
-  return RuntimeLocatorSchema.parse({ schemaVersion: 3, installationId: persisted.installationId, generation: 0, ...pair });
-}
-function defaultEmpty(pair: RuntimePair): boolean {
-  const permittedStateEntry = inside(pair.stateRoot, pair.artifactRoot) ? relative(pair.stateRoot, pair.artifactRoot).split(/[\\/]/u)[0] : undefined;
-  for (const [root, allowed] of [[pair.stateRoot, permittedStateEntry], [pair.artifactRoot, undefined]] as const) {
-    if (!lstatMaybe(root)) continue;
-    dataDirectory(root);
-    if (readdirSync(root).some((name) => name !== allowed)) return false;
-  }
-  return true;
-}
-function readProfileEvidence<T>(path: string, schema: z.ZodType<T>): T {
-  const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
-  if (file === undefined) fail("profile-registry-evidence-missing");
-  return schema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
 }
 function readProfileOperations<T extends { operationId: string }>(machineRoot: string, schema: z.ZodType<T>): readonly T[] {
   const directory = join(machineRoot, "machine", "operations");
@@ -1419,8 +1082,8 @@ function adopt(control: string, workspace: string, defaultPair: RuntimePair, ver
   const installationId = randomUUID();
   atomicJson(join(control, "installation.json"), { schemaVersion: 1, installationId, workspace });
   atomicJson(join(control, "journal.json"), { schemaVersion: 1, phase: "adopting", installationId });
-  installMarker(pair.stateRoot, installationId, workspace, "state", 0);
-  installMarker(pair.artifactRoot, installationId, workspace, "artifact", 0);
+  installMarker(pair.stateRoot, { installationId, workspace, role: "state", generation: 0 });
+  installMarker(pair.artifactRoot, { installationId, workspace, role: "artifact", generation: 0 });
   if (fresh && machine) {
     const processLockRoot = fixedLockRoot(workspace);
     assertNoSymlinkComponents(processLockRoot);
@@ -1440,8 +1103,8 @@ function adopt(control: string, workspace: string, defaultPair: RuntimePair, ver
           fail("fresh initialization installation changed");
         }
         if (lstatMaybe(join(control, "locator.json"))) fail("fresh initialization locator already published");
-        checkMarker(pair.stateRoot, installationId, workspace, "state", 0);
-        checkMarker(pair.artifactRoot, installationId, workspace, "artifact", 0);
+        checkMarker(pair.stateRoot, { installationId, workspace, role: "state", generation: 0 });
+        checkMarker(pair.artifactRoot, { installationId, workspace, role: "artifact", generation: 0 });
       },
     });
     try {
@@ -1466,7 +1129,7 @@ function adopt(control: string, workspace: string, defaultPair: RuntimePair, ver
   return locator;
 }
 function upgradeRestoreControl(control: string, locator: RuntimeLocator): void {
-  if ((installationAdmissions.get(control)?.size ?? 0) !== 0) fail("restore-control-upgrade-admission-busy");
+  if (hasLocalAdmission(control)) fail("restore-control-upgrade-admission-busy");
   const path = join(control, "profile-registry.json"), markerPath = join(locator.stateRoot, "machine", "profile-registry-version.json"),
     intentPath = join(control, "restore-control-upgrade.json"), registryPath = join(locator.stateRoot, "machine", "profiles.json");
   const schema = z.strictObject({ schemaVersion: z.literal(1), prior: StoppedRestoreProfileContinuitySchema, current: ProfileContinuitySchema });
@@ -1493,7 +1156,7 @@ const RegistryInitialsUpgradeIntentSchema = z.strictObject({ schemaVersion: z.li
   document: StoppedProfileRegistryDocumentV4Schema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema });
 /** Registry version 3 to 4 (marker 8 to 9). The intent fixes both documents first, so a stop at any later step finishes the same upgrade. */
 function upgradeRegistryTimekeeperInitials(control: string, locator: RuntimeLocator): void {
-  if ((installationAdmissions.get(control)?.size ?? 0) !== 0) fail("registry-initials-upgrade-admission-busy");
+  if (hasLocalAdmission(control)) fail("registry-initials-upgrade-admission-busy");
   const registryPath = join(locator.stateRoot, "machine", "profiles.json"), witnessPath = join(control, "profile-registry.json"),
     versionPath = join(locator.stateRoot, "machine", "profile-registry-version.json"), intentPath = join(control, "registry-initials-upgrade.json");
   let intent = lstatMaybe(intentPath) ? readStrict(intentPath, RegistryInitialsUpgradeIntentSchema) : undefined;
@@ -1521,7 +1184,7 @@ const SecurityKeyOnlyUpgradeIntentSchema = z.strictObject({ schemaVersion: z.lit
   operations: z.array(z.strictObject({ operationId: z.uuid(), prior: StoppedProfileOperationSchema, next: ProfileOperationSchema })).max(10_000) });
 /** Registry version 4 to 5 (marker 9 to 10): Duo is security-key only. Stored operations lose their `touch` attempts, then the registry its retired `touch` receipts. */
 function upgradeSecurityKeyOnly(control: string, locator: RuntimeLocator): void {
-  if ((installationAdmissions.get(control)?.size ?? 0) !== 0) fail("security-key-upgrade-admission-busy");
+  if (hasLocalAdmission(control)) fail("security-key-upgrade-admission-busy");
   const machine = join(locator.stateRoot, "machine"), registryPath = join(machine, "profiles.json"), witnessPath = join(control, "profile-registry.json"),
     versionPath = join(machine, "profile-registry-version.json"), intentPath = join(control, "security-key-only-upgrade.json");
   const operationPath = (operationId: string) => join(machine, "operations", `${operationId}.json`);
@@ -1773,27 +1436,20 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     createPrivateDirectory(control, { mode: 0o700 }); fsyncPath(parent);
   }
   privateDirectory(control);
-  const localAdmission: LocalAdmission = Object.freeze({ mode });
-  const sourceFailures = new Set<unknown>();
-  const releaseExclusive = mode === "exclusive" && lifetime instanceof RuntimeLifetimeLock
-    ? lifetime.retainExclusiveAdmission(workspace, options?.offlineOperation) : undefined;
-  let resolvedLocator: RuntimeLocator;
-  try { resolvedLocator = withInstallationControl(control, () => {
-    const peers = activeAdmissions(control);
-    if (peers.some((peer) => mode === "exclusive" || peer.mode === "exclusive")) fail("installation lease busy");
-    const resolved = existsSync(join(control, "installation.json")) ? readLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined) : (mode === "exclusive" && options?.defaultPair ? adopt(control, workspace, options.defaultPair, options.verifyExisting, options.initializeFresh, options.machine) : fail("installation locator missing"));
+  const custody = openLeaseCustody({
+    control, workspace, mode, lifetime,
+    get offlineOperation() { return options?.offlineOperation; },
+    get readonlyControl() { return options?.readonlyControl; },
+  }, () => {
+    const resolved = existsSync(join(control, "installation.json"))
+      ? readLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined)
+      : mode === "exclusive" && options?.defaultPair
+        ? adopt(control, workspace, options.defaultPair, options.verifyExisting, options.initializeFresh, options.machine)
+        : fail("installation locator missing");
     if (options?.machine === true) readMachineRegistry(control, resolved, options.readonlyControl !== true);
     return resolved;
-  }); } catch (error) {
-    if (hasUnprovedSourceClosure(error)) lifetime.retainSourceClosure(error);
-    else releaseExclusive?.();
-    throw error;
-  }
-  const admissions = installationAdmissions.get(control) ?? new Set<LocalAdmission>();
-  admissions.add(localAdmission);
-  installationAdmissions.set(control, admissions);
-  const locator = Object.freeze({ ...resolvedLocator });
-  const publicLocator = Object.freeze({ ...locator });
+  });
+  const { resolvedLocator: locator, publicLocator, assertHeld, assertLocalRestoreHeld, retainSourceClosure } = custody;
   const dashboardProofKey = profileRegistryProofKey(control, locator);
   let dashboardProof: Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
     security: string; document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }> | undefined;
@@ -1801,41 +1457,25 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   const observeDashboardRegistry = async (evidence: ReturnType<typeof captureProfileRegistryWitness>) => {
     try { return await asyncRegistryWitness(control, locator, evidence); }
     catch (error) {
-      if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
+      retainSourceClosure(error);
       throw error;
     }
   };
   const currentDashboardProof = () => dashboardProof !== undefined
     && outermostOperationProof()?.slots.get(dashboardProofKey) === dashboardProof ? dashboardProof : undefined;
-  let released = false;
-  let offlineOperation: OfflineMaintenanceOperation | undefined = options?.offlineOperation;
-  function assertLocalRestoreHeld(operation: OfflineMaintenanceOperation | undefined): void {
-    assertRestoreHeld(workspace, operation);
-    if (!(lifetime instanceof RuntimeLifetimeLock) || operation === undefined) fail("offline-maintenance-exclusive-root-required");
-    lifetime.assertOfflineMaintenance(operation, workspace);
-  }
-  function assertHeld(): void {
-    lifetime.assertWorkspace(workspace);
-    if (mode === "exclusive") {
-      if (!(lifetime instanceof RuntimeLifetimeLock)) fail("exclusive-root-lifetime-required");
-      lifetime.assertExclusiveWorkspace(workspace);
-    }
-    if (released) fail("installation lease released");
-    if (!admissions.has(localAdmission)) fail("installation admission released");
-  }
+  const proofInvalidation = {
+    before() {
+      dropProfileRegistryProof(control, locator);
+      dashboardProof = undefined;
+      dashboardProofEpoch += 1;
+    },
+    after() {
+      dashboardProof = undefined;
+      dropProfileRegistryProof(control, locator);
+    },
+  };
   function mutate<T>(callback: (held: PrivateFileLock) => T): T {
-    assertHeld();
-    if (options?.readonlyControl === true) fail("worker-machine-control-read-only");
-    outermostOperationProof()?.slots.delete("symlink-free");
-    dropProfileRegistryProof(control, locator);
-    dashboardProof = undefined;
-    dashboardProofEpoch += 1;
-    try { return withInstallationControl(control, callback); }
-    catch (error) {
-      if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
-      throw error;
-    }
-    finally { dashboardProof = undefined; dropProfileRegistryProof(control, locator); }
+    return custody.mutate(callback, proofInvalidation);
   }
   function publishOperation(input: ProfileOperation | string, creating: boolean): void {
     mutate(held => {
@@ -2001,41 +1641,15 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     });
   }
   const shared = Object.freeze({
-    retainSourceClosure(error: unknown): void {
-      if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
-    },
+    retainSourceClosure,
     lifetime,
     mode,
     locator: publicLocator,
     assertHeld,
-    beginOfflineMaintenance(): OfflineMaintenanceOperation {
-      assertHeld();
-      if (mode !== "exclusive" || !(lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
-      if (offlineOperation !== undefined && isOfflineMaintenanceOperationActive(offlineOperation)) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
-      offlineOperation = lifetime.beginOfflineMaintenance(workspace);
-      return offlineOperation;
-    },
-    offlineMaintenanceOperation(): OfflineMaintenanceOperation {
-      assertHeld();
-      if (offlineOperation === undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
-      assertOfflineMaintenanceOperation(offlineOperation, workspace);
-      return offlineOperation;
-    },
-    assertOfflineMaintenance(operation: OfflineMaintenanceOperation) {
-      assertHeld();
-      if (offlineOperation !== operation) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
-      assertOfflineMaintenanceOperation(operation, workspace);
-    },
-    assertFixedProcessLockRoot(workspaceRoot: string, processLockRoot: string) {
-      assertHeld();
-      if (resolve(workspaceRoot) !== workspace || realpathSync(workspaceRoot) !== workspace
-        || processLockRoot !== fixedLockRoot(workspace)) fail("fixed process lock root does not match installation");
-      assertNoSymlinkComponents(processLockRoot);
-      privateDirectory(processLockRoot);
-      if (readInstallation(control, workspace).installationId !== locator.installationId) {
-        fail("fixed process lock installation changed");
-      }
-    },
+    beginOfflineMaintenance: custody.beginOfflineMaintenance,
+    offlineMaintenanceOperation: custody.offlineMaintenanceOperation,
+    assertOfflineMaintenance: custody.assertOfflineMaintenance,
+    assertFixedProcessLockRoot: custody.assertFixedProcessLockRoot,
     requiresFlatStoreMigration() {
       assertHeld();
       if (!equalLocator(readLocator(control, workspace), locator)) fail("existing-data-owner-source-changed");
@@ -2129,12 +1743,12 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     },
     observeDashboardReadCustody(path: string) {
       assertHeld();
-      if (options?.stoppedControlForward === true || defaultLayoutSources.has(workspace)) return undefined;
+      if (options?.stoppedControlForward === true || hasDefaultLayoutSource(workspace)) return undefined;
       const unchanged = observeDashboardReadCustody(control, locator, path);
       if (unchanged === undefined) return undefined;
       return () => {
         assertHeld();
-        return !defaultLayoutSources.has(workspace) && unchanged();
+        return !hasDefaultLayoutSource(workspace) && unchanged();
       };
     },
     readProfileOperations() {
@@ -2143,7 +1757,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     },
     async withDashboardRegistryProof<T>(check: () => T) {
       assertHeld();
-      if (outermostOperationProof() !== undefined || options?.stoppedControlForward === true || defaultLayoutSources.has(workspace)) {
+      if (outermostOperationProof() !== undefined || options?.stoppedControlForward === true || hasDefaultLayoutSource(workspace)) {
         return withOperationProof(check);
       }
       let proof = dashboardProof;
@@ -2464,22 +2078,10 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     },
     publishProfileOperation(input: ProfileOperation | string) { publishOperation(input, false); },
 
-    readInstallationContext() {
-      assertHeld();
-      return Object.freeze({ workspace, locator: publicLocator });
-    },
-    release() {
-      assertSourceClosuresProved(sourceFailures);
-      if (released) return;
-      assertHeld();
-      if (offlineOperation !== undefined && isOfflineMaintenanceOperationActive(offlineOperation)) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
-      admissions.delete(localAdmission);
-      if (admissions.size === 0) installationAdmissions.delete(control);
-      releaseExclusive?.();
-      released = true;
-    },
+    readInstallationContext: custody.readInstallationContext,
+    release: custody.release,
   });
-  if (mode === "shared") { issuedLeases.add(shared); return shared; }
+  if (mode === "shared") return issueInstallationLease(shared);
   const exclusive: ExclusiveInstallationLease = Object.freeze({
     ...shared,
     captureProfileRestore(profileId, credentials) {
@@ -2603,13 +2205,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
       });
     },
   });
-  issuedLeases.add(exclusive);
-  return exclusive;
-}
-
-export function assertInstallationLease(value: Readonly<{ assertHeld(): void }>): asserts value is InstallationLease {
-  if (!issuedLeases.has(value)) fail("unissued installation lease");
-  value.assertHeld();
+  return issueInstallationLease(exclusive);
 }
 
 export interface StoppedProfileControlUpgradeAdmission {
@@ -2741,7 +2337,7 @@ function assertPriorRegistryLogicalBinding(locator: RuntimeLocator, prior: z.inf
 
 function priorControlUpgradeEvidence(locator: RuntimeLocator, prior: z.infer<typeof StoppedProfileContinuitySchema>, document = readProfileEvidence(join(locator.stateRoot, "machine", "profiles.json"), StoppedProfileRegistryDocumentSchema), plans: readonly { profileId: string; plan: CanonicalCredentialConversionPlan }[] = [], browsers?: StoppedBrowserRootsDocument, assertBinding = assertCanonicalProfileBinding): string {
   const browserPath = join(locator.stateRoot, "machine", "browser-roots.json");
-  if (lstatMaybe(browserPath) !== undefined && (browsers === undefined || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(browserPath, z.unknown()))) !== canonicalJsonStringify(publishedBrowserDocument(browsers)))) fail("profile-control-upgrade-browser-source-changed");
+  if (lstatMaybe(browserPath) !== undefined && (browsers === undefined || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(browserPath, z.unknown()))) !== publishedBrowserJson(browsers))) fail("profile-control-upgrade-browser-source-changed");
   if (prior.schemaVersion === 5 || prior.schemaVersion === 6) {
     assertPriorRegistryLogicalBinding(locator, prior, document);
     if (document.profiles.some(row => row.lifecycle !== "ready" || row.credentialState !== "saved") || plans.length !== 0) fail("profile-control-upgrade-pending-conversion-unsupported");
@@ -2828,29 +2424,6 @@ function priorControlUpgradeEvidence(locator: RuntimeLocator, prior: z.infer<typ
   return canonicalJsonStringify({ prior, profiles, verifiers: controlUpgradeFile(join(machine, "profile-verifiers.json")), pepper: controlUpgradeFile(join(machine, "profile-pepper")) });
 }
 
-function readProcessCustodyFile(path: string, maxBytes = 1_048_576) {
-  const parent = dirname(path), before = fileStatus(path);
-  if (realpathSync(parent) !== parent || !fileStatus(parent).isDirectory() || !before.isFile() || before.isSymbolicLink()
-    || (before.nlink !== 1 && before.nlink !== 1n) || before.size > maxBytes || privatePathRejects(path, before, "private")) throw new Error("worker-process-recovery-file-unsafe");
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let bytes: Buffer | undefined, primary: { error: unknown } | undefined;
-  try {
-    const opened = descriptorStatus(descriptor);
-    if (opened.dev !== before.dev || opened.ino !== before.ino) throw new Error("worker-process-recovery-source-changed");
-    bytes = readFileSync(descriptor);
-    const after = descriptorStatus(descriptor);
-    const live = fileStatus(path);
-    const identity = (stat: typeof before) => [stat.dev, stat.ino, stat.mode, stat.uid, stat.nlink, stat.size, fileModified(stat), fileChanged(stat)].map(value => typeof value === "bigint" ? value.toString() : value);
-    if (canonicalJsonStringify(identity(before)) !== canonicalJsonStringify(identity(after))
-      || canonicalJsonStringify(identity(before)) !== canonicalJsonStringify(identity(live)) || bytes.length !== privateFileNumber(before.size)) throw new Error("worker-process-recovery-source-changed");
-  } catch (error) { primary = { error }; }
-  try { closeSync(descriptor); }
-  catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { descriptor: { descriptor, identity: before } }); }
-  if (primary !== undefined) throw primary.error;
-  if (bytes === undefined) throw new Error("worker-process-recovery-read-unproved");
-  return { bytes, witness: { path, ...fileIdentityObservation({ device: before.dev, inode: before.ino }), digest: createHash("sha256").update(bytes).digest("hex") } };
-}
-
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
   const workspace = realpathSync(workspacePath), control = join(workspace, CONTROL);
   if (resolve(workspacePath) !== workspace) fail("worker-process-recovery-workspace-unsafe");
@@ -2891,9 +2464,9 @@ function convertedProfileRegistry(locator: RuntimeLocator, prior: z.infer<typeof
 function convertedProfileControl(locator: RuntimeLocator, _prior: z.infer<typeof StoppedProfileContinuitySchema>, document: ProfileRegistryDocument) {
   return profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document);
 }
-function publishedBrowserDocument(plan: StoppedBrowserRootsDocument): StoppedBrowserRootsDocument {
+function publishedBrowserJson(plan: StoppedBrowserRootsDocument): string {
   if (plan.roots.some(row => row.launch.state !== "closed" || row.native?.phase !== "observed")) fail("profile-control-upgrade-browser-closure-unproved");
-  return parseStoppedBrowserRootUpgradeSource({ ...plan, roots: plan.roots.map(({ native: _native, ...row }) => row) });
+  return canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource({ ...plan, roots: plan.roots.map(({ native: _native, ...row }) => row) }));
 }
 function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator, receipt: StoppedControlUpgradeReceipt,
   readRetained: (name: string) => z.infer<typeof RetainedControlUpgradeEntrySchema> = name => retainedControlUpgradeEntry(join(control, "profile-control-upgrades"), name, locator.installationId),
@@ -2910,8 +2483,8 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
     const expectedCredentials = receipt.prior.schemaVersion === 5 || receipt.prior.schemaVersion === 6 ? [] : receipt.document.profiles.map(row => row.profileId).sort();
     if (canonicalJsonStringify(receipt.credentials.map(row => row.profileId).sort()) !== canonicalJsonStringify(expectedCredentials)
       || canonicalJsonStringify(receipt.backups.map(row => row.profileId).sort()) !== canonicalJsonStringify(receipt.document.profiles.map(row => row.profileId).sort())) fail("profile-control-upgrade-plan-membership");
-    publishedBrowserDocument(receipt.browsers);
   }
+  const browserJson = receipt.phase === "preparing" && receipt.browserStageDigest === undefined ? undefined : publishedBrowserJson(receipt.browsers);
   const prefix = join(backupDirectory, receipt.operationId);
   privateDirectory(backupDirectory);
   const expectedNames = [...receipt.retained.map(row => row.name), ...receipt.backups.filter(row => lstatMaybe(join(backupDirectory, row.directory))).map(row => row.directory), ...["registry", "control", "marker"].map(role => `${receipt.operationId}.${role}.before.json`),
@@ -2937,14 +2510,15 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
   if (canonicalJsonStringify(readProfileEvidence(`${prefix}.registry.before.json`, StoppedProfileRegistryDocumentSchema)) !== canonicalJsonStringify(receipt.priorDocument)
     || canonicalJsonStringify(readProfileEvidence(`${prefix}.control.before.json`, StoppedProfileContinuitySchema)) !== canonicalJsonStringify(receipt.prior)) fail("profile-control-upgrade-backup-diverged");
   readProfileEvidence(`${prefix}.marker.before.json`, z.strictObject({ schemaVersion: z.literal(receipt.prior.schemaVersion + 1) }));
-  const browserPath = join(locator.stateRoot, "machine", "browser-roots.json"), browserStage = `${prefix}.browser.stage`;
+  const browserPath = join(locator.stateRoot, "machine", "browser-roots.json"), browserStage = `${prefix}.browser.stage`, stagedBrowser = lstatMaybe(browserStage);
   if (receipt.phase === "preparing") {
-    if (lstatMaybe(browserPath) || lstatMaybe(browserStage)) fail("profile-control-upgrade-publication-uncertain");
+    if (lstatMaybe(browserPath) || (stagedBrowser && receipt.browserStageDigest === undefined)) fail("profile-control-upgrade-publication-uncertain");
+    if (browserJson !== undefined && (receipt.browserStageDigest !== createHash("sha256").update(browserJson).digest("hex")
+      || (stagedBrowser && controlUpgradeFile(browserStage).digest !== receipt.browserStageDigest))) fail("profile-control-upgrade-browser-stage-changed");
   } else {
-    const path = lstatMaybe(browserStage) ? browserStage : browserPath;
-    if (!sameControlUpgradeFile(path, receipt.browserStage) || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown()))) !== canonicalJsonStringify(publishedBrowserDocument(receipt.browsers))) fail("profile-control-upgrade-browser-stage-changed");
-    if (lstatMaybe(browserStage) && lstatMaybe(browserPath)) fail("profile-control-upgrade-publication-uncertain");
-    if (!lstatMaybe(browserStage) && receipt.phase !== "publishing") fail("profile-control-upgrade-publication-uncertain");
+    const path = stagedBrowser ? browserStage : browserPath;
+    if (!sameControlUpgradeFile(path, receipt.browserStage) || canonicalJsonStringify(parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown()))) !== browserJson) fail("profile-control-upgrade-browser-stage-changed");
+    if (stagedBrowser ? lstatMaybe(browserPath) : receipt.phase !== "publishing") fail("profile-control-upgrade-publication-uncertain");
   }
   const stages = [[registryPath, `${prefix}.registry.stage`, receipt.priorRegistry, receipt.registryStage],
     [controlPath, `${prefix}.control.stage`, receipt.priorControl, receipt.controlStage],
@@ -2962,7 +2536,6 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
   readProfileEvidence(staged("marker", markerPath), z.strictObject({ schemaVersion: z.literal(10) }));
   return stages;
 }
-
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   if (!(lifetime instanceof RuntimeLifetimeLock)) fail("runtime-lifetime-required");
   lifetime.assertHeld();
@@ -3075,7 +2648,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
       if (pending !== undefined) {
         if (plan) fail("profile-control-upgrade-recovery-required");
         validateControl(pending);
-        if (controlUpgradeStep(pending.phase, "plan-browsers") === "passed") return;
+        if (!controlUpgradeRuns(pending, "plan-browsers") || pending.browserStageDigest !== undefined) return;
       }
       const prior = pending?.prior ?? readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
       const priorDocument = pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
@@ -3232,7 +2805,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
           withInstallationControl(control, () => {
             assertHeld();
             const receipt = readControlUpgradeReceipt(intentPath);
-            if (controlUpgradeStep(receipt.phase, "plan-browsers") !== "run" || canonicalJsonStringify(receipt.browsers) !== canonicalJsonStringify(expected)) fail("profile-control-upgrade-browser-plan-changed");
+            if (!controlUpgradeRuns(receipt, "plan-browsers") || receipt.browserStageDigest !== undefined || canonicalJsonStringify(receipt.browsers) !== canonicalJsonStringify(expected)) fail("profile-control-upgrade-browser-plan-changed");
             const next = parseStoppedBrowserRootUpgradeSource(document);
             if (next.schemaVersion !== expected.schemaVersion || next.installationId !== locator.installationId || next.revision !== expected.revision + 1
               || next.nextGeneration !== expected.nextGeneration || next.roots.length !== expected.roots.length) fail("profile-control-upgrade-browser-plan-changed");
@@ -3255,31 +2828,24 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
       try {
       const prepared = withInstallationControl(control, () => {
         held();
-        if (this.machineControlCurrent() && !this.upgradeIntentPresent()) {
-          const registrations = readMachineRegistry(control, locator, false);
-          const runtimeAccess = registrations.profiles.some(row => row.registration.onboardingCompletion === undefined)
-            ? "onboarding-incomplete" as const : "unchanged" as const;
-          return { state: "current" as const, runtimeAccess, profileCount: registrations.profiles.length };
-        }
-        assertMaintenanceCustodyAvailable("schema-upgrade");
-        const pending = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath) : undefined;
-        const registrations = pending?.priorDocument ?? readProfileEvidence(registryPath,
-          z.union([ProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentSchema]));
-        const runtimeAccess = registrations.profiles.some(row => row.registration.onboardingCompletion === undefined)
+        const current = this.machineControlCurrent(), hasIntent = this.upgradeIntentPresent();
+        if (!current || hasIntent) assertMaintenanceCustodyAvailable("schema-upgrade");
+        const pending = hasIntent ? readControlUpgradeReceipt(intentPath) : undefined;
+        const priorDocument = pending?.priorDocument ?? (current ? undefined : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema));
+        const profiles = (priorDocument ?? readMachineRegistry(control, locator, false)).profiles;
+        const runtimeAccess = profiles.some(row => row.registration.onboardingCompletion === undefined)
           ? "onboarding-incomplete" as const : "unchanged" as const;
+        if (priorDocument === undefined) return { state: "current" as const, runtimeAccess, profileCount: profiles.length };
         if (pending === undefined) {
-          if (this.machineControlCurrent()) return { state: "current" as const, runtimeAccess, profileCount: readMachineRegistry(control, locator, false).profiles.length };
-          const prior = readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
-          const document = readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
-          controlEvidence(prior, document);
-          if (plan) return { state: "planned" as const, runtimeAccess, profileCount: document.profiles.length };
+          controlEvidence(readProfileEvidence(controlPath, StoppedProfileContinuitySchema), priorDocument);
+          if (plan) return { state: "planned" as const, runtimeAccess, profileCount: profiles.length };
           fail("profile-control-upgrade-browser-preparation-required");
         }
         if (plan) fail("profile-control-upgrade-recovery-required");
         publicationProofs(pending.document.profiles);
         validateControl(pending);
-        if (controlUpgradeStep(pending.phase, "stage-browsers") === "passed") return { receipt: pending, runtimeAccess };
-        const browserDocument = publishedBrowserDocument(pending.browsers);
+        if (!controlUpgradeRuns(pending, "stage-browsers")) return { receipt: pending, runtimeAccess };
+        const { browserStageDigest, ...before } = pending;
         const credentials = pending.document.profiles.flatMap(profile => {
           const entry = inventoryProofs.get(profile.profileId); if (entry === undefined) fail("profile-control-upgrade-inventory-required");
           const inventory = readStoppedCredentialConversion(entry.proof, entry.claim);
@@ -3287,16 +2853,23 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
         });
         const backups = pending.document.profiles.map(profile => ({ profileId: profile.profileId, directory: `${pending.operationId}.${profile.profileId}.authority` }));
         // Reserve the fixed stage witness and each bounded 64 KB backup manifest before effects.
-        assertControlUpgradeReceiptCapacity({ ...pending, phase: "backing-up", credentials, backups }, 256 + backups.length * 64_128);
-        const stage = join(backupDirectory, `${pending.operationId}.browser.stage`);
-        writePrivateStage(stage, Buffer.from(canonicalJsonStringify(browserDocument))); fsyncPath(backupDirectory);
-        const receipt = StoppedControlUpgradeReceiptSchema.parse({ ...pending, phase: "backing-up", credentials, browserStage: controlUpgradeFile(stage), backups });
-        writeControlUpgradeReceipt(intentPath, receipt); validateControl(receipt);
+        const backingUp = { ...before, phase: "backing-up" as const, credentials, backups };
+        assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
+        const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
+        if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
+        if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
+        else fsyncPath(stage);
+        fsyncPath(backupDirectory);
+        const browserStage = controlUpgradeFile(stage);
+        if (browserStage.digest !== digest) fail("profile-control-upgrade-browser-stage-changed");
+        const receipt = StoppedControlUpgradeReceiptSchema.parse({ ...backingUp, browserStage });
+        validateControl(receipt); writeControlUpgradeReceipt(intentPath, receipt);
         return { receipt, runtimeAccess };
       });
-      if (!("receipt" in prepared)) return prepared;
+      if (prepared.receipt === undefined) return prepared;
       let receipt = prepared.receipt;
-      if (receipt === undefined) fail("profile-control-upgrade-evidence-missing");
       for (const row of receipt.backups) {
         const entry = inventoryProofs.get(row.profileId);
         if (entry === undefined) fail("profile-control-upgrade-inventory-required");

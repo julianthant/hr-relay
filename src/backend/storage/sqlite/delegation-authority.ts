@@ -1,4 +1,4 @@
-import { assertDelegationRefreshEligible, authenticateDelegationRefresh, authenticateDelegationRevisionRefresh } from "./delegation-refresh.js";
+import { assertDelegationRefreshEligible, authenticateDelegationRefresh, authenticateDelegationRevisionRefresh, delegationAccountingGateScopeAvailable } from "./delegation-refresh.js";
 import { readRunCheckpoint, RunContinuationRefusedError, captureRunContinuation, validateRunContinuation } from "./run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
@@ -6,7 +6,7 @@ import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import { authenticateRootRun, authenticateRunPriority, type RootRunProof } from "./delegation-root-authority.js";
 import { z } from "zod";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { DependencyRecord } from "../../../rules/workflow/dependencies.js";
+import { canTransitionMemberDependency } from "./member-dependency-transitions.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { ChildTerminalDependencySchema, RunResultRecordSchema, readRunPreviewResult, terminalEvidenceResult, DelegationTerminalDependencySchema, DelegationTerminalEvidenceSchema, delegationDependencyRecord } from "../../../models/run/result.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -17,7 +17,7 @@ import { canonicalJsonStringify, type JsonValue } from "../../../rules/validatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { delegationInvocationCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { delegationReadiness, type DelegationManifest, type DelegationReadiness } from "../../../rules/workflow/dependencies.js";
+import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationRetryRequestSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
@@ -32,7 +32,7 @@ function authenticateOperatorSource(repositories: AuthorityRepositories, source:
     assertCanonicalRunCommandScope(repositories, source);
     return;
   }
-  if (audit.result.state !== "applied" || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) {
+  if (audit.result.state !== "applied" || audit.result.commandId !== source.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) {
     throw new Error("delegation-operator-source-unavailable");
   }
   return audit;
@@ -661,7 +661,7 @@ export function delegationAccountingExecution(repositories: AuthorityRepositorie
   if (plan === undefined) return;
   const groups = retainedGroups.filter(({ group }) => group.invocation.nodeId === plan.joinNodeId);
   if (!groups.some(({ group }) => group.children.some(member => member.attempt === "retry"))) return;
-  if (groups.length !== 1 || parent.envelope.startAt !== undefined || parent.envelope.injected !== undefined
+  if (groups.length !== 1 || !delegationAccountingGateScopeAvailable(repositories, parent, plan) || parent.envelope.injected !== undefined
     || (groups.some(({ group }) => group.children.length > 1)
       && !allowsMultiChildStepOmissions(descriptor, plan.target, parent.envelope.stepOmissions)))
     throw new RunContinuationRefusedError("delegation-accounting-scope-unavailable");
@@ -971,7 +971,7 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
   const refresh = request.refreshAuthorization !== undefined && continued === undefined && selectedChild.group.manifest.join !== "none"
     && (!accountingMember || parent.lifecycle.state === "terminal" || parent.lifecycle.state === "parked-gate"
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
-  if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization);
+  if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
   if (parent.lifecycle.state === "terminal" && continued === undefined && !refresh) {
     const independentCancellation = parent.lifecycle.outcome === "cancelled"
       && selectedChild.group.manifest.policy.cascadeCancel === "independent"
@@ -986,7 +986,7 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
         readDelegationEvidence(repositories, parent.envelope.runId, selectedChild.group.invocation.nodeId))))) throw new Error("delegation-retry-source-unavailable");
   }
   const terminal = childTerminalSettlement(run, repositories);
-  if (terminal === undefined || terminal.state === "satisfied" || selectedChild.child.dependency.state !== terminal.state
+  if (terminal === undefined || !canTransitionMemberDependency(selectedChild.child.dependency.state, "active") || selectedChild.child.dependency.state !== terminal.state
     || repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "attempting" || intent.status === "parked")) throw new Error("delegation-retry-terminal-proof-unavailable");
   return { ...selectedChild, parent, source, terminal, ...(refresh ? { refreshAuthorization: request.refreshAuthorization } : {}),
     ...(accountingMember ? { accountingAuthorization: request.refreshAuthorization } : {}) };
@@ -1043,7 +1043,7 @@ export function readDelegationCancellation(repositories: AuthorityRepositories, 
   if (request.commandId !== lifecycleCommandId("operator-cancel", { commandId: source.commandId, runId })
     || request.runId !== runId || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
     || audit.result.kind !== "run" || audit.result.runId !== runId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(retained)
-    || authored?.result.state !== "applied" || canonicalJsonStringify(authored.request) !== canonicalJsonStringify(source)
+    || authored?.result.state !== "applied" || authored.result.commandId !== source.commandId || canonicalJsonStringify(authored.request) !== canonicalJsonStringify(source)
     || !authored.versionChanges.some(change => change.target.family === "run" && change.target.runId === runId
       && change.before === request.expectedVersion && change.after === appliedVersion)) throw new Error("delegation-child-cancellation-source-mismatch");
   // The dashboard's Cancel sends no reason; the authenticated command still is the operator's cancel.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 
-vi.mock("../../../src/backend/app/composition/storage-compose.js", () => {
+vi.mock("../../../src/backend/transports/cli/storage-command.js", () => {
   throw new Error("storage CLI composition loaded eagerly");
 });
 vi.mock("../../../src/backend/app/test-data/compose.js", () => {

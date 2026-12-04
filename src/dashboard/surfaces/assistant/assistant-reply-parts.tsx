@@ -1,9 +1,9 @@
 import { useId } from "react";
 import { Ban, Check, Circle, Hourglass, X } from "lucide-react";
-import type { AssistantDataTarget, AssistantInline, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { replyBlocks, SESSION_CHIP_STATE, type SessionStop } from "./assistant-reply-parts-model.js";
+import { replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -43,29 +43,34 @@ function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind:
   })}</ol>;
 }
 
-/** Status, copy and Stop come from the served view; without one the chip claims no progress. */
-function SessionChip({ part, view, onStop }: { part: Extract<AssistantReplyPart, { kind: "session" }>; view: AssistantSessionView | undefined; onStop: ReplyActions["onStop"] }) {
+function SessionChip({ label, status, state, stop }: { label: string; status: string; state: string | undefined; stop?: (() => void) | undefined }) {
   const id = useId();
-  const state = view === undefined ? undefined : SESSION_CHIP_STATE[view.state];
-  const { label, meta } = view ?? part;
-  const stop = view?.stop;
   return <div className="reply-session" data-state={state}>
     {state === "running" || state === "stopping" ? <span className="reply-spinner" aria-hidden /> : null}
-    <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{meta}</small></span>
-    {stop ? <button type="button" className="reply-stop" aria-describedby={`${id}-label ${id}-meta`} onClick={() => onStop(stop)}>Stop</button> : null}
+    <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{status}</small></span>
+    {stop ? <button type="button" className="reply-stop" aria-describedby={`${id}-label ${id}-meta`} onClick={stop}>Stop</button> : null}
   </div>;
 }
 
-export function AssistantReplyParts({ parts, sessions, onOpen, onStop }: ReplyActions & {
+export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
   parts: readonly AssistantReplyPart[]; sessions?: ReadonlyMap<string, AssistantSessionView>;
+  crossCheck?: NonNullable<AssistantM1ConversationWire["crossCheck"]> & { onStop: (() => void) | undefined };
 }) {
-  return <>{replyBlocks(parts).map((block, index) => {
+  return <>{crossCheck && <AssistantReply><SessionChip label={crossCheck.label} state={crossCheck.stopping ? "stopping" : "running"}
+    status={`${String(crossCheck.completed)} of ${String(crossCheck.total)} rows${crossCheck.stopping ? " · Stopping" : ""}`}
+    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(parts).map((block, index) => {
     if (Array.isArray(block)) return <AssistantReply key={index}>{block.map((part, at) => part.kind === "text"
       ? <p key={at} className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>
       : part.kind === "plan" ? <PlanSteps key={at} part={part} onOpen={onOpen} />
       : <ul key={at} className="reply-bullets">{part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>)}</ul>)}</AssistantReply>;
     switch (block.kind) {
-      case "session": return <AssistantReply key={index}><SessionChip part={block} view={sessions?.get(block.runId)} onStop={onStop} /></AssistantReply>;
+      case "session": {
+        const view = sessions?.get(block.runId), stop = view?.stop;
+        return <AssistantReply key={index}><SessionChip label={view?.label ?? block.label}
+          state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]}
+          status={view === undefined ? block.meta : view.meta === view.state ? SESSION_STATUS_LABEL[view.state] : view.meta}
+          stop={stop ? () => onStop(stop) : undefined} /></AssistantReply>;
+      }
       case "answered": return block.attribution.kind === "assistant"
         ? <p key={index} className="reply-answered"><Check aria-hidden />You replied yes · {formatTime(block.at)}</p> : null;
       default: return block satisfies never;
