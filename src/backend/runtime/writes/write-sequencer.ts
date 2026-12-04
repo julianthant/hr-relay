@@ -1,12 +1,8 @@
-import { lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
-import { flushSettlementDiagnostics } from "../execution/settlement-diagnostics.js";
+import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
-import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { containsDryRunSample, DryRunSampleSchema } from "../../../models/workflow/dry-run.js";
-import { isFreshParkedWriteAbsence } from "../../../rules/write-safety/parked-resolution.js";
 import { retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
-import { transactionCheckpointProvenance } from "../../runs/provenance/task-provenance.js";
 import { decideDurableIntent } from "../policies/durable-intent.js";
 import { runMandatorySavedVerification, completeProtectedWrite } from "./mandatory-saved-verification.js";
 
@@ -29,7 +25,6 @@ import {
   WriteAttemptIdSchema,
   WriteIntentIdSchema,
 } from "../../../rules/identity/ids.js";
-import type { ActorId, BrowserSystemId } from "../../../rules/identity/ids.js";
 import { RunRecordSchema } from "../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -37,19 +32,13 @@ import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repe
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
 import { assertMintedMutationCapability, mintMutationCapability } from "../../../workflow-kit/mutation-capability.js";
-import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { currentBuildId } from "../build-id.js";
-import {
-  RunCheckpointRecordSchema,
-  type RunCheckpointRecord,
-} from "../../../models/workflow/checkpoint.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import {
   deriveIdempotencyKeyDigest,
   deriveWriteBindingProofDigest,
   IdempotencyKeySchema,
   probeVerdictSchema,
-  TransactionOutcomeSchema,
   WriteAttemptRecordSchema,
   WriteIntentRecordSchema,
   WriteSafetyAuthorityError,
@@ -70,14 +59,11 @@ import {
   type BoundedTaskInvocation,
 } from "./bounded-task.js";
 import type { RuntimeProbeVerdict } from "./idempotency-probe.js";
-import {
-  buildCommittedSettlement,
-  executeSequencedWriteCommit,
-  TRANSACTION_OUTCOME_SCHEMA_HASH,
-  type CommitSettlementIdentity,
-} from "./write-sequencer/write-commit.js";
 import type { TransactionDriverOperation, WriteSequencerDependencies } from "./write-sequencer/write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-sequencer/write-staging.js";
+import { recoverOwnIntent } from "./write-sequencer/inline-write-recovery.js";
+import { createSettledWriteReuse } from "./write-sequencer/settled-write-reuse.js";
+import { createWriteSettlement } from "./write-sequencer/write-settlement.js";
 import { createTransactionProbe, requiresI9ReuseProof } from "./write-sequencer/transaction-probe.js";
 import { createTransactionTaskSteps } from "./write-sequencer/transaction-task-steps.js";
 import {
@@ -166,9 +152,13 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     transactionTaskSpanPath,
   } = steps;
 
-  const { runLiveProbe, readPrewriteProbe, requireHistoricalContactPresent, requireFreshI9ReuseProof } = createTransactionProbe(deps, {
+  const probe = createTransactionProbe(deps, {
     steps, resolveInstance: (context, taskId) => resolvedInstanceFor(context, systemOf(taskId)),
   });
+  const { runLiveProbe, readPrewriteProbe, requireHistoricalContactPresent, requireFreshI9ReuseProof } = probe;
+  const settlement = createWriteSettlement(deps, operator, reportDiagnosticFailure);
+  const settledWriteReuse = createSettledWriteReuse(deps, { probe, settlement });
+  const recoveryServices = { probe, settlement };
 
   function requireTask(taskId: string, role: string): AnyTask {
     const task = taskIndex.get(taskId);
@@ -185,325 +175,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       );
     }
     return instance;
-  }
-
-  /** Persist an already-present settlement (checkpoint + run advance, one txn). */
-  async function settleAlreadyPresent(input: Readonly<{
-    context: WriteSequencerContext;
-    commitContract: AnyCommitTaskContract;
-    proofSource: "durable-intent" | "live-probe";
-    proofValue: JsonValue;
-    outputValue: JsonValue;
-    recordObservedPresent?: unknown;
-  }>): Promise<unknown> {
-    const { context, commitContract } = input;
-    const envelope = context.run.envelope;
-    const now = instant();
-    const proofSchemaHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
-    const outputSchemaHash = deriveSchemaHash(commitContract.output, "output");
-    const outcome = TransactionOutcomeSchema.parse({
-      disposition: "already-present",
-      proofSource: input.proofSource,
-      proof: { schemaHash: proofSchemaHash, value: input.proofValue },
-      output: { schemaHash: outputSchemaHash, value: input.outputValue },
-      observedAt: now,
-    });
-    const checkpoint = RunCheckpointRecordSchema.parse({
-      workflowId: context.descriptor.id,
-      itemId: envelope.itemId,
-      nodeId: String(context.node.id),
-      attempt: envelope.attempt,
-      claimGeneration: context.run.claimGeneration,
-      runId: envelope.runId,
-      output: { schemaHash: TRANSACTION_OUTCOME_SCHEMA_HASH, value: JsonValueSchema.parse(outcome),
-        ...(retainedRunProtectedBindings(context.run).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(context.run) }) },
-      descriptorVersion: context.descriptor.version,
-      contractFingerprint: context.descriptor.contractFingerprint,
-      implFingerprint: taskImplFingerprint(commitContract),
-      provenance: transactionCheckpointProvenance(outcome, now),
-      writtenAt: now,
-    });
-    deps.authority.withAuthorityTransaction((repositories) => {
-      if (input.recordObservedPresent !== undefined) {
-        const recorded = repositories.writeIntents.recordObservedPresent(input.recordObservedPresent);
-        if (recorded.state !== "recorded-observed-present") {
-          throw new Error(
-            `permanent key for ${commitContract.id} was claimed concurrently while recording a live-probe `
-            + "present observation; refusing to settle over the race",
-          );
-        }
-      }
-      repositories.runCheckpoints.insert(checkpoint);
-      const current = repositories.runs.get(envelope.runId);
-      if (current === undefined) throw new Error(`run ${envelope.runId} disappeared during settlement`);
-      if (current.lifecycle.state !== "running") {
-        throw new Error(`run ${envelope.runId} is ${current.lifecycle.state}; an already-present settlement requires a running claim`);
-      }
-      const applied = deps.lifecycle.workerTransition({
-        commandId: lifecycleCommandId("sequencer-transition", { runId: envelope.runId,
-          generation: context.claim.claimGeneration, version: current.version }),
-        runId: envelope.runId,
-        expectedVersion: current.version,
-        claim: context.claim,
-        lifecycle: {
-          state: "running",
-          workerId: current.lifecycle.workerId,
-          claimedAt: current.lifecycle.claimedAt,
-          heartbeatAt: now,
-          currentNodeId: context.node.id,
-        },
-      });
-      requireLifecycleApplied(applied);
-    });
-    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    return {
-      disposition: "already-present",
-      proofSource: input.proofSource,
-      output: input.outputValue,
-      proof: input.proofValue,
-    };
-  }
-
-
-  async function reuseDurableIntent(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    durable: WriteIntentRecord,
-  ): Promise<unknown> {
-    const completion = commitContract.writeSafety.completion;
-    const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-    const stored = durable.status === "committed"
-      ? durable.completionProof
-      : durable.status === "observed-present"
-        ? durable.observedProof
-        : undefined;
-    if (stored === undefined) {
-      throw new Error(`write intent ${durable.writeIntentId} is ${durable.status}; there is no proof to reuse`);
-    }
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
-      throw new Error(
-        `write intent ${durable.writeIntentId} retains proof bound to schema ${stored.schemaHash.slice(0, 12)}…, `
-        + `but ${commitContract.id} currently requires ${proofSchemaHash.slice(0, 12)}…; refusing to reuse drifted proof`,
-      );
-    }
-    const proof = completion.proofSchema.parse(stored.value);
-    const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-    const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-    if (requiresI9ReuseProof(commitContract.id)) await requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
-    await requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
-    return settleAlreadyPresent({
-      context,
-      commitContract,
-      proofSource: "durable-intent",
-      proofValue: JsonValueSchema.parse(proof),
-      outputValue,
-    });
-  }
-
-  // Fresh facts must address the exact settled permanent intent and proof before checkpoint replay can reuse a write.
-  function intentMatchingCheckpoint(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-    system: BrowserSystemId,
-    key: string,
-    keyDigest: string,
-  ): WriteIntentRecord {
-    // Drift first: a checkpoint from another descriptor/impl is reported as
-    // drift, never dressed up as a fresh-fact mismatch.
-    assertNoCheckpointDrift(context, commitContract, stored);
-    const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-    const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-    const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
-    if (durable === undefined) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
-        + "which names no permanent write intent; refusing to relabel a completed external write as the consequence "
-        + "of new facts",
-      );
-    }
-    const durableProof = durable.status === "committed"
-      ? durable.completionProof
-      : durable.status === "observed-present"
-        ? durable.observedProof
-        : undefined;
-    if (durableProof === undefined) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
-        + `whose permanent intent ${durable.writeIntentId} is ${durable.status}; an unfinished write follows the `
-        + "recovery-probe path under its own run and is never reused as this node's settlement",
-      );
-    }
-    const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
-    const durableHash = deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
-    const outcomeHash = deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, expectedProofHash) ?? outcome.proof.schemaHash;
-    if (durableHash !== expectedProofHash || outcomeHash !== expectedProofHash
-      || canonicalJsonStringify({ ...durableProof, schemaHash: durableHash }) !== canonicalJsonStringify({ ...outcome.proof, schemaHash: outcomeHash })) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement whose proof is not the proof of the `
-        + `write the fresh facts address (${reference}); refusing to relabel a completed external write as the `
-        + "consequence of new facts",
-      );
-    }
-    return durable;
-  }
-
-  /** A transaction checkpoint never replays across descriptor/impl/schema drift and never re-clicks. */
-  function assertNoCheckpointDrift(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-  ): void {
-    if (stored.descriptorVersion !== context.descriptor.version
-      || stored.contractFingerprint !== context.descriptor.contractFingerprint
-      || stored.implFingerprint !== taskImplFingerprint(commitContract)
-      || stored.output.schemaHash !== TRANSACTION_OUTCOME_SCHEMA_HASH) {
-      throw new Error(
-        `transaction node "${context.node.id}" has a stored outcome from a drifted descriptor/impl; `
-        + "a transaction checkpoint never replays across contract drift and never re-clicks — resolve the drift first",
-      );
-    }
-  }
-
-  /** Validate and replay this node's existing durable transaction checkpoint. */
-  function replayCheckpoint(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-  ): unknown {
-    assertNoCheckpointDrift(context, commitContract, stored);
-    const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-    const completion = commitContract.writeSafety.completion;
-    const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
-      throw new Error(
-        `transaction node "${context.node.id}" stored proof is bound to a different proof schema; refusing to replay`,
-      );
-    }
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
-      throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
-    }
-    const proof = completion.proofSchema.parse(outcome.proof.value);
-    const output = commitContract.output.parse(outcome.output.value);
-    return {
-      disposition: outcome.disposition,
-      proofSource: outcome.proofSource,
-      output: JsonValueSchema.parse(output),
-      proof: JsonValueSchema.parse(proof),
-    };
-  }
-
-  /** Durably park intent then run; intent-first so the click stays blocked even if the run CAS races. */
-  async function parkAfterFence(
-    context: WriteSequencerContext,
-    failure: PostFenceWriteFailure,
-    cause: Error = failure,
-    deliverCommitEnd?: () => void,
-  ): Promise<never> {
-    let closeFailure: string | undefined;
-    try {
-      await deps.sessions.closeAll("parked");
-    } catch (error) {
-      closeFailure = error instanceof Error ? error.message : "non-Error";
-    }
-    const now = instant();
-    const envelope = context.run.envelope;
-    deps.authority.withAuthorityTransaction((repositories) => {
-      const intent = repositories.writeIntents.get(failure.writeIntentId);
-      const request = {
-        writeIntentId: failure.writeIntentId,
-        generation: failure.generation,
-        expectedVersion: failure.intentVersion,
-        code: failure.parkCode,
-        message: failure.operatorMessage,
-        authorityReason: failure.authorityReason,
-        now,
-      };
-      if (intent?.status === "parked" && intent.recheck !== undefined) {
-        repositories.writeIntents.parkRecheck({ ...request, commandId: intent.recheck.commandId });
-      } else repositories.writeIntents.parkAttempt(request);
-      const current = repositories.runs.get(envelope.runId);
-      if (current === undefined) throw new Error(`run ${envelope.runId} disappeared while parking`);
-      if (current.lifecycle.state !== "running") {
-        throw new Error(
-          `run ${envelope.runId} is ${current.lifecycle.state}; the intent is parked but the run cannot `
-          + "transition to parked-write from here",
-        );
-      }
-      const applied = deps.lifecycle.workerTransition({
-        commandId: lifecycleCommandId("sequencer-transition", { runId: envelope.runId,
-          generation: context.claim.claimGeneration, version: current.version }),
-        runId: envelope.runId,
-        expectedVersion: current.version,
-        claim: context.claim,
-        lifecycle: {
-          state: "parked-write",
-          writeIntentId: WriteIntentIdSchema.parse(failure.writeIntentId),
-          intentGeneration: failure.generation,
-          parkedAt: now,
-          code: failure.parkCode,
-          message: failure.operatorMessage,
-        },
-      });
-      requireLifecycleApplied(applied);
-    });
-    deliverCommitEnd?.();
-    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    if (closeFailure !== undefined) {
-      try {
-        deps.log.warn("browser close before write park failed", { writeIntentId: failure.writeIntentId, error: closeFailure });
-      } catch { reportDiagnosticFailure(context); }
-    }
-    throw new WriteParkedError({
-      writeIntentId: failure.writeIntentId,
-      intentGeneration: failure.generation,
-      parkCode: failure.parkCode,
-      message: failure.message,
-      cause,
-    });
-  }
-
-  async function settleVerified(
-    context: WriteSequencerContext,
-    intent: CommitSettlementIdentity["intent"],
-    proofSource: "normal-output" | "recovery-probe",
-    proofValue: JsonValue,
-    outputValue: JsonValue,
-    deliverCommitEnd?: () => void,
-  ) {
-    try {
-      const commitContract = context.node.commit.uses;
-      const built = buildCommittedSettlement({
-        descriptor: context.descriptor, nodeId: String(context.node.id), run: context.run, intent,
-        commitContract, operator, implFingerprint: taskImplFingerprint(commitContract),
-        proofSource, proofValue, outputValue, confirmedAt: instant(), ids: deps.ids,
-      });
-      if (built.outcome.disposition !== "committed") throw new Error("committed-settlement-disposition-mismatch");
-      deps.authority.withAuthorityTransaction(repositories => {
-        const runId = context.run.envelope.runId;
-        const current = repositories.runs.get(runId);
-        if (current === undefined) throw new Error(`run ${runId} disappeared from authority`);
-        executeSequencedWriteCommit(deps.authority, {
-          run: { runId, expectedVersion: current.version, claim: context.claim },
-          checkpoint: built.checkpoint, commit: built.commit,
-        }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
-      });
-      deliverCommitEnd?.();
-      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-      return built.outcome;
-    } catch (error) {
-      throw new PostFenceWriteFailure({
-        writeIntentId: intent.writeIntentId,
-        generation: intent.generation,
-        intentVersion: intent.version,
-        parkCode: "unknown",
-        message: `the save was proven but its settlement did not commit: ${failureMessage(error)}`,
-        operatorMessage: "The save was proven but could not be recorded; check again to confirm it",
-        authorityReason: authorityReason(context.run, "post-fence-session-exception", "settlement", authorityExceptionDetail(error)),
-        cause: error,
-      });
-    }
   }
 
   /** Beat ⑥ — capture/verify: every completion arm parses through its proofSchema. */
@@ -655,126 +326,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
   }
 
 
-  async function recoverOwnIntent(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>,
-    recheckKeyDigest?: string,
-    absenceOperator?: ActorId,
-  ) {
-    const recheck = intent.status === "parked" ? intent.recheck : undefined;
-    let verdict: RuntimeProbeVerdict;
-    let probeCompletedAt: number;
-    try {
-      if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
-      verdict = await runLiveProbe({ context, commitContract, commitInput,
-        ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
-      probeCompletedAt = deps.clock.monotonicMs();
-    } catch (error) {
-      const failure = new PostFenceWriteFailure({
-        writeIntentId: intent.writeIntentId,
-        generation: intent.generation,
-        intentVersion: intent.version,
-        parkCode: "unknown",
-        message: `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
-        authorityReason: authorityReason(context.run, "inline-recovery-probe-exception", "exception", error),
-        cause: error,
-      });
-      return parkAfterFence(context, failure);
-    }
-    const completion = commitContract.writeSafety.completion;
-    if (verdict.state === "present") {
-      let proofValue: JsonValue;
-      let outputValue: JsonValue;
-      try {
-        const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-        const proof = completion.proofSchema.parse(proofRaw);
-        const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-        proofValue = JsonValueSchema.parse(proof);
-        outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-      } catch (error) {
-        const failure = new PostFenceWriteFailure({
-          writeIntentId: intent.writeIntentId,
-          generation: intent.generation,
-          intentVersion: intent.version,
-          parkCode: "present-proof-invalid",
-          message: `recovery probe for ${commitContract.id} found the write present, but its proof cannot be `
-            + "validated; a present we cannot validate is indeterminate, not done",
-          authorityReason: authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error),
-          cause: error,
-        });
-        return parkAfterFence(context, failure);
-      }
-      if (!isFreshOccurrenceProof(intent, context.run.envelope, {
-        schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: proofValue,
-      })) {
-        const failure = new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-          intentVersion: intent.version, parkCode: "unknown", message: "Earlier receipt cannot settle the new write occurrence",
-          authorityReason: authorityReason(context.run, "recovery-probe-unknown", "proof", proofValue) });
-        return parkAfterFence(context, failure);
-      }
-      try {
-        const settled = await settleVerified(context, intent, "recovery-probe", proofValue, outputValue);
-        return { disposition: "committed" as const, proofSource: "recovery-probe", output: settled.output.value, proof: settled.proof.value };
-      } catch (error) {
-        if (error instanceof PostFenceWriteFailure) return parkAfterFence(context, error);
-        throw error;
-      }
-    }
-    if (verdict.state === "absent" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
-      context.signal.throwIfAborted();
-      const resolvedAt = instant();
-      if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {
-        try {
-          const resolved = deps.authority.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-            expectedIntentVersion: intent.version, claim: context.claim,
-            settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId, generation: intent.generation,
-              operator: absenceOperator, confirmedAt: resolvedAt, evidence: verdict.evidence },
-            resolution: { commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion,
-              writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
-              bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
-              runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } });
-          if (resolved.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
-          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-          return { disposition: "retry-after-read" as const, intent: resolved, probeCompletedAt };
-        } catch (error) {
-          return parkAfterFence(context, new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-            intentVersion: intent.version, parkCode: "unknown", message: "The read found the write absent, but Relay could not record the result",
-            authorityReason: authorityReason(context.run, "negative-settlement-inconsistent-evidence", "settlement", authorityExceptionDetail(error)),
-            cause: error }));
-        }
-      }
-    }
-
-    const parkCode: WriteIntentParkCode = verdict.state === "ambiguous" ? "ambiguous" : "unknown";
-    const failure = new PostFenceWriteFailure({
-      writeIntentId: intent.writeIntentId,
-      generation: intent.generation,
-      intentVersion: intent.version,
-      parkCode,
-      message: `recovery probe for ${commitContract.id} reports ${verdict.state} for `
-        + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(context.run))}; `
-        + (absenceOperator === undefined ? "the write remains parked" : "the read did not authorize another attempt"),
-      authorityReason: authorityReason(context.run,
-        verdict.state === "absent"
-          ? "inline-recovery-absent"
-          : verdict.state === "ambiguous"
-            ? "inline-recovery-ambiguous"
-            : "inline-recovery-unknown",
-        "probe",
-        verdict,
-      ),
-    });
-    return parkAfterFence(context, failure);
-  }
-
-  function claimedAtFor(context: WriteSequencerContext): string {
-    const lifecycle = context.run.lifecycle;
-    if (!("claimedAt" in lifecycle)) throw new Error("sequencer context has no original claim");
-    return lifecycle.claimedAt;
-  }
-
   function refuseRequestedCancellation(context: WriteSequencerContext): void {
     const current = deps.authority.authority.runs.get(context.run.envelope.runId);
     if (current === undefined) throw new Error("run disappeared before write fence");
@@ -877,7 +428,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       : IdempotencyKeySchema.parse(repeatOccurrenceKey(businessKeyDigest, occurrence.confirmationCommandId, String(node.id)));
     const keyDigest = deriveIdempotencyKeyDigest(system, key);
     if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-      return await recoverOwnIntent(context, commitContract, commitInput, recheck.intent, keyDigest);
+      return await recoverOwnIntent(deps, recoveryServices, { context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest });
     }
     const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
     if (siblings.some((intent) => intent.idempotencyKey !== key && (intent.status !== "committed" && intent.status !== "observed-present"))) {
@@ -896,14 +447,9 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
 
 
     if (replaysCommittedOutcome) {
-      const intent = intentMatchingCheckpoint(context, commitContract, storedCheckpoint, system, key, keyDigest);
-      if (storedCheckpoint.runId !== envelope.runId && requiresI9ReuseProof(commitContract.id)) {
-        await requireFreshI9ReuseProof({ context, commitContract, commitInput, durable: intent });
-      }
-      if (storedCheckpoint.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
-        await requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
-      }
-      return replayCheckpoint(context, commitContract, storedCheckpoint);
+      return settledWriteReuse.replaySettledCheckpoint({
+        context, commitContract, commitInput, stored: storedCheckpoint, envelope, system, key, keyDigest,
+      });
     }
     refuseRetiredPermanentKeys(commitContract, commitInput, system, naturalKey, hasProtectedTransactionInput(context.run));
 
@@ -914,17 +460,20 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
         throw new Error("parked-write-recheck-intent-changed");
       }
-      const recovery = await recoverOwnIntent(context, commitContract, commitInput, durable, keyDigest, absenceOperator);
+      const recovery = await recoverOwnIntent(deps, recoveryServices, {
+        context, commitContract, commitInput, intent: durable, recheckKeyDigest: keyDigest,
+        ...(absenceOperator === undefined ? {} : { absenceOperator }),
+      });
       if (recovery.disposition !== "retry-after-read") return recovery;
       durable = recovery.intent;
       resolvedProbeAt = recovery.probeCompletedAt;
     }
     const decision = decideDurableIntent(durable, { runId: envelope.runId, runAttempt: envelope.attempt });
     if (decision.kind === "reuse") {
-      return reuseDurableIntent(context, commitContract, commitInput, decision.record);
+      return settledWriteReuse.reuseDurableIntent({ context, commitContract, commitInput, durable: decision.record });
     }
     if (decision.kind === "recover-own") {
-      return await recoverOwnIntent(context, commitContract, commitInput, decision.record);
+      return await recoverOwnIntent(deps, recoveryServices, { context, commitContract, commitInput, intent: decision.record });
     }
     if (decision.kind === "refuse-foreign") {
       const existing = decision.record;
@@ -993,7 +542,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           createdAt: now,
           updatedAt: now,
         });
-        return settleAlreadyPresent({
+        return settlement.settleAlreadyPresent({
           context,
           commitContract,
           proofSource: "live-probe",
@@ -1304,7 +853,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       return completeProtectedWrite({
         performCommitAndVerify,
         settleVerified: async proof => {
-          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue, deliverCommitEnd);
+          const settled = await settlement.settleVerified({ ...proof, context, proofSource: "normal-output", deliverCommitEnd });
           // A later lease cleanup failure cannot park a durably committed Save.
           retainedIntent = undefined;
           return settled;
@@ -1332,11 +881,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       // Before the fence nothing is retained, so a lost owner leaves; after it, recovery keeps its path.
       if (retainedIntent === undefined) rethrowIfOwnerLost(error);
       if (error instanceof PostFenceWriteFailure) {
-        return parkAfterFence(context, error, error, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure: error, cause: error, deliverCommitEnd });
       }
       if (error instanceof AggregateError && error.cause instanceof PostFenceWriteFailure
         && error.cause.authorityReason.evidence.kind === "settlement") {
-        return parkAfterFence(context, error.cause, error, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure: error.cause, cause: error, deliverCommitEnd });
       }
       if (retainedIntent !== undefined) {
         const failure = new PostFenceWriteFailure({
@@ -1350,14 +899,14 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           authorityReason: authorityReason(context.run, "post-fence-session-exception", "session", authorityExceptionDetail(error)),
           cause: error,
         });
-        return parkAfterFence(context, failure, failure, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure, cause: failure, deliverCommitEnd });
       }
       if (error instanceof FenceLostRaceError) {
         // The staged page is already poison-closed. Route the race winner:
         // committed / observed-present reuses its proof; anything else refuses.
         const winner = error.existing;
         if (winner.status === "committed" || winner.status === "observed-present") {
-          return reuseDurableIntent(context, commitContract, commitInput, winner);
+          return settledWriteReuse.reuseDurableIntent({ context, commitContract, commitInput, durable: winner });
         }
         throw new Error(
           `write fence for ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} lost the race to intent `
