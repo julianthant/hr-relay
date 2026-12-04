@@ -191,6 +191,18 @@ describe("I-9 Check reference spreadsheet check", () => {
     },
   );
 
+  it("reports a person UCPath Match does not find as not found instead of invalid check data", async () => {
+    const f = await fixture({ nameSearch: "none", personMatch: "none", checks: [ROSTER] });
+    const settled = await f.runToEnd();
+    assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done", JSON.stringify(settled?.lifecycle));
+    assert.equal(f.people().length, 2);
+    for (const child of f.people()) {
+      assert.ok(child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done", JSON.stringify(child.lifecycle));
+      const { identity } = ChildResultSchema.parse(f.database.authority.runResults.get(child.envelope.runId)?.result.value);
+      assert.deepEqual(identity, { status: "not-found", candidateCount: 0 });
+    }
+  });
+
   it("continues a dry run with missing rows", async () => {
     const f = await fixture({ dryRun: true, checks: [BADGES] });
     await f.runToEnd();

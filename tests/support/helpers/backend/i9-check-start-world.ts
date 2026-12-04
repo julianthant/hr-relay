@@ -53,7 +53,7 @@ import type { z } from "zod";
 export function createI9CheckStartWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, /** `checks` are extra library spreadsheets picked as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
-  async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple"; singlePdf?: boolean;
+  async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
     selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
     checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
     const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
@@ -79,6 +79,7 @@ export function createI9CheckStartWorld() {
         ]));
       },
       async searchPersonMatch(input) {
+        if (options.personMatch === "none") return { hits: [], confirmed: [], dropped: [] };
         const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`).map(candidate => ({ emplId: candidate.emplId, name: candidate.name }));
         return { hits: confirmed, confirmed, dropped: [] };
       },
