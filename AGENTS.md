@@ -3,7 +3,7 @@
 ## Project overview
 
 Relay runs HR workflows for internal staff from one local dashboard. Read the [README](README.md),
-[architecture](docs/ARCHITECTURE.md), [codebase map](docs/reference/codebase-structure.md) and
+[architecture](docs/architecture.md), [codebase map](docs/reference/codebase-structure.md) and
 [terminology reference](docs/reference/terminology.md).
 
 - Work only on the "HR Relay Roadmap" issue named in your spec. Report progress, commits, check results,
@@ -99,14 +99,14 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own
   trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts).
   Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
-- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/repository-governance.md).
+- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md).
   Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI.
 - Land on green task CI and any required PUSH verdict valid for the head even if the Development full run is red.
   File and link a fix-forward ticket for each full-run failure.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
-- Docs-only changes need link, whitespace and affected generated-output checks and any tests that
-  parse the edited documents; prose alone needs no runtime suite.
+- Docs changes follow the [docs style guide](docs/style-guide.md) and pass `npm run docs:check`. They also need affected
+  generated-output checks and any tests that parse the edited documents; prose alone needs no runtime suite.
 
 ## PR instructions
 
@@ -140,7 +140,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
   Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
   Never rebase, force-push or merge a PR by hand.
-- Wait for a live dry run and operator sign-off on workflow behavior PRs. Find check names in [repository governance](docs/repository-governance.md).
+- Wait for a live dry run and operator sign-off on workflow behavior PRs. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Refer workflow or CI configuration edits, HR write-path changes, weakened guards and expanded scope to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
 - Deepening and move tickets may make these edits without asking. List each implied path used in the PR body.
@@ -196,5 +196,5 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Worker, browser, external write | `ref execution-and-sessions`, `ref write-safety`, the system's `AGENTS.md` before its driver |
 | Intake, OCR, Edit Data | `ref data-intake-and-edit-data` |
 | Tests and guards | `ref guards-and-tests` |
-| Operator workflow help or run troubleshooting | [Dashboard Assistant](README.md#the-assistant) |
+| Operator workflow help or run troubleshooting | [Dashboard Assistant](docs/product/assistant.md) |
 | Live dry run | [`/verify`](.agents/skills/verify/SKILL.md) and its [feature map](.agents/skills/verify/features/README.md) |

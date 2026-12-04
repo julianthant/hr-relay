@@ -10,9 +10,13 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `AGENTS.md` | Repository instructions. Nearer instructions own backend, registry, system, and dashboard constraints. |
 | `.agents/` | Project agent data: skill entrypoints in `skills/`, with each skill's references in its own `references/`. |
 | `config/` | Runtime isolation and test-data configuration. |
+| `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
+| `docs/product/` | What Relay does, one page per feature. |
+| `docs/architecture.md` | Design reasoning. |
+| `docs/engineering/` | The agent loop, code quality, and branches and checks. |
+| `docs/guides/` | Running locally, the Windows launcher and workflow authoring. |
 | `docs/reference/` | Current contracts and this map. |
-| `docs/guides/` | Workflow authoring guide. |
-| `docs/guides/windows.md` | Windows launcher steps. |
+| `docs/images/` | The dashboard screenshot and SVG diagrams. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
 | `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. |
@@ -378,7 +382,9 @@ tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 `tests/support/helpers/dashboard/controls/` owns the UI control preview fixtures, loaded by
 fixture name from `tests/support/helpers/dashboard/mock-world/app-entry.tsx`.
+
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
+
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,

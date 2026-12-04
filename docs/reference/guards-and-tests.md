@@ -174,7 +174,7 @@ Other native files count half because two workers share them.
 | native | macOS on Development full, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
 Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
-admission and draft policy are described in [repository governance](../repository-governance.md).
+admission and draft policy are described in [repository governance](../engineering/branches-and-checks.md).
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless

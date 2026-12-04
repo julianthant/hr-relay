@@ -258,7 +258,7 @@ Machine-verified identity is not an approval ceremony. Operator approval binds t
 record/source set, corrected values, and revision. A completed command requires a matching result;
 an optimistic click or navigation cannot certify it.
 
-A served parked decision asks "Did the <record> save in <system>?" with the record, system and
+A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
 only on valid proof, otherwise the write stays parked. When the server's `acceptsTransactionId`
