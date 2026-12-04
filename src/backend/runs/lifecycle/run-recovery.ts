@@ -174,7 +174,7 @@ export function retry(
       return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
     }
     if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-    const continuation = delegation === undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.evidenceSchemaHash?.bind(dependencies.database)).continuation;
+    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.evidenceSchemaHash?.bind(dependencies.database)).continuation;
     return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
       kind: "retry", command: journal.command, delegation, continuation, appVersion: request.appVersion, publication,
     });
@@ -297,7 +297,8 @@ function activateDelegationRetry(dependencies: RecoveryDependencies, port: Recov
   repositories: AuthorityRepositories, delegation: ReturnType<typeof prepareDelegationRetry>,
   run: RunRecord, next: RunRecord, now: string, continuationOwner?: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"]): RelatedRunChange[] {
   const retryRequest = DelegationRetryRequestSchema.parse({
-    ...(continuationOwner === undefined ? {} : { continuationOwner }), commandId: lifecycleCommandId("delegation-retry", {
+    ...(continuationOwner === undefined ? {} : { continuationOwner }), ...(delegation.scope === undefined ? {} : { scope: delegation.scope }),
+    commandId: lifecycleCommandId("delegation-retry", {
     dependencyId: delegation.child.dependency.dependencyId, previousRunId: run.envelope.runId }),
     sourceCommandId: delegation.source.commandId, invocationCommandId: delegation.group.invocation.commandId,
     manifestId: delegation.group.manifest.manifestId, dependencyId: delegation.child.dependency.dependencyId,
@@ -310,6 +311,7 @@ function activateDelegationRetry(dependencies: RecoveryDependencies, port: Recov
   if (retryJournal.state !== "new") throw new Error("delegation-retry-replay-divergent");
   repositories.dependencies.activateRetry(retryRequest, now, delegation.refreshAuthorization ?? delegation.accountingAuthorization);
   port.recordJournal(repositories, retryJournal.command, journalRun(next));
+  if (delegation.scope !== undefined) return [];
   const change = holdParentAfterChildRetry(dependencies, port, delegation, retryRequest);
   return change === undefined ? [] : [change];
 }

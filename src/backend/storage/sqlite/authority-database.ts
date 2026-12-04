@@ -132,6 +132,7 @@ import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from
 import type { VerifiedBackup } from "./backup-service.js";
 import { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "./delegation-refresh.js";
 import { newDelegationAuthenticationMemo,type DelegationAuthenticationMemo,currentDelegationManifests,assertDelegationReplacement,authenticateCancellationSource,authenticateDelegationDependency,authenticateDelegationGroup,authenticateDescendantHome,memoizedDelegationGroup,childTerminalSettlement,delegationEdgeForChild,lifecycleChildEdge,prepareDelegationRetry,readDelegationCancellation,readDelegationEvidence,readDelegationInvocationEvidence,readDelegationReadiness,readQueueParents,readDelegationWait,readDelegationWaitState,retainedDelegationManifests } from "./delegation-authority.js";
+import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
 import { DelegationRetryRequestSchema,DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import { canTransitionMemberDependency } from "./member-dependency-transitions.js";
 import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
@@ -2745,8 +2746,8 @@ export class AuthorityDatabase implements Disposable {
     if (run === undefined || run.version !== expectedVersion || run.lifecycle.state !== "queued" || run.claimGeneration !== 0
       || this.#database.prepare("SELECT 1 FROM write_intents WHERE run_id=? LIMIT 1").get(runId) !== undefined
       || this.#database.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=? LIMIT 1").get(runId) !== undefined) throw new Error("startup-stale-queue-custody-unproved");
+    authenticateFinishedEmergencyContactFilingRetry(this.authority, run);
   }
-
   /** Releases the Duo and exclusive-session leases one exited worker held. */
   settleInterruptedWorker(lock: RuntimeLifetimeLock, workerId: string, now: string) {
     return this.#releaseSessionLeases(lock, WorkerIdSchema.parse(workerId), now);
@@ -2777,7 +2778,6 @@ export class AuthorityDatabase implements Disposable {
       return released;
     });
   }
-
   recoverCrashedRun(input: unknown, lock: RuntimeLifetimeLock): RunRecord {
     const request = CanonicalCrashRecoveryRequestSchema.parse(input);
     return this.withAuthorityTransaction(repositories => {
@@ -2786,6 +2786,7 @@ export class AuthorityDatabase implements Disposable {
         || claim.claimGeneration !== request.claim.claimGeneration || Date.parse(request.now) < Date.parse(current.envelope.enqueuedAt)) throw new Error("crash-recovery-claim-changed");
       if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
       lock.assertHeld();
+      authenticateFinishedEmergencyContactFilingRetry(repositories, current);
       const intents = repositories.writeIntents.listByRun(request.runId);
       const unfinishedIntents = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
       const unfinished = unfinishedIntents[0];
@@ -4805,12 +4806,12 @@ export class AuthorityDatabase implements Disposable {
             commandId = lifecycleCommandId(source.type === "recover-run" ? "operator-recover-run" : "operator-retry", request.sourceCommandId);
           } else commandId = lifecycleCommandId("continuation-child-retry", { ownerRunId: request.continuationOwner.runId, previousRunId: request.previousRunId });
           const proof = prepareDelegationRetry(repositories, previous, { sourceCommandId: request.sourceCommandId,
-            commandId, refreshAuthorization,
+            commandId, refreshAuthorization, replacementRunId: request.replacementRunId,
             ...(request.continuationOwner === undefined ? {} : { continuationOwner: request.continuationOwner }) });
           const dependency = proof.child.dependency;
           assertDelegationReplacement(this.authority, proof.child.original, previous, next);
           if (request.commandId !== lifecycleCommandId("delegation-retry", { dependencyId: dependency.dependencyId, previousRunId: previous.envelope.runId })
-            || request.expectedVersion !== dependency.version || request.parentVersion !== proof.parent.version
+            || request.expectedVersion !== dependency.version || request.parentVersion !== proof.parent.version || canonicalJsonStringify(request.scope ?? null) !== canonicalJsonStringify(proof.scope ?? null) || (request.scope === undefined) !== (next.envelope.continuation !== undefined)
             || request.invocationCommandId !== proof.group.invocation.commandId || request.manifestId !== proof.group.manifest.manifestId
             || request.dependencyId !== dependency.dependencyId || request.originalRunId !== proof.child.original.envelope.runId
             || request.originalAttempt !== proof.child.original.envelope.attempt || request.previousAttempt !== previous.envelope.attempt
@@ -5432,7 +5433,6 @@ export class AuthorityDatabase implements Disposable {
           throw new Error("dashboard runtime settings are stale; restart activation is required");
         }
       }
-
       const held = HeldRunRowSchema.parse(this.#database.prepare(`
         SELECT id AS run_id FROM runs
         WHERE owner_worker_id = ? AND state IN ('claimed', 'validating', 'running')
