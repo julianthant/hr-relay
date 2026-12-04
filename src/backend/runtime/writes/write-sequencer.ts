@@ -38,7 +38,7 @@ import {
   WriteIntentIdSchema,
 } from "../../../rules/identity/ids.js";
 import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
-import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { RunRecordSchema } from "../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
