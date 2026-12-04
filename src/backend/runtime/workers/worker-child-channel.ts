@@ -143,7 +143,7 @@ export function createWorkerChildChannel(input: Readonly<{
       const message = parsed.data;
       if (message.kind === "worker-stop") {
         input.onStop(message.reason);
-        if (typeof turn === "object") workAvailable.abort();
+        if (message.reason === "idle" || typeof turn === "object") workAvailable.abort();
         return;
       }
       if (message.kind === "worker-work-available") { workAvailable.abort(); return; }

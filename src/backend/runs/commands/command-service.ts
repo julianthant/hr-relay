@@ -55,12 +55,95 @@ const SPANLESS_RUN_TYPES = new Set([
   "recheck-write", "resolve-write-absent", "fail-read-back",
 ]);
 
+// Declare which committed commands can create or release runnable work and who wakes its worker.
+const CAPACITY_AFTER_COMMIT = {
+  "start-run": "submit",
+  resume: "submit",
+  retry: "submit",
+  cancel: "publish",
+  "recover-run": "none",
+  "resolve-gate": "publish",
+  "resolve-workbook-reference-row": "publish",
+  "enqueue-intake-manifest": "publish",
+  "recheck-write": "publish",
+  "resolve-write-absent": "publish",
+  "fail-read-back": "publish",
+  "resume-worker": "worker",
+  "stop-worker": "publish",
+  "correct-ocr-record": "none",
+  "discard-ocr-record": "none",
+  "restore-ocr-record": "none",
+  "add-ocr-record": "none",
+  "pause-all": "none",
+  "pause-all-and-quit": "none",
+  "check-parked-write": "none",
+  "set-assistant-model-preference": "none",
+  "annotate-failure": "none",
+  "set-batch-grouping": "none",
+  "inspect-intake": "none",
+  "confirm-intake-mapping": "none",
+  "correct-intake-row": "none",
+  "exclude-intake-row": "none",
+  "validate-intake": "none",
+  "plan-worker-count": "none",
+  "spawn-worker": "none",
+  "remove-worker": "none",
+  "retry-worker": "none",
+  "pause-worker": "none",
+  "refresh-browser": "none",
+  "reopen-browser": "none",
+  "apply-settings": "none",
+  "apply-protected-settings": "none",
+  pause: "none",
+  bump: "none",
+  rename: "none",
+  delete: "none",
+  "resolve-workbook-row": "none",
+  "notification-read": "none",
+  "notification-unread": "none",
+  "notification-snooze": "none",
+  "notification-unsnooze": "none",
+  "notification-read-all": "none",
+  "notification-unread-all": "none",
+  "notification-snooze-all": "none",
+  "notification-unsnooze-all": "none",
+  "notification-clear": "none",
+} as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
+
 function publishProjection(update: () => void, reportFailure: DashboardCommandServiceDeps["reportProjectionFailure"]): void {
   try { update(); }
   catch (error) {
     if (reportFailure === undefined) throw error;
     reportFailure(error);
   }
+}
+
+function requestCommittedCapacity(
+  capacity: RunWorkerCapacity | undefined, request: CommandRequest, result: CommandResult,
+  inWorkflowLane: (workflow: string, work: () => Promise<void>) => Promise<void>,
+): void {
+  if (capacity === undefined || CAPACITY_AFTER_COMMIT[request.type] !== "publish") return;
+  const includeCancellation = request.type === "cancel" || request.type === "stop-worker";
+  capacity.detach(Promise.resolve().then(async () => {
+    await Promise.all(capacity.queuedWorkflows(result, includeCancellation).map((workflow, index) =>
+      inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
+  }));
+}
+
+async function ensureCapacity(capacity: RunWorkerCapacity, request: CapacityRequest, result: CommandResult): Promise<RunWorkerStartupFailure | undefined> {
+  try { await capacity.ensure(request, result); return undefined; }
+  catch (error) {
+    if (result.state !== "applied" && result.state !== "already-applied") throw error;
+    return error instanceof RunWorkerStartupError ? error.failure : {
+      state: "unknown", code: "RUN_QUEUED_WORKER_UNAVAILABLE",
+      message: ERROR_CATALOG.RUN_QUEUED_WORKER_UNAVAILABLE.text, detail: errorText(error),
+    };
+  }
+}
+async function completeCapacity(capacity: RunWorkerCapacity, request: CapacityRequest, result: CommandResult): Promise<CommandResult> {
+  if (result.state !== "applied" && result.state !== "already-applied") return result;
+  const workerStartup = await ensureCapacity(capacity, request, result);
+  return workerStartup === undefined ? result : CommandResultSchema.parse({ ...result, workerStartup });
 }
 
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
@@ -71,8 +154,8 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
   }
   function publish(input: unknown, result: CommandResult): void {
     if (result.state !== "applied") return;
-    // Queue publication starts after the kernel settles the command.
     const request = parseCommand(input);
+    requestCommittedCapacity(deps.startWorkerCapacity, request, result, inWorkflowLane);
     const project = (update: () => void) => publishProjection(update, deps.reportProjectionFailure);
     if (request.family === "application") {
       for (const { runId } of request.payload.targets) project(() => deps.projection.refreshRun(runId));
@@ -113,21 +196,6 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       release();
     }
   }
-  async function ensureCapacity(capacity: RunWorkerCapacity, request: CapacityRequest, result: CommandResult): Promise<RunWorkerStartupFailure | undefined> {
-    try { await capacity.ensure(request, result); return undefined; }
-    catch (error) {
-      if (result.state !== "applied" && result.state !== "already-applied") throw error;
-      return error instanceof RunWorkerStartupError ? error.failure : {
-        state: "unknown", code: "RUN_QUEUED_WORKER_UNAVAILABLE",
-        message: ERROR_CATALOG.RUN_QUEUED_WORKER_UNAVAILABLE.text, detail: errorText(error),
-      };
-    }
-  }
-  async function completeCapacity(capacity: RunWorkerCapacity, request: CapacityRequest, result: CommandResult): Promise<CommandResult> {
-    if (result.state !== "applied" && result.state !== "already-applied") return result;
-    const workerStartup = await ensureCapacity(capacity, request, result);
-    return workerStartup === undefined ? result : CommandResultSchema.parse({ ...result, workerStartup });
-  }
   async function completeConsumed(request: CommandRequest, result: CommandResult): Promise<CommandResult> {
     if ((result.state !== "applied" && result.state !== "already-applied") || !needsWorkerCapacity(request) || deps.startWorkerCapacity === undefined) return result;
     const capacity = deps.startWorkerCapacity, key = capacity.workflowOf(request);
@@ -136,7 +204,9 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
   async function submit(input: unknown): Promise<CommandResult> {
     if (AssistantModelPreferenceCommandRequestSchema.safeParse(input).success) return deps.kernel.executeAssistantModelPreference(input);
     if (WorkerBrowserSniffSchema.safeParse(input).success) {
-      return deps.kernel.executeWorkerPool(input);
+      const result = await deps.kernel.executeWorkerPool(input);
+      publish(input, result);
+      return result;
     }
     const parsed = safeParseCommand(input);
     if (parsed.success && parsed.data.family === "application") {

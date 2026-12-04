@@ -145,7 +145,7 @@ it("revises lookup membership after a page retry and reuses only the unchanged r
 
 for (const scenario of ["blank","group","replace","empty"] as const) it(`authenticates ${scenario} record membership after a page retry`, async () => {
   let fail = true;
-  const f = await fixture(plan1ControlledFailureStores(input => fail && input.mode === "fail"),"fail",childRevisedMembershipModules,scenario);
+  const f = await fixture(plan1ControlledFailureStores(input => fail && input.mode === "fail"), "fail", childRevisedMembershipModules, { text: scenario });
   const logs = captureLogs(f.database);
   await f.execution.execute(f.run,world.SIGNAL);
   await f.execution.execute(f.run,world.SIGNAL);

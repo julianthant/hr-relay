@@ -157,6 +157,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     database,
     clock,
     scheduler: input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock),
+    maxWorkers: resolved.config.concurrency.defaultWorkers,
     ids,
     launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
     spawn: request => input.workerProcess?.spawn?.(request, spawnWorker) ?? spawnWorker(request),
@@ -263,7 +264,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   const kernel = samples?.guard(nativeKernel) ?? nativeKernel;
 
-  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, running: workers.running, ensureRunning: workers.ensureRunning, setupRefusal: workers.setupRefusal,
+  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
     own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
   startupPending = startWorkerCapacity.startupPending;
   const commands = createDashboardCommandService({
@@ -455,8 +456,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await resources.bootImport;
   assertCurrent();
   input.onInitialPreflight?.(initialPreflight);
-  // Boot spawns the standing members; each one that fails shows on its card with its cause.
-  void workers.startActive();
 
   const app = createDashboardApp({
     debugEvents,
@@ -558,6 +557,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
   }));
   dashboardPreflightRunners.markBackendOwned(server.port);
+  startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
   const gateParkTimer = startNotificationPolling(database, clock, notificationObserver, notifications.pollList);
   startupCleanups.push(() => clearInterval(gateParkTimer));
   const historyTimer = startAssistantHistoryCleanup(() => { database.authority.assistantHistory.reclaimExpired(clock.now().toISOString()); }, error => {

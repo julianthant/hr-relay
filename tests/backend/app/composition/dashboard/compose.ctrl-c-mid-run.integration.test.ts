@@ -6,18 +6,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
+import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
+import { executeSettingsCommand } from "../../../../../src/backend/runs/commands/settings-command.js";
+import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { createQueueQueries } from "../../../../../src/dashboard/client/queries/queue-queries.js";
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
+import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
+import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { localDatePart, systemClock } from "../../../../../src/rules/time/clock.js";
 import { testProcessImport } from "../../../../support/compiled-process.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../../../../support/helpers/credential-keychain-fake.js";
+import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
+import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 
@@ -43,14 +50,38 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "read-lane-stuck") {
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck";
+
+async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+  if (maxWorkers !== undefined) {
+    const credentials = boundProfileCredentials(f.admission);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, systemClock,
+      undefined, undefined, undefined, credentials);
+    try {
+      const pair = { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot };
+      seedInitialSettingsRuntimeConfig(database, systemClock, pair);
+      const patch = { "concurrency.defaultWorkers": { set: maxWorkers } };
+      const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), systemClock, pair), credentials);
+      const result = executeSettingsCommand({ authority: database, settings, clock: systemClock, ids: { uuid: randomUUID } }, {
+        commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: systemClock.now().toISOString(),
+        requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: 1 },
+        payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+      });
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    } finally { database.close(); }
+  }
   await f.closeController();
+  return launchDashboard(f, processGroup, fault, capturedAt);
+}
+
+async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, processGroup = false, fault?: DashboardFixtureMode, capturedAt?: string) {
   const barrier = mkdtempSync(join(tmpdir(), "relay-signal-barrier-"));
   cleanups.push(() => { rmSync(barrier, { recursive: true, force: true }); });
-  const child: ChildProcess = spawn(process.execPath, ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier, ...(fault ? [fault] : [])],
+  const child: ChildProcess = spawn(process.execPath, ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
+    fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
     { detached: processGroup, cwd: process.cwd(), env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "pipe", "pipe"] });
   cleanups.push(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
   let output = "";
@@ -73,7 +104,8 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
   const post = (route: string, body: unknown, credential?: string) => fetch(`${origin}/api/v1/${route}`, { method: "POST",
     headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
   const signIn = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
-  assert.equal(PublicProfileStateSchema.parse(await signIn.json()).state, "active");
+  const signedIn = PublicProfileStateSchema.parse(await signIn.json());
+  assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
@@ -91,7 +123,7 @@ function verifiedShutdownBackup(stateRoot: string) {
 /** The dashboard process with one fixture worker whose first UCPath search holds on the barrier; Ctrl+C arrives while that run is inside its step.
  * Shutdown holds admission and pauses every live run before it stops the worker; the pause cancels the held step, so the run parks while its search is still pending. */
 async function interruptMidRun(emplIds: readonly string[]) {
-  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard();
+  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(false, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await (await post("commands", { commandId: randomUUID(), family: "start", type: "start-run", requestedAt: systemClock.now().toISOString(),
@@ -162,6 +194,44 @@ it("Ctrl+C stops the worker at its parked run: the next queued run is never clai
   const { runs, diagnostics } = await interruptMidRun([EXECUTOR_EID, String(Number(EXECUTOR_EID) + 1)]);
   assert.deepEqual(runs.map(({ state, outcome, owner, generation, pause }) => ({ state, outcome, owner, generation, pause })).toSorted((left, right) => left.generation - right.generation),
     [{ state: "queued", outcome: null, owner: null, generation: 0, pause: "paused" }, { state: "queued", outcome: null, owner: null, generation: 1, pause: "paused" }], diagnostics);
+}, 180_000);
+
+it("starts a worker for a same-day unclaimed run after a dashboard crash and restart", async () => {
+  const now = systemClock.now().toISOString();
+  const first = await startDashboard(false, "unclaimed-worker", undefined, now);
+  const plan = StartPlanWireSchema.parse(await (await first.post("start-plans", {
+    workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
+  }, first.credential)).json());
+  assert.deepEqual(plan.refused, []);
+  const started = CommandResultSchema.parse(await (await first.post("commands", {
+    commandId: randomUUID(), family: "start", type: "start-run", requestedAt: now, requestedBy: "local-operator", source: "run-start",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints,
+  }, first.credential)).json());
+  assert.ok(started.state === "applied", JSON.stringify(started));
+  const run = started.affectedTargets.find(target => target.family === "run");
+  assert.ok(run?.family === "run");
+  await until(() => first.output().includes("UNCLAIMED FIXTURE WORKER") || undefined, "the original worker to spawn", first.diagnostics);
+  assert.equal(first.child.kill("SIGKILL"), true);
+  assert.deepEqual(await first.exited, { code: null, signal: "SIGKILL" }, first.diagnostics());
+
+  const standing = () => {
+    const db = new DatabaseSync(first.f.path, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT state, pause_state, claim_generation, owner_worker_id FROM runs WHERE id=?").get(run.runId);
+      assert.ok(row);
+      return { ...row };
+    } finally { db.close(); }
+  };
+  assert.deepEqual(standing(), { state: "queued", pause_state: null, claim_generation: 0, owner_worker_id: null });
+  const restarted = await launchDashboard(first.f, false, undefined, now);
+  try {
+    await until(() => restarted.markers().find(name => name.startsWith("entered-")), "the replacement worker to enter the retained run", restarted.diagnostics);
+    assert.deepEqual(standing(), { state: "running", pause_state: null, claim_generation: 1, owner_worker_id: "person-lookup-worker-1" });
+  } finally {
+    writeFileSync(join(restarted.barrier, "release"), "");
+    restarted.child.kill("SIGINT");
+    assert.deepEqual(await restarted.exited, { code: 0, signal: null }, restarted.diagnostics());
+  }
 }, 180_000);
 
 async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>["post"], credential: string, count: number) {

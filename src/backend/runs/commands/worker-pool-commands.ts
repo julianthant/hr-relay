@@ -130,7 +130,7 @@ function workerEffectRefusal(request: WorkerBrowserCommand, error: unknown): Com
 export async function executeWorkerPoolCommand(
   dependencies: CommandKernelDependencies,
   pool: WorkerPoolRuntimeSeam,
-  request: WorkerBrowserCommand,
+  request: WorkerBrowserCommand, planOnly = false,
 ): Promise<CommandResult> {
   const now = IsoInstantSchema.parse(dependencies.clock.now().toISOString());
   const transact = <T>(work: (repositories: AuthorityRepositories) => T): T => dependencies.authority.withAuthorityTransaction(work);
@@ -192,7 +192,7 @@ export async function executeWorkerPoolCommand(
           throw error;
         }
       });
-      // The plan applies even when preflight refuses its starts; a member that does not start keeps Retry on its card.
+      if (planOnly) return result;
       const startable = await pool.admit(request.commandId, { preflight: true }).then(() => true, (error: unknown) => {
         if (workerEffectRefusal(request, error) === undefined) throw error;
         return false;

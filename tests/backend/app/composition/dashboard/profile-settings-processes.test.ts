@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { it, vi } from "vitest";
 import { createProfileSettingsProcesses } from "../../../../../src/backend/app/composition/dashboard/profile-settings-processes.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
-import { SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
+import { SettingsCommandRequestSchema, type CommandResult } from "../../../../../src/rules/commands/commands.js";
 
 vi.mock("node:child_process", async original => ({
   ...await original<typeof import("node:child_process")>(), fork: vi.fn(),
@@ -20,24 +20,73 @@ function command() {
   });
 }
 
-function fixture() {
+function scriptedChild() {
   const child = new ChildProcess();
   let connected = true;
   Object.defineProperty(child, "connected", { get: () => connected });
   const send = vi.fn<(_message: unknown) => boolean>(() => true);
   child.send = send;
-  vi.mocked(fork).mockReset().mockReturnValue(child);
+  return { child, send, closeChild(code: number) { connected = false; child.emit("close", code, null); } };
+}
+
+function fixture() {
+  const child = scriptedChild();
+  vi.mocked(fork).mockReset().mockReturnValue(child.child);
   let profileOpen = true;
   const settings = createProfileSettingsProcesses(
     { profileBinding: { installationId: randomUUID(), profileId: randomUUID() } },
     { port: 12345, share: async () => undefined, observeOwnedChildClosure() {}, assertOwnedChildClosed() {} },
     1, { primaryDisplay: null }, () => { if (!profileOpen) throw new Error("profile-session-stale"); },
   );
-  return { child, send, settings,
+  return { ...child, settings,
     beginClosurePreparation() { profileOpen = false; },
-    closeChild(code: number) { connected = false; child.emit("close", code, null); },
   };
 }
+
+it("keeps an active settings save alive and waits for an idle stop before the next save", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const f = fixture(), next = scriptedChild();
+  const respond = (child: ReturnType<typeof scriptedChild>, request: ReturnType<typeof command>) => {
+    const message = child.send.mock.calls.at(-1)?.[0];
+    assert.ok(message && typeof message === "object" && "id" in message);
+    child.child.emit("message", { kind: "command", id: message.id, committed: true, result: {
+      state: "applied", commandId: request.commandId, affectedTargets: [{ family: "settings", revision: 2 }],
+      restartRequired: false, settingsRevision: 2, settingsFingerprint: "a".repeat(64),
+    } });
+  };
+  try {
+    assert.equal(vi.mocked(fork).mock.calls.length, 0);
+    const first = command(), settled = Promise.withResolvers<CommandResult>();
+    const deadline = assert.rejects(f.settings.execute(first, settled.resolve), /settings-save-reply-unsettled/);
+    await setImmediate();
+    f.child.emit("message", { kind: "ready" });
+    await setImmediate();
+    await vi.advanceTimersByTimeAsync(300_000);
+    await deadline;
+    assert.equal(f.send.mock.calls.length, 1);
+    respond(f, first);
+    assert.equal((await settled.promise).state, "applied");
+    await vi.advanceTimersByTimeAsync(299_999);
+    assert.equal(f.send.mock.calls.length, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.deepEqual(f.send.mock.calls.at(-1)?.[0], { kind: "stop" });
+
+    vi.mocked(fork).mockReturnValue(next.child);
+    const second = command(), resultAfterIdle = f.settings.execute(second);
+    await setImmediate();
+    assert.equal(vi.mocked(fork).mock.calls.length, 1);
+    f.closeChild(0);
+    await setImmediate();
+    assert.equal(vi.mocked(fork).mock.calls.length, 2);
+    next.child.emit("message", { kind: "ready" });
+    await setImmediate();
+    respond(next, second);
+    assert.equal((await resultAfterIdle).state, "applied");
+    const closed = f.settings.closeCommands();
+    next.closeChild(0);
+    await closed;
+  } finally { vi.useRealTimers(); }
+});
 
 it("drains one admitted save and leaves a queued save unsent when the profile starts closing", async () => {
   const f = fixture();

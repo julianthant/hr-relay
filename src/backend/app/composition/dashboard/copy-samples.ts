@@ -132,7 +132,7 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
     },
     guard: (kernel: CommandKernel): CommandKernel => Object.freeze({ ...kernel,
       execute: (request: unknown, parentCommandId?: string) => runCommand(request) ?? workerCommand(request) ?? kernel.execute(request, parentCommandId),
-      executeWorkerPool: async (request: unknown) => workerCommand(request) ?? runCommand(request) ?? kernel.executeWorkerPool(request),
+      executeWorkerPool: async (request: unknown, planOnly?: boolean) => workerCommand(request) ?? runCommand(request) ?? kernel.executeWorkerPool(request, planOnly),
     }),
   });
 }

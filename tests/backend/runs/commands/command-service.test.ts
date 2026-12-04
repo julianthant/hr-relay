@@ -74,6 +74,26 @@ const resume = (type: "resume" | "pause" | "cancel" = "resume") => CommandReques
   requestedBy: "local-operator", source: "assistant", requestedAt: "2026-11-08T12:00:00.000Z", target: { runId, expectedVersion: 1 } });
 const applied = (commandId: string, state: "applied" | "already-applied" = "applied") => CommandResultSchema.parse({ state, commandId,
   affectedTargets: [{ family: "run", runId }] });
+
+it("requests capacity for work requeued by a gate command", async () => {
+  const request = CommandRequestSchema.parse({ commandId: randomUUID(), family: "gate", type: "resolve-gate", requestedBy: "local-operator",
+    source: "dashboard", requestedAt: "2026-11-08T12:00:00.000Z", target: { runId, gateId: "approval", expectedVersion: 1 },
+    payload: { result: { schemaHash: "a".repeat(64), value: { approved: true } } } });
+  const result = applied(request.commandId), detached: Promise<void>[] = [], admitted: string[] = [];
+  const unexpected = (): never => { throw new Error("unexpected command route"); };
+  const service = createDashboardCommandService({ kernel: { execute: () => result, executeStart: unexpected, assistantAvailability: unexpected,
+    assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
+  projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
+  startWorkerCapacity: { workflowOf: unexpected, ensure: unexpected, queuedWorkflows: outcome => {
+    assert.equal(outcome, result); return ["person-lookup"];
+  }, ensureContinuation: async (workflow, command) => { assert.deepEqual(command, request); admitted.push(workflow); },
+  detach: work => { detached.push(work); }, startupPending: () => false } });
+  assert.equal(await service.submit(request), result);
+  assert.equal(detached.length, 1);
+  await Promise.all(detached);
+  assert.deepEqual(admitted, ["person-lookup"]);
+});
+
 function capacityService(ensure: RunWorkerCapacity["ensure"]) {
   const executions: string[] = [], publications: string[] = [];
   const unexpected = () => { throw new Error("unexpected kernel route"); };
@@ -81,7 +101,8 @@ function capacityService(ensure: RunWorkerCapacity["ensure"]) {
     const request = CommandRequestSchema.parse(input); executions.push(request.commandId); return applied(request.commandId);
   }, executeStart: unexpected, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority() { publications.push("authority"); }, refreshRun(id) { publications.push(id); } },
-  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure, detach: () => { throw new Error("a consumed action detaches no worker startup"); }, startupPending: () => false } });
+  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure, queuedWorkflows: unexpected, ensureContinuation: unexpected,
+    detach: () => { throw new Error("a consumed action detaches no worker startup"); }, startupPending: () => false } });
   return { service, executions, publications };
 }
 
@@ -159,6 +180,7 @@ for (const capacityMode of ["absent", "workflow", "unknown-workflow"] as const) 
       ...(capacityMode === "absent" ? {} : { startWorkerCapacity: {
         workflowOf: () => capacityMode === "unknown-workflow" ? undefined : "person-lookup",
         ensure: async (_request, settlement) => { assert.deepEqual(settlement, result); events.push("capacity"); await capacityHeld; events.push("capacity settled"); },
+        queuedWorkflows: unexpected, ensureContinuation: unexpected,
         detach: () => { events.push("detached"); }, startupPending: () => false,
       } }) });
       assert.deepEqual(await service.submit(request), result);
@@ -185,7 +207,8 @@ it("hands a Start's failing capacity step to its owner, which settles it after t
   const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: () => Promise.resolve(result),
     assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
-  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: () => Promise.reject(closed), detach: work => { detached.push(work); }, startupPending: () => false } });
+  startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: () => Promise.reject(closed), queuedWorkflows: unexpected, ensureContinuation: unexpected,
+    detach: work => { detached.push(work); }, startupPending: () => false } });
   assert.deepEqual(await service.submit(request), result);
   assert.equal(detached.length, 1);
   await assert.rejects(detached[0] ?? Promise.resolve(), closed);
@@ -206,7 +229,7 @@ it("admits Starts of one workflow one at a time without waiting for the first St
   }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
   projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => { events.push(`capacity ${request.commandId.slice(-1)}`); await new Promise(() => undefined); },
-    detach: () => undefined, startupPending: () => false } });
+    queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: () => undefined, startupPending: () => false } });
   const replies = await Promise.all([service.submit(start("1")), service.submit(start("2"))]);
   assert.deepEqual(replies.map(reply => reply.state), ["applied", "applied"]);
   // The second Start admits after the first commits; its capacity queues behind the first one's, which stays open.

@@ -79,7 +79,7 @@ describe("a crashed pool member is respawned once", () => {
   });
 
   it("respawns a crashed member once when work is queued, then leaves the next crash exited with Cancel", async () => {
-    const h = await openControlHarness();
+    const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
     assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 2 }).request)).state, "applied");
     await settleMicrotasks();
     assert.equal(h.children.length, 1);

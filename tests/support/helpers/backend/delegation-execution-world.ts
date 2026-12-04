@@ -10,10 +10,14 @@ import { childExecutionStores } from "../../fixtures/child-execution-workflows.j
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { createCredentialStore } from "../synthetic-storage-admission.js";
+import type { AuthorityHarness } from "../phase1f-executor-harness.js";
+import type { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import type { WorkerPoolRuntimeAdoption } from "../../../../src/backend/runs/commands/worker-pool-commands.js";
 
 export function createDelegationExecutionWorld(defaults: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] }) {
   const world = createRunExecutorTestWorld();
-  async function fixture(stores = childExecutionStores, mode: "ok" | "fail" = "ok", workflows: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] } = defaults, text = "parallel") {
+  async function fixture(stores = childExecutionStores, mode: "ok" | "fail" = "ok", workflows: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] } = defaults,
+    { text = "parallel", workerRuntime }: { text?: string; workerRuntime?: (authority: AuthorityHarness, lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption } = {}) {
     const { root, modules } = workflows;
     bindWorkflowDelegationTargets(modules.map(module => module.descriptor));
     const h = await world.executorHarness({ descriptor: root.descriptor, stores });
@@ -24,7 +28,8 @@ export function createDelegationExecutionWorld(defaults: { root: { descriptor: A
     { commandId: randomUUID(), family: "settings", type: "apply-settings", source: "settings-surface", requestedBy: "local-operator",
       requestedAt: clock.now().toISOString(), target: { expectedRevision: 1 },
       payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
-    const execution = canonicalChildExecution(h.deps, database, path, id => modules.find(module => module.descriptor.id === id)?.descriptor);
+    const execution = canonicalChildExecution(h.deps, database, path, id => modules.find(module => module.descriptor.id === id)?.descriptor, undefined,
+      workerRuntime === undefined ? undefined : { workerRuntime: lifecycle => workerRuntime(h.authority, lifecycle) });
     const run = execution.start(root.descriptor, { emplId: "10800000", text, mode }, { dryRun: false });
     return { ...h.authority, execution, run, modules };
   }

@@ -10,6 +10,7 @@ import { realpathSync } from "node:fs";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
+import type { WorkerPoolRuntimeAdoption } from "../../../../src/backend/runs/commands/worker-pool-commands.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
@@ -32,6 +33,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
   checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
+    workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>) {
   const { clock } = deps;
   const poolIndex = options?.poolIndex ?? 1;
@@ -53,7 +55,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     },
     descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
     intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unused, resolveAbsent: unused },
-    workerRuntime: { pool: unusedWorkerPool(unused) } });
+    workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });
   const childRuns = createDurableChildRunExecutor({ authority: database,
     admission: { admitAndRelease: (context, plan) => lifecycle.admitDelegation(context, plan) },
     resolveTarget: id => { const target = resolve(id); assert.ok(target); return target; } });

@@ -130,7 +130,7 @@ async function harness(configureRunners?: (runners: readonly PreflightRunner[], 
   let capacityCalls = 0, projections = 0;
   const serviceWithKernel = (kernel: ReturnType<typeof createCommandKernel>) => createDashboardCommandService({ kernel, projection: { ingestAuthority: () => { projections++; }, refreshRun: unexpected },
     startWorkerCapacity: { workflowOf: () => personLookupDescriptor.id, ensure: async () => { capacityCalls++; },
-      detach: work => { void work; }, startupPending: () => false } });
+      queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: work => { void work; }, startupPending: () => false } });
   const service = serviceWithKernel(kernel);
   const ingress = { workflowId: personLookupDescriptor.id, submissions: [{ emplId: "10873698" }], dryRun: false };
   const command = (plan: ReturnType<typeof plans.plan>) => ({ commandId: "99999999-9999-4999-8999-999999999999", requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "start", type: "start-run",
@@ -336,7 +336,7 @@ for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start r
     const service = createDashboardCommandService({ kernel,
       projection: { ingestAuthority: () => { throw new Error("refused Start must not project"); }, refreshRun: () => { throw new Error("unexpected projection"); } },
       startWorkerCapacity: { workflowOf: () => h.ingress.workflowId, ensure: async () => { capacity++; },
-        detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });
+        queuedWorkflows: () => [], ensureContinuation: async () => { throw new Error("unexpected continuation capacity"); }, detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });
     await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress), command = h.command(plan);
     armed = true;
     const operation = service.submit(command).catch((error: unknown) => error); completed = operation;
@@ -824,7 +824,7 @@ try {
     admitFixtureSlot(repositories, personLookupDescriptor.id, 1, h.clock.now().toISOString())).workerId;
   const workers = composeWorkerPool({
     admission: h.admission, sessionGeneration: 1, profileRoot: join(h.repoRoot, rebuildRuntimeIsolation.browserProfileRoot), database: h.database,
-    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), ids: sequentialIdFactory("e"), preflight: h.preflight,
+    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -852,7 +852,7 @@ try {
     admitFixtureSlot(repositories, personLookupDescriptor.id, 1, h.clock.now().toISOString()));
   const workers = composeWorkerPool({
     admission: h.admission, sessionGeneration: 1, profileRoot: join(h.repoRoot, rebuildRuntimeIsolation.browserProfileRoot), database: h.database,
-    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), ids: sequentialIdFactory("e"), preflight: h.preflight,
+    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: () => { spawns += 1; throw new Error("fixture-spawn-reached"); }, settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -1062,7 +1062,7 @@ try {
   const h = await harness(); const children: ScriptedWorkerChild[] = [];
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
-    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), ids: sequentialIdFactory("e"), preflight: h.preflight,
+    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -1092,7 +1092,7 @@ try {
   const h = await harness(); const children: ScriptedWorkerChild[] = [];
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
-    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), ids: sequentialIdFactory("e"), preflight: h.preflight,
+    clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });

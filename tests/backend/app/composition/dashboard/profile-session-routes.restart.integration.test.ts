@@ -8,7 +8,8 @@ import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/a
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { createProfileSessionWorld, selectUnupgradedProfile } from "../../../../support/helpers/backend/profile-session-world.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
@@ -112,13 +113,12 @@ it("keeps the saved session through wrong passwords, unknown usernames and loss 
 it("traces the no-password restart sequence across two checkouts without clearing selection", async () => {
   const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(fields.at));
   const profileId = f.admission.profileBinding.profileId, registry = createProfileRegistry(f.machine);
-  while (registry.read().sessionGeneration < 8) registry.advanceSession(profileId);
   const otherCheckout = join(f.workspace, "other-checkout"); mkdirSync(otherCheckout);
   for (const checkout of [f.workspace, otherCheckout]) {
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(checkout, name));
   }
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
-  let origin = "", port = 0;
+  let origin = "", port = 0, spawns = 0;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     return fetch(`${origin}${new URL(url).pathname}`, { ...init, headers: { ...init?.headers, origin } });
   } });
@@ -128,6 +128,16 @@ it("traces the no-password restart sequence across two checkouts without clearin
     assert.equal(selected.activeProfileId, profileId, step);
   };
   try {
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
+      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    try {
+      database.withAuthorityTransaction(({ workerPools, workerSlots }) => {
+        const workflow = "person-lookup", now = clock.now().toISOString();
+        assert.equal(workerPools.plan({ workflow, desiredWorkers: 1, expectedVersion: 0, requestedBy: "local-operator", now }).state, "applied");
+        workerSlots.allocate({ workflow, poolIndex: 1, now });
+      });
+    } finally { database.close(); }
+    while (registry.read().sessionGeneration < 8) registry.advanceSession(profileId);
     trace("initial signed-in generation 8");
     machine.release();
     for (const [index, repoRoot] of [f.workspace, otherCheckout, f.workspace].entries()) {
@@ -136,7 +146,7 @@ it("traces the no-password restart sequence across two checkouts without clearin
       trace(`startup preparation ${index + 1}`);
       app = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot, isolation: rebuildRuntimeIsolation,
         backendPortOverride: port, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
-        workerProcess: { spawn() { throw new Error("restart trace must not spawn a worker"); } } });
+        workerProcess: { spawn() { spawns += 1; throw new Error("restart trace must not spawn a worker"); } } });
       port = app.port; origin = `http://127.0.0.1:${port}`;
       trace(`start ${index + 1}`);
       if (index === 0) {
@@ -148,6 +158,7 @@ it("traces the no-password restart sequence across two checkouts without clearin
         assert.equal((await client.resumeProfile()).state, "active");
       }
       await client.bootstrap();
+      assert.equal(spawns, 0);
       trace(`resumed without password ${index + 1}`);
       trace(`before stop ${index + 1}`);
       await app.stop(); app = undefined;
