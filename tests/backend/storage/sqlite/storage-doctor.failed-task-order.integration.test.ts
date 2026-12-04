@@ -4,8 +4,9 @@ import { it } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { AFTER_NOW, CLOCK, admissionFor, backupDirectory,
-  emitQueuedSpan, openDatabase, seedTerminalAuthority, testRoot } from "./storage-recovery-fixtures.js";
+  emitQueuedSpan, fixtureFor, openDatabase, seedTerminalAuthority, testRoot } from "./storage-recovery-fixtures.js";
 
 it.each([
   { name: "the matching failed task end", variant: "historical", expected: "reconciled" },
@@ -26,6 +27,7 @@ it.each([
   assert.ok(failed && done);
   emitQueuedSpan(root, failed);
   emitQueuedSpan(root, done);
+  using _logs = bindFixtureLogFiles(database, fixtureFor(root));
 
   const { runId, attempt, traceId, workflow } = failed.envelope;
   const identity = { workflow, runId, attempt, traceId };
@@ -43,13 +45,18 @@ it.each([
     ...(outcome === "failed" ? { diagnosticSafetyVersion: 1,
       errorSummary: "task crm/read-onboarding-dates failed; inspect its structured failure record" } : {}),
   });
-  const report = await doctorAuthorityStorage(admissionFor(root), {
+  const options = {
     stateRootTrustAnchor: root, stateRoot: root, authorityPath, backupDirectory: backupDirectory(root), busyTimeoutMs: 100,
-  }, CLOCK);
+  };
+  const report = await doctorAuthorityStorage(admissionFor(root), options, CLOCK);
   assert.equal(report.spanAuthority.state, expected, JSON.stringify(report.spanAuthority));
   if (report.spanAuthority.state === "degraded") {
     const problem = report.spanAuthority.problems.find(problem => problem.state === "malformed" && problem.runId === runId);
     assert.ok(problem?.state === "malformed");
     assert.match(problem.summary, /appears after its terminal run span/u);
+  }
+  if (variant === "missing-start") {
+    const readiness = await doctorAuthorityStorage(admissionFor(root), options, CLOCK, undefined, undefined, true);
+    assert.equal(readiness.spanAuthority.state, "reconciled");
   }
 });

@@ -3,8 +3,8 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { testRunLifecycle, testRunService, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -256,7 +256,7 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor) {
   testWorkerPorts(authority.database, authority.clock, { path: authority.path, descriptor, poolIndex: 1 });
   const emitter = {
     emitter: createTimelineEmitter({ repository: authority.database.authority.timelineEvents, clock: authority.clock }),
-    events: () => authority.database.authority.timelineEvents.page({}).flatMap((record) =>
+    events: () => readFixtureTimeline(authority.database).flatMap((record) =>
       record.payload.kind === "span" ? [record.payload.event] : []),
   };
   const deps: RunExecutorDependencies = {

@@ -1,5 +1,6 @@
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import assert from "node:assert/strict";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -79,11 +80,12 @@ export function createPersonLookupReferenceWorld() {
         sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
     };
     const run = async (input: unknown, picks: readonly z.infer<typeof WorkbookActiveSelectionSchema>[], selectedStepKeys?: readonly string[], stepOmissions?: StepOmissions) => {
+      using logs = bindFixtureLogFiles(database, harness.authority.profile);
       const started = canonical.start(descriptor, input, { dryRun: false, ...(picks.length === 0 ? {} : { workbookReferences: picks }),
         ...(selectedStepKeys === undefined ? {} : { selectedStepKeys }), ...(stepOmissions === undefined ? {} : { stepOmissions }) });
       const { run: settled, outcomes } = await canonical.execute(started, new AbortController().signal);
       assert.ok(settled);
-      const events = database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === started.envelope.runId);
+      const events = logs.reader.page({ runId: started.envelope.runId });
       return { run: settled, outcomes, events };
     };
     return { harness, database, descriptor, spreadsheet, run, canonical, crmQueries };

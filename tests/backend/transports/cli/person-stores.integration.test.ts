@@ -12,7 +12,6 @@ import { createCommandKernel } from "../../../../src/backend/runs/commands/comma
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { StorageDoctorReportSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { composeTransactionExportCommand } from "../../../../src/backend/transports/cli/transactions.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
@@ -78,9 +77,8 @@ function seedTransaction(person: RuntimeAdmission, path: string) {
 }
 
 /** One claimed run with its settled start command and no `run.queued` root; the ids are fixed, so two seeded stores hold the same run id. */
-function seedRunWithoutRoot(person: RuntimeAdmission, path: string): string {
-  const database = AuthorityDatabase.open(person, { path, busyTimeoutMs: 500, migrationOwner: "person-stores-test" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(person));
+function seedRunWithoutRoot(person: RuntimeAdmission, path: string, claim: boolean): string {
+  const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-stores-test" }, clock);
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, person);
     database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
@@ -101,6 +99,7 @@ function seedRunWithoutRoot(person: RuntimeAdmission, path: string): string {
       target: { workflowId: fixtureDescriptor.id, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
     const [runId] = appliedRunIds(result);
     assert.ok(runId);
+    if (!claim) return runId;
     const slot = database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, fixtureDescriptor.id, 1, NOW));
     requireLifecycleApplied(lifecycle.claimNext({ commandId: ids.uuid(), workflow: fixtureDescriptor.id, workerId: slot.workerId,
       runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
@@ -110,16 +109,16 @@ function seedRunWithoutRoot(person: RuntimeAdmission, path: string): string {
 }
 
 /** An installation with two ready people, the second signed in unless `signedOut`; `holders` names whose stores get the run. */
-async function installation(holders: ReadonlyArray<"first" | "second">, signedOut = false, transaction = false) {
+async function installation(holders: ReadonlyArray<"first" | "second">, signedOut = false, transaction = false, claim = true) {
   const first = await createBoundProfileFixture();
   cleanups.push(() => first.close());
   const firstId = first.admission.profileBinding.profileId;
-  const firstRun = holders.includes("first") ? seedRunWithoutRoot(first.admission, first.path) : undefined;
+  const firstRun = holders.includes("first") ? seedRunWithoutRoot(first.admission, first.path, claim) : undefined;
   createProfileRegistry(first.machine).advanceSession(null);
   first.admission.release(); first.machine.release();
   const second = await createBoundProfileFixture({ workspace: first.workspace, lifetime: first.lifetime, email: "second@ucsd.edu" });
   cleanups.push(() => second.closeController());
-  const secondRun = holders.includes("second") ? seedRunWithoutRoot(second.admission, second.path) : undefined;
+  const secondRun = holders.includes("second") ? seedRunWithoutRoot(second.admission, second.path, claim) : undefined;
   const transactionId = transaction ? seedTransaction(second.admission, second.path) : undefined;
   if (firstRun !== undefined && secondRun !== undefined) assert.equal(firstRun, secondRun);
   if (signedOut) createProfileRegistry(second.machine).advanceSession(null);
@@ -151,7 +150,7 @@ function queueRoots(path: string, runId: string): number {
   const raw = new DatabaseSync(path, { readOnly: true });
   try {
     return z.object({ roots: z.number() }).parse(raw.prepare(
-      "SELECT count(*) AS roots FROM timeline_events WHERE run_id=? AND json_extract(payload_json,'$.payload.event.t')='run.queued'").get(runId)).roots;
+      "SELECT count(*) AS roots FROM run_evidence WHERE run_id=? AND kind='run.queued'").get(runId)).roots;
   } finally { raw.close(); }
 }
 
@@ -224,14 +223,11 @@ describe("storage repair-span-root on an installation", () => {
   });
 
   it("releases the admitted person and the maintenance operation when the repair throws", async () => {
-    const world = await installation(["second"]);
+    const world = await installation(["second"], false, false, false);
     admitted.failRepair = true;
     await assertRefused(world, ["--run", world.runId], /fixture-repair-failed/u, { reads: ["second"], repairs: ["second"] });
     admitted.failRepair = false;
-    const raw = new DatabaseSync(world.second.path);
-    try { raw.prepare("DELETE FROM timeline_events WHERE run_id=?").run(world.runId); }
-    finally { raw.close(); }
-    await assertRefused(world, ["--run", world.runId], /has no timeline events to recover around/u, { reads: ["second"], repairs: ["second"] });
+    await assertRefused(world, ["--run", world.runId], /has no prior run evidence or claim/u, { reads: ["second"], repairs: ["second"] });
   });
 
   it("asks for a profile id after --person", async () => {

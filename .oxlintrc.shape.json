@@ -17,6 +17,22 @@
   },
   "overrides": [
     {
+      "files": ["src/**/*"],
+      "rules": { "import/max-dependencies": ["error", { "max": 20, "ignoreTypeImports": true }] }
+    },
+    {
+      "files": ["src/backend/app/composition/**/*"],
+      "rules": { "import/max-dependencies": "off" }
+    },
+    {
+      "files": ["src/dashboard/**/*"],
+      "rules": {
+        "react/jsx-max-depth": ["error", { "max": 6 }],
+        "react/no-unstable-nested-components": "error",
+        "react/only-export-components": "error"
+      }
+    },
+    {
       "files": ["**/*.tsx"],
       "rules": {
         "max-lines-per-function": ["error", { "max": 100, "skipBlankLines": true, "skipComments": true, "IIFEs": true }]

@@ -55,7 +55,7 @@ const libraryReads = { workbookList: async () => [], workbookCatalog: async () =
 const checkboxRows = () => [...document.querySelectorAll<HTMLButtonElement>('table[aria-label="Saved spreadsheet rows"] button[role="checkbox"]')];
 async function mode(value: string) { const radio = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`); assert.ok(radio); await act(async () => radio.click()); }
 async function select(index: number) { const checkbox = checkboxRows()[index]; assert.ok(checkbox); await act(async () => checkbox.click()); }
-async function chooseCurrent() { await h.chooseReference('Roster', 'Reviewed', 'First'); }
+async function chooseCurrent() { await h.chooseReference('Roster', 'First'); }
 function proposal(request: StartPlanRequest, partial = false) {
   return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptorId, priority: request.priority,
     ...(request.rerunSource ? { rerun: { source: request.rerunSource, warnings: [], warningDigest: h.HASH, acknowledgment: request.warningAcknowledgment } } : {}),
@@ -217,13 +217,20 @@ it("refuses a rerun whose saved spreadsheet version is no longer the active one,
   assert.ok(dialog.text().includes(ERROR_CATALOG.WORKBOOK_INVALID.text), dialog.text());
 });
 
-it("keeps earlier selected rows visible and disabled after a named-version change until explicitly cleared", async () => {
-  const alternate = WorkbookLibraryEntrySchema.parse({ ...entry, state: { ...entry.state, versions: [...entry.state.versions, { ...entry.state.versions[0], id: "alternate", name: "Alternate", snapshotId: "alternate-snapshot" }] } });
-  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [alternate], workbookLibraryVersion: async (_libraryId, versionId) => WorkbookLibraryVersionViewSchema.parse({ ...versionView, version: alternate.state.versions.find(version => version.id === versionId),
-    workbook: versionId === 'alternate' ? { ...versionView.workbook, sheets: [{ ...versionView.workbook.sheets[0], id: 'former-sheet', name: 'Earlier People' }] } : versionView.workbook }) }),
-    { workflows: [workflow], panelWorkflowId: descriptor.id });
+it("keeps earlier selected rows visible and disabled after changing spreadsheets until explicitly cleared", async () => {
+  const alternative = WorkbookLibraryEntrySchema.parse({ ...entry, libraryId: "alternate", name: "Alternate",
+    state: { ...entry.state, libraryId: "alternate" } });
+  const workbookCompatibility = projectWorkbookCompatibility([descriptor], compatibility.libraries.flatMap(source =>
+    [source.libraryId, alternative.libraryId].map(libraryId => ({ libraryId, versionId: source.versionId,
+      origin: { kind: "local" as const }, removed: false,
+      sheets: source.sheets.map(sheet => ({ id: sheet.sheetId, name: sheet.sheetName, mappings: sheet.mappings })) }))));
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [entry, alternative],
+    workbookCompatibility: async () => workbookCompatibility, workbookLibraryVersion: async libraryId =>
+      WorkbookLibraryVersionViewSchema.parse({ ...versionView, libraryId, workbook: { ...versionView.workbook, libraryId } }),
+  }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await h.settle(); await chooseCurrent(); await select(0); await mode("new-hire");
-  await h.chooseVersion('Alternate');
+  await dialog.press("Remove Roster");
+  await h.chooseReference("Alternate");
   assert.match(dialog.text(), /Previous row selection/u); assert.match(dialog.text(), /First · Row 2/u);
   assert.equal(checkboxRows().every(checkbox => checkbox.disabled), true); assert.equal(dialog.disabled("Next"), true);
   await dialog.press("Clear previous row selection");

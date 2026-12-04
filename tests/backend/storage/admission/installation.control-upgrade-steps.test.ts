@@ -93,7 +93,14 @@ async function profileStoppedAtPublishing() {
   cleanups.push(() => f.close());
   writeStoppedProfileControlPredecessor(f, 1); new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
   const controlRoot = join(f.workspace, ".tracker", "control"), intent = join(controlRoot, "profile-control-upgrade.json"), archives = join(controlRoot, "profile-control-upgrades");
+  const logNames = ["timeline.db", "dashboard.db"];
+  const logFiles = () => Object.fromEntries(logNames.flatMap(name => ["", "-wal", "-shm"].map(suffix => {
+    const file = name + suffix, stat = fs.lstatSync(join(f.profileRoot, file), { bigint: true, throwIfNoEntry: false });
+    return [file, stat === undefined ? null : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":")] as const;
+  })));
+  const before = logFiles();
   await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe);
+  assert.deepEqual(logFiles(), before, "stopped backup preserves original log files and SQLite companions");
   const receipt = VerifiedReceiptSchema.parse(read(intent)), [backup] = receipt.backups;
   assert.equal(backup.profileId, f.profileId);
   return { workspace: f.workspace, held: { lifetime: f.lifetime }, intent, archives, receipt, backup, directory: join(archives, backup.directory) };

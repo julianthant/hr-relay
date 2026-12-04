@@ -474,16 +474,17 @@ live in the sibling `*-model.ts`.
 
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
 
-The `source-size-ceilings` guard checks physical lines in TypeScript files under `src/`, `scripts/`
-and `tests/`. The general limit is 800 lines, with 400 for backend composition files and dashboard
-`.tsx` files under `app/` and `surfaces/`, and 1,500 for the named failure and migration catalogs.
-Functions under `src/` and `scripts/` have 200 lines, including nested code. Classes have 35 methods,
-including private methods, accessors, constructors and fields initialized with functions. An
-oversized item must match its frozen baseline entry exactly. Lower the entry when an item shrinks
-and remove it when the item meets the budget or is deleted. Architecture shards for development
-fetch `origin/development` and reject increases to existing entries or to any baseline total.
-Staging and production check their own checkout and baseline. Reduce size by moving a job behind
-its own module interface or deleting lines.
+The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
+`tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
+ordinary roles and 1,500 for the named failure and migration catalogs. The CLI composition
+entry point has a 250-line budget. Functions under `src/` and `scripts/` have a 200-line budget,
+including nested code. Classes have a 15-method budget, including private methods, accessors,
+constructors and fields initialized with functions. An oversized item must match its frozen
+ceiling exactly. Lower the entry when the item shrinks and remove it when the item meets the
+budget or is deleted. Development checks reject higher entries or totals. The one-time role
+budget transition accepts new file and class ceilings measured on development and closes once
+development has the versioned baseline. Staging and production check their own checkout and
+baseline. See the [ordered role table](../../tests/architecture/tooling/source-size-ceilings.test.ts).
 
 The `folder-guides` guard (`tests/architecture/tooling/folder-guides.test.ts`) counts physical
 TypeScript lines in each folder and its descendants under `src/`, `scripts/`, and
@@ -627,8 +628,9 @@ serves. A whole-table read kept by design records its reason in the guard's audi
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner
 `migrations.ts`, or the shared capture-trigger writer `authority-change-log.ts`.
-`timeline_events` and `debug_events` list both creators while the authority and log databases
-share those names. Start transactions through the authority connection owner
+`timeline_events` and `debug_events` retain their predecessor migration owners and their log
+database owner. Current `state.db` keeps durable run evidence in `run_evidence`.
+Start transactions through the authority connection owner
 `authority-database.ts`. Callers can use `withAuthorityTransaction` without taking ownership.
 The guard scans SQL strings under `src/` and pins existing cross-owner references, dynamic
 table identifiers, and outside transaction starts with reasons. Remove the corresponding pin

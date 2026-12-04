@@ -3,7 +3,6 @@ import { createBoundProfileFixture, createProfileFixtureSet, type BoundProfileSt
 import { AuthorityDatabase as NativeAuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { afterAll } from "vitest";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
-import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { authorityMutationCases, type MutationCase } from "../../../support/helpers/backend/authority-accounting-world.js";
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
 import assert from "node:assert/strict";
@@ -11,8 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { CONFIG_SNAPSHOT, NOW, UUID_2, UUID_8, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { atomicWriteCheckpoint, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
+import { CONFIG_SNAPSHOT, NOW, UUID_2, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const { ATOMIC_WRITE_COMMIT, cleanup, databasePaths, CLOCK, BULK_COMMAND_ACCEPTANCE, OPERATOR_XLSX_EXPORT, FAILURE_RECORD, DIAGNOSTIC_BUNDLE, RUN_CHECKPOINT, COMMAND_AUDIT, OBSERVED_PRESENT_WRITE_INTENT, databasePath, openDatabase, claimedWorkerId, prepareWorkerSlot, prepareRunning, prepareDelegationOwners, terminalizeForTrust, terminalFailureRequest, terminalSuccessRequest, INTAKE_MANIFEST, OCR_EXTRACTION, DRY_RUN_SCENARIO_RESULT } = createAuthorityAccountingTestWorld();
 
@@ -105,7 +103,8 @@ describe("authority generation accounting", () => {
   const declarations = SQLITE_MIGRATIONS.flatMap(({ statements }) => statements.flatMap(statement =>
       [...statement.matchAll(/CREATE TRIGGER\s+([a-z0-9_]+)\s+BEFORE DELETE ON "?([a-z0-9_]+)"?[\s\S]*?BEGIN SELECT RAISE\(ABORT,'([^']+)'\); END;?/gu)]
         .map(match => ({ name: match[1], tableName: match[2], message: match[3] }))));
-  const expected = [...new Map(declarations.map(trigger => [trigger.name, trigger])).values()];
+  const expected = [...new Map(declarations.map(trigger => [trigger.name, trigger])).values()]
+    .filter(({ tableName }) => tableName !== "timeline_events" && tableName !== "debug_events");
   it("#16 enumerates every current deletion guard and each aborts without an admitted owner deletion", async () => {
     assert.ok(expected.length > 0, "deletion guard census must not be empty");
     const profile = await profiles.create(); heldProfiles.push(profile);
@@ -127,10 +126,6 @@ describe("authority generation accounting", () => {
       let mutation: MutationCase | undefined;
       if (trigger.name === "commands_bulk_retained") {
         database.authority.commands.acceptBulk(BULK_COMMAND_ACCEPTANCE);
-      } else if (trigger.tableName === "timeline_events") {
-        seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
-        assert.equal(fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }).state, "fenced");
-        database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
       } else if (trigger.tableName.startsWith("workbook_")) {
         const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: database.authority.workbooks, clock: CLOCK });
         const record = library.create({

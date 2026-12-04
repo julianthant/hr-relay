@@ -2,27 +2,26 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { outermostOperationProof, withPrivateFileLock, type PrivateFileLock } from "../../configuration/credential-safe-file.js";
 import { assertSourceClosuresProved, hasUnprovedSourceClosure, rememberUnprovedSourceClosure } from "../../source-closure.js";
-import type { InstallationLease, RuntimeLocator } from "../installation.js";
 import {
   assertOfflineMaintenanceOperation, isOfflineMaintenanceOperationActive, OfflineMaintenanceOperationUnavailableError,
   RuntimeLifetimeLock, type OfflineMaintenanceOperation, type WorkerRuntimeLifetimeLock,
 } from "../lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents } from "../process-root.js";
 import { fail, privateDirectory } from "./control-files.js";
-import { readInstallation } from "./locator-records.js";
+import type { InstallationLeaseIdentity, InstallationMode } from "./installation-types.js";
+import { readInstallation, type InstallationLocator } from "./locator-records.js";
 import { fixedLockRoot } from "./root-ownership.js";
 
-type LocalAdmission = Readonly<{ mode: InstallationLease["mode"] }>;
+type LocalAdmission = Readonly<{ mode: InstallationMode }>;
 const installationAdmissions = new Map<string, Set<LocalAdmission>>();
 const issuedLeases = new WeakSet<object>();
 
 type LeaseConditions = Readonly<{
   control: string;
   workspace: string;
-  mode: InstallationLease["mode"];
+  mode: InstallationMode;
   lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock;
-  offlineOperation: OfflineMaintenanceOperation | undefined;
-  readonlyControl: true | undefined;
+  options: Readonly<{ offlineOperation?: OfflineMaintenanceOperation; readonlyControl?: true }> | undefined;
 }>;
 
 type LeaseMembership = Readonly<{
@@ -48,29 +47,29 @@ export function assertRestoreHeld(workspace: string, operation: OfflineMaintenan
   assertNoOldBuildRuntimeArtifacts(workspace);
 }
 
-export function issueInstallationLease<T extends InstallationLease>(value: T): T {
+export function issueInstallationLease<T extends InstallationLeaseIdentity>(value: T): T {
   issuedLeases.add(value);
   return value;
 }
 
-export function assertInstallationLease(value: Readonly<{ assertHeld(): void }>): asserts value is InstallationLease {
+export function assertIssuedInstallationLease(value: InstallationLeaseIdentity): void {
   if (!issuedLeases.has(value)) fail("unissued installation lease");
   value.assertHeld();
 }
 
 class InstallationCustody {
-  readonly resolvedLocator: RuntimeLocator;
-  readonly publicLocator: RuntimeLocator;
+  readonly resolvedLocator: InstallationLocator;
+  readonly publicLocator: InstallationLocator;
   readonly #conditions: LeaseConditions;
   readonly #membership: LeaseMembership;
   readonly #sourceFailures = new Set<unknown>();
   #offlineOperation: OfflineMaintenanceOperation | undefined;
   #released = false;
 
-  constructor(conditions: LeaseConditions, membership: LeaseMembership, resolvedLocator: RuntimeLocator) {
+  constructor(conditions: LeaseConditions, membership: LeaseMembership, resolvedLocator: InstallationLocator) {
     this.#conditions = conditions;
     this.#membership = membership;
-    this.#offlineOperation = conditions.offlineOperation;
+    this.#offlineOperation = conditions.options?.offlineOperation;
     this.resolvedLocator = Object.freeze({ ...resolvedLocator });
     this.publicLocator = Object.freeze({ ...this.resolvedLocator });
   }
@@ -134,15 +133,15 @@ class InstallationCustody {
     }
   };
 
-  readInstallationContext = (): Readonly<{ workspace: string; locator: RuntimeLocator }> => {
+  readInstallationContext = (): Readonly<{ workspace: string; locator: InstallationLocator }> => {
     this.assertHeld();
     return Object.freeze({ workspace: this.#conditions.workspace, locator: this.publicLocator });
   };
 
   mutate<T>(callback: (held: PrivateFileLock) => T, proof: ProofInvalidation): T {
     this.assertHeld();
-    const { control, readonlyControl } = this.#conditions;
-    if (readonlyControl === true) fail("worker-machine-control-read-only");
+    const { control, options } = this.#conditions;
+    if (options?.readonlyControl === true) fail("worker-machine-control-read-only");
     outermostOperationProof()?.slots.delete("symlink-free");
     proof.before();
     try { return withInstallationControl(control, callback); }
@@ -165,12 +164,13 @@ class InstallationCustody {
   };
 }
 
-export function openLeaseCustody(conditions: LeaseConditions, resolveLocator: () => RuntimeLocator): InstallationCustody {
-  const { control, mode, lifetime, workspace, offlineOperation } = conditions;
+export function openLeaseCustody(conditions: LeaseConditions, resolveLocator: () => InstallationLocator): InstallationCustody {
+  const { control, mode, lifetime, workspace, options } = conditions;
+  const offlineOperation = options?.offlineOperation;
   const localAdmission: LocalAdmission = Object.freeze({ mode });
   const releaseExclusive = mode === "exclusive" && lifetime instanceof RuntimeLifetimeLock
     ? lifetime.retainExclusiveAdmission(workspace, offlineOperation) : undefined;
-  let locator: RuntimeLocator;
+  let locator: InstallationLocator;
   try {
     locator = withInstallationControl(control, () => {
       const peers = [...(installationAdmissions.get(control) ?? [])];

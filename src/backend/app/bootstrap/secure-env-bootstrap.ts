@@ -48,11 +48,11 @@ export interface SecureEnvironmentBootstrapDependencies {
 /** The parent's graceful window: an orphaned worker finishes or parks its run, then exits. */
 export const WORKER_ORPHAN_EXIT_MS = WORKER_GRACEFUL_STOP_TIMEOUT_MS;
 
-function workerExitUnobserved(error: unknown, depth = 0): boolean {
+function workerExitCustodyUnproved(error: unknown, depth = 0): boolean {
   if (depth > 8 || typeof error !== "object" || error === null) return false;
   if (error instanceof WorkerPoolError && (error.code === "WORKER_EXIT_UNOBSERVED" || error.code === "WORKER_EXIT_SETTLEMENT_FAILED")) return true;
   const nested: unknown[] = [...(error instanceof AggregateError ? error.errors as unknown[] : []), ..."cause" in error ? [error.cause] : []];
-  return nested.some(inner => workerExitUnobserved(inner, depth + 1));
+  return nested.some(inner => workerExitCustodyUnproved(inner, depth + 1));
 }
 
 export function secureEnvironmentEntrypoint(
@@ -161,13 +161,15 @@ export async function runSecureEnvironmentBootstrap(
   if (dashboard) { process.on("SIGINT", latchStop); process.on("SIGTERM", latchStop); registerDashboardStopSignal(controller.signal); }
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }); }
   catch (error) {
-    if (workerExitUnobserved(error)) {
-      // A worker outlived shutdown: close only the root's listener copy and exit, which closes the IPC channels.
+    const workerExitFailed = workerExitCustodyUnproved(error);
+    retain = workerExitFailed || error instanceof RuntimeCustodyUncertainError || hasUnprovedSourceClosure(error);
+    if (workerExitFailed) {
       const survivors = await lock.abandonUnexitedChildren(error);
-      process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
-      return exit(1);
+      if (survivors.length > 0) {
+        process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
+        return exit(1);
+      }
     }
-    retain = error instanceof RuntimeCustodyUncertainError || hasUnprovedSourceClosure(error);
     throw error;
   } finally {
     try {

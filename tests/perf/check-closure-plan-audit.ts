@@ -15,8 +15,7 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import { seedCheckClosureStore } from "../support/fixtures/storage/check-closure-store.js";
 import { dropGuardTriggers, logCursor } from "../support/fixtures/storage/raw-authority-writer.js";
 import { traceSqliteStatements } from "./sqlite-statement-counter.js";
-import { seedStorageReadFixture, type StorageReadFixture } from "./storage-read-fixture.js";
-import { createDebugEventWriter } from "../../src/backend/logs/debug-events.js";
+import { commitPeerHealthSample, seedStorageReadFixture, type StorageReadFixture } from "./storage-read-fixture.js";
 
 const RUNS = 1_000;
 /**
@@ -24,7 +23,7 @@ const RUNS = 1_000;
  * library is operator-sized: one row per spreadsheet the operator keeps, not one per run.
  */
 const BOUNDED = new Set(["database_states", "settings", "worker_pools", "worker_slots", "auth_leases", "assistant_model_preference", "workbook_types",
-  "workbook_library", "workbook_library_state"]);
+  "notification_states", "workbook_library", "workbook_library_state"]);
 const RowSchema = z.record(z.string(), z.unknown());
 
 interface ChangeKind { readonly code: string; readonly kind: string; readonly store: "runs" | "closure"; readonly tables: readonly string[];
@@ -36,7 +35,7 @@ interface ChangeKind { readonly code: string; readonly kind: string; readonly st
 
 const KINDS: readonly ChangeKind[] = [
   { code: "a", kind: "(a) runs update (heartbeat)", store: "runs", tables: ["runs"] },
-  { code: "b", kind: "(b) timeline_events append", store: "runs", tables: ["timeline_events"] },
+  { code: "b", kind: "(b) run_evidence append", store: "runs", tables: ["run_evidence"] },
   { code: "c", kind: "(c) commands + command_audits append", store: "closure", tables: ["commands", "command_audits"] },
   { code: "d", kind: "(d) run_search update", store: "runs", tables: ["run_search"] },
   { code: "e", kind: "(e) write_intents update + write_attempts append", store: "closure", tables: ["write_intents", "write_attempts"] },
@@ -167,10 +166,7 @@ const BUILDING_KINDS = Object.freeze([
   { code: "m", kind: "(m) search rebuild continuation step", commit: (fixture: StorageReadFixture) => {
     if (fixture.writer.rebuildRunSearchIndex({ limit: 100 }).state !== "building") throw new Error("the continuation finished the rebuild, so the store left the building state");
   } },
-  { code: "l", kind: "(l) debug event appended during a search rebuild", commit: (fixture: StorageReadFixture) => {
-    createDebugEventWriter({ repository: fixture.writer.authority.timelineEvents, clock: fixture.clock, build: "0.1.0" })
-      .emit({ category: "http", phase: "failed", correlationId: "plan-audit-building" });
-  } },
+  { code: "l", kind: "(l) notification-health write during a search rebuild", commit: commitPeerHealthSample },
 ]);
 
 function auditBuilding(fixture: StorageReadFixture, scans: ScanTally, routes: Map<string, AuthorityChangeRoute>, timings: string[]): void {
@@ -225,7 +221,7 @@ export async function runCheckClosurePlanAudit(): Promise<void> {
   const whole = [...audit.routes].filter(([, route]) => route === "whole").map(([code]) => code);
   process.stdout.write([
     `# Scoped check plan audit (${String(RUNS)}-run store plus the all-tables closure store; ${((systemClock.monotonicMs() - started) / 1000).toFixed(1)} s)`, "",
-    "Change kinds: (a) runs update, (b) timeline_events append, (c) commands + audits append, (d) run_search update, (e) write_intents + attempts, (f) database_states, (g) workbook_operations, (h) settings_snapshots, (i) database_states search publication change, (j) database_states profile change, (k) a completed search rebuild, (l) a peer commit during a rebuild, (m) a rebuild continuation step; a table name is a same-image update of one row of that table in the closure store (an active run for runs).", "",
+    "Change kinds: (a) runs update, (b) run_evidence append, (c) commands + audits append, (d) run_search update, (e) write_intents + attempts, (f) database_states, (g) workbook_operations, (h) settings_snapshots, (i) database_states search publication change, (j) database_states profile change, (k) a completed search rebuild, (l) a peer notification-health write during a rebuild, (m) a rebuild continuation step; a table name is a same-image update of one row of that table in the closure store (an active run for runs).", "",
     `Whole-store route: ${whole.length === 0 ? "none" : whole.join(", ")}.`, "",
     "| Change kinds | Table scanned | Growth | Plan line | Statement (first 160 chars) |", "|---|---|---|---|---|",
     ...lines, "", "## Timings (one cold run each, not a benchmark)", "", ...audit.timings.map(line => `- ${line}`), "",

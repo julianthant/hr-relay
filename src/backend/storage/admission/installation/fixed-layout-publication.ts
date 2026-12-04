@@ -18,24 +18,26 @@ import { requireRuntimeAdmission } from "../admission-identity.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { offlineMaintenanceWorkspace, RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts, lstatMaybe } from "../process-root.js";
-import type { InstallationLease } from "../installation.js";
 import { fail, readStrict } from "./control-files.js";
-import { assertInstallationLease, hasLocalAdmission } from "./lease-custody.js";
-import { InstallationSchema, LocatorSchema } from "./locator-records.js";
+import type { FixedLayoutLease } from "./installation-types.js";
+import { assertIssuedInstallationLease, hasLocalAdmission } from "./lease-custody.js";
+import { InstallationSchema, LocatorSchema, type InstallationLocator } from "./locator-records.js";
 import { CONTROL, MarkerSchema, markerPath } from "./root-ownership.js";
 
 export type FixedLayoutPublication = Readonly<{ operationId: string }>;
 const fixedLayoutPublications = new WeakMap<FixedLayoutPublication, { lifetime: RuntimeLifetimeLock; intent: FixedLayoutIntent; consumed: boolean }>();
 
-export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
-  assertInstallationLease(lease); lease.assertHeld();
+type FixedLayoutOwner = Readonly<{ lease: FixedLayoutLease; readLocator(): InstallationLocator }>;
+
+export function fixedLayoutBindings({ lease, readLocator }: FixedLayoutOwner, targetWorkspace: string): FixedLayoutIntent["bindings"] {
+  assertIssuedInstallationLease(lease); lease.assertHeld();
   const context = lease.readInstallationContext(), control = join(context.workspace, CONTROL);
   return [
     ...(["state", "artifact"] as const).map(role => ({ role, content: `${JSON.stringify({
-      ...readStrict(markerPath(role === "state" ? lease.locator.stateRoot : lease.locator.artifactRoot), MarkerSchema), workspace: targetWorkspace,
+      ...readStrict(markerPath(role === "state" ? readLocator().stateRoot : readLocator().artifactRoot), MarkerSchema), workspace: targetWorkspace,
     })}\n` })),
     { role: "installation", content: `${JSON.stringify({ ...readStrict(join(control, "installation.json"), InstallationSchema), workspace: targetWorkspace })}\n` },
-    { role: "locator", content: `${JSON.stringify(LocatorSchema.parse({ schemaVersion: 3, installationId: lease.locator.installationId, generation: 0 }))}\n` },
+    { role: "locator", content: `${JSON.stringify(LocatorSchema.parse({ schemaVersion: 3, installationId: readLocator().installationId, generation: 0 }))}\n` },
   ];
 }
 
@@ -46,31 +48,30 @@ function issueFixedLayoutPublication(lifetime: RuntimeLifetimeLock, intent: Fixe
 }
 
 type ProfileSource = Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>;
-type PreparePublication = Readonly<{
-  lease: InstallationLease;
+type PreparePublication = FixedLayoutOwner & Readonly<{
   machine: RuntimeAdmission;
   operation: OfflineMaintenanceOperation;
   input: FixedLayoutIntent;
   sources: readonly ProfileSource[];
 }>;
 
-export async function prepareFixedLayoutPublication({ lease, machine, operation, input, sources }: PreparePublication): Promise<FixedLayoutPublication> {
+export async function prepareFixedLayoutPublication({ lease, readLocator, machine, operation, input, sources }: PreparePublication): Promise<FixedLayoutPublication> {
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-  assertInstallationLease(lease); lease.assertHeld(); lease.assertOfflineMaintenance(operation);
+  assertIssuedInstallationLease(lease); lease.assertHeld(); lease.assertOfflineMaintenance(operation);
   requireRuntimeAdmission(machine).assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
   if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("fixed-layout-root-required");
   const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.readStartupProfileIds();
   if (intent.phase !== "moving" || intent.sourceWorkspace !== context.workspace || intent.operationId !== operation.operationId
-    || intent.installationId !== lease.locator.installationId || sources.length !== profiles.length
+    || intent.installationId !== readLocator().installationId || sources.length !== profiles.length
     || intent.profiles.length !== profiles.length
-    || canonicalJsonStringify(intent.bindings) !== canonicalJsonStringify(fixedLayoutBindings(lease, intent.targetWorkspace))) fail("fixed-layout-source-unbound");
+    || canonicalJsonStringify(intent.bindings) !== canonicalJsonStringify(fixedLayoutBindings({ lease, readLocator }, intent.targetWorkspace))) fail("fixed-layout-source-unbound");
   for (const name of ["journal.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json"]) if (lstatMaybe(join(context.workspace, CONTROL, name))) fail("fixed-layout-source-operation-pending");
   for (const profileId of profiles) {
     assertLayoutProfileBackup({ profileId, machine, operation, sources, intent, assertStoppedBackupClosure });
   }
-  proveProfileRootsUnused([lease.locator.stateRoot]);
-  assertFixedLayoutEntries(intent.data, fixedLayoutEntries(lease.locator.stateRoot));
+  proveProfileRootsUnused([readLocator().stateRoot]);
+  assertFixedLayoutEntries(intent.data, fixedLayoutEntries(readLocator().stateRoot));
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(context.workspace, CONTROL)));
   lease.assertOfflineMaintenance(operation); publishFixedLayoutIntent(operation, intent);
   assertFixedLayoutMove(intent);

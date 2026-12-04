@@ -26,7 +26,7 @@ const display = {
       checkSheets: [], checkPending: false, checkSelections: [], versionSources: { state: "ready", sources: [], error: null },
     },
     savedRows: {
-      rowCapability: undefined, rowReference: undefined, rowLibrary: undefined, rowVersion: undefined, rowIdentity: "",
+      rowCapability: undefined, rowReference: undefined, rowLibrary: undefined, rowIdentity: "",
       workbookRows: {
         authority: { client, identity: "", authority: client, enabled: false, ready: false, libraryId: "",
           version: undefined, keyFieldId: undefined, selectedSheetIds: undefined },

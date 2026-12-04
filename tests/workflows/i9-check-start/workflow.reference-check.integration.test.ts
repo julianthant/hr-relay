@@ -16,9 +16,17 @@ import { createTransactionHistory } from "../../../src/backend/storage/sqlite/tr
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { descriptorSetHash, READABLE_WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createI9CheckStartWorld();
-afterEach(world.cleanup);
+const logClosures = new Map<typeof world, (() => void)[]>();
+async function cleanup(owner: typeof world) {
+  const closeLogs = logClosures.get(owner) ?? [];
+  logClosures.delete(owner);
+  try { for (const close of closeLogs) close(); }
+  finally { await owner.cleanup(); }
+}
+afterEach(() => cleanup(world));
 /** A person child's result; only the identity UCPath found is read here. */
 const ChildResultSchema = z.looseObject({ identity: I9IdentitySchema });
 /** A name no fixture carries, so finding it anywhere in a run proves a row value leaked. */
@@ -31,6 +39,9 @@ const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["
 
 async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
   const f = await owner.fixture({ ...options, singlePdf: true });
+  const logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
+  const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
+  logClosures.set(owner, [...(logClosures.get(owner) ?? []), logs.close]);
   const execute = () => f.canonical.execute(f.run, new AbortController().signal);
   const approvePdf = async () => {
     await execute();
@@ -46,7 +57,7 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     return checkPeople();
   };
   const people = () => f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
-  const events = (run: RunRecord) => f.database.authority.timelineEvents.page({ runId: run.envelope.runId, limit: 1_000 });
+  const events = (run: RunRecord) => timeline.page({ runId: run.envelope.runId, limit: 1_000 });
   const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
   const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
     && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
@@ -62,10 +73,10 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     const { stateRoot } = f.admission;
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
-    const projection = createOperatorProjection({ database: f.database, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    const projection = createOperatorProjection({ database: f.database, timeline, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: descriptorSetHash([run.envelope.contractFingerprint]), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const { gate } = await readRunDetail(createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
+    const { gate } = await readRunDetail(createOperatorRunDetail({ database: f.database, timeline, stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), run.envelope.runId, new AbortController().signal);
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision.context;
@@ -82,7 +93,7 @@ describe("I-9 Check reference spreadsheet check", () => {
       await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
-    afterAll(owner.cleanup);
+    afterAll(() => cleanup(owner));
 
     it("skips the reference check in every person child", async () => {
       await f.checkPeople();
@@ -104,7 +115,7 @@ describe("I-9 Check reference spreadsheet check", () => {
       await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
-    afterAll(owner.cleanup);
+    afterAll(() => cleanup(owner));
 
     it("i9-check/reference-check — reads once after the delegated lookup, compares earlier fields and waits for the differing name", async () => {
       await f.checkPeople();

@@ -27,7 +27,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, named versions and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -290,7 +290,7 @@ PDF documents or parent-only delegation. Served spreadsheet intake uploads in th
 real `intake` session route.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
-emitted by the surface's parser. The launcher loads the chosen immutable named version and lists saved rows
+emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. The Start request attaches each physical row to its owning
 worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
@@ -432,7 +432,8 @@ choice. Unknown settlement stays visible without automatic retry. A saved choice
 verification and in-flight inference; it does not establish account eligibility or permission.
 
 The assistant can send when ChatGPT sign-in works or a copy has a usable API key selected. Copies
-default to the usable key at startup. Settings can switch access for the next turn until restart.
+default to the usable key at startup. The same Settings choice applies to the next Assistant turn,
+the next OCR operation and the Start dialog's OCR readiness check.
 A message that gets no reply shows the normal failure.
 
 Both setup commands are text-only. Recognized setup forms refuse attachments before file reading,
@@ -553,7 +554,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters, pinning and named versions. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with
@@ -594,7 +595,7 @@ and exact snapshot readback; an uncertain result is checked without repeating th
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-Import previews a local file before adding it to the library. The served workbook actions include cloning, named versions, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
+Import previews a local file before adding it to the library. The served workbook actions include cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
 
 ## Intake workspace
 

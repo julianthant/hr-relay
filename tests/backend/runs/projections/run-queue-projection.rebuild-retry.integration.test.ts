@@ -17,7 +17,7 @@ import { DashboardStreamHub } from "../../../../src/backend/transports/http/subs
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
-import { APP_VERSION, DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { APP_VERSION, commitFixtureHealthObservation, DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runningWorkerView } from "../../../support/helpers/backend/fake-worker-port.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
@@ -371,7 +371,8 @@ it("shares an unchanged day across a GET and stream connects and refreshes it wh
     const cursorBeforeDiagnostics = projection.cursor();
     const debug = createDebugEventWriter({ repository: w.timeline, clock: w.clock, build: APP_VERSION });
     assert.equal(debug.emit({ category: "boot", phase: "failed", correlationId: uuidOf(99),
-      area: "integration", reason: "unrelated-timeline-write" }).state, "inserted");
+      area: "integration", reason: "unrelated-timeline-write" }).state, "queued");
+    commitFixtureHealthObservation(w.database, w.clock.now().toISOString());
     projection.ingestFromTimeline();
     projection.reconcileWorkerAuthority();
     assert.equal(runLists, listsBeforeDiagnostics, "unrelated authority changes skip the canonical run listing");

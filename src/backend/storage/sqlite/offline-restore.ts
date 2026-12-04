@@ -16,7 +16,7 @@ import { probeAutomaticRestoreBrowsersClosed,probeRestoreProfileBrowsersClosed,p
 import { file, hash } from "../maintenance/existing-data-backup-files.js";
 import { restoreRetainedFilesDigest, assertRestoreRootMembership } from "../maintenance/automatic-restore-files.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import { assertProfileRestoreDatabaseBinding, restoreLogDatabases } from "./profile-local-databases.js";
+import { assertProfileRestoreDatabaseBinding } from "./profile-local-databases.js";
 
 import { chmodSync,closeSync,copyFileSync,existsSync,fsyncSync,mkdirSync,openSync,renameSync,rmSync,rmdirSync,readdirSync,statSync } from "node:fs";
 import { basename,dirname,join,resolve } from "node:path";
@@ -65,13 +65,11 @@ async function stageRestoreLogs(verified: VerifiedBackup, root: string, operatio
     if (current) {
       mkdirSync(stage, { mode: 0o700 });
       const paired = verifiedBackupLogs(verified);
-      if (paired.length === 0) restoreLogDatabases(verified.backupPath, stage);
-      else {
-        for (const [index, companion] of paired.entries()) {
-          const target = join(stage, `${LOG_DATABASE_NAMES[index]}.db`);
-          copyFileSync(companion.path, target);
-          await verifyBackupLogFile(target, companion.digest);
-        }
+      if (paired.length !== LOG_DATABASE_NAMES.length) throw new Error("backup-log-files-required");
+      for (const [index, companion] of paired.entries()) {
+        const target = join(stage, `${LOG_DATABASE_NAMES[index]}.db`);
+        copyFileSync(companion.path, target);
+        await verifyBackupLogFile(target, companion.digest);
       }
       for (const name of LOG_DATABASE_NAMES) {
         const database = join(stage, `${name}.db`);
