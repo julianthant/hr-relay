@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
 import type { RuntimeLocator } from "../installation.js";
 import type { RuntimeLifetimeLock } from "../lifetime-lock.js";

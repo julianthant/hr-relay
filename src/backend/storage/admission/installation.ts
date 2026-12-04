@@ -6,7 +6,7 @@ import { assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, capt
 import { createHash,randomBytes,randomUUID } from "node:crypto";
 import { existsSync,lstatSync,readdirSync,realpathSync,renameSync,rmSync,rmdirSync,unlinkSync,writeFileSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { basename,dirname,join,resolve } from "node:path";
+import { basename,dirname,isAbsolute,join,resolve } from "node:path";
 import { z } from "zod";
 import { ConfigSchema } from "../../../models/config/schema.js";
 import { profileInitials } from "../../../models/profiles/profile-identity.js";
@@ -1449,7 +1449,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     if (options?.machine === true) readMachineRegistry(control, resolved, options.readonlyControl !== true);
     return resolved;
   });
-  const { locator, publicLocator, assertHeld, assertLocalRestoreHeld, retainSourceClosure } = custody;
+  const { resolvedLocator: locator, publicLocator, assertHeld, assertLocalRestoreHeld, retainSourceClosure } = custody;
   const dashboardProofKey = profileRegistryProofKey(control, locator);
   let dashboardProof: Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
     security: string; document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }> | undefined;

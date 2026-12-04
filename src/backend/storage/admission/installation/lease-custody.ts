@@ -59,7 +59,7 @@ export function assertInstallationLease(value: Readonly<{ assertHeld(): void }>)
 }
 
 class InstallationCustody {
-  readonly locator: RuntimeLocator;
+  readonly resolvedLocator: RuntimeLocator;
   readonly publicLocator: RuntimeLocator;
   readonly #conditions: LeaseConditions;
   readonly #membership: LeaseMembership;
@@ -71,8 +71,8 @@ class InstallationCustody {
     this.#conditions = conditions;
     this.#membership = membership;
     this.#offlineOperation = conditions.offlineOperation;
-    this.locator = Object.freeze({ ...resolvedLocator });
-    this.publicLocator = Object.freeze({ ...this.locator });
+    this.resolvedLocator = Object.freeze({ ...resolvedLocator });
+    this.publicLocator = Object.freeze({ ...this.resolvedLocator });
   }
 
   retainSourceClosure = (error: unknown): void => {
@@ -129,7 +129,7 @@ class InstallationCustody {
       || processLockRoot !== fixedLockRoot(workspace)) fail("fixed process lock root does not match installation");
     assertNoSymlinkComponents(processLockRoot);
     privateDirectory(processLockRoot);
-    if (readInstallation(control, workspace).installationId !== this.locator.installationId) {
+    if (readInstallation(control, workspace).installationId !== this.resolvedLocator.installationId) {
       fail("fixed process lock installation changed");
     }
   };
