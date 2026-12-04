@@ -92,6 +92,9 @@ export interface RunQueueProjectionHealth {
   readonly lastError?: string;
 }
 
+/** Where main's fold stood when the lane's position was reached. */
+export type FoldCursor = { readonly state: "at"; readonly cursor: number } | { readonly state: "ahead" | "evicted" };
+
 export interface CachedQueueDay {
   wire: DashboardDayWire;
   sources: QueueDaySources;
