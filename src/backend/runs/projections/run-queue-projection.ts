@@ -70,8 +70,8 @@ export class RunQueueProjection {
       reset: () => {
         this.#dayCache.clear();
         this.#publications.clear();
-        this.#workers.clearForeground();
       },
+      clearForeground: () => this.#workers.clearForeground(),
       restamp: (previous, next) => this.#dayCache.restamp(previous, next),
       emit: change => this.#emit(change),
     });

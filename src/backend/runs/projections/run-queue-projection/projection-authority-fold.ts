@@ -25,8 +25,9 @@ interface QueueAuthorityFoldPorts {
   changed(runIds: readonly string[]): void;
   /** Rebaselines worker authority inside the rebuild's snapshot. */
   rebaseline(): void;
-  /** Drops what the previous generation cached, published or observed in the foreground. */
+  /** Drops the previous generation's cached days and published rows. */
   reset(): void;
+  clearForeground(): void;
   /** A minted cursor changes no row; cached days at the previous cursor move to the next. */
   restamp(previous: ProjectionCursor, next: ProjectionCursor): void;
   emit(change: RunQueueProjectionChange): void;
@@ -125,6 +126,7 @@ export class QueueAuthorityFold {
     this.#marks = [{ position: this.#position, before: 1, after: 1 }];
     this.#marksEvicted = false;
     this.#health = { state: "live" };
+    this.#ports.clearForeground();
     this.#ports.emit({ kind: "generation", cursor: this.cursor() });
     // Every read waiting on the old generation's fold settles; its reader sees the generation moved.
     for (const waiter of this.#waiters) waiter.resolve();
