@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "vitest";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { RunPanelBatchSchema } from "../../../src/models/dashboard/run-panel-batch.js";
 import { EditableSettingsWireSchema } from "../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
-import { decidableLeaves, REDACTION_SURFACES, SURFACE_LEAF_ORIGINS } from "./helpers/redaction-surface-audit.js";
+import { auditRedactedProducers, decidableLeaves, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS } from "./helpers/redaction-surface-audit.js";
 
 test.each([
   { id: "wire/run-detail", file: "run-detail", schema: RunDetailWireSchema },
@@ -85,4 +88,19 @@ test.each([
   }
 });
 
-test.todo("reports every raw producer assignment when several share one source line (#2073)");
+test("reports every raw producer assignment when several share one source line", () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "hrauto-redaction-same-line-"));
+  try {
+    writeFileSync(join(root, "leaky-producer.ts"), [
+      "export function failurePage(page: { url(): string; title(): string }) {",
+      "  return { urlRedacted: page.url(), titleRedacted: page.title() };",
+      "}",
+      "",
+    ].join("\n"));
+    const sites = redactedProducerSites(root);
+    assert.deepEqual(sites.map(({ line, field }) => [line, field]), [[2, "urlRedacted"], [2, "titleRedacted"]]);
+    assert.equal(auditRedactedProducers(sites).length, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
