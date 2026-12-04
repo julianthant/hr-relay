@@ -170,7 +170,7 @@ function assertOccurrenceConsent(deps: AdmissionDeps, input: Admission, identity
 }
 
 function refuseBlockingIntent(
-  input: Admission, identity: PermanentWriteKey, decision: ReturnType<typeof decideDurableIntent>,
+  input: Admission, identity: PermanentWriteKey, decision: ReturnType<typeof decideDurableIntent<WriteIntentRecord>>,
 ) {
   const { context } = input;
   const { keyDigest } = identity;

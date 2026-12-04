@@ -245,7 +245,7 @@ function previewRepeatEffect(state: PreviewState, verdict: PresentVerdict, sourc
 }
 
 function previewAbsence(state: PreviewState, verdict: AbsentVerdict): ProbeObservation {
-  const { context, commitContract, keyDigest } = state;
+  const { context, keyDigest } = state;
   if (verdict.evidence.idempotencyKeyDigest !== keyDigest) {
     throw new WriteSafetyAuthorityError(
       `preview probe absent evidence does not match ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))}; `
