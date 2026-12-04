@@ -84,7 +84,7 @@ function commandTarget(link: { kind: "recovery" | "command-result"; commandId: s
 }
 
 function bulkTarget(bulkCommandId: string, bulk: { acceptance: BulkRunCommandAcceptanceRecord; children: readonly CommandNotice[] } | undefined,
-  { dayOf, retired }: { dayOf(runId: string): string | undefined; retired(command: CommandNotice): boolean },
+  { dayOf, retired }: { dayOf: (runId: string) => string | undefined; retired: (command: CommandNotice) => boolean },
   refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
   if (bulk === undefined || bulk.acceptance.bulkCommandId !== bulkCommandId) return refused("target-unavailable");
   const { acceptance } = bulk;
