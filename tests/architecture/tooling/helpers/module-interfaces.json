@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
