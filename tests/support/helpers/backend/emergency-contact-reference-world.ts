@@ -18,6 +18,7 @@ import { sessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 import { createOcrReviewWorld } from "./ocr-review-world.js";
 import { CANCEL_ROW_ACTION } from "./reference-check-write-world.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
 /** Two approved records on two pages: Avery is 10800000, Blake is 10800001. */
 const EMERGENCY_CONTACT_PEOPLE = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, emplId: String(10800000 + index),
@@ -75,7 +76,10 @@ export function createEmergencyContactReferenceWorld() {
       .map(child => [String(Reflect.get(Reflect.get(child.input.parsed.value as object, "record") as object, "assertedEid")), child]));
     const member = (emplId: string) => { const run = members().get(emplId); assert.ok(run, emplId); return current(run); };
     const execute = async () => (await f.canonical.execute(f.parentRun, signal())).run;
-    const events = (run: RunRecord) => readTimelineRecords(f.database.authority.timelineEvents, 0, run.envelope.runId).records;
+    const events = (run: RunRecord) => {
+      using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile, true);
+      return readTimelineRecords(logs.reader, 0, run.envelope.runId).records;
+    };
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
       && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);

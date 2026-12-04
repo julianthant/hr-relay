@@ -18,6 +18,7 @@ import { isolatedBackupScratchRoot, withUpgradedBackupCopy } from "../sqlite/bac
 import { readVerifiedBackupManifestAtPath } from "../sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
+import { assertExistingLogPair } from "../sqlite/profile-local-databases.js";
 import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
 import { createWorkbookLibraryRepository } from "../sqlite/workbook-library-repository.js";
 import { INITIAL_WORKBOOK_TYPE } from "../sqlite/workbook-migrations.js";
@@ -102,12 +103,16 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
     throw new IsolatedLibraryImportRefusedError("source-schema-upgrade-unsupported");
   }
   isolatedBackupScratchRoot(admission, manifestPath);
-  const verified = readVerifiedBackupManifestAtPath(admission, manifestPath, { kind: "profile", binding: expected }, (database): SourceLibrary => {
-    if (database.prepare("PRAGMA user_version").get()?.user_version !== version) {
+  const verified = readVerifiedBackupManifestAtPath(admission, manifestPath, { kind: "profile", binding: expected }, (database, observed, verifiedTimeline): SourceLibrary => {
+    if (canonicalJsonStringify(observed) !== canonicalJsonStringify(manifest) || database.prepare("PRAGMA user_version").get()?.user_version !== version) {
       throw new IsolatedLibraryImportRefusedError("source-backup-changed");
     }
-    const read = (source: typeof database): SourceLibrary => {
-      stage?.(source, manifest.createdAt);
+    const read = (source: typeof database, adoptedTimelineLog?: string): SourceLibrary => {
+      if (stage !== undefined) {
+        const timelineLog = verifiedTimeline ?? adoptedTimelineLog;
+        if (timelineLog === undefined) throw new IsolatedLibraryImportRefusedError("source-timeline-unavailable");
+        stage(source, observed.createdAt, timelineLog);
+      }
       const repository = createWorkbookLibraryRepository({ database: source, read: work => work(),
         mutate: () => { throw new Error("isolated-library-import-source-read-only"); } });
       const entries = repository.catalog();
@@ -125,7 +130,6 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
     return version === CURRENT_AUTHORITY_SCHEMA_VERSION ? read(database)
       : withUpgradedBackupCopy(admission, database, version, expected, clock.now().toISOString(), read);
   });
-  if (canonicalJsonStringify(verified.manifest) !== canonicalJsonStringify(manifest)) throw new IsolatedLibraryImportRefusedError("source-backup-changed");
   return { manifest: verified.manifest, library: verified.value };
 }
 
@@ -156,6 +160,7 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
   if (request.destination.installationId === request.source.binding.installationId) throw new IsolatedLibraryImportRefusedError("destination-not-isolated");
   const manifestPath = resolve(request.source.manifestPath);
   if (inside(admission.stateRoot, manifestPath)) throw new IsolatedLibraryImportRefusedError("source-inside-destination");
+  if (stage !== undefined) assertExistingLogPair(admission.stateRoot, request.destination);
 
   const { manifest, library } = readVerifiedSourceLibrary(admission, manifestPath, request.source.binding, clock, stage);
   const target = database.authority.workbooks;

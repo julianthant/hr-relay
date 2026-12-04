@@ -20,7 +20,7 @@ vi.mock("../../../../src/rules/time/clock.js", async importOriginal => {
 });
 
 const CLOCK = manualClock(new Date("2026-08-14T10:00:00.000Z"));
-const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "timeline_events", "delegation_dependencies", "run_failures", "run_requests"] as const;
+const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "run_evidence", "delegation_dependencies", "run_failures", "run_requests"] as const;
 const retiredHashes = RETIRED_INPUT_GENERATIONS.separations ?? [];
 
 async function assertGenerationMoved() {

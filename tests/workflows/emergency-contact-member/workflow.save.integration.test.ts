@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach,it } from "vitest";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { releaseSeededWriteOwners } from "../../support/helpers/timeline-write-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/emergency-contact-member/input.js";
@@ -189,6 +190,8 @@ it("prepares the real production workflow in dry run with zero Save clicks and n
 
 it("turns off the UCPath Save without preparing, fencing or clicking it and logs Done outside Relay", async () => {
   const f = await memberFixture({ stepOmissions: [{ step: "contact-preview", facts: {} }] });
+  using logs = bindFixtureLogFiles(f.database, f.authority.profile, true);
+  const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
   const runId = f.run.envelope.runId;
   assert.deepEqual(f.failures, []);
   assert.equal(f.persistence.submissions.length, 0);
@@ -202,10 +205,10 @@ it("turns off the UCPath Save without preparing, fencing or clicking it and logs
   const { stateRoot } = f.authority;
   const reader = testRunService(f.database, f.clock);
   const descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined };
-  const projection = createOperatorProjection({ database: f.database, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database: f.database, timeline, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
   projection.ingestFromTimeline();
-  const panel = await readRunPanel(createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
+  const panel = await readRunPanel(createOperatorRunDetail({ database: f.database, timeline, stateRoot, projection, runReader: reader,
     canonical: { database: f.database, reader, descriptors } }), runId, world.SIGNAL);
   assert.match(logPlainText(projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps), /Done outside Relay/u);
 });
@@ -216,6 +219,8 @@ it.each([
   { selection: "with a matching Employee ID and a different name in OnBase", reference: "name-mismatch" },
 ] as const)("opens the typed reference review before Save $selection", async ({ reference }) => {
   const f = await memberFixture({ ...(reference === undefined ? {} : { reference }), stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }] });
+  using logs = bindFixtureLogFiles(f.database, f.authority.profile, true);
+  const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
   const runId = f.run.envelope.runId;
   const blocked = f.database.authority.runs.get(runId);
   assert.ok(blocked?.lifecycle.state === "parked-gate");
@@ -229,10 +234,10 @@ it.each([
   const { stateRoot } = f.authority;
   const reader = testRunService(f.database, f.clock);
   const descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined };
-  const projection = createOperatorProjection({ database: f.database, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database: f.database, timeline, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
   projection.ingestFromTimeline();
-  const detail = createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
+  const detail = createOperatorRunDetail({ database: f.database, timeline, stateRoot, projection, runReader: reader,
     canonical: { database: f.database, reader, descriptors } });
   const panel = await readRunPanel(detail, runId, world.SIGNAL);
   const { gate } = panel.detail;
@@ -255,7 +260,7 @@ it.each([
   assert.ok(filing);
   assert.equal(f.run.input.workbookReferences?.length, 1);
   assert.deepEqual(filing.input.workbookReferences, f.run.input.workbookReferences);
-  const events = f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === filing.envelope.runId);
+  const events = logs.reader.page({ runId: filing.envelope.runId });
   assert.deepEqual(f.database.authority.gateResults.listByRun(runId).map(result => result.gateId), ["reference-field-review-read-contacts"]);
   assert.deepEqual(f.database.authority.gateResults.listByRun(filing.envelope.runId), []);
   if (reference === "name-mismatch") {

@@ -34,6 +34,7 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { happySessionHarness, ManualScheduler, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 
 const retainedLaunchCustody: object[] = [];
 
@@ -78,11 +79,14 @@ for (const { mode: failure, name } of [
     } };
   });
   const store = credentialStores.createCredentialStore;
+  let workerCredentials: ReturnType<typeof store> | undefined;
   vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => {
     if (failure === "runtime-log") { failedWorkerId = input.workerId; throw runtimeFailure; }
     report = await run(input); return report;
   });
-  vi.spyOn(credentialStores, "createCredentialStore").mockImplementation(input => { issued = input.admission; return store(input); });
+  vi.spyOn(credentialStores, "createCredentialStore").mockImplementation(input => {
+    issued = input.admission; workerCredentials = store(input); return workerCredentials;
+  });
   if (failure === "close" || failure === "close-log") vi.spyOn(WorkerSessionManager.prototype, "closeAll").mockImplementation(async function (this: WorkerSessionManager) {
     managers.push(this);
     throw new WorkerSessionClosureUnprovedError("closure-worker", [new Error("fixture cleanup failed")]);
@@ -123,6 +127,12 @@ for (const { mode: failure, name } of [
       duoCeremony: duoCeremonyGatesOver(context.database, clock, new ManualScheduler(clock)),
       ...(failure !== "launch" ? { sessionFactory: happySessionHarness().factory } : {}),
       stopSignal: new AbortController().signal, write: () => undefined,
+      openDatabase: (options, openClock, slowOperation) => {
+        assert.ok(issued); assert.ok(workerCredentials);
+        const database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, workerCredentials, slowOperation);
+        bindFixtureLogQueue(database);
+        return database;
+      },
       closeDatabase: database => { database.close(); closedWorkerDatabase = database; } }), error => {
       assert.ok(error instanceof RuntimeCustodyUncertainError);
       if (failure === "runtime-log") {
@@ -251,6 +261,7 @@ it("retains database, child and process custody when its actual OCR account cann
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(credentials);
         workerDatabase = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, credentials);
+        bindFixtureLogQueue(workerDatabase);
         return workerDatabase;
       },
       closeDatabase: database => { databaseCloses++; database.close(); } }), RuntimeCustodyUncertainError);

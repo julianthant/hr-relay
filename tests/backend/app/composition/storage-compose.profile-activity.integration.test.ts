@@ -14,6 +14,7 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { QUEUED_RUN, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { join } from "node:path";
 
 const AT = "2026-10-21T12:00:00.000Z";
@@ -42,6 +43,7 @@ async function fixture() {
   const f = await createBoundProfileFixture();
   const clock = manualClock(new Date(AT));
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials: boundProfileCredentials(f.admission), clock, hostFacts: { primaryDisplay: null } });
+  bindFixtureLogQueue(context.database);
   const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("activity proof cannot enqueue"); } });
   const input = { admission: f.admission, database: context.database, clock, lifecycle };
   return { ...f, context, input, profileId: f.admission.profileBinding.profileId,
