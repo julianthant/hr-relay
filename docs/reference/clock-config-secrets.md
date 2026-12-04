@@ -528,6 +528,9 @@ reads the installation ID and generation zero from `locator.json` schema 3 and d
 the admitted workspace. `root-ownership.ts` checks the `.runtime-owner.json` markers and the
 `.runtime-source-fence.json` fence that prevents reuse of a departed source.
 Established missing, foreign, or malformed authority refuses without an empty replacement.
+The installation coordinator runs preflight before one-shot startup cleanup and lease admission.
+`startup-control-recovery.ts` captures and removes stale lock and stage files under the exact
+startup lifetime.
 `installation-adoption.ts` owns fresh adoption and empty-registry initialization.
 `profile-control-preflight.ts` checks boot formats and runs approved stopped format conversions.
 `flat-start-clean.ts` owns the durable deletion intent and its cursor.

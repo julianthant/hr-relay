@@ -1,35 +1,27 @@
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { z } from "zod";
-import { LogoutOperationSchema, ProfileOperationSchema, SignUpOperationSchema, type ProfileOperation, type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
+import type { z } from "zod";
+import type { LogoutOperationSchema, SignUpOperationSchema } from "../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { CanonicalCredentialPublicationSourceSchema, captureCanonicalCredentialStartupLocks } from "../configuration/canonical-credential-store.js";
-import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath, type PrivateFileLock } from "../configuration/credential-safe-file.js";
-import type { FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
+import type { PrivateFileLock } from "../configuration/credential-safe-file.js";
 import type { StoppedBackupClosure } from "../maintenance/profile-inventory.js";
-import { fsyncPath } from "../private-path.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
-import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
 import { requireRuntimeAdmission } from "./admission-identity.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "./admission.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
-import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents, lstatMaybe } from "./process-root.js";
+import { assertNoOldBuildRuntimeArtifacts } from "./process-root.js";
 import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-worker-custody.js";
-import { fixedLayoutAdmits,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
+import { fixedLayoutAdmits, readFixedLayoutIntent, type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
-import { fail, privateDirectory, readProfileEvidence, readStrict } from "./installation/control-files.js";
+import { fail, readStrict } from "./installation/control-files.js";
 import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-import type { AuthorityRestoreMethods, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
+import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
 import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody } from "./installation/lease-custody.js";
 import { epochsOf, equalLocator, rawLocator, type InstallationLocator } from "./installation/locator-records.js";
 import {
   assertKnownDefaults, checkMarker, CONTROL, FENCE, type RuntimePair
 } from "./installation/root-ownership.js";
-
-import {
-  ProfilePublicationSchema, profileOperationInventory, readProfilePublicationSource
-} from "./installation/profile-registry-evidence.js";
 
 import { createProfileRegistryProof } from "./installation/profile-registry-proof.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
@@ -37,13 +29,14 @@ import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./install
 import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { preflightProfileFormats, readStoppedRegistry } from "./installation/profile-control-preflight.js";
-import { createMachineRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
-import { createProfileAccountDeletion, finishAccountDeletion } from "./installation/profile-account-deletion.js";
-import { createProfileDraftPublication, prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./installation/profile-draft.js";
+import { createMachineRegistry } from "./installation/machine-registry.js";
+import { createProfileAccountDeletion } from "./installation/profile-account-deletion.js";
+import { createProfileDraftPublication, prepareIncompleteProfileDraft } from "./installation/profile-draft.js";
 import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinish } from "./installation/profile-onboarding-finish.js";
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite } from "./installation/registry-publication.js";
-import { BROWSER_ROOTS_STAGE } from "./installation/registry-file-witness.js";
+import { initializeInstallationWorkspace } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
+export type { ExclusiveInstallationLease, InstallationLease } from "./installation/installation-types.js";
 export { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./installation/control-upgrade-inventory.js";
 export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 export {
@@ -53,7 +46,7 @@ export {
   type AuthorityRestoreVerifier, type ProfileRestoreContext,
 } from "./installation/authority-restore-evidence.js";
 export { controlUpgradeReceiptSchema, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "./installation/control-upgrade-receipt.js";
-export { type AuthorityVerifier, type ExistingAuthorityEvidence, type FreshInitializationWitness, type FreshInitializer } from "./installation/installation-adoption.js";
+export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export { readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
 export { PROFILE_CUSTODY_PROOF } from "./installation/profile-registry-proof.js";
 export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
@@ -67,40 +60,6 @@ const { readMachineRegistry, openProfilePublicationRead } = createMachineRegistr
 });
 
 export type RuntimeLocator = InstallationLocator;
-export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): void; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; mode: InstallationMode; locator: RuntimeLocator;
-  assertHeld(): void; assertFixedProcessLockRoot(workspaceRoot: string, processLockRoot: string): void;
-  beginOfflineMaintenance(): OfflineMaintenanceOperation;
-  offlineMaintenanceOperation(): OfflineMaintenanceOperation;
-  assertOfflineMaintenance(operation: OfflineMaintenanceOperation): void;
-  readProfileRegistry(): ProfileRegistryDocument;
-  readProfileOperations(): readonly ProfileOperation[];
-  withDashboardRegistryProof<T>(check: () => T): Promise<T>;
-  observeDashboardReadCustody(path: string): (() => boolean) | undefined;
-  requiresFlatStoreMigration(): boolean;
-  flatStoreMigrationPending(): boolean;
-  readFlatStartCleanIntent(): FlatStartCleanIntent | undefined;
-  prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void;
-  startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
-  deleteProfileAccount(profileId: string, epoch: number): void;
-  abortUnpublishedProfile(operation: z.infer<typeof SignUpOperationSchema>, head?: z.infer<typeof CanonicalCredentialPublicationSourceSchema.shape.head>): boolean;
-  reclassifyIncompleteProfile(profile: RuntimeAdmission): void;
-  resumeIncompleteProfileDraft(profileId: string, restore: OfflineMaintenanceOperation): boolean;
-  assertColdPendingLogout(operation: z.infer<typeof LogoutOperationSchema>): void;
-  capturePendingProfileLogout(operation: z.infer<typeof LogoutOperationSchema>): Readonly<{ assertHeld(publication?: ProfilePublicationRead): void }>;
-  readStartupProfileIds(): readonly string[];
-  captureStoppedProfileUpgrade(profileId: string, purpose: "manual" | "startup" | "layout"): Readonly<{
-    assertHeld(): void; logout?: z.infer<typeof LogoutOperationSchema>;
-    settleLogout(conversion: StartupLogoutConversion): void;
-  }>;
-  publishProfileRegistration(operation: z.infer<typeof SignUpOperationSchema>, profile: RuntimeAdmission, proof?: StartupRegistrationProof): void;
-  publishProfileRegistry(expected: ProfileRegistryDocument, document: ProfileRegistryDocument, reason?: ProfileSelectionChangeReason): void;
-  beginProfileSignUp(fields: Omit<z.infer<typeof SignUpOperationSchema>, "operationId" | "profileId" | "commandId" | "writeId" | "schemaVersion" | "kind" | "phase" | "onboarding" | "credentials">): z.infer<typeof SignUpOperationSchema>;
-  publishProfileOperation(operation: ProfileOperation | string): void;
-  completeStoppedLogout(admission: RuntimeAdmission, operation: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void;
-  publishStoppedLogoutSettlement(admission: RuntimeAdmission, expected: z.infer<typeof LogoutOperationSchema>, next: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void;
-  readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
-  release(): void }>;
-export type ExclusiveInstallationLease = InstallationLease & AuthorityRestoreMethods;
 
 export function assertInstallationLease(value: InstallationLeaseIdentity): asserts value is InstallationLease {
   assertIssuedInstallationLease(value);
@@ -134,9 +93,45 @@ function readLocator(control: string, workspace: string,
   if (existsSync(join(locator.stateRoot, FENCE)) || existsSync(join(locator.artifactRoot, FENCE))) fail("locator points to a fenced source");
   return locator;
 }
-export function acquireInstallation(workspacePath: string, mode: "shared", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock, options?: { machine?: true; readonlyControl?: true }): InstallationLease;
-export function acquireInstallation(workspacePath: string, mode: "exclusive", lifetime: RuntimeLifetimeLock, options?: { offlineOperation?: OfflineMaintenanceOperation; readonlyControl?: true; stoppedControlForward?: true; defaultPair?: RuntimePair; verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer; machine?: true; recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }): ExclusiveInstallationLease;
-export function acquireInstallation(workspacePath: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock, options?: { offlineOperation?: OfflineMaintenanceOperation; readonlyControl?: true; stoppedControlForward?: true; defaultPair?: RuntimePair; verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer; machine?: true; recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }): InstallationLease | ExclusiveInstallationLease {
+type InstallationLifetime = RuntimeLifetimeLock | WorkerRuntimeLifetimeLock;
+type SharedOptions = Readonly<{ machine?: true; readonlyControl?: true }>;
+type ExclusiveOptions = SharedOptions & Readonly<{
+  offlineOperation?: OfflineMaintenanceOperation; stoppedControlForward?: true; defaultPair?: RuntimePair;
+  verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer;
+  recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation };
+}>;
+type LeaseInput = Readonly<{
+  control: string; workspace: string; mode: InstallationMode; lifetime: InstallationLifetime; options: ExclusiveOptions | undefined;
+  coldLogoutObservations: ReturnType<typeof observeColdLogoutLifetime>;
+}>;
+
+export function acquireInstallation(workspacePath: string, mode: "shared", lifetime: InstallationLifetime, options?: SharedOptions): InstallationLease;
+export function acquireInstallation(workspacePath: string, mode: "exclusive", lifetime: RuntimeLifetimeLock, options?: ExclusiveOptions): ExclusiveInstallationLease;
+export function acquireInstallation(workspacePath: string, mode: InstallationMode, lifetime: InstallationLifetime, options?: ExclusiveOptions): InstallationLease | ExclusiveInstallationLease {
+  const workspace = admitInstallationWorkspace(workspacePath, mode, lifetime, options);
+  const coldLogoutObservations = observeColdLogoutLifetime(lifetime);
+  assertStoppedStartup(workspace, mode, lifetime, options);
+  try { preflightProfileFormats(join(workspace, CONTROL), workspace, options?.stoppedControlForward === true, options?.recoverAuthorityRestore?.operationId); }
+  catch (error) { lifetime.retainSourceClosure(error); throw error; }
+  if (lifetime instanceof RuntimeLifetimeLock) initializeInstallationWorkspace({
+    lifetime, workspace, options, coldLogoutObservations, readLocator, readMachineRegistry,
+  });
+  lifetime.assertWorkspace(workspace);
+  if (mode === "exclusive") {
+    if (!(lifetime instanceof RuntimeLifetimeLock)) fail("exclusive-root-lifetime-required");
+    lifetime.assertExclusiveWorkspace(workspace);
+  }
+  const control = join(workspace, CONTROL);
+  prepareInstallationControl(control, workspace, mode, options);
+  const input = { control, workspace, mode, lifetime, options, coldLogoutObservations };
+  const custody = acquireCustody(input);
+  const methods = prepareLeaseMethods(input, custody);
+  const shared = assembleSharedLease(input, custody, methods);
+  if (mode === "shared") return issueInstallationLease(shared);
+  return issueInstallationLease(assembleExclusiveLease(input, custody, shared, methods.mutate));
+}
+
+function admitInstallationWorkspace(workspacePath: string, mode: InstallationMode, lifetime: InstallationLifetime, options: ExclusiveOptions | undefined): string {
   const workspace = realpathSync(workspacePath);
   if (!(lifetime instanceof RuntimeLifetimeLock) && !(lifetime instanceof WorkerRuntimeLifetimeLock)) fail("runtime-lifetime-required");
   lifetime.assertHeld();
@@ -150,7 +145,10 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     lifetime.assertAdmissionOperation(options?.offlineOperation, workspace);
     if (options?.offlineOperation !== undefined) assertNoOldBuildRuntimeArtifacts(workspace);
   }
-  const coldLogoutObservations = observeColdLogoutLifetime(lifetime);
+  return workspace;
+}
+
+function assertStoppedStartup(workspace: string, mode: InstallationMode, lifetime: InstallationLifetime, options: ExclusiveOptions | undefined): void {
   if (options?.stoppedControlForward === true) {
     if (options.offlineOperation === undefined || !(lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
     lifetime.assertOfflineMaintenance(options.offlineOperation, workspace);
@@ -159,91 +157,10 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     if (!(lifetime instanceof RuntimeLifetimeLock) || mode !== "exclusive" || options.offlineOperation !== options.recoverAuthorityRestore.restoreAdmission) fail("offline-maintenance-exclusive-root-required");
     lifetime.assertOfflineMaintenance(options.recoverAuthorityRestore.restoreAdmission, workspace);
   }
-  try { preflightProfileFormats(join(workspace, CONTROL), workspace, options?.stoppedControlForward === true, options?.recoverAuthorityRestore?.operationId); }
-  catch (error) { lifetime.retainSourceClosure(error); throw error; }
-  if (lifetime instanceof RuntimeLifetimeLock) lifetime.initializeWorkspace(workspace, () => {
-    lifetime.assertStartupWorkspace(workspace);
-    const control = join(workspace, CONTROL);
-    if (lstatMaybe(control) === undefined) return;
-    assertNoSymlinkComponents(control); privateDirectory(control);
-    const removals: (() => void)[] = [];
-    const controlLock = capturePriorPrivateFileLock(control, ".installation-mutation.lock");
-    if (controlLock !== undefined) removals.push(controlLock);
-    const installationPath = join(control, "installation.json");
-    if (lstatMaybe(installationPath) !== undefined) {
-      const priorLocator = rawLocator(control, workspace), machine = join(priorLocator.stateRoot, "machine");
-      assertNoSymlinkComponents(machine);
-      const marker = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
-        : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-      if (marker?.schemaVersion === 10 && !lstatMaybe(join(control, "profile-control-upgrade.json"))) {
-        if (lstatMaybe(join(control, "account-deletion.json"))) {
-          finishAccountDeletion(control, priorLocator, () => {
-            lifetime.assertStartupWorkspace(workspace);
-            if (options?.stoppedControlForward === true) {
-              if (options.offlineOperation === undefined) fail("offline-maintenance-exclusive-root-required");
-              lifetime.assertOfflineMaintenance(options.offlineOperation, workspace);
-            }
-          }, options?.stoppedControlForward === true);
-        }
-        const pending = lstatMaybe(join(control, "profile-publication.json")) === undefined ? undefined
-          : readProfileEvidence(join(control, "profile-publication.json"), ProfilePublicationSchema);
-        if (pending?.kind === "profile") {
-          const source = readProfilePublicationSource(control, priorLocator);
-          prepareProfileRegistryPublication({ control, resolvedLocator: priorLocator, ...source, intent: pending });
-        } else readMachineRegistry(control, priorLocator, false);
-        for (const entry of profileOperationInventory(priorLocator.stateRoot)) {
-          const operation = readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema);
-          if (operation.kind !== "logout" || operation.phase === "complete") continue;
-          coldLogoutObservations.record(priorLocator, operation, () => lifetime.assertStartupWorkspace(workspace));
-        }
-        const registered = new Set(readProfilePublicationSource(control, priorLocator).document.profiles.map(row => row.profileId));
-        const operating = new Set(profileOperationInventory(priorLocator.stateRoot)
-          .map(entry => readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema).profileId));
-        const publishing = lstatMaybe(join(control, "profile-publication.json")) !== undefined;
-        removals.push(...captureCanonicalCredentialStartupLocks(lifetime, workspace, priorLocator.stateRoot, priorLocator.installationId,
-          profileId => !publishing && !registered.has(profileId) && !operating.has(profileId)));
-      }
-      for (const name of [".profile-ops.lock", ".profile-registry.lock"]) {
-        if (lstatMaybe(join(machine, name)) === undefined) continue;
-        if (!equalLocator(readLocator(control, workspace, options?.recoverAuthorityRestore), priorLocator)) fail("profile-machine-authority-changed");
-        const pending = lstatMaybe(join(control, "profile-publication.json")) === undefined ? undefined
-          : readStrict(join(control, "profile-publication.json"), ProfilePublicationSchema);
-        if (pending?.kind === "onboarding-finish") {
-          readProfilePublicationSource(control, priorLocator);
-          assertOnboardingFinishPublicationDocument(priorLocator, pending);
-        } else if (pending?.kind === "incomplete-profile-draft") {
-          readProfilePublicationSource(control, priorLocator);
-          prepareIncompleteProfileDraft(control, priorLocator, pending);
-        } else if (pending?.kind === "draft-abort") {
-          const source = readProfilePublicationSource(control, priorLocator);
-          prepareUnpublishedDraftAbort(control, priorLocator, source, pending);
-        } else if (pending?.kind === "profile") {
-          const source = readProfilePublicationSource(control, priorLocator);
-          prepareProfileRegistryPublication({ control, resolvedLocator: priorLocator, ...source, intent: pending });
-        } else readMachineRegistry(control, priorLocator, false);
-        const remove = capturePriorPrivateFileLock(machine, name);
-        if (remove !== undefined) removals.push(remove);
-      }
-      // Startup custody admits no live browser-registry writer, so its lock is a dead holder's and a remaining stage was never renamed in.
-      if (lstatMaybe(machine) !== undefined) {
-        const rootsLock = capturePriorPrivateFileLock(machine, ".browser-roots.lock");
-        if (rootsLock !== undefined) removals.push(rootsLock);
-        for (const name of readdirSync(machine)) if (BROWSER_ROOTS_STAGE.test(name)) {
-          const path = join(machine, name), stage = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
-          if (stage !== undefined) removals.push(() => { removeExactPath(path, stage.identity, false, "directory-integrity: browser-roots stage changed"); fsyncPath(machine); });
-        }
-      }
-    }
-    for (const remove of removals) { lifetime.assertStartupWorkspace(workspace); remove(); }
-  });
-  lifetime.assertWorkspace(workspace);
-  if (mode === "exclusive") {
-    if (!(lifetime instanceof RuntimeLifetimeLock)) fail("exclusive-root-lifetime-required");
-    lifetime.assertExclusiveWorkspace(workspace);
-  }
-  const control = join(workspace, CONTROL);
-  prepareInstallationControl(control, workspace, mode, options);
-  const custody = openLeaseCustody({
+}
+
+function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseInput) {
+  return openLeaseCustody({
     control, workspace, mode, lifetime, options,
   }, () => {
     const resolved = existsSync(join(control, "installation.json"))
@@ -256,7 +173,11 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     if (options?.machine === true) readMachineRegistry(control, resolved, options.readonlyControl !== true);
     return resolved;
   });
-  const { resolvedLocator: locator, publicLocator, assertHeld, assertLocalRestoreHeld, retainSourceClosure } = custody;
+}
+
+type LeaseCustody = ReturnType<typeof acquireCustody>;
+function prepareLeaseMethods({ control, workspace, mode, lifetime, options, coldLogoutObservations }: LeaseInput, custody: LeaseCustody) {
+  const { resolvedLocator: locator, assertHeld, retainSourceClosure } = custody;
   function assertCurrentLocator(): void {
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-machine-authority-changed");
   }
@@ -288,7 +209,15 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   const deleteProfileAccount = createProfileAccountDeletion({ control, resolvedLocator: locator, assertHeld, readRegistry, mutate });
   const logout = createStoppedProfileLogout({ control, workspace, resolvedLocator: locator, lifetime, assertHeld, assertCurrentLocator,
     readLocator, readRegistry, openProfilePublicationRead, coldLogoutObservations, mutate });
-  const shared = Object.freeze({
+  return { registryReads, registryPublication, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
+    abortUnpublishedProfile, deleteProfileAccount, logout, publishRegistration };
+}
+
+function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
+  { registryReads, registryPublication, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
+    abortUnpublishedProfile, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
+  const { resolvedLocator: locator, publicLocator, assertHeld, retainSourceClosure } = custody;
+  return Object.freeze({
     retainSourceClosure,
     lifetime,
     mode,
@@ -330,8 +259,12 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     readInstallationContext: custody.readInstallationContext,
     release: custody.release,
   });
-  if (mode === "shared") return issueInstallationLease(shared);
-  const exclusive: ExclusiveInstallationLease = Object.freeze({
+}
+
+function assembleExclusiveLease({ control, workspace, options }: LeaseInput, custody: LeaseCustody,
+  shared: InstallationLease, mutate: ReturnType<typeof prepareLeaseMethods>["mutate"]): ExclusiveInstallationLease {
+  const { resolvedLocator: locator, assertHeld, assertLocalRestoreHeld } = custody;
+  return Object.freeze({
     ...shared,
     ...createAuthorityRestore({
       control, workspace, resolvedLocator: locator, assertHeld, assertRestoreHeld: assertLocalRestoreHeld, mutate,
@@ -340,7 +273,6 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
       publishInvalidatedRegistry: (before, next) => prepareRegistryWrite(locator, before, next, "profile-authority-restored")(),
     }),
   });
-  return issueInstallationLease(exclusive);
 }
 
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
