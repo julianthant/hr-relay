@@ -50,7 +50,7 @@ export function createNotificationTargetQuery(deps: {
       if (link === undefined) return refused("target-unavailable");
       if (link.kind === "storage") return { kind: "storage" };
       if (link.kind === "recovery" || link.kind === "command-result") return commandTarget(link, deps.command(link.commandId), dayOf, retired, refused);
-      if (link.kind === "bulk-result") return bulkTarget(link.bulkCommandId, deps.bulk(link.bulkCommandId), dayOf, retired, refused);
+      if (link.kind === "bulk-result") return bulkTarget(link.bulkCommandId, deps.bulk(link.bulkCommandId), { dayOf, retired }, refused);
       const current = deps.read(link.runId);
       if (current.state !== "present") return refused("run-unavailable");
       const host = deps.host?.(current.run);
@@ -84,7 +84,8 @@ function commandTarget(link: { kind: "recovery" | "command-result"; commandId: s
 }
 
 function bulkTarget(bulkCommandId: string, bulk: { acceptance: BulkRunCommandAcceptanceRecord; children: readonly CommandNotice[] } | undefined,
-  dayOf: (runId: string) => string | undefined, retired: (command: CommandNotice) => boolean, refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
+  { dayOf, retired }: { dayOf: (runId: string) => string | undefined; retired: (command: CommandNotice) => boolean },
+  refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
   if (bulk === undefined || bulk.acceptance.bulkCommandId !== bulkCommandId) return refused("target-unavailable");
   const { acceptance } = bulk;
   const targets = acceptance.request.targets;

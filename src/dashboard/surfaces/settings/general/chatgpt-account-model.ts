@@ -1,6 +1,6 @@
 import { CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, readWithDeadline } from "../../../client/read-deadline.js";
 import type { ChatGptAccountQueries } from "../../../client/queries/chatgpt-account-queries.js";
-import { ChatGptAuthorizationUrlSchema, type ChatGptAccountState, type ChatGptAccountStatus, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
+import { ChatGptAuthorizationUrlSchema, type AssistantAccessView, type ChatGptAccountState, type ChatGptAccountStatus, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createContext, useSyncExternalStore } from "react";
@@ -16,6 +16,8 @@ export type ChatGptAccountSnapshot =
 
 export interface ChatGptAccountPort {
   readonly getResource?: () => ChatGptAccountResource;
+  readonly getAssistantAccess?: () => AssistantAccessView | undefined;
+  readonly chooseAssistantAccess?: (mode: AssistantAccessView["mode"]) => Promise<void>;
   /** True from the start of an account read until its guarded check settles; subscribers are told of both. */
   readonly getChecking?: () => boolean;
   readonly refresh?: () => Promise<void>;
@@ -29,6 +31,7 @@ export interface ChatGptAccountPort {
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
+export const ASSISTANT_API_KEY_UNAVAILABLE = "No usable API key file.";
 
 /** Preview identity stays in memory; OAuth tokens belong to the backend adapter. */
 export function createPreviewChatGptAccountPort(): ChatGptAccountPort {
@@ -58,6 +61,11 @@ export function useChatGptAccount(port: ChatGptAccountPort): ChatGptAccountSnaps
   return useSyncExternalStore(port.subscribe, port.getSnapshot, port.getSnapshot);
 }
 
+export function useAssistantAccess(port: ChatGptAccountPort): AssistantAccessView | undefined {
+  const read = port.getAssistantAccess ?? (() => undefined);
+  return useSyncExternalStore(port.subscribe, read, read);
+}
+
 export type ChatGptAccountResource =
   | { readonly state: "loading"; readonly attemptId?: string }
   | { readonly state: "loaded" | "empty"; readonly account: ChatGptAccountState }
@@ -69,6 +77,31 @@ export function openChatGptAuthorizationWindow(): ChatGptAuthorizationWindow | u
   try { popup.opener = null; }
   catch { popup.close(); throw new Error(ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text); }
   return { navigate: url => { popup.location.replace(ChatGptAuthorizationUrlSchema.parse(url)); }, close: () => popup.close() };
+}
+
+function createAssistantAccessState(client: ChatGptAccountQueries, active: () => boolean, notify: () => void) {
+  let view: AssistantAccessView | undefined, version = 0, saving = false;
+  const publish = (value: AssistantAccessView | undefined) => {
+    if (!active() || value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable) return;
+    view = value;
+    notify();
+  };
+  const queryStatus = async (signal?: AbortSignal) => {
+    const started = version;
+    const status = await readWithDeadline(() => client.chatGptAccount(), "CHATGPT_AUTH_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal);
+    if (!saving && started === version) publish(status.assistantAccess);
+    return status;
+  };
+  const chooseAssistantAccess = async (mode: AssistantAccessView["mode"]) => {
+    if (!active() || saving || view === undefined || client.setAssistantAccess === undefined) throw new Error("assistant-access-save-unavailable");
+    if (mode === view.mode) return;
+    saving = true;
+    version++;
+    try {
+      publish(await client.setAssistantAccess({ mode, expectedMode: view.mode }));
+    } finally { saving = false; version++; }
+  };
+  return { queryStatus, getAssistantAccess: () => view, chooseAssistantAccess };
 }
 
 export function createServedChatGptAccountPort(client: ChatGptAccountQueries, options: {
@@ -85,7 +118,7 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   const nowMs = options.nowMs ?? (() => systemClock.nowMs());
-  const queryStatus = (signal?: AbortSignal) => readWithDeadline(() => client.chatGptAccount(), "CHATGPT_AUTH_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal);
+  const { queryStatus, ...assistantAccess } = createAssistantAccessState(client, () => !disposed, () => notify());
   const queryAccount = async () => (await queryStatus()).account;
   const current = (request: number) => !disposed && request === epoch;
   /** Reads the stored account, then has the guarded check renew or forget it unless it is signed out or signing in. */
@@ -240,7 +273,7 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
   }
   return {
     mode: "live", getSnapshot: () => snapshot, getResource: (): ChatGptAccountResource => resource.state === "loaded" && (busy || refreshing !== undefined) ? { state: "loading" } : resource,
-    getChecking: () => checking === epoch,
+    getChecking: () => checking === epoch, ...assistantAccess,
     subscribe: listener => {
       listeners.add(listener);
       if (!loaded && !busy && listeners.size === 1) { loaded = true; void refresh(); }
