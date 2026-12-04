@@ -17,7 +17,7 @@ import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/stora
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
-import { assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, readyBoundEight, rawEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, readyBoundEight, rawEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 type TableRows = ReturnType<typeof rawEight>[string];
 
@@ -43,6 +43,7 @@ it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supporte
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path);
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") assertRelocatedFixtureLogRows(f.path, table, rows);
       else if (table === "run_results" || table === "run_receipts") assertUpgradedRunSettlementRows(table, after[table] ?? [], before);
       else assertRetainedRows(table, rows, after[table], sourceVersion);

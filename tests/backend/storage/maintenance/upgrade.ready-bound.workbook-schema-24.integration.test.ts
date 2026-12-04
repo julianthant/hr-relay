@@ -14,7 +14,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { AuthorityUpgradeRecordSchema } from "../../../../src/models/config/authority.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { assertRelocatedFixtureLogRows, hostFacts, digest, readyBoundEight, rawEight, upgradedRunSearch, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, hostFacts, digest, readyBoundEight, rawEight, upgradedRunSearch, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 it.each(workbookFormats.flatMap(format => (['run', 'terminal-run', 'plan', 'consumed-plan'] as const).map(owner => ({ ...format, owner }))))(
   'upgrades schema 24 $format $owner references through a verified historical backup and strict current readback', async ({ owner, schema, value }) => {
@@ -29,6 +29,7 @@ it.each(workbookFormats.flatMap(format => (['run', 'terminal-run', 'plan', 'cons
     assert.deepEqual(result, { state: 'upgraded', fromSchemaVersion: 24, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: 'unchanged' });
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === 'database_states') assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === 'database_upgrades') assert.deepEqual(after[table]?.slice(0, rows.length), rows);

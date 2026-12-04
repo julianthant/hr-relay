@@ -1,3 +1,4 @@
+import { RETIRED_WORKBOOK_TABLES } from "../../../../src/models/config/authority.js";
 import { z } from "zod";
 import { removeEmptySchema26AssistantHistory, restoreSchema20CompletionFixture, restoreSchema22WorkerCustodyFixture, restoreSchema28AssistantGrants } from "../../fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../fixtures/storage/person-preferences-predecessor.js";
@@ -179,6 +180,16 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
 export function assertGrantTableRetired(path: string) {
   const raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
   try { assert.equal(raw.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name='assistant_grants'").get()?.count, 0); } finally { raw.close(); }
+}
+
+const retiredWorkbookTables = new Set<string>(RETIRED_WORKBOOK_TABLES);
+
+export function assertEmptyRetiredWorkbookTable(path: string, table: string, rows: readonly unknown[]): boolean {
+  if (!retiredWorkbookTables.has(table)) return false;
+  assert.deepEqual(rows, [], `predecessor ${table}`);
+  using raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
+  assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name=?").get(table), undefined, table);
+  return true;
 }
 
 export function rawEight(path: string, version = 8) {
