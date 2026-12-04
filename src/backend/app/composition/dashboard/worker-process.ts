@@ -84,7 +84,6 @@ export interface WorkerPoolCompositionInput {
 function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
-
 /** One pool per profile runtime, plus the kernel's seam over it. */
 export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   pool: WorkerPool;
@@ -107,17 +106,20 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const queuedWork = (workflowId: string): boolean => demand.queuedWorkflows([workflowId]).length !== 0;
+  const respawn = (member: WorkerPoolMember): void => {
+    const { workerId, workflowId } = member;
+    if (respawned.has(workerId) || !queuedWork(workflowId)) return;
+    respawned.add(workerId);
+    own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
+  };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     if (!respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
-    const { workflowId, workerId } = view.member;
+    const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed" && !respawned.has(workerId) && queuedWork(workflowId)) {
-      respawned.add(workerId);
-      own(pool.start(view.member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
-    }
+    if (reason === "crashed") respawn(view.member);
     // Reset retains its capacity for the replacement started by the command.
     if (reason !== "reset") serviceWaiting();
   };
@@ -145,7 +147,6 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   });
   const viewOf = (workerId: string): WorkerMemberView | undefined => pool.snapshot().find(view => view.member.workerId === workerId);
   const targetOf = (view: WorkerMemberView) => ({ workerId: view.member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version });
-
   const ensure = async (member: WorkerPoolMember): Promise<void> => {
     const view = viewOf(member.workerId);
     if (view !== undefined && view.state !== "exited") return;
@@ -182,7 +183,6 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) rmdirSync(directory);
     children.delete(member.workerId);
   };
-
   const preflight = async (): Promise<void> => {
     if (input.preflight === undefined) return;
     try {

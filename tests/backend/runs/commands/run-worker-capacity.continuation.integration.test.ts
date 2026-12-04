@@ -159,7 +159,7 @@ async function resolveGate(): Promise<void> {
     const leaf = f.database.authority.runs.get(f.leaf.envelope.runId); assert.ok(leaf?.lifecycle.state === "parked-gate");
     await f.expire();
     const gate = descriptorRuntimeNodes(workflows.leaf.descriptor).find(node => node.kind === "gate"); assert.ok(gate?.kind === "gate");
-    const result = await f.commands.submit({ ...f.envelope(), family: "gate", type,
+    const result = await f.commands.submit({ ...f.envelope(), family: "gate", type: "resolve-gate",
       target: { runId: leaf.envelope.runId, expectedVersion: leaf.version, gateId: leaf.lifecycle.gateId },
       payload: { result: { schemaHash: deriveSchemaHash(gate.result, "output"), value: { approved: true } } } });
     assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === leaf.envelope.runId), JSON.stringify(result));
@@ -229,7 +229,7 @@ async function enqueueIntake(): Promise<void> {
   const reviewBinding = reviewedIntakeFixture({ session: current(), parser: intakeParser, projection: intakeFixtureProjection,
     descriptor: intakeFixtureDescriptor, manifests: authority.intakeManifests }); assert.ok(reviewBinding);
   await expireWorker(h, slot.workerId);
-  const result = await send(type, { dryRun: false, reviewBinding });
+  const result = await send("enqueue-intake-manifest", { dryRun: false, reviewBinding });
   assert.ok(result.state === "applied", JSON.stringify(result));
   const target = result.affectedTargets.find(target => target.family === "run"); assert.ok(target?.family === "run");
   assert.equal(current().state, "enqueued");
