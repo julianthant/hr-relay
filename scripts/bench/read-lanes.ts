@@ -148,7 +148,7 @@ function withG4Routes(shape: Shape, logPush: boolean) {
   const target = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
   const cli = new URL("../../src/cli.ts", import.meta.url).href;
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
-  const workerProcess = new URL("../../src/backend/app/composition/dashboard/worker-process.ts", import.meta.url).href;
+  const workerProcess = new URL("worker-process.ts", wiring).href;
   const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
   const logHooks = new Map<string, (source: string) => string>(logPush ? [
     [wiring, source => bindG4LogPush(source, probe)],
