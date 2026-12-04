@@ -11,6 +11,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
+      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
