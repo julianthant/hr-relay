@@ -595,7 +595,7 @@ and exact snapshot readback; an uncertain result is checked without repeating th
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-Import previews a local file before adding it to the library. The served workbook actions include cloning, named versions, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
+Import previews a local file before adding it to the library. The served workbook actions include cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
 
 ## Intake workspace
 

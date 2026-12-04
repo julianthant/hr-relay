@@ -223,7 +223,7 @@ export function setLaunchField(draft: LaunchDraft, key: string, value: string): 
   return { ...draft, launchFields: { ...draft.launchFields, [key]: value } };
 }
 
-/** A new library or version pick invalidates the worksheet chosen under the old one. */
+/** A new library pick invalidates the worksheet chosen under the old one. */
 export function pickReference(draft: LaunchDraft, typeId: string, libraryId: string, versionId: string | undefined): LaunchDraft {
   return { ...draft, referenceDrafts: { ...draft.referenceDrafts, [typeId]: { libraryId, versionId } }, referenceSelections: omit(draft.referenceSelections, typeId) };
 }
