@@ -87,6 +87,11 @@ export interface QueueProjectionReadDeps {
 
 export type QueueDaySources = Exclude<Parameters<CheckQueueDaySources>[1], number | undefined>;
 
+export interface RunQueueProjectionHealth {
+  readonly state: "live" | "degraded";
+  readonly lastError?: string;
+}
+
 export interface CachedQueueDay {
   wire: DashboardDayWire;
   sources: QueueDaySources;

@@ -1,24 +1,18 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { buildActivityReport, failureStepOfTaskSpans, type ActivityReportRow } from "../queries/activity-analytics.js";
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
 import { runStatePresentation } from "./run-state-presentation.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { z } from "zod";
-import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
   QueueStatusSchema,
   type DashboardDayWire,
   type QueueSurfaceWire,
 } from "../../../models/dashboard/projection.js";
-import {
-  type ActivityLedgerBlock,
-  type ActivityReportWire,
-  type ActivityAssistantUsage,
-} from "../../../models/dashboard/activity.js";
+import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import { DashboardDayPatchSchema, QueueDayCountsSchema } from "../../../models/dashboard/subscription.js";
 import { RowRevisionSchema } from "../../../models/dashboard/primitives.js";
 import {
@@ -32,7 +26,6 @@ import {
   type RunId,
 } from "../../../rules/identity/ids.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
-import type { RunSummary } from "../../../models/run/summary.js";
 import type { SpanEventWire } from "../../../models/events/types.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../storage/sqlite/dashboard-background-read-worker.js";
@@ -40,26 +33,21 @@ import type { TimelineRepository } from "../../../models/events/timeline.js";
 import { readTimelineRecords, timelineSpanLocation } from "../../storage/events/timeline-reader.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { RunTimelineFold, type ProjectedRunLogSnapshot, type RunFoldRecord } from "./run-timeline-fold.js";
+import { readQueueActivity, type QueueActivityDeps } from "./run-queue-projection/projection-activity.js";
 import { buildQueueDay } from "./run-queue-projection/projection-day-builder.js";
-import { openQueueRowRead, servedWorkflowId, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
+import { openQueueRowRead, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
 import { projectQueueRow } from "./run-queue-projection/projection-rows.js";
-import type { CachedQueueDay, QueueDayPatch, QueueProjectionReadDeps } from "./run-queue-projection/projection-types.js";
+import type { CachedQueueDay, QueueDayPatch, RunQueueProjectionHealth } from "./run-queue-projection/projection-types.js";
 
 export type { ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
 export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
 
-export interface RunQueueProjectionDeps extends QueueProjectionReadDeps {
-  readonly assistantUsage?: (from: string, to: string, generatedAt: string) => ActivityAssistantUsage;
+export interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly timeline: TimelineRepository;
   readonly stateRoot: string;
-  readonly clock: Clock;
   readonly appVersion: string;
   /** One fingerprint over the registered descriptor set — ref workflow-model's skew tripwire. */
   readonly descriptorSetHash: Fingerprint;
-  // Activity write-ledger totals come from their separate durable authority, never inferred task spans.
-  readonly ledger: {
-    foldActivityRange(from: string, to: string): ActivityLedgerBlock;
-  };
   readonly scheduleRebuild?: (rebuild: () => void) => void;
   /** Builds the day on the navigation lane; without it the day is built here. */
   readonly dayLane?: DashboardDayLane;
@@ -173,11 +161,6 @@ export type RunQueueProjectionChange =
   | { readonly kind: "generation"; readonly cursor: ProjectionCursor }
   /** Runs whose timeline records an ingest folded, notes included, that no patch or snapshot of that ingest carried. */
   | { readonly kind: "runs"; readonly runIds: readonly RunId[]; readonly position: number };
-
-export interface RunQueueProjectionHealth {
-  readonly state: "live" | "degraded";
-  readonly lastError?: string;
-}
 
 interface CanonicalProjectionSnapshot {
   readonly runs: readonly RunRecord[];
@@ -941,67 +924,7 @@ export class RunQueueProjection {
   }
 
   buildActivityReportWire(from: string, to: string): ActivityReportWire {
-    if (this.#deps.reader.summaries !== undefined) return this.#deps.reader.summaries.activity(from, to);
-    if (this.#health.state === "degraded") {
-      throw new ProjectionDegradedError(
-        `the run/queue projection is degraded and refuses to serve activity aggregates: ${this.#health.lastError ?? "unknown"}`,
-      );
-    }
-    const start = z.iso.date().parse(from);
-    const end = z.iso.date().parse(to);
-    if (start > end) throw new Error(`activity range ${start}..${end} ends before it starts`);
-
-    const activityRows: ActivityReportRow[] = [];
-    const people: RunSummary["person"][] = [];
-    const runs = listCanonicalRuns(this.#deps.reader, "live");
-    const context = openQueueRowRead(this.#deps, { runs });
-    const children = canonicalRunChildren(runs);
-    for (const authority of runs) {
-      const { envelope, lifecycle } = authority;
-      const { runId, workflow, enqueuedAt } = envelope;
-      const day = searchPartitionDay(new Date(enqueuedAt));
-      if (day < start || day > end) continue;
-
-      if (envelope.shape !== "operation" && workflow === "separations") {
-        people.push(this.#deps.authority.canonicalPerson?.(runId)
-          ?? { state: "unavailable", reason: "canonical-result-reader-unavailable" });
-      }
-      if (!isQueueTopLevel({ parent: context.parentFact(authority) })) continue;
-      const { surface, warningVerdict } = projectQueueRow({ run: authority, children: children.get(runId) ?? [], read: context, deps: this.#deps });
-      const durationMs = lifecycle.state === "terminal" && surface.endedAt.state === "present"
-        ? Math.max(0, Date.parse(surface.endedAt.value) - Date.parse(surface.startedAt))
-        : null;
-      const failureStep = surface.status === "failed"
-        ? failureStepOfTaskSpans(context.presentation(authority).steps, this.#deps.descriptors.resolve(workflow)?.timeline)
-        : undefined;
-      let terminal: ActivityReportRow["terminal"];
-      if (lifecycle.state === "terminal") {
-        terminal = { outcome: lifecycle.outcome };
-        if (lifecycle.failureId !== undefined) {
-          const failure = this.#deps.authority.getFailure(lifecycle.failureId);
-          if (failure === undefined) {
-            throw new Error(`run ${runId} settled failed against failure ${lifecycle.failureId}, which authority does not hold; `
-              + "refusing to report a failure breakdown with a hole in it");
-          }
-          terminal.failure = failure;
-        }
-      }
-      const completion = warningVerdict.kind === "present" ? "warnings"
-        : warningVerdict.kind === "none" ? "readBack" : "warningsUnknown";
-      activityRows.push({ day, enqueuedAt, workflowId: servedWorkflowId(this.#deps.descriptors, workflow), runId, parentRunId: envelope.parent?.runId ?? null,
-        status: surface.status, lifecycleState: lifecycle.state, durationMs, completion,
-        ...(terminal === undefined ? {} : { terminal }), ...(failureStep === undefined ? {} : { failureStep }) });
-    }
-
-    const generatedAt = this.#deps.clock.now().toISOString();
-    return buildActivityReport({
-      from: start, to: end, generatedAt, rows: activityRows, people, descriptors: this.#deps.descriptors,
-      assistantUsage: () => {
-        if (this.#deps.assistantUsage === undefined) throw new Error("assistant-usage-source-unavailable");
-        return this.#deps.assistantUsage(start, end, generatedAt);
-      },
-      ledger: () => this.#deps.ledger.foldActivityRange(start, end),
-    });
+    return readQueueActivity({ from, to, health: this.#health, deps: this.#deps });
   }
 }
 
