@@ -219,6 +219,7 @@ const sharedConfig = defineConfig({
         "src/backend/storage/admission/installation/registry-file-witness.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/storage/admission/installation/registry-publication.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/storage/admission/installation/root-ownership.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/storage/admission/installation/startup-control-recovery.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/storage/admission/installation/stopped-control-upgrade.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/storage/admission/installation/stopped-profile-logout.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/storage/admission/installation/stopped-profile-upgrade.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
