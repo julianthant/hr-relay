@@ -263,8 +263,10 @@ describe("storage doctor span/authority reconciliation", () => {
       return;
     }
     f.emit(requeue);
+    using state = new DatabaseSync(f.authorityPath, { readOnly: true });
+    assert.equal(state.prepare("SELECT 1 FROM run_evidence WHERE kind='run.requeued'").get() !== undefined, nextAttempt > 1);
     const report = await f.read();
-    assert.equal(report.state, healthy ? "reconciled" : "degraded");
+    assert.equal(report.state, healthy ? "reconciled" : "degraded", JSON.stringify(report));
     if (!healthy) {
       assert.equal(report.state, "degraded");
       if (report.state !== "degraded") throw new Error("invalid requeue must degrade");

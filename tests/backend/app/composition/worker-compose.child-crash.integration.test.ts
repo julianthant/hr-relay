@@ -144,9 +144,24 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
     "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
     "--profile-id", profileId, "--session-generation", String(sessionGeneration)],
     { env: credentialKeychainTestEnvironment({}), stdio: ["ignore", "pipe", "pipe", "ipc"] });
-  let ipcFault: Error | undefined;
+  const milestone = Promise.withResolvers<z.output<typeof Message>>();
+  void milestone.promise.catch(() => {});
+  assert.ok(child.stdout && child.stderr);
+  child.stdout.resume();
+  const stderrHash = createHash("sha256"); let stderrBytes = 0, closed = false;
+  let workerReady = false, logRows = 0, lastMilestone: string | undefined;
+  const stderr = () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed });
+  const exited = new Promise<number | null>(resolve => {
+    child.once("close", (code, signal) => {
+      closed = true;
+      milestone.reject(new Error(JSON.stringify({ code: "OWNED_CHILD_EXITED_BEFORE_MESSAGE", exit: code, signal, stderr: stderr() })));
+      resolve(code);
+    });
+  });
+  child.stderr.on("data", (chunk: Buffer) => { stderrHash.update(chunk); stderrBytes += chunk.byteLength; });
+  child.on("error", error => milestone.reject(new Error("owned-child-process-error", { cause: error })));
   const failLog = (error: unknown) => {
-    ipcFault ??= new Error("child-crash-log-channel-failed", { cause: error });
+    milestone.reject(new Error("child-crash-log-channel-failed", { cause: error }));
     if (child.connected) child.disconnect();
   };
   const sendLog = (message: WorkerLogAck | { kind: "worker-log-enabled" }) => {
@@ -155,59 +170,32 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   const receiver = createWorkerLogReceiver(logs, sendLog, failLog);
   child.on("message", (message: unknown) => {
     const kind = workerMessageKind(message);
-    if (kind === undefined) return;
     try {
-      if (kind.startsWith(WORKER_LOG_PREFIX)) receiver.receive(message);
-      else {
+      if (kind === undefined) {
+        const parsed = Message.parse(message);
+        lastMilestone = parsed.kind;
+        if (parsed.kind === "failure") milestone.reject(new Error(JSON.stringify({ ...parsed, stderr: stderr() })));
+        else milestone.resolve(parsed);
+      } else if (kind.startsWith(WORKER_LOG_PREFIX)) {
+        receiver.receive(message);
+        if (kind === "worker-log-append") logRows++;
+      } else {
         const report = WorkerChildMessageSchema.parse(message);
         if (report.kind === "worker-ready") {
           assert.equal(report.workerId, slot.workerId);
           assert.equal(report.profileId, profileId);
           assert.equal(report.sessionGeneration, sessionGeneration);
+          assert.equal(report.pid, child.pid);
+          workerReady = true;
           sendLog({ kind: "worker-log-enabled" });
         }
       }
     } catch (error) { failLog(error); }
   });
-  await lifetime.share(child);
-  assert.ok(child.stdout && child.stderr);
-  child.stdout.resume();
-  const stderrHash = createHash("sha256"); let stderrBytes = 0, closed = false;
-  child.once("close", () => { closed = true; });
-  child.stderr.on("data", (chunk: Buffer) => { stderrHash.update(chunk); stderrBytes += chunk.byteLength; });
-  return { child, reconcile: logs.reconcile, ipcFault: () => ipcFault, closed: () => closed,
-    stderr: () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed }) };
-
-}
-
-async function next(owned: Awaited<ReturnType<typeof launch>>): Promise<z.output<typeof Message>> {
-  const { child } = owned;
-  const exited = (code: number | null, signal: NodeJS.Signals | null) => new Error(JSON.stringify({
-    code: "OWNED_CHILD_EXITED_BEFORE_MESSAGE", exit: code,
-    signal: signal === null || signal === "SIGKILL" || signal === "SIGTERM" || signal === "SIGINT" ? signal : "OTHER",
-    stderr: owned.stderr(),
-  }));
-  if (child.exitCode !== null || child.signalCode !== null) {
-    if (!owned.closed()) await once(child, "close");
-    throw owned.ipcFault() ?? exited(child.exitCode, child.signalCode);
-  }
-  return new Promise<z.output<typeof Message>>((resolve, reject) => {
-    const clear = () => { child.off("message", onMessage); child.off("exit", onExit); child.off("error", onError); };
-    const onMessage = (value: unknown) => {
-      if (workerMessageKind(value) !== undefined) return;
-      clear();
-      try {
-        const parsed = Message.parse(value);
-        if (parsed.kind === "failure") reject(new Error(JSON.stringify({ ...parsed, stderr: owned.stderr() })));
-        else resolve(parsed);
-      } catch (error) { reject(new AggregateError([error], "CHILD_IPC_MESSAGE_INVALID", { cause: error })); }
-    };
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clear(); child.once("close", () => reject(owned.ipcFault() ?? exited(code, signal)));
-    };
-    const onError = (error: Error) => { clear(); reject(new AggregateError([error], "owned-child-process-error", { cause: error })); };
-    child.once("message", onMessage); child.once("exit", onExit); child.once("error", onError);
-  });
+  try { await lifetime.share(child); }
+  catch (error) { child.kill(); await exited; throw error; }
+  return { child, milestone: milestone.promise, exited, reconcile: logs.reconcile, closed: () => closed,
+    diagnostics: () => ({ mode, workerReady, logRows, lastMilestone, closed }) };
 }
 
 async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<void> {
@@ -224,13 +212,17 @@ async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<voi
   await owned.reconcile();
 }
 
-it("recovers an actual process killed during delegated preview preparation without a write or Saved result", async () => {
-  const f = await prepare("preview"), children: Awaited<ReturnType<typeof launch>>[] = [];
+it("recovers an actual process killed during delegated preview preparation without a write or Saved result", async ({ onTestFailed }) => {
+  const children: Awaited<ReturnType<typeof launch>>[] = [];
+  let prepared = false;
+  onTestFailed(() => { process.stderr.write(`crash fixture progress ${JSON.stringify({ prepared, children: children.map(child => child.diagnostics()) })}\n`); });
+  const f = await prepare("preview");
+  prepared = true;
   let closureProved = false;
   let primary: { error: unknown } | undefined;
   try {
     const child = await launch(f, "preview-prepare"); children.push(child);
-    const message = await next(child);
+    const message = await child.milestone;
     assert.ok(message.kind === "preview-prepare");
     assert.equal(message.pid, child.child.pid);
     assert.equal(message.events.filter(event => event === "prepare").length, 1);
@@ -266,11 +258,10 @@ it("recovers an actual process killed during delegated preview preparation witho
       assert.deepEqual(database.authority.runResults.get(message.runId), result);
     } finally { database.close(); }
     const resumed = await launch(f, "preview-resume"); children.push(resumed);
-    const terminal = await next(resumed);
+    const terminal = await resumed.milestone;
     assert.ok(terminal.kind === "terminal");
     assert.equal(terminal.done, 0);
-    const exit: unknown = await once(resumed.child, "exit");
-    const [exitCode] = z.tuple([z.number().nullable(), z.string().nullable()]).parse(exit); assert.equal(exitCode, 0);
+    assert.equal(await resumed.exited, 0);
     const retained = f.open();
     try {
       for (const id of [f.rootRunId, message.runId]) {
@@ -298,14 +289,18 @@ it("recovers an actual process killed during delegated preview preparation witho
   if (failures.length > 0) throw new AggregateError(failures, "child-preview-crash-cleanup-unproved");
 });
 
-it("reconciles an actual child OS crash after its committed read checkpoint without repeating it", async () => {
-  const f = await prepare(), children: Awaited<ReturnType<typeof launch>>[] = [];
+it("reconciles an actual child OS crash after its committed read checkpoint without repeating it", async ({ onTestFailed }) => {
+  const children: Awaited<ReturnType<typeof launch>>[] = [];
+  let prepared = false;
+  onTestFailed(() => { process.stderr.write(`crash fixture progress ${JSON.stringify({ prepared, children: children.map(child => child.diagnostics()) })}\n`); });
+  const f = await prepare();
+  prepared = true;
   let closureProved = false;
   let primary: { error: unknown } | undefined;
   try {
     const lifetimeLock = f.profile.lifetime;
     const child = await launch(f, "checkpoint"); children.push(child);
-    const message = await next(child);
+    const message = await child.milestone;
     assert.equal(message.kind, "checkpoint"); assert.ok(message.kind === "checkpoint");
     assert.equal(message.pid, child.child.pid);
     const observed = f.open();
@@ -340,11 +335,10 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
       database.settleInterruptedWorker(lock, message.workerId, systemClock.now().toISOString());
     } finally { database.close(); }
     const resumed = await launch(f, "resume"); children.push(resumed);
-    const terminal = await next(resumed);
+    const terminal = await resumed.milestone;
     assert.equal(terminal.kind, "terminal"); assert.ok(terminal.kind === "terminal");
     assert.equal(terminal.closure, "proved");
-    const values: unknown = await once(resumed.child, "exit");
-    const [code] = z.tuple([z.number().nullable(), z.string().nullable()]).parse(values); assert.equal(code, 0);
+    assert.equal(await resumed.exited, 0);
     const result = f.open();
     try {
       const root = result.authority.runs.get(f.rootRunId); assert.ok(root);
@@ -369,14 +363,18 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
   }
 });
 
-it("parks a real attempting child after its owned OS process dies without retry or manufactured settlement", async () => {
-  const f = await prepare("write"), children: Awaited<ReturnType<typeof launch>>[] = [];
+it("parks a real attempting child after its owned OS process dies without retry or manufactured settlement", async ({ onTestFailed }) => {
+  const children: Awaited<ReturnType<typeof launch>>[] = [];
+  let prepared = false;
+  onTestFailed(() => { process.stderr.write(`crash fixture progress ${JSON.stringify({ prepared, children: children.map(child => child.diagnostics()) })}\n`); });
+  const f = await prepare("write");
+  prepared = true;
   let retainedUnknownProved = false;
   let primary: { error: unknown } | undefined;
   try {
     const lifetimeLock = f.profile.lifetime;
     const child = await launch(f, "attempting"); children.push(child);
-    const message = await next(child);
+    const message = await child.milestone;
     assert.equal(message.kind, "attempting"); assert.ok(message.kind === "attempting");
     assert.equal(message.pid, child.child.pid); assert.equal(message.clicks, 1);
     const observed = f.open();

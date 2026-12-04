@@ -9,6 +9,8 @@ import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ReadLaneWriteRefusedError, RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -28,6 +30,7 @@ import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixt
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -323,8 +326,11 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   cleanups.push(() => destination.close());
   if (source.database.authority.runtimeConfig.get() === undefined) source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   source.database.authority.runs.enqueue(runRecordOf({ seed: 859, enqueuedAt: systemClock.now().toISOString() }));
-  createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-    address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "archived before copy" });
+  {
+    using _logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
+    createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
+      address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "archived before copy" });
+  }
   await takeBackup(source);
   const binding = destination.admission.profileBinding;
   await destination.closeController();
@@ -343,8 +349,10 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-history" },
     systemClock, undefined, undefined, undefined, credentials);
   cleanups.push(() => { database.close(); });
-  createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-    address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "native after copy" });
+  const nativeRun = runRecordOf({ seed: 860, enqueuedAt: systemClock.now().toISOString() });
+  database.authority.runs.enqueue(nativeRun);
+  createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock }).emit(
+    runQueuedSpanEvent({ run: nativeRun, actorId: "local-operator", title: "Native after copy" }));
 
   const history = database.dashboardHistory();
   const offset = history.timelineCursorOffset();

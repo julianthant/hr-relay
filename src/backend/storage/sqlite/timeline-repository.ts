@@ -109,11 +109,16 @@ export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "time
 }
 
 export const RUN_EVIDENCE_SQL = `(kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",")})
+  OR (kind='run.requeued' AND json_extract(payload_json,'$.payload.event.nextAttempt') > json_extract(payload_json,'$.payload.event.attempt'))
   OR (kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind') IS 'run'))`;
 
 export function isRunEvidence(record: Pick<TimelineAppend, "payload">): boolean {
   const { payload } = record;
-  if (payload.kind === "span") return RunEvidenceKindSchema.safeParse(payload.event.t).success || (payload.event.t === "span.ended" && payload.event.kind === "run");
+  if (payload.kind === "span") {
+    // Older requeues could allocate a new attempt that the durable root alone does not prove.
+    if (payload.event.t === "run.requeued") return payload.event.nextAttempt > payload.event.attempt;
+    return RunEvidenceKindSchema.safeParse(payload.event.t).success || (payload.event.t === "span.ended" && payload.event.kind === "run");
+  }
   return RunEvidenceKindSchema.safeParse(payload.kind).success;
 }
 
