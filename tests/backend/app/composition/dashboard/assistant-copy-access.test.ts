@@ -46,14 +46,15 @@ function routes(access: ReturnType<typeof createCopyAssistantAccess>, account: R
 it("serves and persists only the copy choice, and changes the next inference account", async () => {
   const account = subscription(), seen: string[] = [];
   const options = { keyFile, fetch: async (url: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(url)).pathname;
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
     seen.push(path);
     expect(new Headers(init?.headers).get("Authorization") === `Bearer ${key}`).toBe(true);
     return Response.json(path === "/v1/models" ? { data: [{ id: model }] } : {
       id: "key-reply", model, status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Hello" }] }],
     });
   } };
-  const access = createCopyAssistantAccess("development", directory, () => {}, account, options);
+  const runtime = { stateRoot: directory, assertCurrent() {} };
+  const access = createCopyAssistantAccess("development", runtime, account, options);
   if (access === undefined) throw new Error("development copy access was refused");
   const app = routes(access, account);
   const choose = (mode: string, expectedMode: string) => app.request(`http://127.0.0.1${accessPath}`, { method: "POST",
@@ -67,7 +68,7 @@ it("serves and persists only the copy choice, and changes the next inference acc
   expect(await (await app.request("/api/v1/assistant/models")).json()).toEqual({ models: [{ slug: model, displayName: "GPT-fixture" }] });
   expect((await access.account.inferAssistant(inference)).responseId).toBe("key-reply");
   expect(seen).toEqual(["/v1/models", "/v1/responses"]);
-  expect(createCopyAssistantAccess("development", directory, () => {}, account, options)?.read()).toEqual({ mode: "api-key", apiKeyAvailable: true });
+  expect(createCopyAssistantAccess("development", runtime, account, options)?.read()).toEqual({ mode: "api-key", apiKeyAvailable: true });
   expect(readFileSync(join(directory, "assistant-access.json"), "utf8")).toBe('"api-key"\n');
   expect((await choose("subscription", "api-key")).status).toBe(200);
   expect((await access.account.inferAssistant(inference)).responseId).toBe("subscription-reply");
@@ -78,7 +79,7 @@ it("serves only the subscription in production even when a private key file exis
   const account = subscription();
   const options = { get keyFile(): string { throw new Error("production tried to construct the API-key account"); } };
   expect(readFileSync(keyFile, "utf8").length).toBeGreaterThan(0);
-  const access = createCopyAssistantAccess("production", directory, () => {}, account, options);
+  const access = createCopyAssistantAccess("production", { stateRoot: directory, assertCurrent() {} }, account, options);
   expect(access).toBeUndefined();
   const app = routes(access, account);
   expect(await (await app.request("/api/v1/assistant/models")).json()).toEqual(account.readAssistantModels());
@@ -87,7 +88,7 @@ it("serves only the subscription in production even when a private key file exis
 
 it("shows API-key mode as unavailable on staging when the private key file is missing", async () => {
   rmSync(keyFile);
-  const account = subscription(), access = createCopyAssistantAccess("staging", directory, () => {}, account, { keyFile });
+  const account = subscription(), access = createCopyAssistantAccess("staging", { stateRoot: directory, assertCurrent() {} }, account, { keyFile });
   const app = routes(access, account);
   const response = await app.request("/api/v1/settings/chatgpt-account");
   expect(await response.json()).toMatchObject({ assistantAccess: { mode: "subscription", apiKeyAvailable: false } });

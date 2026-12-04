@@ -39,14 +39,14 @@ it("keeps the API bearer out of served replies, stored history, logs and diagnos
   const composeCopyAccess = access.createCopyAssistantAccess;
   const provider = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("Authorization") === `Bearer ${key}`).toBe(true);
-    if (new URL(String(url)).pathname === "/v1/models") return Response.json({ data: [{ id: ASSISTANT_DEFAULT_MODEL }] });
+    if (new URL(url instanceof Request ? url.url : url).pathname === "/v1/models") return Response.json({ data: [{ id: ASSISTANT_DEFAULT_MODEL }] });
     expect(typeof init?.body === "string" && init.body.includes(key)).toBe(false);
     return Response.json({ id: "echo", model: ASSISTANT_DEFAULT_MODEL, status: "completed", output: [
       { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: key.slice(0, 21) }, { type: "output_text", text: key.slice(21) }] },
     ] });
   });
-  const injection = vi.spyOn(access, "createCopyAssistantAccess").mockImplementation((_profile, stateRoot, assertCurrent, subscription) =>
-    composeCopyAccess("development", stateRoot, assertCurrent, subscription, { keyFile, fetch: provider }));
+  const injection = vi.spyOn(access, "createCopyAssistantAccess").mockImplementation((_profile, runtime, subscription) =>
+    composeCopyAccess("development", runtime, subscription, { keyFile, fetch: provider }));
   try {
     await withServedAssistant(async fixture => {
       const { context, origin, originalFetch, post } = fixture;

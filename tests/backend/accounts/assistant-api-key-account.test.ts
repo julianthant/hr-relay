@@ -21,7 +21,10 @@ it("lists and infers through the public API using the private file's bearer only
   const received: Array<{ path: string | undefined; method: string | undefined; authenticated: boolean; body: string }> = [];
   const server = createServer(async (incoming, response) => {
     const chunks: Buffer[] = [];
-    for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+    for await (const chunk of incoming) {
+      if (!Buffer.isBuffer(chunk)) throw new TypeError("fake API server received a non-Buffer chunk");
+      chunks.push(chunk);
+    }
     received.push({ path: incoming.url, method: incoming.method, authenticated: incoming.headers.authorization === `Bearer ${key}`, body: Buffer.concat(chunks).toString("utf8") });
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(incoming.url === "/v1/models" ? { data: [{ id: model }] } : {
@@ -34,7 +37,7 @@ it("lists and infers through the public API using the private file's bearer only
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("fake API server has no TCP address");
     const account = createAssistantApiKeyAccount({ keyFile, fetch: (url, options) => {
-      const target = new URL(String(url));
+      const target = new URL(url instanceof Request ? url.url : url);
       expect(target.origin).toBe("https://api.openai.com");
       return fetch(`http://127.0.0.1:${address.port}${target.pathname}`, options);
     } });
