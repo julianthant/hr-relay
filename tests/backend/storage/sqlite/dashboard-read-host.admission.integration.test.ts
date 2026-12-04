@@ -24,7 +24,7 @@ import { createDashboardReadHost, ReadLaneStartError } from "../../../../src/bac
 import { historyArchivePath } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { admitReadLane, openReadLane, prepareReadLaneStart, READ_LANE_OPEN_MODE } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
 import { LANE_READS_ENTRY, laneHistory, laneRunPage, laneSleep, laneSnapshotChanged, laneStuck, laneWrite } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -325,10 +325,15 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   const source = await openCurrentWorld();
   const destination = await createBoundProfileFixture();
   cleanups.push(() => destination.close());
-  if (source.database.authority.runtimeConfig.get() === undefined) source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-  source.database.authority.runs.enqueue(runRecordOf({ seed: 859, enqueuedAt: systemClock.now().toISOString() }));
+  const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
+  source.database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
+  const archivedRun = runRecordOf({ seed: 859, enqueuedAt: systemClock.now().toISOString() });
+  archivedRun.envelope.configSnapshotId = configSnapshotId;
+  source.database.authority.runs.enqueue(archivedRun);
   {
     using _logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
+    createTimelineEmitter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emit(
+      runQueuedSpanEvent({ run: archivedRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Archived before copy" }));
     createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
       address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "archived before copy" });
   }
