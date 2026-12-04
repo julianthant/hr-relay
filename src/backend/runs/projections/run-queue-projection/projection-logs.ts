@@ -99,7 +99,7 @@ export class QueueLogsPoll {
     return true;
   }
 
-  commit(through: number): void {
+  adopt(through: number): void {
     if (this.#rebuilt !== undefined) this.#ports.replace(this.#rebuilt, through);
   }
 

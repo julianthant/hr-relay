@@ -128,7 +128,7 @@ export class QueueWorkerAuthority {
     if (facts !== undefined) return this.#captureBackground(facts);
     const authority = this.#deps.authority;
     const key = authority.changeKey?.();
-    let built = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
+    let built: StoredFacts | undefined = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
     if (built === undefined) {
       built = storedFacts(authority, canonicalRuns ?? listCanonicalRuns(this.#deps.reader, "live"));
       if (key !== undefined) this.#storedCanonical = { key, ...built };

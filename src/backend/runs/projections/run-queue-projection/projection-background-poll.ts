@@ -77,7 +77,7 @@ export async function pollQueueBackground({ read, nowMs, workerRevisionState, lo
   workers.publishBatches(pages.facts.batches);
   if (replay.rebuilding) {
     workers.admitBackground(pages.facts.workers);
-    replay.commit(pages.through);
+    replay.adopt(pages.through);
   } else {
     workers.settleBackground(observation.first, () => workerRevisionState?.().startupUnchanged === true);
   }
