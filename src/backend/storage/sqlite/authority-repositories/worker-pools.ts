@@ -7,7 +7,12 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { WorkerPoolRepository } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createWorkerPoolRepository(connection: AuthorityConnection): WorkerPoolRepository {
+type WorkerPoolConnection = Pick<
+  AuthorityConnection,
+  "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "repositories" | "withAuthorityTransaction"
+>;
+
+export function createWorkerPoolRepository(connection: WorkerPoolConnection): WorkerPoolRepository {
   function writeWorkerPool(record: WorkerPoolRecord, mode: "insert" | "update"): void {
     const json = canonicalJsonStringify(record);
     connection.authorityWrite("worker_pools", () => {
