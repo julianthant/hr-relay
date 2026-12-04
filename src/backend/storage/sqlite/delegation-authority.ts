@@ -23,7 +23,7 @@ import type { AuthorityRepositories } from "./authority-repositories.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { QueueParent } from "../../../models/dashboard/queue-parent.js";
 import { CancellationSourceSchema, CanonicalCreateRunRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalRequeueRequestSchema, CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "./run-store-contracts.js";
-import { authenticateFinishedEmergencyContactFilingRetry, authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "./emergency-contact-filing-retry.js";
+import { finishedEmergencyContactFilingClaim, authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "./emergency-contact-filing-retry.js";
 import { assertCanonicalRunCommandScope } from "./command-record-row.js";
 function authenticateOperatorSource(repositories: AuthorityRepositories, source: NonNullable<ReturnType<AuthorityRepositories["commands"]["get"]>>,
   audit = repositories.commandAudits.findByCommand(source.commandId)) {
@@ -347,7 +347,7 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
   }
   if (child.envelope.workflow !== homeWorkflow) return false;
   if (candidate.envelope.parent === undefined) return true;
-  if (authenticateFinishedEmergencyContactFilingRetry(repositories, candidate) !== undefined) return true;
+  const scoped = finishedEmergencyContactFilingClaim(repositories, candidate); if (scoped !== undefined) return scoped === "proved";
   authenticateRootRun(repositories, child);
   for (const [index, member] of ancestry.slice(0, -1).entries()) {
     const parent = ancestry[index + 1];
