@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "react", "vitest"],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "import/no-default-export": "error",
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }],
+    "vitest/no-focused-tests": "error",
+    "vitest/no-identical-title": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "tests/perf/frontend/vite.config.ts",
+        "tests/support/helpers/dashboard/smoke/gallery-teardown.ts"
+      ],
+      "rules": { "import/no-default-export": "off" }
+    }
+  ]
+}

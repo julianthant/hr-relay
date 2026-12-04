@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { DEVELOPMENT_REF, gitVisibleFiles } from "../support/helpers/guard-files.js";
+import { auditRatchet, developmentRatchetTarget, git, readDevelopmentBaseline } from "./helpers/development-ratchet.js";
 
 const ROOTS = ["src", "scripts", "tests"];
 const BASELINE_PATH = "tests/architecture/tooling/helpers/source-size-ceilings.json";
@@ -173,28 +174,14 @@ function auditSizes(measured: Measurements, baseline: Baseline): string[] {
   return violations;
 }
 
-function auditRatchet(head: Baseline, base: Baseline): string[] {
-  const violations: string[] = [];
-  for (const kind of KINDS) {
+function auditSizeRatchet(head: Baseline, base: Baseline): string[] {
+  return KINDS.flatMap(kind => {
     const units = UNITS[kind];
-    for (const [key, value] of Object.entries(head[kind])) {
-      const previous = base[kind][key];
-      if (previous !== undefined && value > previous) {
-        violations.push(`${key}: baseline sets ${value} ${units}, above the development ceiling of ${previous} ${units}. ${REMEDY}`);
-      }
-    }
-    const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, value) => total + value, 0);
-    const headTotal = sum(head[kind]);
-    const baseTotal = sum(base[kind]);
-    if (headTotal > baseTotal) {
-      violations.push(`${kind} baseline (${BASELINE_PATH}): total ${headTotal} ${units} exceeds the development ceiling of ${baseTotal} ${units}. ${REMEDY}`);
-    }
-  }
-  return violations;
-}
-
-function git(args: string[], input?: string): Buffer {
-  return execFileSync("git", args, { cwd: REPO_ROOT, input, maxBuffer: 128 * 1024 * 1024 });
+    return auditRatchet(head[kind], base[kind], {
+      entry: (key, value, previous) => `${key}: baseline sets ${value} ${units}, above the development ceiling of ${previous} ${units}. ${REMEDY}`,
+      total: (headTotal, baseTotal) => `${kind} baseline (${BASELINE_PATH}): total ${headTotal} ${units} exceeds the development ceiling of ${baseTotal} ${units}. ${REMEDY}`,
+    });
+  });
 }
 
 function* sourceAt(commit: string, readGit: typeof git): Generator<[string, string]> {
@@ -217,12 +204,8 @@ function* sourceAt(commit: string, readGit: typeof git): Generator<[string, stri
 }
 
 function developmentBaseline(readGit = git): Baseline {
-  const commit = developmentRatchetBase(readGit);
-  if (readGit(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length > 0) {
-    return baselineSchema.parse(JSON.parse(readGit(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8")));
-  }
-  // The introducing branch starts with the actual offenders on development.
-  return oversizedBaseline(measureSizes(sourceAt(commit, readGit)));
+  return readDevelopmentBaseline(BASELINE_PATH, source => baselineSchema.parse(JSON.parse(source)),
+    commit => oversizedBaseline(measureSizes(sourceAt(commit, readGit))), readGit);
 }
 
 function auditTargetRatchet(
@@ -230,7 +213,7 @@ function auditTargetRatchet(
   target = "development",
   readDevelopmentBaseline = developmentBaseline,
 ): string[] {
-  return target === "development" ? auditRatchet(baseline, readDevelopmentBaseline()) : [];
+  return target === "development" ? auditSizeRatchet(baseline, readDevelopmentBaseline()) : [];
 }
 
 function* checkoutSources(): Generator<[string, string]> {
@@ -249,8 +232,7 @@ function fixture(lines: number, functionLines = 200, methods = 35): string {
 describe("source-size ceilings", () => {
   it("keeps the checkout within its budgets and checks ceilings for development", () => {
     const baseline = baselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, "utf8")));
-    const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"])
-      .toString("utf8").trim();
+    const target = developmentRatchetTarget();
     const violations = [
       ...auditSizes(measureSizes(checkoutSources(), baseline), baseline),
       ...auditTargetRatchet(baseline, target),
@@ -361,7 +343,7 @@ describe("source-size ceilings", () => {
   it("blocks a raised entry even when another entry shrinks enough to offset it", () => {
     const base = { ...emptyBaseline(), files: { [FILE]: 810, "src/other.ts": 820 } };
     const head = { ...base, files: { [FILE]: 811, "src/other.ts": 819 } };
-    assert.deepEqual(auditRatchet(head, base), [
+    assert.deepEqual(auditSizeRatchet(head, base), [
       `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
     ]);
   });
@@ -400,13 +382,13 @@ describe("source-size ceilings", () => {
       readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
       readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
       commit(task);
-      assert.deepEqual(auditRatchet(task, lowered), [
+      assert.deepEqual(auditSizeRatchet(task, lowered), [
         `src/other.ts: baseline sets 820 lines, above the development ceiling of 818 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
       ]);
-      assert.deepEqual(auditRatchet(task, developmentBaseline(readGit)), []);
+      assert.deepEqual(auditSizeRatchet(task, developmentBaseline(readGit)), []);
       commit(raised);
-      assert.deepEqual(auditRatchet(raised, developmentBaseline(readGit)), [
+      assert.deepEqual(auditSizeRatchet(raised, developmentBaseline(readGit)), [
         `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1631 lines exceeds the development ceiling of 1630 lines. ${REMEDY}`,
       ]);
@@ -414,7 +396,7 @@ describe("source-size ceilings", () => {
       readGit(["switch", "-q", "development"]);
       commit(developmentRaise);
       readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
-      assert.deepEqual(auditRatchet(developmentRaise, developmentBaseline(readGit)), [
+      assert.deepEqual(auditSizeRatchet(developmentRaise, developmentBaseline(readGit)), [
         `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
       ]);
@@ -437,10 +419,10 @@ describe("source-size ceilings", () => {
     const base = oversizedBaseline(original);
     const head = oversizedBaseline(moved);
     assert.deepEqual(auditSizes(moved, head), []);
-    assert.deepEqual(auditRatchet(head, base), []);
+    assert.deepEqual(auditSizeRatchet(head, base), []);
 
     const grown = oversizedBaseline(measureSizes([["src/moved.ts", fixture(800, 202)]]));
-    assert.deepEqual(auditRatchet(grown, base), [
+    assert.deepEqual(auditSizeRatchet(grown, base), [
       `functions baseline (tests/architecture/tooling/helpers/source-size-ceilings.json): total 407 lines exceeds the development ceiling of 405 lines. ${REMEDY}`,
     ]);
   });
