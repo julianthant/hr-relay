@@ -41,7 +41,7 @@ const RedactedProducerSiteSchema = z.strictObject({
 });
 type RedactedProducerSite = z.infer<typeof RedactedProducerSiteSchema>;
 
-const REDACTED_ASSIGNMENT = /(?:^|[\s{,(])([A-Za-z][A-Za-z0-9]*Redacted)\s*:/;
+const REDACTED_ASSIGNMENT = /(?:^|[\s{,(])([A-Za-z][A-Za-z0-9]*Redacted)\s*:/g;
 /** A zod declaration, a TypeScript member signature, or a type-only reference. */
 const DECLARATION_HINT = /\bz\.|Schema\b|:\s*(?:string|number|boolean)\b/;
 
@@ -51,16 +51,16 @@ export function redactedProducerSites(root: string): readonly RedactedProducerSi
     const relativePath = repoRelative(file);
     const lines = readFileSync(file, "utf8").split("\n");
     for (const [index, text] of lines.entries()) {
-      const match = REDACTED_ASSIGNMENT.exec(text);
-      const field = match?.[1];
-      if (field === undefined) continue;
       if (DECLARATION_HINT.test(text)) continue;
-      sites.push(RedactedProducerSiteSchema.parse({
-        file: relativePath,
-        line: index + 1,
-        field,
-        text: text.trim(),
-      }));
+      for (const [, field] of text.matchAll(REDACTED_ASSIGNMENT)) {
+        if (field === undefined) continue;
+        sites.push(RedactedProducerSiteSchema.parse({
+          file: relativePath,
+          line: index + 1,
+          field,
+          text: text.trim(),
+        }));
+      }
     }
   }
   return Object.freeze(sites);
