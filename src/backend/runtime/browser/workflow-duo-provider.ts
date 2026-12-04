@@ -33,15 +33,14 @@ export async function workflowExtensionTabId(context: BrowserContext, page: Page
       if (typeof add !== "function" || typeof remove !== "function") throw new Error("duo-worker-unavailable");
       return await new Promise<unknown[]>(resolve => {
         // Object methods: tsx wraps a named inner function in a __name helper the worker realm lacks.
-        let timer: ReturnType<typeof setTimeout> | undefined;
         const probe = {
           id(tab: unknown): unknown { return typeof tab === "object" && tab !== null ? Reflect.get(tab, "id") : undefined; },
           finish(found: unknown[]): void { clearTimeout(timer); Reflect.apply(remove, updated, [probe.listener]); resolve(found); },
-          listener(_id: unknown, _change: unknown, tab: unknown): void {
+          listener(this: void, _id: unknown, _change: unknown, tab: unknown): void {
             if (typeof tab === "object" && tab !== null && Reflect.get(tab, "title") === title) probe.finish([probe.id(tab)]);
           },
         };
-        timer = setTimeout(() => { probe.finish([]); }, deadlineMs);
+        const timer = setTimeout(() => { probe.finish([]); }, deadlineMs);
         Reflect.apply(add, updated, [probe.listener]);
         void Promise.resolve<unknown>(Reflect.apply(query, tabs, [{ title }])).then(found => {
           if (Array.isArray(found) && found.length > 0) { const list: unknown[] = found; probe.finish(list.map(tab => probe.id(tab))); }
