@@ -56,16 +56,11 @@ it.each([
     const { activeProfileId, sessionGeneration } = profile.machine.readProfileRegistry();
     assert.ok(activeProfileId);
     assert.ok(sessionGeneration > 0);
-    const open = AuthorityDatabase.open;
+    const open = AuthorityDatabase.open.bind(AuthorityDatabase);
     vi.spyOn(AuthorityDatabase, "open").mockImplementation((admission, options, ...rest) => {
       assert.equal(admission.profileBinding.profileId, activeProfileId);
       assert.equal(admission === profile.admission, false);
       issued = admission;
-      const release = admission.release.bind(admission);
-      vi.spyOn(admission, "release").mockImplementation(() => {
-        release();
-        events.push("admission released");
-      });
       events.push("authority open attempted");
       if (failure === "open") {
         // Change the schema after profile admission has checked the original binding.
@@ -87,6 +82,8 @@ it.each([
         events.push("authority close attempted");
         if (failure === "close") database.withAuthorityTransaction(() => database.close());
         else database.close();
+        assert.ok(issued);
+        issued.assertLive();
         events.push("authority closed");
       },
       createSessionFactory: () => { throw new Error("profile and slot refusal must precede browser setup"); },
@@ -94,14 +91,14 @@ it.each([
 
     if (failure === "open") {
       await assert.rejects(running, (error: unknown) => {
-        assert.ok(error instanceof AuthoritySchemaVersionError);
+        if (!(error instanceof AuthoritySchemaVersionError)) throw error;
         assert.equal(error.schemaVersion, futureVersion);
         return true;
       });
-      assert.deepEqual(events, ["authority open attempted", "admission released"]);
+      assert.deepEqual(events, ["authority open attempted"]);
     } else if (failure === "close") {
       await assert.rejects(running, (error: unknown) => {
-        assert.ok(error instanceof RuntimeCustodyUncertainError);
+        if (!(error instanceof RuntimeCustodyUncertainError)) throw error;
         assert.equal(error.code, "RUNTIME_CUSTODY_UNCERTAIN");
         const messages = failureMessages(error);
         assert.ok(messages.includes("worker-slot-unavailable"));
@@ -113,7 +110,7 @@ it.each([
       await assert.rejects(running, {
         message: failure === "generation" ? "worker-launch-profile-changed" : "worker-slot-unavailable",
       });
-      assert.deepEqual(events, ["authority open attempted", "authority opened", "authority close attempted", "authority closed", "admission released"]);
+      assert.deepEqual(events, ["authority open attempted", "authority opened", "authority close attempted", "authority closed"]);
     }
 
     assert.ok(issued);
