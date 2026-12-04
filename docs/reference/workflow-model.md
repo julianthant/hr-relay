@@ -228,8 +228,8 @@ implementation directories from the bound store's kind and namespace.
 These references admit no new workflow dispatch or public start.
 
 Success receipts authenticate the complete native delegation inventory and compare each child
-proof and the full terminal-dependency set exactly. Many-child fan-outs remain outside terminal
-value dependencies. OCR's snapshot-approval receipt declaration is separate from fixed-choice gate
+proof and the full terminal-dependency set exactly. A many-child edge supplies terminal values
+only through an `all-settled` join. OCR's snapshot-approval receipt declaration is separate from fixed-choice gate
 decisions. Receipt derivation authenticates the retained operator command, gate row, current review
 and approved snapshot digest through the OCR authority reader. Missing, foreign, altered or stale
 approval evidence refuses derivation. Snapshot references and HR content declare sensitive-HR/drop classifications; local receipts
@@ -343,6 +343,10 @@ factory validates the child workflow, schema, run, parent edge, and retained res
 Other cardinalities and unawaited children cannot supply a single-child terminal dependency.
 A child result is not a parent checkpoint.
 
+An awaited many-child `all-settled` edge supplies an ordered outcome array through
+`delegation-resolved` terminal evidence. The descriptor checks the exact retained manifest and
+each child's terminal evidence before passing the outcomes to the derive.
+
 A resolved gate supplies `gate-resolved` terminal evidence. The factory checks its node, run,
 resolution kind, result schema and checkpoint fingerprint. The terminal record retains its exact
 gate reference and record digest; native completion compares them with the retained gate row.
@@ -396,22 +400,22 @@ settles committed or already-present, `onbase-filing` starts one hidden OnBase c
 Employee ID, the run's PDF and the record's first source page, so an Emergency Contact run needs an
 OnBase session. In a dry run the Save and the filing are both previewed and nothing is imported.
 
-A failed filing never fails the member. The filing edge is `block-parent` with `resume-parent`, so
-the member stays open on its committed Save and waits `blocked` at `onbase-filing`, and the
-Emergency Contact run waits with it while every other person settles normally. The person's line
-reads Failed and opens the failed filing's logs, where the failure names its cause and Retry is
-served. Retry replaces the filing alone: it is served only for the current failed child of a
-`block-parent` join whose parent is still open, and only while none of the filing's writes was
-issued. The replacement imports once, the member then finishes without another Save, and the run
-settles. Retry is accepted while the run is active or paused; a paused run continues after Resume.
-The member itself is never retried once its Save was issued. An Import with an unsure result parks
-the filing for the Saved / Not saved decision; the line reads Blocked, no Retry is served and the
-Import is not clicked again. Stop on the run cancels the waiting member and a filing that is queued
-or running again, from one press: a running filing that has not fenced its Import ends with no
-Import; a filing whose Import is fenced finishes and settles that Import once, then ends. The member
-and the run then settle cancelled. While an Import's result is unsure, or its fence has no live
-claim, Stop is refused and the Import is never clicked again. A run with a failed filing does not
-settle until the filing is retried or the run is stopped.
+The member's `all-settled` filing join waits for active children, open gates and parked writes.
+When the filing fails, the member finishes Done with its contact result and a terminal dependency
+citing the exact failed OnBase attempt. The batch finishes Done once it accounts for every approved
+member, and its result cites each member's settlement. A dry run retains failed filing evidence
+alongside the contact preview with zero Save and Import clicks.
+
+On the `all-settled` edge, filing Retry becomes available after the member and the batch settle.
+It requires a verified committed Save and eligible pre-Import failure evidence. The replacement
+occupies the original filing slot and preserves both terminal results and issued receipts. A retained
+`all` manifest keeps its original `block-parent` policy. Its in-flight Retry uses the matching
+producer descriptor and a paused batch continues after Resume.
+
+Stop on an open batch cancels the waiting member and its queued or running filing. Stop on a
+post-finish replacement acts on that filing alone. A live claim can settle an already fenced Import
+once. An unsure result parks the filing for the Saved / Not saved decision, and an unresolved parked
+write or a fence without a live claim prevents Stop. The Import is clicked at most once.
 
 ### 2.1 Preview terminal result
 

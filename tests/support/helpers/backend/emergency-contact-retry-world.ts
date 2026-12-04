@@ -38,6 +38,12 @@ import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-har
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 
 export const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
+const heldFilingMember = compileWorkflow({ ...emergencyContactMemberWorkflow, version: 1,
+  steps: emergencyContactMemberWorkflow.steps.map(([group, entries]) => [group, entries.map(entry =>
+    entry.kind === "delegate" && entry.id === "onbase-filing"
+      ? { ...entry, join: "all", policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "hidden-unless-failed" } } : entry)]),
+  result: { ...emergencyContactMemberWorkflow.result, references: emergencyContactMemberWorkflow.result.references.filter(entry => entry.id !== "onbase-filing") },
+});
 const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
@@ -64,7 +70,6 @@ function profileLocation(profile: BoundProfileStorageFixture): ProfileLocation {
 function quoteIdent(name: string) {
   return `"${name.replaceAll("\"", "\"\"")}"`;
 }
-
 function replaceBytes(bytes: Buffer, from: string, to: string) {
   const needle = Buffer.from(from), next = Buffer.from(to), chunks: Buffer[] = [];
   let start = 0, index = bytes.indexOf(needle);
@@ -77,7 +82,6 @@ function replaceBytes(bytes: Buffer, from: string, to: string) {
   chunks.push(bytes.subarray(start));
   return Buffer.concat(chunks);
 }
-
 // shortcut: prefix rewrite of text files plus sqlite text, upgrade if a copied profile stores this path in a blob or fingerprint
 function retargetWorkspace(root: string, from: string, to: string, dbRelative: string) {
   const databasePath = join(root, dbRelative);
@@ -165,13 +169,11 @@ function adoptWorkers(database: AuthorityDatabase, path: string, clock: TestCloc
     }
   }
 }
-
 function templateKey(options: RetryOptions) {
   return JSON.stringify({ descriptor: options.memberDefinition?.descriptor.contractFingerprint, dryRun: options.dryRun === true, failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true, rosterSheets: options.rosterSheets });
 }
 
 type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
-
 function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean) {
   for (const [index, fact] of facts.entries()) {
     const command = f.command("correct-ocr-record", index + 1, index);
@@ -249,7 +251,7 @@ export function createEmergencyContactRetryWorld() {
         read: id => id === UCPATH_CONTACT_DISPLAYED_NAME && active !== undefined ? active.read(id) : base.read(id),
       };
     }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
-    const member = composeWorkflowModule(options.memberDefinition ?? contactSaveMember, taskStoreRegistry.stores);
+    const member = composeWorkflowModule(options.memberDefinition ?? ((options.filingFailures ?? 0) > 0 ? heldFilingMember : contactSaveMember), taskStoreRegistry.stores);
     let approvedReadFailed = seed?.approvedReadFailed === true;
     const approvedReader = (context: Parameters<typeof createApprovedOcrRecordReader>[0]): ReturnType<typeof createApprovedOcrRecordReader> => {
       const reader = createApprovedOcrRecordReader(context);
@@ -404,12 +406,10 @@ export function createEmergencyContactRetryWorld() {
   };
   async function prepareTemplate(options: RetryOptions): Promise<MemberStageTemplate> {
     const key = templateKey(options);
-    let template = templates.get(key);
-    if (template === undefined) {
-      const built = await build(options, undefined, options.dryRun);
-      template = await capture(built);
-      templates.set(key, template);
-    }
+    const existing = templates.get(key);
+    if (existing !== undefined) return existing;
+    const template = await capture(await build(options, undefined, options.dryRun));
+    templates.set(key, template);
     return template;
   }
   process.on("exit", releaseTemplates);

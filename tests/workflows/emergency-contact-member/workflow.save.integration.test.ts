@@ -91,14 +91,21 @@ it("shared-page-save — a committed Save with no page to file admits no filing 
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
 });
-it("failed-filing-save — a failed OnBase filing after a committed Save holds the member open on its one Save", async () => {
+it("failed-filing-save — a failed OnBase filing leaves the member Done with its one verified Save and filing evidence", async () => {
   const f = await memberFixture({ onbaseUnavailable: true });
   const child = f.children()[0]; assert.ok(child);
   assert.ok(child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   const member = f.database.authority.runs.get(f.run.envelope.runId);
-  assert.equal(member?.lifecycle.state, "queued", `a failed filing must hold its member open: ${JSON.stringify(member?.lifecycle)}`);
-  assert.deepEqual(f.database.authority.dependencies.waitState(f.run.envelope.runId), { nodeId: "onbase-filing", state: "blocked" });
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  assert.ok(member?.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
+  const stored = f.database.authority.runResults.get(f.run.envelope.runId);
+  assert.ok(stored);
+  const saved = EmergencyContactMemberResultSchema.parse(stored.result.value);
+  assert.ok(saved.disposition === "committed");
+  assert.equal(saved.proof.contacts.observation, "persisted");
+  const filing = stored.dependencies.find(entry => entry.nodeId === "onbase-filing");
+  assert.ok(filing?.state === "delegation-resolved");
+  assert.deepEqual(filing.members.map(entry => [entry.runId, entry.lifecycle]), [[child.envelope.runId, "failed"]]);
   assert.equal(f.persistence.submissions.length, 1);
   assert.equal(f.database.authority.writeIntents.listByRun(f.run.envelope.runId)[0]?.status, "committed");
   assert.equal(f.filing.imports(), 0);
