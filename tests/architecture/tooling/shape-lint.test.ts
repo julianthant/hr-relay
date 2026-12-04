@@ -54,15 +54,11 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
 describe("shape lint", () => {
   it("matches the checkout to its frozen counts and checks development ceilings", () => {
     const baseline = parseShapeBaseline(readFileSync(join(REPO_ROOT, BASELINE_PATH), "utf8"));
-    const measured = runShapeLint(REPO_ROOT);
-    const reactMeasurements = Object.entries(measured)
-      .filter(([rule]) => rule.startsWith("react/") || rule.startsWith("shape/component-"))
-      .map(entry => `Error: S12 counts ${JSON.stringify(entry)}`);
-    const violations = auditShapeBaseline(measured, baseline);
+    const violations = auditShapeBaseline(runShapeLint(REPO_ROOT), baseline);
     if (developmentRatchetTarget() === "development") {
       violations.push(...auditShapeRatchet(baseline, developmentShapeBaseline(), BASELINE_PATH));
     }
-    assert.deepEqual(violations, [], [...reactMeasurements, ...violations].join("\n"));
+    assert.deepEqual(violations, [], violations.join("\n"));
   });
 
   it("reports each enabled shape rule through the frozen-count audit", () => {
