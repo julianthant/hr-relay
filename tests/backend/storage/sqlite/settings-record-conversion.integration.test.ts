@@ -1,3 +1,4 @@
+import { assertRelocatedFixtureLogRows } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +32,8 @@ function save(expectedRevision: number, patch: Record<string, unknown>) {
     target: { expectedRevision }, payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } };
 }
 function tables(database: DatabaseSync) {
-  return Object.fromEntries(migrationTableNames(31).map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
+  const cutOver = database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION;
+  return Object.fromEntries(migrationTableNames(31).filter(table => !cutOver || table !== "timeline_events").map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
 }
 function triggers(database: DatabaseSync) {
   return database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN ('settings_snapshots_immutable','command_audits_immutable') ORDER BY name").all().map(row => ({ ...row }));
@@ -109,6 +111,7 @@ it("upgrades a schema-31 store: every settings value is kept, the later preferen
     const after = tables(f.raw);
     for (const [table, rows] of Object.entries(before)) {
       if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+      else if (table === "timeline_events") assertRelocatedFixtureLogRows(f.path, table, rows);
       else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preRunsNotificationsSettingsRow(table, row)), rows, table);
       else assert.deepEqual(after[table], rows, table);
     }

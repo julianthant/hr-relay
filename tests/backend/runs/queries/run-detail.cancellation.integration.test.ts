@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
@@ -25,11 +26,13 @@ function command(f: Fixture, type: "cancel" | "pause", runId = f.run.envelope.ru
 
 function detailOf(f: Fixture, runId = f.run.envelope.runId) {
   const descriptors = { resolve: (id: string) => f.modules.find(module => module.descriptor.id === id)?.descriptor };
-  const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock,
+  using logs = bindFixtureLogFiles(f.database, f.profile, true);
+  const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
+  const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, timeline,
     reader: f.execution.lifecycle, appVersion: "0.1.0", descriptorSetHash: descriptorSetHash(f.modules.map(module => module.descriptor.contractFingerprint)),
     ledger: createTransactionHistory(f.database.authority), descriptors });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection,
+  const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, timeline,
     runReader: f.execution.lifecycle, canonical: { database: f.database, reader: f.execution.lifecycle, descriptors } });
   return buildRunDetail({ ...deps, descriptors }, runId);
 }

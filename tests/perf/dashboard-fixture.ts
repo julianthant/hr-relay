@@ -14,6 +14,7 @@ import type { RunRecord } from "../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
 import { createNoteTimelineWriter } from "../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../src/backend/storage/events/timeline-emitter.js";
+import { bindFixtureLogFiles } from "../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../src/backend/storage/sqlite/transaction-history.js";
 import { AuthorityDatabase } from "../support/helpers/synthetic-storage-admission.js";
 import { assertFakeKeychain } from "./fake-keychain-entry.js";
@@ -665,6 +666,8 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
     { path: profile.path, busyTimeoutMs: 1000, migrationOwner: "dashboard-perf-fixture" },
     clock,
   );
+  const logs = bindFixtureLogFiles(database, profile);
+  const timeline = { ...database.authority.timelineEvents, ...logs.reader };
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const spans = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
@@ -695,7 +698,7 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
       ([personLookupDescriptor, separationsDescriptor].find(descriptor => descriptor.id === workflowId)),
   };
   const projection = createRunQueueProjection({
-    timeline: database.authority.timelineEvents,
+    timeline,
     reader: sqliteRunReader(database, clock),
     stateRoot,
     clock,
@@ -723,7 +726,7 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
   // Prime the benchmark subject so its next refresh emits a count-neutral patch.
   projection.refreshRun(uuidOf(ID_SPACE.run + SEEDS.done));
 
-  const runDetail: RunDetailQueryDeps = { timeline: database.authority.timelineEvents, runReader: sqliteRunReader(database, clock),
+  const runDetail: RunDetailQueryDeps = { timeline, runReader: sqliteRunReader(database, clock),
     stateRoot,
     projection,
     authority: {
@@ -762,6 +765,7 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
     }),
     close: async (): Promise<void> => {
       releaseSeededWriteOwners(database, clock.now().toISOString());
+      logs.close();
       database.close();
       await profile.close();
     },

@@ -46,7 +46,7 @@ function inspectDrill(p: DrillPaths, path: string) { return withAuthorityDatabas
     claimedAt:"claimedAt" in run.lifecycle?run.lifecycle.claimedAt:undefined,claimGeneration:run.claimGeneration,
     attemptId:attempt.writeAttemptId,outcome:attempt.outcome.state,operationStatus:intent.status,
     checkpoint:db.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=?").get(run.envelope.runId)!==undefined,
-    events:db.prepare("SELECT * FROM timeline_events ORDER BY cursor").all().map(timelineEventFromRow).map(record=>record.payload.kind==="span"?record.payload.event.t:record.payload.kind)};
+    events:db.prepare("SELECT * FROM run_evidence ORDER BY cursor").all().map(timelineEventFromRow).map(record=>record.payload.kind==="span"?record.payload.event.t:record.payload.kind)};
 }); }
 
 describe("restore-loss warning after real worker recovery", () => {

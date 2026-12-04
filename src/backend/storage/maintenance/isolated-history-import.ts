@@ -30,14 +30,14 @@ function stageHistory(admission: RuntimeAdmission) {
 
 /** Publish only after the source verifier and the workbook transaction both finish. */
 export async function withStagedHistory<T>(admission: RuntimeAdmission,
-  work: (stage: (source: Parameters<typeof writeHistoryArchive>[0], at: IsoInstant) => void) => Promise<T>) {
+  work: (stage: (source: Parameters<typeof writeHistoryArchive>[0], at: IsoInstant, timelineLog?: string) => void) => Promise<T>) {
   let staging: ReturnType<typeof stageHistory> | undefined;
   let history: ReturnType<typeof writeHistoryArchive> | undefined;
   try {
-    const library = await work((source, at) => {
+    const library = await work((source, at, timelineLog) => {
       if (staging !== undefined) throw new Error("isolated-history-already-staged");
       staging = stageHistory(admission);
-      history = writeHistoryArchive(source, staging.stage, staging.binding, at);
+      history = writeHistoryArchive(source, staging.stage, staging.binding, { at, timelineLog });
       staging.validate();
     });
     if (history === undefined || staging === undefined) throw new Error("isolated-history-missing");

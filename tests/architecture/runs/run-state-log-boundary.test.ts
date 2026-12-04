@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { it } from "vitest";
-import { REPO_ROOT } from "../support/helpers/guard-files.js";
+import { REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 
 const timelineAccess = /\btimeline_events\b|\.timelineEvents\b|\breadTimelineRecords\b|#deps\.timeline\b|#foldState\b|#timelineCursor\b|\blastWorkerClaim\b|\bassertRunTimelineCompatible\b/u;
 const stateReaders = [
@@ -50,4 +50,86 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   const queuedTitle = search.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "storedSearchQueuedTitle");
   assert.ok(queuedTitle);
   assert.doesNotMatch(queuedTitle.getText(search), timelineAccess);
+});
+
+// Readers of timeline.db and dashboard.db: presentation, the log writer and the lanes that serve Logs. No state decision opens one.
+const logDatabaseAccess = /\b(?:openTimelineLogReader|openDashboardLogReader|openLogDatabases|readLaneLogSources|readLogFiles)\b|\b(?:timeline|dashboard)\.db\b|\blogs\.(?:timeline|dashboard)\(/u;
+const logDatabaseReaders = new Set([
+  "backend/app/composition/dashboard/activity.ts",
+  "backend/app/composition/dashboard/run-detail.ts",
+  "backend/app/composition/dashboard/timeline.ts",
+  "backend/app/composition/dashboard/timeline-log-views.ts",
+  "backend/app/composition/explain-compose.ts",
+  "backend/app/composition/profile-credential-inventory.ts",
+  "backend/runs/queries/run-detail/read-lane.ts",
+  "backend/storage/events/log-writer-thread.ts",
+  "backend/storage/maintenance/isolated-library-import.ts",
+  "backend/storage/sqlite/authority-database.ts",
+  "backend/storage/sqlite/backup-inspection.ts",
+  "backend/storage/sqlite/log-database-maintenance.ts",
+  "backend/storage/sqlite/dashboard-background-read-worker.ts",
+  "backend/storage/sqlite/dashboard-read-host.ts",
+  "backend/storage/sqlite/profile-local-databases.ts",
+  "backend/storage/sqlite/read-lane-admission.ts",
+]);
+// Run-state decisions read run_evidence and run_state_facts in state.db only.
+const decisionReaders = [
+  ...stateReaders,
+  "backend/runs/start/rerun.ts",
+  "backend/runs/start/rerun-source.ts",
+  "backend/runs/start/rerun-values.ts",
+  "backend/runs/lifecycle/delegation-admission.ts",
+  "backend/runs/workbooks.ts",
+  "backend/runs/recovery/span-root-repair.ts",
+];
+const srcFiles = () => walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", ".tsx"] })
+  .map(path => relative(join(REPO_ROOT, "src"), path).split(sep).join("/"));
+const logDatabaseViolations = (files: readonly string[], read: (path: string) => string) => files
+  .filter(path => !logDatabaseReaders.has(path) && logDatabaseAccess.test(read(path)));
+// Comments may name the log files; only code is matched.
+const readSource = (path: string) => readFileSync(join(REPO_ROOT, "src", path), "utf8")
+  .replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+
+it("opens the log databases only in the reviewed log readers, never from a state decision", () => {
+  for (const path of decisionReaders) assert.doesNotMatch(readSource(path), logDatabaseAccess, path);
+  assert.deepEqual(logDatabaseViolations(srcFiles(), readSource), []);
+  for (const path of logDatabaseReaders) assert.ok(srcFiles().includes(path), `${path} is listed but missing`);
+});
+
+it("fails a decision reader that opens a log database", () => {
+  const injected = "\nconst log = openTimelineLogReader(stateRoot, binding, 250);\n";
+  for (const path of decisionReaders) {
+    assert.deepEqual(logDatabaseViolations([path], file => readSource(file) + injected), [path], path);
+  }
+  assert.deepEqual(logDatabaseViolations(["backend/runs/start/rerun.ts"], () => 'readFileSync(join(root, "timeline.db"))'), ["backend/runs/start/rerun.ts"]);
+});
+
+it("does not route log mutations through the state authority", () => {
+  const state = source("backend/storage/sqlite/authority-database.ts");
+  assert.doesNotMatch(state.text, /#authorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
+  assert.doesNotMatch(state.text,
+    /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
+});
+
+// Writers of a table named like a log table that is not state.db: the log files, the history archive, and migration 39's predecessor step.
+const logTableWriters = new Map([
+  ["backend/storage/sqlite/profile-local-databases.ts", "timeline.db and dashboard.db, owned by the log writer"],
+  ["backend/storage/sqlite/log-database-reconcile.ts", "the log files' reconcile and prune, run by the log writer"],
+  ["backend/storage/sqlite/isolated-history-store.ts", "the history archive's own log"],
+  ["backend/storage/sqlite/timeline-repository.ts", "migration 39 on a predecessor store"],
+]);
+const logTableWrite = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu;
+
+it("writes no log row to state.db", () => {
+  const writers = walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts"] })
+    .map(path => relative(join(REPO_ROOT, "src"), path).split(sep).join("/"))
+    .filter(path => logTableWrite.test(readFileSync(join(REPO_ROOT, "src", path), "utf8")));
+  assert.deepEqual(writers.filter(path => !logTableWriters.has(path)), []);
+  // Run evidence is the only timeline table state.db keeps, and its schema admits evidence kinds alone.
+  const migrations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/migrations.ts"), "utf8");
+  assert.match(migrations, /CHECK\(\$\{RUN_EVIDENCE_SQL\}\)/u);
+  const repository = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/timeline-repository.ts"), "utf8");
+  // Task spans stay log rows: the only span.ended state keeps is the run's own.
+  assert.match(repository, /payload\.event\.t === "span\.ended" && payload\.event\.kind === "run"/u);
+  assert.match(migrations, /"DROP TABLE timeline_events",\s*"DROP TABLE debug_events",/u);
 });
