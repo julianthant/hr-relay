@@ -1164,10 +1164,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       const verifyInput: unknown = verifyTask.contract.input.parse(input.commitInput);
       const step = bufferTaskStep(input.context, "verify");
       verifyStep = step;
-      const { raw } = await invokeBoundedTask(
-        deps,
-        completion.verify.taskId,
-        input.signal,
+      const invocation = beginBoundedTask(
+        deps, completion.verify.taskId, input.signal,
         (innerSignal, recordData) => {
           const run = RunnableTaskSchema.parse(verifyTask.impl.run);
           return run({
@@ -1177,6 +1175,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         },
         batch => step.observe(completion.verify.taskId, batch),
       );
+      // The verifier can keep using the driver after its deadline fires.
+      const { raw } = await invocation.bounded.finally(() => invocation.settlement);
       await input.captureScreenshot();
       verdict = probeVerdictSchema(completion.proofSchema).parse(verifyTask.contract.output.parse(raw));
     } catch (error) {
