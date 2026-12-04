@@ -346,7 +346,7 @@
     "tests/backend/transports/http/routes/commands.operator-mutation-flow.integration.test.ts": 622,
     "tests/backend/transports/http/routes/shell.integration.test.ts": 703,
     "tests/backend/transports/http/routes/trust.bff-flow.integration.test.ts": 699,
-    "tests/backend/transports/http/routes/workbooks.integration.test.ts": 678,
+    "tests/backend/transports/http/routes/workbooks.integration.test.ts": 670,
     "tests/backend/transports/http/subscriptions/dashboard-stream.lane-snapshot.integration.test.ts": 730,
     "tests/backend/transports/http/subscriptions/dashboard-stream.run-panel.integration.test.ts": 659,
     "tests/backend/transports/http/subscriptions/dashboard-stream.snapshot-replay-and-backpressure.integration.test.ts": 742,
