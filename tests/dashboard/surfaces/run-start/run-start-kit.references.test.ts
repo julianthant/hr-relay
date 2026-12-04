@@ -7,17 +7,16 @@ import { newestWorksheet } from "../../../../src/dashboard/surfaces/run-start/ru
 import { RunSpreadsheets } from "../../../../src/dashboard/surfaces/run-start/run-start-kit.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const versions = ["earlier", "current"].map(id => ({ id, name: id, snapshotId: id, version: 1, savedAt: "2026-11-01T00:00:00Z", source: "operator" as const }));
 
-async function openFound(sheet: { versions: typeof versions; worksheets: string[] }) {
+async function openFound(worksheets: string[]) {
   const onPick = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => {
     root.render(createElement(RunSpreadsheets, { busy: false, catalogError: null, onRefresh: () => undefined, reference: {
-      requiredLabel: "Email", sheets: [{ libraryId: "roster", name: "Roster", currentVersionId: "current", ...sheet }], chosenSheetIds: [], several: false,
-      worksheets: [], worksheetsState: "ready", worksheetsError: null, onPick, onVersion: () => undefined, onWorksheets: () => undefined, onRemove: () => undefined } }));
+      requiredLabel: "Email", sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
+      worksheets: [], worksheetsState: "ready", worksheetsError: null, onPick, onWorksheets: () => undefined, onRemove: () => undefined } }));
   });
   const trigger = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Add spreadsheet"));
   assert.ok(trigger);
@@ -33,16 +32,16 @@ async function openFound(sheet: { versions: typeof versions; worksheets: string[
   return { item, onPick, close: () => act(async () => { root.unmount(); host.remove(); }) };
 }
 
-it("keeps a spreadsheet selectable when only an earlier version can have a compatible worksheet", async () => {
-  const { item, onPick, close } = await openFound({ versions, worksheets: [] });
+it("selects a spreadsheet by its library identity", async () => {
+  const { item, onPick, close } = await openFound(["People"]);
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).toBeNull();
   await act(async () => { item.click(); });
-  expect(onPick).toHaveBeenCalledWith("roster", "current");
+  expect(onPick).toHaveBeenCalledWith("roster");
   await close();
 });
 
-it("refuses a spreadsheet with no compatible worksheet and no earlier version", async () => {
-  const { item, onPick, close } = await openFound({ versions: versions.slice(1), worksheets: [] });
+it("disables a spreadsheet with no compatible worksheet", async () => {
+  const { item, onPick, close } = await openFound([]);
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   expect(item.textContent).toContain("No worksheet has Email");
   await act(async () => { item.click(); });

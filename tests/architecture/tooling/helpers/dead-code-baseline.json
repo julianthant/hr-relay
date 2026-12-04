@@ -539,7 +539,6 @@
     "src/dashboard/surfaces/shell/search/search-palette-model.ts": 1,
     "src/dashboard/surfaces/shell/shell-model.ts": 8,
     "src/dashboard/surfaces/shell/top-bar-model.ts": 10,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts": 1,
     "src/dashboard/surfaces/spreadsheets/spreadsheet-fields-model.ts": 1,
     "src/dashboard/surfaces/workflows/workflow-catalog-model.ts": 1,
     "src/models/artifacts/artifacts.ts": 2,
