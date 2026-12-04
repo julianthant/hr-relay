@@ -94,7 +94,7 @@ export interface AssistantScenario {
 }
 
 function scenarioRoster(at: string, saved: boolean): ReturnType<NonNullable<Parameters<typeof composeAssistant>[0]["workbooks"]>> {
-  const name = "Synthetic roster", libraryId = "scenario-roster", versionId = "scenario-version", sheet = { id: "people", name: "People" };
+  const name = "Synthetic roster", libraryId = "scenario-roster", sheet = { id: "people", name: "People" };
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: at, rowCount: 1, worksheets: [sheet],
     metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null },
     type: { id: OCR_ROSTER_TYPE_ID, name: "OCR roster", keyFieldId: "eid", fields: OCR_ROSTER_FIELDS, defaultWorkbookId: null },

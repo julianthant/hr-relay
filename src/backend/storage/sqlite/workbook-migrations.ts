@@ -5,11 +5,10 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, SavedWorkbookWireSchema, Work
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
-import { CHANGE_LOG_TABLE } from "../../../models/config/authority.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "./assistant-applied-edits.js";
-import { changeLogTriggers, RETIRED_WORKBOOK_TABLES } from "./authority-change-log.js";
-import { availableVersionName, parseWorkbookRow, payloadJson, stored, UNREFERENCED_WORKBOOK_PAYLOAD, versionNames } from "./workbook-storage-shared.js";
+import { changeLogTriggers } from "./authority-change-log.js";
+import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
 export const WORKBOOK_LIBRARY_MIGRATION = Object.freeze({
   id: "workbook-library",
@@ -102,8 +101,8 @@ export const WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION = Object.freeze({ version: 3
   `ALTER TABLE workbook_library_state ADD COLUMN sync_json TEXT CHECK(sync_json IS NULL OR json_valid(sync_json))`,
 ]) });
 
-export const WORKBOOK_VERSION_NAMES_CONVERSION_ID = 'workbook-version-names:v1';
-export const WORKBOOK_VERSION_NAMES_MIGRATION = Object.freeze({ version: 48, statements: Object.freeze([
+const WORKBOOK_VERSION_NAMES_CONVERSION_ID = 'workbook-version-names:v1';
+export const WORKBOOK_VERSION_NAMES_MIGRATION = Object.freeze({ version: 48, conversionId: WORKBOOK_VERSION_NAMES_CONVERSION_ID, statements: Object.freeze([
   `SELECT '${WORKBOOK_VERSION_NAMES_CONVERSION_ID}'`,
 ]) });
 
@@ -192,8 +191,11 @@ export function migrateWorkbookPayloads(database: DatabaseSync): void {
 }
 
 
-export const WORKBOOK_NO_VERSIONS_CONVERSION_ID = 'workbook-current-content:v1';
-export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, statements: [
+const WORKBOOK_NO_VERSIONS_CONVERSION_ID = 'workbook-current-content:v1';
+const UNREFERENCED_WORKBOOK_PAYLOAD = `NOT EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)
+  AND NOT EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)`;
+export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION,
+  conversionId: WORKBOOK_NO_VERSIONS_CONVERSION_ID, unreferencedPayload: UNREFERENCED_WORKBOOK_PAYLOAD, statements: [
   `ALTER TABLE workbook_library ADD COLUMN sync_context_json TEXT NOT NULL DEFAULT '{"witnesses":[],"captured":false}' CHECK(json_valid(sync_context_json))`,
   'DROP TRIGGER assistant_applied_edits_immutable',
   `SELECT '${WORKBOOK_NO_VERSIONS_CONVERSION_ID}'`,
@@ -202,8 +204,9 @@ export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_
   `UPDATE workbook_library_actions SET payload_json=json_remove(payload_json,'$.result.selectedVersionId','$.result.versions')`,
   ACTION_UPDATE_GUARD,
   'DROP TRIGGER workbook_payloads_retained',
-  ...RETIRED_WORKBOOK_TABLES.map(table => `DROP TABLE ${table}`),
-  `DELETE FROM ${CHANGE_LOG_TABLE} WHERE table_name IN (${RETIRED_WORKBOOK_TABLES.map(table => `'${table}'`).join(',')})`,
+  'DROP TABLE workbook_library_history',
+  'DROP TABLE workbook_library_snapshots',
+  `DELETE FROM authority_changes WHERE table_name IN ('workbook_library_history','workbook_library_snapshots')`,
   `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
     WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
       OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)

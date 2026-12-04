@@ -66,20 +66,19 @@ const RecordSchema = z.strictObject({
 });
 export type AssistantAppliedEdit = z.infer<typeof RecordSchema>;
 export type AssistantAppliedEditInput = z.input<typeof RecordSchema>;
-function editRowSchema<T extends z.ZodType<Pick<AssistantAppliedEdit, "id" | "turn" | "committedAt">>>(schema: T) {
-  return z.strictObject({
-  id: z.uuid(), accepted_message_id: z.uuid(), committed_at: IsoInstantSchema,
-  payload_json: z.string().transform((text, context) => {
-    try { const value: unknown = JSON.parse(text); return value; }
-    catch { context.addIssue({ code: "custom", message: "assistant-edit-payload-invalid" }); return z.NEVER; }
-  }).pipe(schema),
-}).refine(row => row.id === row.payload_json.id && row.accepted_message_id === row.payload_json.turn.messageId
-  && row.committed_at === row.payload_json.committedAt, "assistant-edit-row-mismatch");
+const EditRowColumns = { id: z.uuid(), accepted_message_id: z.uuid(), committed_at: IsoInstantSchema };
+const EditRowPayload = z.string().transform((text, context) => {
+  try { const value: unknown = JSON.parse(text); return value; }
+  catch { context.addIssue({ code: "custom", message: "assistant-edit-payload-invalid" }); return z.NEVER; }
+});
+const editRowMatches = (row: z.infer<z.ZodObject<typeof EditRowColumns>> & { payload_json: Pick<AssistantAppliedEdit, "id" | "turn" | "committedAt"> }) =>
+  row.id === row.payload_json.id && row.accepted_message_id === row.payload_json.turn.messageId && row.committed_at === row.payload_json.committedAt;
 
-}
-
-export const AssistantAppliedEditRowSchema = editRowSchema(RecordSchema);
-export const PredecessorAssistantAppliedEditRowSchema = editRowSchema(RecordSchema.extend({ details: PredecessorEditDetailsSchema }));
+export const AssistantAppliedEditRowSchema = z.strictObject({ ...EditRowColumns, payload_json: EditRowPayload.pipe(RecordSchema) })
+  .refine(editRowMatches, "assistant-edit-row-mismatch");
+export const PredecessorAssistantAppliedEditRowSchema = z.strictObject({
+  ...EditRowColumns, payload_json: EditRowPayload.pipe(RecordSchema.extend({ details: PredecessorEditDetailsSchema })),
+}).refine(editRowMatches, "assistant-edit-row-mismatch");
 
 export function migrateWorkbookAssistantEdits(database: DatabaseSync) {
   const update = database.prepare("UPDATE assistant_applied_edits SET payload_json=? WHERE id=?");

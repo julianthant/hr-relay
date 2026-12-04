@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { WorkbookLibraryActionRecordSchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema } from '../../../../src/models/dashboard/workbook-library.js';
+import { PredecessorWorkbookActionRecordSchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { EditableWorkbookWireSchema, SavedWorkbookWireSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema } from '../../../../src/models/dashboard/workbooks.js';
 import { canonicalJsonStringify } from '../../../../src/rules/validation/canonical-json.js';
 import { sha256Hex } from '../../../../src/rules/validation/sha256.js';
@@ -28,7 +28,7 @@ const targetState = PredecessorWorkbookStateSchema.parse({ libraryId: targetId, 
     version(targetId, 'revision:2', 'Saved revision 2', 2, 'operator'), version(targetId, `merge:${sourceId}`, 'From Source.xlsx', 1, 'retained')] });
 const sourceState = PredecessorWorkbookStateSchema.parse({ libraryId: sourceId, revision: 2, selectedVersionId: 'original',
   origin: { kind: 'local' }, removed: true, pinned: false, tags: [], versions: [version(sourceId, 'original', 'Original version', 1, 'import')] });
-const record = WorkbookLibraryActionRecordSchema.parse({ libraryId: targetId, at,
+const record = PredecessorWorkbookActionRecordSchema.parse({ libraryId: targetId, at,
   action: { operationId: 'merge', expectedRevision: 1, expectedVersion: 1,
     change: { kind: 'merge', name: 'Merged.xlsx', duplicates: 'keep-both', sources: [{ libraryId: sourceId, expectedRevision: 1, expectedVersion: 1 }] } }, result: targetState });
 const save = WorkbookOperationSchema.parse({ operationId: 'library:merge', source: { kind: 'operator' }, at,
@@ -74,7 +74,9 @@ export function installRetainedMergeFixture(database: DatabaseSync) {
       sequence: Number(inserted.lastInsertRowid), state: 'applied', version: revision, candidates: [], changes, source: operation.source, at });
     database.prepare('UPDATE workbook_operations SET receipt_json=? WHERE sequence=?').run(canonicalJsonStringify(receipt), receipt.sequence);
   }
+  const { selectedVersionId: _selected, versions: _versions, ...state } = record.result;
+  const result = predecessor ? record : { ...record, result: state };
   database.prepare('INSERT INTO workbook_library_actions(id,workbook_id,operation_id,digest,payload_json) VALUES(?,?,?,?,?)')
-    .run(JSON.stringify([targetId, record.action.operationId]), targetId, record.action.operationId, actionDigest, canonicalJsonStringify(record));
-  return record;
+    .run(JSON.stringify([targetId, record.action.operationId]), targetId, record.action.operationId, actionDigest, canonicalJsonStringify(result));
+  return result;
 }

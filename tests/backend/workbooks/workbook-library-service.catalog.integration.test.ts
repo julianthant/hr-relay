@@ -56,9 +56,9 @@ it('keeps reference type schemas stable and protects structural edits needed for
   const f = fixture();
   const type = f.repository.putType({ id: 'roster', name: 'Roster', fields: ['eid', 'fullName'], keyFieldId: 'eid', defaultWorkbookId: null });
   await f.apply({ kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } });
-  const captured = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] });
+  const captured = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] });
   f.repository.putType({ ...type, fieldLabels: { eid: 'Employee number' }, requiredFields: ['eid'] });
-  expect(f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] }).type).toEqual(captured.type);
+  expect(f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] }).type).toEqual(captured.type);
   expect(() => f.repository.putType({ ...type, fields: ['eid'] })).toThrow(expect.objectContaining({ code: 'WORKBOOK_TYPE_IN_USE' }));
   expect(f.repository.creation(f.record.libraryId)?.version).toBe(1);
 });
@@ -227,7 +227,7 @@ it('rejects retired import fields before effects and keeps explicit default bind
 });
 
 it('serves current save time and revision after metadata changes', async () => {
-  const f = fixture();
+  const f = fixture(), id = f.record.libraryId;
   const first = f.service.catalog()[0].updatedAt;
   f.clock.advanceWall(60_000);
   f.service.save(f.record.libraryId, 1, { ...f.record.workbook, name: 'Later.xlsx' });

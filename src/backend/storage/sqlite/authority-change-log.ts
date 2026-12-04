@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RETIRED_WORKBOOK_TABLES, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 /**
@@ -8,8 +8,6 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
  * keys of its old and new images, so a reader re-validates only the closure of what changed since its cursor.
  */
 export const CHANGE_LOG_SCHEMA_VERSION = 31;
-
-export const RETIRED_WORKBOOK_TABLES = ["workbook_library_history", "workbook_library_snapshots"] as const;
 
 /**
  * A key a stored row image emits. `run`, `worker`, `snapshot` and `intent` scope the invariants and search coverage;
@@ -164,7 +162,7 @@ export const RUN_REFERENCE_SOURCES = deepFreeze({
 export type RunReferenceSource = keyof typeof RUN_REFERENCE_SOURCES;
 export const RunReferenceSourceSchema = z.enum(["commands", "command_audits", "write_intents", "workbook_operations"]);
 
-const rowKey = (table: AuthorityTableName | "timeline_events", image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
+const rowKey = (table: AuthorityTableName | CapturedTable, image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
 
 /** The run ids one image of a source row references, as a SELECT of `value`; invalid JSON references nothing and is refused by row validation. */
 export function runReferenceSelect(table: RunReferenceSource, image: string): string {
@@ -174,7 +172,7 @@ export function runReferenceSelect(table: RunReferenceSource, image: string): st
 
 /** A source row's own `source:` key, in the text form `run_references` entries carry: its table and its row key as JSON text. */
 const sourceKey = (table: RunReferenceSource, image: string) => `'source:'||json_array('${table}',${rowKey(table, image)}||'')`;
-const isRunReferenceSource = (table: AuthorityTableName | "timeline_events"): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
+const isRunReferenceSource = (table: AuthorityTableName | CapturedTable): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
 
 /**
  * The references the source rows of `table` imply, as `SELECT run_id,table_name,row_key`; `where` narrows the source rows

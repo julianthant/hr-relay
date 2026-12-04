@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WorkbookReplayContext } from '../../models/dashboard/workbook-library.js';
 import { WorkbookLibraryError } from './workbook-library-error.js';
 import { EditableWorkbookWireSchema, WorkbookOperationReceiptSchema, type EditableWorkbookWire, type WorkbookType, type WorkbookOperation, type WorkbookOperationReceipt } from '../../models/dashboard/workbooks.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
@@ -6,8 +7,7 @@ export const WorkbookOwnershipSchema = z.record(z.string(), z.discriminatedUnion
   z.strictObject({ owner: z.literal('relay'), value: WorkbookOperationReceiptSchema.shape.changes.element.shape.newValue }), z.strictObject({ owner: z.literal('operator') }),
 ]));
 export type WorkbookOwnership = z.infer<typeof WorkbookOwnershipSchema>;
-type WorkbookRowKeyWitness = Readonly<{ sheetId: string; rowId: string; keyFieldId: string; key: string }>;
-export type WorkbookReplayContext = { witnesses: WorkbookRowKeyWitness[]; captured: boolean };
+type WorkbookRowKeyWitness = WorkbookReplayContext["witnesses"][number];
 const same = (a: unknown, b: unknown) => canonicalJsonStringify(JSON.parse(JSON.stringify(a ?? null))) === canonicalJsonStringify(JSON.parse(JSON.stringify(b ?? null)));
 const address = (sheet: string, row: string, field: string) => JSON.stringify([sheet, row, field]);
 function columns(sheet: EditableWorkbookWire['sheets'][number], field: string): number[] {

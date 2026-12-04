@@ -39,7 +39,7 @@ it('reads only strict compatibility wire from the dedicated GET route', async ()
 });
 
 it('binds catalogue changes and result lookups to the exact library and action', async () => {
-  const record = saved(), version = { id: 'original', snapshotId: JSON.stringify([record.libraryId, 'original']), name: 'Original version', version: 1, savedAt: NOW, source: 'import' };
+  const record = saved();
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId: record.libraryId, version: 1, name: record.workbook.name, updatedAt: NOW,
     rowCount: 0, worksheets: [{ id: 'sheet', name: 'Dates' }], metadata: { typeId: 'general', sharePoint: null },
     type: { id: 'general', name: 'General workbook', keyFieldId: null, fields: [], defaultWorkbookId: null },
@@ -47,9 +47,9 @@ it('binds catalogue changes and result lookups to the exact library and action',
   assert.deepEqual(await harness([entry]).client.workbookCatalog(), [entry]);
   await assert.rejects(harness([entry, entry]).client.workbookCatalog(), schemaFailure);
   const action = WorkbookLibraryActionSchema.parse({ operationId: 'rename /one', expectedRevision: 1, expectedVersion: 1,
-    change: { kind: 'rename-version', versionId: 'original', name: 'Reviewed' } });
+    change: { kind: 'rename', name: 'Reviewed.xlsx' } });
   const result = WorkbookLibraryActionRecordSchema.parse({ libraryId: record.libraryId, action, at: NOW,
-    result: { ...entry.state, revision: 2, versions: [{ ...version, name: 'Reviewed' }] } });
+    result: { ...entry.state, revision: 2 } });
   const applied = harness(result);
   assert.deepEqual(await applied.client.workbookLibraryAction(record.libraryId, action), result);
   assert.equal(applied.calls[0].url, 'http://workbooks.test/api/v1/workbooks/library%20%2Fone/library-actions');

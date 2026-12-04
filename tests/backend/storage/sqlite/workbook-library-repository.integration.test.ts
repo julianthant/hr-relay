@@ -83,7 +83,7 @@ it("keeps decoded rows across change keys only within their stored-size budget",
 it("retains recorded key matches while authenticating the values against the current sheet", () => {
   using database = new DatabaseSync(":memory:");
   const { id, repository, service } = workbookFixture(database);
-  const request = { typeId: "roster", libraryId: id, keys: ["LEFT@example.test"], fields: ["fullName"] };
+  const request = { typeId: "roster", libraryId: id, keys: ["LEFT@example.test"], fields: ["email", "fullName"] };
   const snapshot = structuredClone(service.snapshot({ ...request, kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: service.read(id).version, keyFieldId: 'email', writableFields: [] }));
   const storedKey = "left@example.test";
   snapshot.rows[0].key = storedKey;
@@ -92,8 +92,8 @@ it("retains recorded key matches while authenticating the values against the cur
   const bound = bindRunWorkbookReference(storedRequest, snapshot);
   const read = readRetainedWorkbookReference(repository, bound, command);
   expect(decodeWorkbookReference(read.reference).snapshot.rows).toEqual([
-    { key: storedKey, state: "matched", matches: [{ sheetId: "people", rowId: "first", values: { fullName: "Fixture Person" } }] },
-    { key: "other@example.test", state: "matched", matches: [{ sheetId: "people", rowId: "second", values: { fullName: "Other Person" } }] },
+    { key: storedKey, state: "matched", matches: [{ sheetId: "people", rowId: "first", values: { email: "LEFT@example.test", fullName: "Fixture Person" } }] },
+    { key: "other@example.test", state: "matched", matches: [{ sheetId: "people", rowId: "second", values: { email: "other@example.test", fullName: "Other Person" } }] },
   ]);
 
   snapshot.rows[0].matches[0].values.fullName = "Changed Person";
@@ -109,7 +109,7 @@ it("scans a retained worksheet linearly across a batch of late keys", () => {
   workbook.sheets[0].rows.push(...keys.map((key, index) => ({ id: `row-${index}`, cells: [{ value: key }, { value: `Fixture ${index}` }] })));
   workbook.sheets[0].rows.push({ id: "duplicate", cells: [{ value: keys[0] }, { value: "Duplicate" }] });
   const saved = service.save(id, 2, workbook);
-  const request = { typeId: "roster", libraryId: id, keys: [], fields: ["fullName"] };
+  const request = { typeId: "roster", libraryId: id, keys: [], fields: ["email", "fullName"] };
   const bound = bindRunWorkbookReference({ ...request, sheetId: "people", expectedVersion: saved.version }, service.snapshot({ ...request, kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: service.read(id).version, keyFieldId: 'email', writableFields: [] }));
   const selected = saved, sheet = selected.workbook.sheets[0];
   let rowReads = 0;

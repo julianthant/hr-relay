@@ -3,7 +3,6 @@ import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema, DateOnlySchema, CommandIdSchema } from "../../rules/identity/ids.js";
 import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema } from "./workbooks.js";
 import { SPREADSHEET_FIELDS } from "../fields/workbook-fields.js";
-
 export const WorkbookSourceSelectionSchema = z.strictObject({
   libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
 });
@@ -16,7 +15,6 @@ export const WorkflowWorkbookSelectionRecordSchema = z.strictObject({
 });
 export const WorkflowWorkbookSelectionInputSchema = WorkflowWorkbookSelectionRecordSchema.omit({ revision: true });
 export type WorkflowWorkbookSelectionRecord = z.infer<typeof WorkflowWorkbookSelectionRecordSchema>;
-
 const KnownWorkbookFieldSchema = z.string().refine(value => SPREADSHEET_FIELDS.some(field => field.id === value),
   { message: "unknown workbook field" });
 export const WorkbookFieldRequirementSchema = z.strictObject({
@@ -57,7 +55,6 @@ export interface WorkflowWorkbookSelectionInput {
   readonly usedAt: string;
   readonly sources: readonly Readonly<{ libraryId: string; sheetId: string }>[];
 }
-
 const WorkbookCoverageSchema = z.strictObject({
   workflowId: WorkflowIdSchema, status: z.enum(["compatible", "missing-fields", "duplicate-fields"]),
   reasonCode: z.enum(["WORKBOOK_FIELDS_MISSING", "WORKBOOK_FIELDS_DUPLICATE"]).nullable(),
@@ -130,7 +127,6 @@ export const WorkbookCompatibilitySchema = z.strictObject({
   }
 });
 export type WorkbookCompatibility = z.infer<typeof WorkbookCompatibilitySchema>;
-
 export const WorkbookActiveSelectionSchema = z.strictObject({
   /** Which declaration the pick answers; absent means the workflow's required reference. */
   typeId: WorkbookIdSchema.optional(),
@@ -159,7 +155,6 @@ export const WorkbookActiveSnapshotRequestSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "invalid selected workbook source request" });
   }
 });
-
 export interface WorkbookCompatibilitySource {
   readonly libraryId: string;
   readonly version: number;
@@ -167,7 +162,6 @@ export interface WorkbookCompatibilitySource {
   readonly removed: boolean;
   readonly sheets: readonly Readonly<{ id: string; name: string; mappings: readonly z.infer<typeof WorkbookMappedFieldSchema>[] }>[];
 }
-
 export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWorkbookRequirementInput[],
   sources: readonly WorkbookCompatibilitySource[], lastUsedInput: readonly WorkflowWorkbookSelectionInput[] = []): WorkbookCompatibility {
   const workflows = workflowsInput.map(workflow => WorkflowWorkbookRequirementSchema.parse({
@@ -319,6 +313,11 @@ export const WorkbookLibraryActionStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("recorded"), record: WorkbookLibraryActionResultSchema }),
 ]);
 
+export const WorkbookReplayContextSchema = z.strictObject({
+  witnesses: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, keyFieldId: z.string().min(1), key: z.string().min(1) })),
+  captured: z.boolean(),
+});
+export type WorkbookReplayContext = z.infer<typeof WorkbookReplayContextSchema>;
 export type WorkbookLibraryState = z.infer<typeof WorkbookLibraryStateSchema>;
 export type WorkbookLibraryEntry = z.infer<typeof WorkbookLibraryEntrySchema>;
 export type WorkbookLibrarySyncRecord = z.infer<typeof WorkbookLibrarySyncRecordSchema>;

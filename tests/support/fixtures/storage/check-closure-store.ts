@@ -288,7 +288,6 @@ function seedWorkbooks(database: AuthorityDatabase, world: World): void {
   const operations: readonly WorkbookOperation[] = [
     { operationId: "closure-save", source: { kind: "operator" }, at: at(),
       change: { kind: "save", expectedVersion: 1, workbook: encodeEditableWorkbook({ ...saved.workbook, name: "Settled.xlsx" }) } },
-    { operationId: "closure-version", source: { kind: "operator" }, at: at(), change: { kind: "version", expectedVersion: 2, name: "Reviewed" } },
   ];
   for (const operation of operations) database.authority.workbooks.enqueue(saved.libraryId, operation);
   database.authority.workbooks.drain(saved.libraryId);

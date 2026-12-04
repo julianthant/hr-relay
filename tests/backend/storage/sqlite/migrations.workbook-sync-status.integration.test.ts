@@ -1,3 +1,4 @@
+import { PredecessorWorkbookStateSchema } from "../../../../src/models/dashboard/workbook-library.js";
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
@@ -45,7 +46,7 @@ it('upgrades every library state to no recorded sync, keeping its state and serv
   const database = schema35Store(), before = rows(database);
   upgrade(database);
   expect(rows(database)).toEqual(before.map(row => {
-    const { selectedVersionId: _selected, versions: _versions, ...state } = JSON.parse(String(row.payload_json));
+    const { selectedVersionId: _selected, versions: _versions, ...state } = PredecessorWorkbookStateSchema.parse(JSON.parse(String(row.payload_json)));
     return { ...row, payload_json: canonicalJsonStringify(state), sync_json: null };
   }));
   expect(validateWorkbookLibrary(database)).toBeGreaterThan(0);

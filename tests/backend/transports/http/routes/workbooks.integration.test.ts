@@ -564,7 +564,6 @@ it("refuses malformed workbook path encoding across reads and mutations", async 
   const base = "http://localhost/api/v1/workbooks";
   const requests = [
     new Request(`${base}/%zz`),
-    new Request(`${base}/%zz/history`),
     new Request(`${base}/example/library-actions/%zz`),
     ...["clone", "library-actions", "save"].map(action =>
       new Request(`${base}/%zz/${action}`, { method: "POST", headers, body: "{}" })),

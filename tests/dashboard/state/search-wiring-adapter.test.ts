@@ -52,8 +52,8 @@ it("shows the queue's display label for a raw run state", async () => {
   const snapshot = await readSearchSnapshot({ searchRuns: async () => labelled }, { q: "x" }, new AbortController().signal);
   assert.deepEqual(searchResults(snapshot).map(row => row.state), ["Review", "Write parked", "Done", "Failed", "Queued", "Write parked"]);
 });
-const entry = (libraryId: string, name: string, selected: string, versions: readonly (readonly [string, number, string])[]) => WorkbookLibraryEntrySchema.parse({
-  libraryId, version: Math.max(...versions.map(version => version[1])), name, updatedAt: versions.find(version => version[0] === selected)![2], rowCount: 1,
+const entry = (libraryId: string, name: string, version: number, updatedAt: string) => WorkbookLibraryEntrySchema.parse({
+  libraryId, version, name, updatedAt, rowCount: 1,
   worksheets: [{ id: "people", name: "People" }], metadata: { typeId: "roster-type", sharePoint: null },
   type: { id: "roster-type", name: "Roster", keyFieldId: "email", fields: ["email"], defaultWorkbookId: libraryId },
   state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
@@ -73,7 +73,7 @@ it("tells a rejected library read apart from an empty library", async () => {
   assert.equal(seen?.unavailable, undefined); assert.deepEqual(seen?.sheets, []);
 });
 it("reports a pending library read as loading and keeps loaded rows through a failed re-read", async () => {
-  const sheet = entry("x", "Roster", "v1", [["v1", 1, "2026-11-01T12:00:00Z"]]);
+  const sheet = entry("x", "Roster", 1, "2026-11-01T12:00:00Z");
   const reads: { finish: (records: readonly typeof sheet[]) => void; fail: () => void }[] = [];
   let compatibilityReads = 0;
   const client = { ...createDashboardClient({ baseUrl: "http://fixture.test" }),
@@ -178,13 +178,13 @@ it("fills unknown subjects from queue titles and lists library sheets", () => {
   const row = (id: string, subject: string) => ({ id, subject, workflow: "W", day: "2026-08-03", state: "Done" });
   const out = withQueueSubjects([row("a", searchMessage("SEARCH_SUBJECT_UNAVAILABLE")), row("b", searchMessage("SEARCH_SUBJECT_UNAVAILABLE")), row("c", "Kept")], new Map([["a", "EID 1"], ["c", "Other"]]));
   assert.deepEqual(out.map(result => result.subject), ["EID 1", searchMessage("SEARCH_SUBJECT_UNAVAILABLE"), "Kept"]);
-  assert.deepEqual(paletteSheets([entry("x", "Old", "v1", [["v1", 1, "2026-11-01T12:00:00Z"]]), entry("y", "New", "v3", [["v3", 3, "2026-11-08T12:00:00Z"]])]).map(item => [item.name, item.detail]), [["New", "v3 · Updated Nov 8"], ["Old", "v1 · Updated Nov 1"]]);
+  assert.deepEqual(paletteSheets([entry("x", "Old", 1, "2026-11-01T12:00:00Z"), entry("y", "New", 3, "2026-11-08T12:00:00Z")]).map(item => [item.name, item.detail]), [["New", "v3 · Updated Nov 8"], ["Old", "v1 · Updated Nov 1"]]);
 });
-it("shows the version the Spreadsheets page shows after a rollback", () => {
-  const rolledBack = entry("r", "Roster", "v1", [["v1", 1, "2026-11-01T12:00:00Z"], ["v2", 2, "2026-11-05T12:00:00Z"]]);
-  assert.equal(rolledBack.version, 2);
-  assert.deepEqual(paletteSheets([rolledBack]).map(item => item.detail), ["v1 · Updated Nov 1"]);
-  assert.deepEqual(paletteSheets([{ ...rolledBack, state: { ...rolledBack.state, removed: true } }]), []);
+it("shows the same content revision and timestamp as Spreadsheets", () => {
+  const current = entry("r", "Roster", 2, "2026-11-05T12:00:00Z");
+  assert.equal(current.version, 2);
+  assert.deepEqual(paletteSheets([current]).map(item => item.detail), ["v2 · Updated Nov 5"]);
+  assert.deepEqual(paletteSheets([{ ...current, state: { ...current.state, removed: true } }]), []);
 });
 
 it("uses the durable display name before indexed subject text", async () => {

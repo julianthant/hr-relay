@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION,
   WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE,
@@ -17,11 +17,11 @@ export function installCurrentWorkbookTables(database: DatabaseSync): void {
 function stampPredecessorCatalogue(database: DatabaseSync) {
   const condition = "json_type(workbook_library_state.payload_json,'$.versions') IS NULL";
   const statement = `json_set(workbook_library_state.payload_json,'$.selectedVersionId','current','$.versions',json_array(json_object(
-    'id','current','snapshotId',json_array(workbook_library.id,'current'),'name','Saved revision '||workbook_library.version,
+    'id','current','snapshotId',printf('%s',json_array(workbook_library.id,'current')),'name','Saved revision '||workbook_library.version,
     'version',workbook_library.version,'savedAt',workbook_library.saved_at,'source','retained')))`;
   database.exec(`INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json)
     SELECT json_array(workbook_library.id,'current'),workbook_library.id,
-      json_object('id',json_array(workbook_library.id,'current'),'libraryId',workbook_library.id,'workbookDigest',
+      json_object('id',printf('%s',json_array(workbook_library.id,'current')),'libraryId',workbook_library.id,'workbookDigest',
         json_extract(workbook_library.payload_json,'$.workbookDigest'))
     FROM workbook_library JOIN workbook_library_state ON workbook_library_state.id=workbook_library.id WHERE ${condition};
     UPDATE workbook_library_state SET payload_json=(SELECT ${statement}
@@ -42,8 +42,7 @@ export function restoreWorkbookCatalogue(database: DatabaseSync) {
 }
 
 /** Recreates the catalogue layout for historical upgrade fixtures from their current content. */
-export function restoreSchema58WorkbookTables(database: DatabaseSync) {
-  using reference = new DatabaseSync(":memory:");
+export function restoreSchema58WorkbookTables(database: DatabaseSync, reference: DatabaseSync) {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 58))
     for (const statement of migration.statements) reference.exec(statement);
   const objects = reference.prepare(`SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL

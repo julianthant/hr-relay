@@ -32,11 +32,11 @@ function open(path = ':memory:', initialize = true) {
 function fixture(path?: string) {
   const f = open(path);
   const saved = f.service.create({ name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 3, hidden: [], headerRow: 1,
-    columnBindings: ['eid', 'roster.legalName', 'roster.notes'].map((fieldId, i) => ({ id: `col${i}`, sourceColumn: i, sourceHeader: fieldId, fieldId, basis: 'manual' })),
+    columnBindings: ['eid', 'fullName', 'roster.notes'].map((fieldId, i) => ({ id: `col${i}`, sourceColumn: i, sourceHeader: fieldId, fieldId, basis: 'manual' })),
     rows: [{ id: 'header', cells: ['EID', 'Legal name', 'Notes'].map(value => ({ value })) },
       { id: 'alice', cells: [{ value: '001' }, { value: new Date('2000-01-01T00:00:00.000Z') }, { value: null }] },
       { id: 'bob', cells: [{ value: '002' }, { value: 'Bob' }, { value: '' }] }] }] });
-  f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'roster.legalName', 'roster.notes'], defaultWorkbookId: null });
+  f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName', 'roster.notes'], defaultWorkbookId: null });
   f.service.operatorOperation(saved.libraryId, 'type', { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } });
   const rosterType = f.repository.types().find(type => type.id === 'roster');
   if (!rosterType) throw new Error('roster type missing from fixture');
@@ -125,7 +125,7 @@ it('carries a historical keyed owner through legacy Sync before a captured patch
   expect(f.repository.operation(f.id, captured)).toMatchObject({ state: 'applied' });
   const before = f.service.read(f.id), incoming = encodeSavedWorkbook(before).workbook;
   incoming.sheets[0].rows[1].id = 'new-alice'; incoming.sheets[0].rows[2].id = 'new-bob';
-  incoming.sheets[0].rows[0].cells = ['eid', 'roster.legalName', 'roster.notes'].map(value => ({ value }));
+  incoming.sheets[0].rows[0].cells = ['eid', 'fullName', 'roster.notes'].map(value => ({ value }));
   delete incoming.sheets[0].columnBindings;
   expect(f.repository.operation(f.id, { operationId: 'scoped-sync', source: { kind: 'sync', syncId: 'scoped-sync' }, at,
     change: { kind: 'sync', expectedVersion: before.version, workbook: incoming } })).toMatchObject({ state: 'applied' });
@@ -276,11 +276,11 @@ it('rolls back content, ownership and receipt together while retaining pending a
   expect(f.repository.journal(f.id).at(-1)?.state).toBe('applied');
 });
 it('retains typed-reader snapshots of requested keys with immutable wire dates and exact worksheet membership', () => {
-  const f = fixture(); const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [],  typeId: 'roster', libraryId: f.id, keys: ['001', 'absent'], fields: ['roster.legalName'] });
-  expect(snapshot.rows[0]).toMatchObject({ key: '001', state: 'matched', matches: [{ sheetId: 'people', rowId: 'alice', values: { 'roster.legalName': { type: 'date', value: '2000-01-01T00:00:00.000Z' } } }] });
+  const f = fixture(); const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [],  typeId: 'roster', libraryId: f.id, keys: ['001', 'absent'], fields: ['eid', 'fullName'] });
+  expect(snapshot.rows[0]).toMatchObject({ key: '001', state: 'matched', matches: [{ sheetId: 'people', rowId: 'alice', values: { 'fullName': { type: 'date', value: '2000-01-01T00:00:00.000Z' } } }] });
   expect(snapshot.rows[1]).toEqual({ key: 'absent', state: 'missing', matches: [] });
   f.repository.operation(f.id, f.patch('fill', '001', 'new'));
-  expect(snapshot.version).toBe(2); expect(Object.isFrozen(snapshot.rows[0].matches[0].values['roster.legalName'])).toBe(true);
+  expect(snapshot.version).toBe(2); expect(Object.isFrozen(snapshot.rows[0].matches[0].values['fullName'])).toBe(true);
 });
 it.each(['digest', 'identity', 'receipt'] as const)('refuses corrupt stored workbook journal %s', corruption => {
   const f = fixture(); f.repository.operation(f.id, f.patch('first', '001', 'first')); f.repository.operation(f.id, f.patch('second', '001', 'second'));
@@ -306,7 +306,7 @@ it('journals operator additions and keyed Sync changes after rows receive new im
   expanded.sheets[0].rows.push({ id: 'carol', cells: [{ value: '003' }, { value: 'Carol' }, { value: '' }] });
   const saved = f.service.save(f.id, current.version, expanded);
   const saveChanges = f.repository.journal(f.id).at(-1)?.changes ?? [];
-  expect(saveChanges).toContainEqual(expect.objectContaining({ key: '003', fieldId: 'roster.legalName', oldValue: null, newValue: 'Carol' }));
+  expect(saveChanges).toContainEqual(expect.objectContaining({ key: '003', fieldId: 'fullName', oldValue: null, newValue: 'Carol' }));
   const incoming = encodeSavedWorkbook(saved).workbook;
   incoming.sheets[0].rows[1].id = 'import-bob';
   incoming.sheets[0].rows[1].cells = [{ value: '002' }, { value: 'Bobby' }, { value: '' }];
@@ -316,9 +316,9 @@ it('journals operator additions and keyed Sync changes after rows receive new im
   const receipt = f.repository.operation(f.id, { operationId: 'sync-reordered', source: { kind: 'sync', syncId: 'sync-reordered' }, at,
     change: { kind: 'sync', expectedVersion: saved.version, workbook: incoming } });
   expect(receipt.state).toBe('applied');
-  expect(receipt.changes).toContainEqual(expect.objectContaining({ key: '002', fieldId: 'roster.legalName', oldValue: 'Bob', newValue: 'Bobby' }));
-  expect(receipt.changes).toContainEqual(expect.objectContaining({ key: '003', fieldId: 'roster.legalName', oldValue: 'Carol', newValue: null }));
-  expect(receipt.changes).not.toContainEqual(expect.objectContaining({ key: '001', fieldId: 'roster.legalName', oldValue: null }));
+  expect(receipt.changes).toContainEqual(expect.objectContaining({ key: '002', fieldId: 'fullName', oldValue: 'Bob', newValue: 'Bobby' }));
+  expect(receipt.changes).toContainEqual(expect.objectContaining({ key: '003', fieldId: 'fullName', oldValue: 'Carol', newValue: null }));
+  expect(receipt.changes).not.toContainEqual(expect.objectContaining({ key: '001', fieldId: 'fullName', oldValue: null }));
 });
 it('adds the row key once whether or not the run repeats it in values', () => {
   const f = fixture();
@@ -381,7 +381,7 @@ async function numericKeys() {
   const imported = await importWorkbook('Numeric.xlsx', data);
   const f = fixture();
   const saved = f.service.create({ ...imported, sheets: imported.sheets.map(sheet => ({ ...sheet, headerRow: 1,
-    columnBindings: ['eid', 'roster.legalName', 'roster.notes'].map((fieldId, column) => ({ id: `binding-${column}`, sourceColumn: column, sourceHeader: ['EID', 'Legal name', 'Notes'][column], fieldId, basis: 'manual' })) })) });
+    columnBindings: ['eid', 'fullName', 'roster.notes'].map((fieldId, column) => ({ id: `binding-${column}`, sourceColumn: column, sourceHeader: ['EID', 'Legal name', 'Notes'][column], fieldId, basis: 'manual' })) })) });
   f.service.operatorOperation(saved.libraryId, 'numeric-type', { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } });
   return { ...f, id: saved.libraryId };
 }
@@ -396,10 +396,10 @@ it('patches imported numeric keys, prevents adding an existing numeric key and j
   expect(f.repository.operation(f.id, f.operation('numeric-add', { kind: 'add', sheetId: sheet.id, rowId: 'duplicate', key: '10800000', values: { 'roster.notes': 'new' } })))
     .toMatchObject({ state: 'resolve-required', reason: 'duplicate-key' });
   expect(f.service.read(f.id)).toEqual(current);
-  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['10800000', '00108', '108'], fields: ['eid', 'roster.legalName'] });
+  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: sheet.id, expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['10800000', '00108', '108'], fields: ['eid', 'fullName'] });
   expect(snapshot.rows).toEqual([
-    { key: '10800000', state: 'matched', matches: [{ sheetId: sheet.id, rowId: sheet.rows[1].id, values: { eid: 10800000, 'roster.legalName': 'Alice' } }] },
-    { key: '00108', state: 'matched', matches: [{ sheetId: sheet.id, rowId: sheet.rows[3].id, values: { eid: '00108', 'roster.legalName': 'Padded' } }] },
+    { key: '10800000', state: 'matched', matches: [{ sheetId: sheet.id, rowId: sheet.rows[1].id, values: { eid: 10800000, 'fullName': 'Alice' } }] },
+    { key: '00108', state: 'matched', matches: [{ sheetId: sheet.id, rowId: sheet.rows[3].id, values: { eid: '00108', 'fullName': 'Padded' } }] },
     { key: '108', state: 'missing', matches: [] },
   ]);
 });
@@ -415,7 +415,7 @@ it('reconciles numeric keys across Sync reordering and retains Relay and operato
   sheet.rows[2].cells[1].value = 'Alice remote';
   const result = f.repository.operation(f.id, { operationId: 'numeric-sync', source: { kind: 'sync', syncId: 'numeric-sync' }, at,
     change: { kind: 'sync', expectedVersion: saved.version, workbook: incoming } });
-  expect(result).toMatchObject({ state: 'applied', changes: [{ key: '10800000', fieldId: 'roster.legalName', oldValue: 'Alice', newValue: 'Alice remote' }] });
+  expect(result).toMatchObject({ state: 'applied', changes: [{ key: '10800000', fieldId: 'fullName', oldValue: 'Alice', newValue: 'Alice remote' }] });
   const syncedRecord = f.service.read(f.id), synced = syncedRecord.workbook.sheets[0];
   expect(synced.rows[1].cells[2].value).toBe('operator'); expect(synced.rows[2].cells[2].value).toBe('relay');
   expect(f.repository.operation(f.id, f.patch('numeric-after-sync', '10800000', 'relay-next'))).toMatchObject({ state: 'applied' });
@@ -438,7 +438,7 @@ it('refuses numeric/string key collisions across patch, add, snapshot and owned 
   expect(f.repository.operation(f.id, f.patch('collision-patch', '10800000', 'unsafe'))).toMatchObject({ state: 'resolve-required', reason: 'duplicate-key' });
   expect(f.repository.operation(f.id, f.operation('collision-add', { kind: 'add', sheetId: sheet.id, rowId: 'another', key: '10800000', values: { 'roster.notes': 'unsafe' } })))
     .toMatchObject({ state: 'resolve-required', reason: 'duplicate-key' });
-  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['10800000'], fields: ['eid'] });
+  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: sheet.id, expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['10800000'], fields: ['eid'] });
   expect(snapshot.rows[0]).toMatchObject({ state: 'ambiguous', matches: [{ values: { eid: 10800000 } }, { values: { eid: '10800000' } }] });
   expect(f.service.read(f.id)).toEqual(saved);
 });
@@ -458,6 +458,6 @@ it('does not treat booleans, dates, blanks or null as canonical string keys', as
   edited.sheets[0].rows[3].cells[0].value = null;
   edited.sheets[0].rows.push({ id: 'blank-key', cells: [{ value: '' }, { value: 'Blank' }, { value: null }] });
   f.service.save(f.id, current.version, edited);
-  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['true', '2026-01-01T00:00:00.000Z', 'null'], fields: ['eid'] });
+  const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: edited.sheets[0].id, expectedVersion: f.service.read(f.id).version, keyFieldId: 'eid', writableFields: [], libraryId: f.id, typeId: 'roster', keys: ['true', '2026-01-01T00:00:00.000Z', 'null'], fields: ['eid'] });
   expect(snapshot.rows).toEqual(['true', '2026-01-01T00:00:00.000Z', 'null'].map(key => ({ key, state: 'missing', matches: [] })));
 });

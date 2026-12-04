@@ -69,7 +69,7 @@ function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
       ...Array.from({ length: rows }, (_, row) => ({ id: `row-${row}`, cells: [{ value: EMPLOYEE_IDS[(row + version) % EMPLOYEE_IDS.length] ?? "" }, { value: `Sample, Person ${row + 1}` }, { value: row % 2 === 0 ? "Active" : "" }] }))] })) };
 }
 
-interface Library { entry: WorkbookLibraryEntry; workbook: EditableWorkbookWire; createdAt: string }
+interface Library { entry: WorkbookLibraryEntry; workbook: EditableWorkbookWire; createdAt: ReturnType<typeof at> }
 
 function libraryOf(seed: Seed, index: number): Library {
   const version = seed.contentRevision ?? 1;

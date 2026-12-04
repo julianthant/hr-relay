@@ -103,7 +103,8 @@ function schema56LogTableObjects(): Readonly<{ tables: readonly string[]; object
 /** Before schema 57 run evidence lived among the timeline rows of `state.db`, beside `debug_events`. */
 export function restoreSchema56LogTables(database: DatabaseSync): void {
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
-  restoreSchema58WorkbookTables(database);
+  using reference = new DatabaseSync(":memory:");
+  restoreSchema58WorkbookTables(database, reference);
   const { tables, objects } = schema56LogTableObjects();
   for (const statement of tables) database.exec(statement);
   database.exec(`INSERT INTO timeline_events SELECT * FROM run_evidence ORDER BY cursor;

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryEntrySchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema, PredecessorWorkbookActionRecordSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionRecordSchema, WorkbookLibraryActionResultSchema, WorkbookLibrarySyncRecordSchema, type WorkbookLibrarySyncRecord, type WorkbookLibraryState, type WorkbookLibraryActionRecord } from "../../../models/dashboard/workbook-library.js";
+import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryEntrySchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema, PredecessorWorkbookActionRecordSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionRecordSchema, WorkbookLibraryActionResultSchema, WorkbookLibrarySyncRecordSchema, type WorkbookLibrarySyncRecord, type WorkbookLibraryState, type WorkbookLibraryActionRecord, type WorkbookReplayContext, WorkbookReplayContextSchema } from "../../../models/dashboard/workbook-library.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { applyMasterChange, replaceWorkbookContent, WorkbookOwnershipSchema, type WorkbookReplayContext } from "../../workbooks/master-changes.js";
+import { applyMasterChange, replaceWorkbookContent, WorkbookOwnershipSchema } from "../../workbooks/master-changes.js";
 import { WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookReferenceWriteAuthoritySchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -12,10 +12,11 @@ import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library
 import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { parseWorkbookRow, payloadJson, removeUnreferencedWorkbookPayloads, stored } from "./workbook-storage-shared.js";
+import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
 import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
 import { parseCurrentRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
@@ -104,10 +105,6 @@ function workbookInUse(database: DatabaseSync, id: string, at: string) {
         AND json_extract(reference.value,'$.value.snapshot.libraryId')=?
     UNION ALL SELECT 1 FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NULL LIMIT 1`).get(id, at, id, id) !== undefined;
 }
-
-export const WorkbookReplayContextSchema = z.strictObject({ witnesses: z.array(z.strictObject({
-  sheetId: z.string().min(1), rowId: z.string().min(1), keyFieldId: z.string().min(1), key: z.string().min(1),
-})), captured: z.boolean() });
 
 function currentWriteContext(database: DatabaseSync, id: string) {
   const row = z.strictObject({ ownership_json: z.string(), sync_context_json: z.string(), payload_json: z.string() })
@@ -357,7 +354,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
         if (state.removed || operation.change.kind === 'version') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
         changes += writeCurrentWorkbook(database, { before, at: operation.at, workbook: applied.workbook, ownership: applied.ownership,
           context, metadata: nextMeta, previousType: meta.typeId });
-        changes += removeUnreferencedWorkbookPayloads(database, payloadDigest);
+        changes += Number(database.prepare(`DELETE FROM workbook_payloads WHERE digest=? AND ${WORKBOOK_NO_VERSIONS_MIGRATION.unreferencedPayload}`).run(payloadDigest).changes);
         putLibraryState({ ...state, revision: state.revision + 1 });
         result = { ...result, version: before.version + 1 };
         changes++;
@@ -666,7 +663,7 @@ function workbookInspectionReaders(database: DatabaseSync) {
       nativeProofs.add(workbook);
       return Object.freeze(savedNative.parse({ ...record, workbook }));
     },
-    snapshot(json: string) {
+    snapshot: (json: string) => {
       const { envelope, payload } = read(json);
       return snapshot.parse({ ...envelope, workbook: payload.workbook });
     },
@@ -696,7 +693,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
     count++;
   }
   for (const record of records) {
-    count += validateWorkbookMaster(database, record, readSaved, layout.current);
+    count += stored(() => validateWorkbookMaster(database, record, readSaved, layout.current));
     if (!layout.catalog) continue;
     if (layout.current) {
       count += validateWorkbookCatalogue(database, readLibraryState(database, record.libraryId, WorkbookLibraryStateSchema), layout);

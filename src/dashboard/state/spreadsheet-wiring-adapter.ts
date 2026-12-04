@@ -185,8 +185,8 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       const current = snapshot.catalog.find(candidate => candidate.libraryId === entry.libraryId);
       if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
       const draft = drafts.get(keyFor(entry.libraryId));
-      const changesData = change.kind === 'link' || change.kind === 'unlink' || change.kind === 'sync' || change.kind === 'use-version' || change.kind === 'remove' || change.kind === 'rename' || change.kind === 'metadata' || change.kind === 'create-version' && change.useNow;
-      if (changesData && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft))) return { state: 'refused', message: 'Save or close the open draft before changing the version in use.' };
+      const changesData = change.kind === 'link' || change.kind === 'unlink' || change.kind === 'sync' || change.kind === 'remove' || change.kind === 'rename' || change.kind === 'metadata';
+      if (changesData && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft))) return { state: 'refused', message: 'Save or close the open draft before changing this spreadsheet.' };
       const action: WorkbookLibraryAction = { operationId: crypto.randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version, change };
       libraryIntents.set(entry.libraryId, action);
       publish({ pendingLibraries: pendingLibraryIds() });

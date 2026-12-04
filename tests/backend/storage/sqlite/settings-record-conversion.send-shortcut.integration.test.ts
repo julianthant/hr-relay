@@ -29,8 +29,8 @@ function save(expectedRevision: number, patch: Record<string, unknown>) {
   return { family: "settings", type: "apply-settings", commandId: randomUUID(), requestedAt: "2026-11-17T12:00:00.000Z", requestedBy: "local-operator", source: "settings-surface",
     target: { expectedRevision }, payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } };
 }
-function tables(database: DatabaseSync) {
-  return Object.fromEntries(migrationTableNames(34).filter(table => table !== "timeline_events")
+function tables(database: DatabaseSync, include = migrationTableNames(34)) {
+  return Object.fromEntries(include.filter(table => table !== "timeline_events")
     .map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
 }
 function snapshots(database: DatabaseSync) {
@@ -84,10 +84,11 @@ it("upgrades a schema-34 store: every stored snapshot gains the Enter send short
 
     assert.equal(inspectNormalAuthority(f.raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(f.raw.prepare("SELECT * FROM run_evidence").all(), []);
-    const after = tables(f.raw);
+    const after = tables(f.raw, migrationTableNames(34).filter(table => table !== "workbook_library_history" && table !== "workbook_library_snapshots"));
     for (const [table, rows] of Object.entries(before)) {
       if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preSendShortcutSettingsRow(table, row)), rows, table);
+      else if (table === "workbook_library_history" || table === "workbook_library_snapshots") assert.deepEqual(rows, []);
       else assert.deepEqual(after[table], rows, table);
     }
     assert.deepEqual(readAppSettings(f.raw)?.saved, stopped.saved);

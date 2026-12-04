@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AuthorityTableNameSchema, ProjectionTableNameSchema } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, ProjectionTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { ConfigSnapshotIdSchema, FingerprintSchema, ItemIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import {
   InstanceSelectionSchema,
@@ -27,7 +27,6 @@ import {
   StorageRecoveryInspectionSchema,
 } from "../../../models/storage/storage-status.js";
 import { WORKER_CUSTODY_DROPPED_TABLES } from "./migrations.js";
-import { RETIRED_WORKBOOK_TABLES } from "./authority-change-log.js";
 import { RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 
 const NonNegativeIntSchema = z.number().int().nonnegative();

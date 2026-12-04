@@ -132,7 +132,6 @@ describe("authority generation accounting", () => {
           name: "Retained.xlsx", themes: [], hasFormulas: false,
           sheets: [{ id: "sheet", name: "Sheet", width: 1, hidden: [], rows: [{ id: "row", cells: [{ value: "retained" }] }] }],
         });
-        library.operatorOperation(record.libraryId, 'retained-version', { kind: 'version', expectedVersion: 1, name: 'Retained' });
         const state = database.authority.workbooks.libraryState(record.libraryId);
         await library.libraryAction(record.libraryId, { operationId: 'retained-library-action', expectedVersion: record.version,
           expectedRevision: state.revision, change: { kind: 'rename', name: 'Reviewed.xlsx' } }, new AbortController().signal);

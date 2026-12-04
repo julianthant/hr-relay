@@ -47,7 +47,7 @@ it("captures all roster data rows at the selected version and leaves keyed-empty
     service.operatorOperation(first.libraryId, "set-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: "ocr-roster", sharePoint: null } });
     const request = { mode: "all" as const, typeId: "ocr-roster", libraryId: first.libraryId, expectedVersion: 2,
       fields: ["eid", "fullName"] };
-    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request: { ...request, sheetId: "people" }, snapshot: service.snapshot({ ...request, kind: "selected-source", sheetId: "people" }) });
+    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request: { ...request, sheetId: "people" }, snapshot: service.snapshot({ ...request, kind: "selected-source", sheetId: "people", keys: [], keyFieldId: "eid", writableFields: [] }) });
     const { roster: captured } = bindOcrRoster([{ schemaHash: deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"), value: reference }], clock.now().toISOString());
     assert.deepEqual(captured.rows.map(row => row.eid), ["10000001", null]);
     assert.deepEqual(reference.snapshot.rows.map(row => row.matches[0].rowId), ["one", "two", "missing"]);
@@ -55,7 +55,7 @@ it("captures all roster data rows at the selected version and leaves keyed-empty
     const current = service.read(first.libraryId);
     const changed = structuredClone(current.workbook); changed.sheets[0].rows[1].cells[1].value = "Example, Changed";
     service.save(first.libraryId, 2, changed);
-    assert.throws(() => service.snapshot({ ...request, kind: "selected-source", sheetId: "people" }), { code: "WORKBOOK_VERSION_CONFLICT" });
+    assert.throws(() => service.snapshot({ ...request, kind: "selected-source", sheetId: "people", keys: [], keyFieldId: "eid", writableFields: [] }), { code: "WORKBOOK_VERSION_CONFLICT" });
     assert.equal(captured.rows[0].name, "Example, Avery");
     assert.equal(captured.workbookVersion, 2);
   } finally { database.close(); }
@@ -173,6 +173,7 @@ it('reuses frozen workbook reads until authority changes', async () => {
     assert.deepEqual(service.read(created.libraryId).workbook.sheets[0].rows[0].cells[1].value,
       new Date('2026-01-01T00:00:00.000Z'));
     const selected = repository.read(created.libraryId)?.workbook;
+    assert.ok(selected);
     assert.equal(Reflect.set(selected.sheets[0].rows[0].cells[0], 'value', 'Changed'), false);
     assert.equal(repository.read(created.libraryId)?.workbook.sheets[0].rows[0].cells[0].value, 'Synthetic value');
   } finally { database.close(); }

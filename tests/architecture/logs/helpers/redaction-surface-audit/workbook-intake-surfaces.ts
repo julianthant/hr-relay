@@ -1,4 +1,4 @@
-import { WorkbookReplayContextSchema } from "../../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { WorkbookReplayContextSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import {
   EditableWorkbookSchema, SavedWorkbookSchema, EditableWorkbookWireSchema, SavedWorkbookWireSchema,
   WorkbookListWireSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema,
@@ -96,7 +96,7 @@ export const workbookIntakeCatalog: {
       { id: "wire/workbook-library-action-result", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionResultSchema },
       { id: "wire/workbook-library-action-status", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionStatusSchema },
       { id: "durable/workbook-library-state", egress: "durable-authority", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryStateSchema },
-      { id: "durable/workbook-sync-context", egress: "durable-authority", module: "src/backend/storage/sqlite/workbook-library-repository.ts", schema: WorkbookReplayContextSchema },
+      { id: "durable/workbook-sync-context", egress: "durable-authority", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookReplayContextSchema },
       { id: "durable/workbook-library-action", egress: "durable-authority", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionRecordSchema },
     ],
     workbookOperations: [
