@@ -534,7 +534,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     const errorSummary = closureFailure !== undefined ? `worker ${workerId} browser session closure is unproved`
       : heartbeatFailure?.message ?? (preflightRefusal === undefined ? undefined : ERROR_CATALOG[preflightRefusal.code].text);
     deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
-      outcome: errorSummary === undefined ? "done" : "failed",
+      outcome: errorSummary === undefined && drainFailures.length === 0 ? "done" : "failed",
       ...(errorSummary === undefined ? {} : {
         diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
         errorSummary,

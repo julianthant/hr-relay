@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
+import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
+import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
+import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { admitG2Evidence, summarizeG4 } from "../../../scripts/bench/read-lanes.js";
+import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
 const receipt = {
@@ -33,6 +38,64 @@ it("names every absolute bound exceeded by a qualifying workload", () => {
     contention: [{ ...sample, click: { start: 0, end: 801 }, sse: { ...sample.sse, firstFrameMs: 501 } }] };
   expect(summarizeG4("A", [slow], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "fail", limits: ["p50Ms", "p95Ms", "sseMs", "stallMs"] });
+});
+
+it("checks the delivery and publication bounds when the one-window run includes a pushed log batch", () => {
+  const gate = admitG2Evidence(receipt, commit, "development");
+  const pushed = { ...run, logPush: { notes: 50, deliveryMs: 500, publishMaxMs: 20 } };
+  expect(summarizeG4("A", [pushed], gate)).toMatchObject({ verdict: "pass", limits: [], summaries: [{ logPush: pushed.logPush }] });
+  const slow = { ...pushed, logPush: { ...pushed.logPush, deliveryMs: 501, publishMaxMs: 20.01 } };
+  expect(summarizeG4("A", [slow], gate)).toMatchObject({ verdict: "fail", limits: ["logPush.deliveryMs", "logPush.publishMaxMs"] });
+});
+
+it("binds the G4 log probe to the compiled dashboard's note producer and committed-note subscriber", () => {
+  const wiring = readFileSync(new URL("../../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url), "utf8");
+  const loaded = transformSync(wiring, { loader: "ts", format: "esm", target: "esnext", keepNames: true }).code;
+  const instrumented = bindG4LogPush(loaded, "globalThis.probe");
+  expect(instrumented).toContain("globalThis.probe.registerLogPush(");
+  expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
+  expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
+it("binds both G4 log probe seams in compact output without semicolons", () => {
+  const loaded = [
+    "const{noteWriter,stopTimeline,diagnosticRetentionTimer}=composeDashboardTimeline({database,clock})",
+    "try{listener(notes)}catch(error){projection.backgroundReadFailed(error)}",
+  ].join("\n");
+  const instrumented = bindG4LogPush(loaded, "globalThis.probe");
+  expect(instrumented).toContain("globalThis.probe.registerLogPush(");
+  expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
+  expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
+it("distinguishes a missing G4 log panel from the requested run's refusal", () => {
+  expect(() => requireG4LogPanel(null)).toThrow("read-lanes-g4-log-panel-unavailable state=missing");
+  expect(() => requireG4LogPanel({ state: "refused", code: "DASHBOARD_READ_FAILED" }))
+    .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=DASHBOARD_READ_FAILED");
+  expect(() => requireG4LogPanel({ state: "refused", code: "private value" }))
+    .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=invalid");
+  expect(() => requireG4LogPanel({ state: "available" })).not.toThrow();
+});
+
+it("reports the G4 worker log cause using only safe diagnostic detail", () => {
+  const failure = new WorkerLogChannelError(new Error("worker-log-flush-deadline: private value"));
+  const report = g4WorkerLogFailure(new AggregateError([failure], "private root message"));
+  expect(report?.causes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: "WorkerLogChannelError", token: "worker-log-flush-deadline" }),
+    expect.objectContaining({ name: "Error", token: "worker-log-flush-deadline" }),
+  ]));
+  expect(JSON.stringify(report)).not.toContain("private");
+  expect(g4WorkerLogFailure(new Error("unrelated error"))).toBeUndefined();
+});
+
+it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
+  const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
+    { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
+  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
+  expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
+  const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
+  expect(bootstrap).toContain('globalThis[Symbol.for("relay.read-lanes.g4.worker-log")](error);');
+  expect(() => transformSync(bootstrap, { loader: "js", format: "esm" })).not.toThrow();
 });
 
 it("refuses overlap counts contributed by different clicks", () => {
