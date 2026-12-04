@@ -85,7 +85,7 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
  }
 
 // Migration 39 moves predecessor debug rows from the timeline to the debug table; migration 57 keeps run evidence in run_evidence and the debug rows in dashboard.db, with their cursor, identity and payload.
-function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],stateRoot:string,where=""){
+function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],{stateRoot,where=""}:{stateRoot:string;where?:string}){
  if(table!=="timeline_events"){assert.deepEqual(database.prepare(`SELECT * FROM ${table}${where} ORDER BY rowid`).all().map(row=>prePreferencesSettingsRow(table,row)),rows.map(row=>({...row})));return;}
  assert.deepEqual(database.prepare("SELECT * FROM run_evidence ORDER BY rowid").all().map(row=>({...row})),rows.filter(row=>row.kind!=="debug").map(row=>({...row})));
  using dashboard=new DatabaseSync(join(stateRoot,"dashboard.db"),{readOnly:true});
@@ -259,7 +259,7 @@ describe("stopped native upgrade admission",()=>{
    assert.equal(current.prepare("SELECT COUNT(*) AS count FROM workbook_library").get()?.count,0);
   }finally{current.close();}
   const upgraded=new DatabaseSync(f.path,{readOnly:true});
-  try {for(const [table,rows] of Object.entries(retained))assertRetained(upgraded,table,rows,f.root);
+  try {for(const [table,rows] of Object.entries(retained))assertRetained(upgraded,table,rows,{stateRoot:f.root});
    assert.equal(upgraded.prepare("SELECT name FROM sqlite_schema WHERE name='explorer_overrides'").get(),undefined);
    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{upgraded.close();}
@@ -426,7 +426,7 @@ describe("stopped native upgrade admission",()=>{
   }finally{current.close();}
   const stored=new DatabaseSync(f.path,{readOnly:true});
   try {
-   for(const [table,rows] of Object.entries(retained))assertRetained(stored,table,rows,f.root,table==="database_upgrades"?" WHERE phase='baseline'":"");
+   for(const [table,rows] of Object.entries(retained))assertRetained(stored,table,rows,{stateRoot:f.root,where:table==="database_upgrades"?" WHERE phase='baseline'":""});
    assert.ok(stored.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get());
   }finally{stored.close();}
   assert.equal((await f.run()).state,"already-upgraded");

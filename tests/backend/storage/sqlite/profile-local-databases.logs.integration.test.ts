@@ -108,7 +108,7 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
     mkdirSync(dirname(archivePath), { recursive: true, mode: 0o700 });
     {
       using db = new DatabaseSync(source.path, { readOnly: true });
-      writeHistoryArchive(db, archivePath, binding, IsoInstantSchema.parse(fixture.clock.now().toISOString()));
+      writeHistoryArchive(db, archivePath, binding, { at: IsoInstantSchema.parse(fixture.clock.now().toISOString()) });
     }
     chmodSync(archivePath, 0o600);
     let native: ReturnType<typeof TimelineEventRecordSchema.parse>;

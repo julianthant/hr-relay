@@ -1,3 +1,4 @@
+import { CHECK_CLOSURE_TABLES } from "../../../support/fixtures/storage/check-closure-store.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
@@ -7,65 +8,14 @@ import { foundationFixture } from "../../../support/helpers/database-foundation/
 
 // Independent target literals detect missing and extra physical tables.
 const CURRENT_TABLES = [
-  "artifacts",
+  ...CHECK_CLOSURE_TABLES,
   "assistant_actions",
   "assistant_applied_edits",
-  "assistant_attachments",
   "assistant_chain_steps",
   "assistant_chains",
   "assistant_chats",
-  "assistant_conversations",
-  "assistant_messages",
-  "assistant_model_preference",
-  "assistant_proposal_rows",
-  "assistant_proposals",
   "assistant_run_watches",
-  "assistant_session_claims",
-  "auth_leases",
-  "command_audits",
-  "commands",
-  "database_states",
-  "database_upgrades",
-  "delegation_dependencies",
-  "deleted_runs",
-  "diagnostic_files",
-  "diagnostic_snapshots",
-  "dryrun_results",
-  "exclusive_session_leases",
-  "gate_results",
-  "notification_states",
-  "notifications",
-  "ocr_approved_snapshots",
-  "ocr_review_revisions",
-  "ocr_source_uploads",
-  "run_batches",
-  "run_checkpoints",
-  "run_delegations",
-  "run_evidence",
-  "run_failures",
-  "run_receipts",
-  "run_requests",
-  "run_results",
-  "run_search",
-  "run_state_facts",
-  "runs",
-  "settings",
-  "settings_snapshots",
-  "workbook_creations",
-  "workbook_library",
-  "workbook_library_actions",
-  "workbook_library_history",
-  "workbook_library_snapshots",
-  "workbook_library_state",
-  "workbook_operations",
-  "workbook_payloads",
-  "workbook_types",
-  "worker_pools",
-  "worker_slots",
-  "workflow_workbook_selections",
-  "write_attempts",
-  "write_intents"
-];
+].sort();
 it("fresh native authority has the exact current physical inventory", async () => {
   const f = await foundationFixture();
   try {

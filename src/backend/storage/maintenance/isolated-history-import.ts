@@ -37,7 +37,7 @@ export async function withStagedHistory<T>(admission: RuntimeAdmission,
     const library = await work((source, at, timelineLog) => {
       if (staging !== undefined) throw new Error("isolated-history-already-staged");
       staging = stageHistory(admission);
-      history = writeHistoryArchive(source, staging.stage, staging.binding, at, timelineLog);
+      history = writeHistoryArchive(source, staging.stage, staging.binding, { at, timelineLog });
       staging.validate();
     });
     if (history === undefined || staging === undefined) throw new Error("isolated-history-missing");

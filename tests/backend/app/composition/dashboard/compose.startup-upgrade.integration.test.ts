@@ -107,6 +107,17 @@ function custodyConverted(table: string, after: Readonly<Record<string, unknown>
   return DROPPED_WORKER_TABLES.has(table) || table === "worker_slots";
 }
 
+function assertStartupUpgradeRows(path: string, before: ReturnType<typeof rows>, after: ReturnType<typeof rows>): void {
+  for (const [table, previous] of Object.entries(before)) {
+    if (custodyConverted(table, after)) continue;
+    if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(path, table, previous); continue; }
+    if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
+    else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+    else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
+    else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
+  }
+}
+
 it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered schema %s before the first HTTP listener or sign-in", async sourceVersion => {
   const profile = await createHistoricalRegisteredProfileFixture({ sourceVersion });
   const machineRoot = join(profile.workspace, ".tracker", "data"), protectedPath = join(profile.stateRoot, "credentials", "protected.json");
@@ -121,14 +132,7 @@ it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered sche
     await upgradeRegisteredPersonStores(profile.workspace, profile.lifetime, hostFacts);
     assert.equal(starts, 0); assert.equal(readProfileDatabaseBinding(profile.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     const after = rows(profile.path, sourceVersion);
-    for (const [table, previous] of Object.entries(before)) {
-      if (custodyConverted(table, after)) continue;
-      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(profile.path, table, previous); continue; }
-      if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
-      else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-    }
+    assertStartupUpgradeRows(profile.path, before, after);
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.equal(digest(protectedPath), protectedBefore); assert.equal(digest(keyPath), keyBefore);
     const directory = join(profile.stateRoot, "backups", "authority"), names = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
@@ -463,14 +467,7 @@ it("upgrades a pending sign-up database before onboarding recovery without publi
     await upgradeRegisteredPersonStores(f.workspace, lifetime, hostFacts);
     assert.deepEqual(readFileSync(operationPath), operation);
     const after = rows(f.path, 10);
-    for (const [table, previous] of Object.entries(before)) {
-      if (custodyConverted(table, after)) continue;
-      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, previous); continue; }
-      if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
-      else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-    }
+    assertStartupUpgradeRows(f.path, before, after);
     machine = acquireSharedRuntimeAdmission(f.workspace, lifetime);
     assert.equal(machine.readProfileRegistry().profiles.some(row => row.profileId === profileId), false);
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });

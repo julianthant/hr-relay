@@ -53,6 +53,12 @@ function withoutProcessRepairFields(event: z.infer<typeof SpanEventWireSchema>):
   return identity;
 }
 
+function publishRepairReceipt(database: AuthorityDatabase, authorityPath: string, stateRoot: string, eventId: SpanRootRepairReport["eventId"]): void {
+  const root = database.authority.timelineEvents.get(eventId);
+  if (root === undefined) throw new Error("span-root-repair-state-receipt-missing");
+  copyStoppedSpanRoot(authorityPath, stateRoot, root);
+}
+
 export class OfflineSpanRootRepairService {
   readonly #browserClosure: ProfileBrowserClosure;
   readonly #runtimeAdmission: RuntimeAdmission;
@@ -205,9 +211,7 @@ export class OfflineSpanRootRepairService {
         return SpanRootRepairReportSchema.parse({ state: "repaired", runId: request.runId,
           workflow: queued.workflow, eventId, ...evidence });
         });
-        const root = database.authority.timelineEvents.get(report.eventId);
-        if (root === undefined) throw new Error("span-root-repair-state-receipt-missing");
-        copyStoppedSpanRoot(this.#authorityPath, stopped.stateRoot, root);
+        publishRepairReceipt(database, this.#authorityPath, stopped.stateRoot, report.eventId);
         outcome = { report };
       } catch (error) { outcome = { error }; }
       try { database.close(); }

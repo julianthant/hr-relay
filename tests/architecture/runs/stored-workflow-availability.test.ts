@@ -59,6 +59,7 @@ const strictOwners = new Map<string, readonly string[]>([
 const runDetailComposition = "src/backend/app/composition/dashboard/run-detail.ts";
 const runDetailLaneReader = "src/backend/runs/queries/run-detail/read-lane.ts";
 const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
+const writeSafetyComposition = "src/backend/app/composition/dashboard/write-safety.ts";
 const gatePortWiring = [
   "src/backend/app/composition/dashboard/notification-wiring.ts",
   "src/backend/app/composition/dashboard/queue.ts",
@@ -79,7 +80,7 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
   // The run-read lane pages notes through its admitted log reader; composition hands that reader on.
-  ["timeline()", [runDetailLaneReader, runDetailComposition, activityComposition]],
+  ["timeline()", [runDetailLaneReader, runDetailComposition, activityComposition, writeSafetyComposition]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 // A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.
@@ -154,8 +155,18 @@ function activityTimelineWiring(call: ts.CallExpression): boolean {
     && owner.condition.getText() === "readLogTiming" && owner.whenFalse.getText() === "undefined" && initializes(owner, "timing");
 }
 
-/** Run Detail admits the lane reader and gives its page port to composition; Activity uses it for timing. */
-function laneTimelineWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
+function writeSafetyTimelineInput(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  const binding = node.parent;
+  if (!ts.isBindingElement(binding) || binding.name !== node || binding.propertyName !== undefined
+    || binding.initializer !== undefined || binding.dotDotDotToken !== undefined) return false;
+  const pattern = binding.parent;
+  const declaration = pattern.parent;
+  return ts.isObjectBindingPattern(pattern) && ts.isVariableDeclaration(declaration)
+    && declaration.initializer?.getText() === "input";
+}
+
+function approvedTimelineWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
+  if (file === writeSafetyComposition) return writeSafetyTimelineInput(node);
   const call = portExpression(node);
   if (!ts.isCallExpression(call) || call.arguments.length !== 0 || call.questionDotToken !== undefined) return false;
   const access = call.expression;
@@ -177,7 +188,7 @@ function strictResolverViolations(file: string, content: string): string[] {
       const name = portName(node);
       const strict = strictOwners.get(name);
       const owners = strict ?? (projection ? payloadOwners.get(name) : undefined);
-      const allowed = owners?.includes(file) === true && (name === "timeline()" ? laneTimelineWiring(file, node)
+      const allowed = owners?.includes(file) === true && (name === "timeline()" ? approvedTimelineWiring(file, node)
         : strict !== undefined || !composition.test(file) || wiringPosition(node) || compositionReaders.get(name)?.includes(file) === true);
       if (owners !== undefined && !allowed) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -292,6 +303,17 @@ it("limits a dashboard composition owner to handing ports to readers", () => {
     "const timeline = laneTimeline(authority.timelineEvents, logs.timeline(), other);",
   ].join("\n")), [`${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`, `${lane}:4 uses timeline()`, `${lane}:5 uses timeline()`,
     `${lane}:6 uses timeline()`, `${lane}:7 uses timeline()`]);
+});
+
+it("admits write safety's supplied timeline reader and rejects lane log reads there", () => {
+  assert.deepEqual(strictResolverViolations(writeSafetyComposition, [
+    "const { timeline } = input;",
+    "const { timeline } = logs;",
+    "const { timeline = logs.timeline() } = input;",
+    "const read = input.timeline;",
+    "const raw = logs.timeline().page({ runId, cursor: 0, limit: 50 });",
+  ].join("\n")), [`${writeSafetyComposition}:2 uses timeline()`, `${writeSafetyComposition}:3 uses timeline()`,
+    `${writeSafetyComposition}:4 uses timeline()`, `${writeSafetyComposition}:5 uses timeline()`]);
 });
 
 it("rejects reads wrapped in an object or argument and bracket access to the lane timeline from a composition owner", () => {

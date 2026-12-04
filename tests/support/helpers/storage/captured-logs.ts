@@ -76,7 +76,7 @@ export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot
     };
     try {
       if (replayBuffered) {
-        for (const mutation of fixtureQueues.get(database) ?? []) publish(mutation);
+        fixtureQueues.get(database)?.forEach(publish);
         files.reconcile(true);
       }
       const unbind = database.bindLogPublisher(publish);

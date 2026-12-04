@@ -3,7 +3,7 @@ import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/f
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { WorkerLogChannelError, logAppendError, type DebugTimelineAppend, type LogAppendSuccess, type LogMutation } from "../../storage/events/log-mutations.js";
-import { WorkerLogAckSchema, WorkerParentMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerChildMessage, type WorkerLogMessage,
+import { WorkerLogAckSchema, WorkerParentMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerChildMessage, type WorkerLogAck, type WorkerLogMessage,
   type WorkerControlRequest, type WorkerReplyOutcome, type WorkerStopReason } from "./worker-messages.js";
 import { WorkerIpcProtocolError } from "./worker-ipc-router.js";
 
@@ -62,6 +62,24 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     append(record, required, receipt);
     return receipt.promise;
   };
+  const acceptAppendAck = (reply: Extract<WorkerLogAck, { kind: "worker-log-ack" }>): void => {
+    if (reply.throughSeq > tail || reply.rows.length !== reply.throughSeq - acknowledged
+      || reply.rows.some(({ sequence, eventId }, index) =>
+        sequence !== acknowledged + index + 1 || retained.get(sequence)?.message.record.eventId !== eventId)) {
+      throw new Error("worker-log-acknowledgment-invalid");
+    }
+    for (const { sequence, result } of reply.rows) {
+      const row = retained.get(sequence);
+      retained.delete(sequence);
+      if (result === "inserted" || result === "existing") row?.receipt?.resolve(result);
+      else {
+        const error = logAppendError(result);
+        row?.receipt?.reject(error);
+        if (row?.required) fail(error);
+      }
+    }
+    acknowledged = reply.throughSeq;
+  };
   return {
     publish: (mutation: LogMutation): void => {
       if (mutation.kind !== "append") throw new Error("worker-log-mutation-not-append");
@@ -77,22 +95,7 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     receive(input: unknown): void {
       const reply = WorkerLogAckSchema.parse(input);
       if (reply.kind === "worker-log-ack") {
-        if (reply.throughSeq > tail || reply.rows.length !== reply.throughSeq - acknowledged
-          || reply.rows.some(({ sequence, eventId }, index) =>
-            sequence !== acknowledged + index + 1 || retained.get(sequence)?.message.record.eventId !== eventId)) {
-          throw new Error("worker-log-acknowledgment-invalid");
-        }
-        for (const { sequence, result } of reply.rows) {
-          const row = retained.get(sequence);
-          retained.delete(sequence);
-          if (result === "inserted" || result === "existing") row?.receipt?.resolve(result);
-          else {
-            const error = logAppendError(result);
-            row?.receipt?.reject(error);
-            if (row?.required) fail(error);
-          }
-        }
-        acknowledged = reply.throughSeq;
+        acceptAppendAck(reply);
         return;
       }
       const barrier = barriers.get(reply.requestId);

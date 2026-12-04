@@ -38,6 +38,23 @@ export function commitPeerHealthSample({ writer, clock }: StorageReadFixture): v
   });
 }
 
+function seedRuns(context: SeedContext, runCount: number, additionalRuns: readonly RunSpec[]): void {
+  for (let seed = 1; seed <= runCount; seed += 1) {
+    const day = STORAGE_READ_FIXTURE_DAYS[seed % STORAGE_READ_FIXTURE_DAYS.length];
+    const separations = seed % 5 === 0;
+    const run = enqueueRun(context, { seed, day, title: `EID 10${String(800_000 + seed)}`, separations });
+    for (let index = 0; index < STORAGE_READ_NOTES_PER_RUN; index += 1) {
+      context.notes.emitNote({
+        workflow: run.envelope.workflow,
+        address: { runId: run.envelope.runId, attempt: 1, traceId: run.envelope.traceId, spanPath: run.envelope.traceId },
+        level: "step",
+        message: `step ${String(index + 1)} of the lookup`,
+      });
+    }
+  }
+  for (const spec of additionalRuns) enqueueRun(context, spec);
+}
+
 /** `runCount` queued runs (one in five a Separations run) spread over five days, each with a short note trail. */
 export async function seedStorageReadFixture(runCount: number, additionalRuns: readonly RunSpec[] = []): Promise<StorageReadFixture> {
   await assertFakeKeychain();
@@ -59,22 +76,7 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
     const notes = createNoteTimelineWriter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const context: SeedContext = { workers: new Map(), path, database: reader, clock, spans, notes };
     reader.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    reader.withAuthorityTransaction(() => {
-      for (let seed = 1; seed <= runCount; seed += 1) {
-        const day = STORAGE_READ_FIXTURE_DAYS[seed % STORAGE_READ_FIXTURE_DAYS.length];
-        const separations = seed % 5 === 0;
-        const run = enqueueRun(context, { seed, day, title: `EID 10${String(800_000 + seed)}`, separations });
-        for (let index = 0; index < STORAGE_READ_NOTES_PER_RUN; index += 1) {
-          notes.emitNote({
-            workflow: run.envelope.workflow,
-            address: { runId: run.envelope.runId, attempt: 1, traceId: run.envelope.traceId, spanPath: run.envelope.traceId },
-            level: "step",
-            message: `step ${String(index + 1)} of the lookup`,
-          });
-        }
-      }
-      for (const spec of additionalRuns) enqueueRun(context, spec);
-    });
+    reader.withAuthorityTransaction(() => seedRuns(context, runCount, additionalRuns));
     const seedMs = systemClock.monotonicMs() - started;
     const writerContext: SeedContext = { workers: new Map(), path, database: writer, clock,
       spans: createTimelineEmitter({ repository: writer.authority.timelineEvents, clock, pid: 4343 }),

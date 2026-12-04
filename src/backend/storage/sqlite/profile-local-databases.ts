@@ -431,8 +431,8 @@ function assertLogIdentity(db: DatabaseSync, spec: LogSpec, binding: z.infer<typ
   return version;
 }
 
-function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: typeof timeline | typeof dashboard, timeout: number,
-  readImage?: DatabaseSync) {
+function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: LogSpec,
+  { timeout, readImage }: Readonly<{ timeout: number; readImage?: DatabaseSync }>) {
   const path = join(root, spec.file);
   const assertPrivateFiles = () => {
     validateFile(path, true);
@@ -488,7 +488,7 @@ export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBind
     "span.started", "span.ended", "gate.opened", "gate.resolved", "transaction.previewed", "transaction.fenced", "data.observed"];
   // Opening the stopped log directly lets SQLite create journal companions in the inspected profile.
   withReadonlyAuthoritySnapshot(join(root, timeline.file), image => {
-    const log = openLogReader(root, binding, timeline, timeout, image);
+    const log = openLogReader(root, binding, timeline, { timeout, readImage: image });
     const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
       for (let after = 0;;) {
         const page = log.page({ after, through, spanTypes, runId });
@@ -504,7 +504,7 @@ export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBind
 }
 
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
-  const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
+  const { db, ...reader } = openLogReader(root, binding, timeline, { timeout });
   return { ...reader,
     revision: () => reader.withReadSnapshot(() => ({
       dataVersion: readIntPragma(db, "data_version"),
@@ -540,14 +540,14 @@ export function openTimelineLogReader(root: string, binding: ProfileDatabaseBind
 }
 
 export function openDashboardLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
-  const { db: _db, ...reader } = openLogReader(root, binding, dashboard, timeout);
+  const { db: _db, ...reader } = openLogReader(root, binding, dashboard, { timeout });
   return reader;
 }
 
 export function assertExistingLogPair(root: string, binding: ProfileDatabaseBinding, mode: "live" | "stopped" = "live"): void {
   for (const spec of [timeline, dashboard]) {
-    if (mode === "stopped") withReadonlyAuthoritySnapshot(join(root, spec.file), image => openLogReader(root, binding, spec, 5000, image).close(), 5000);
-    else openLogReader(root, binding, spec, 5000).close();
+    if (mode === "stopped") withReadonlyAuthoritySnapshot(join(root, spec.file), readImage => openLogReader(root, binding, spec, { timeout: 5000, readImage }).close(), 5000);
+    else openLogReader(root, binding, spec, { timeout: 5000 }).close();
   }
 }
 
@@ -636,6 +636,14 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
+function requireLogStateSchema(state: DatabaseSync): void {
+  if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
+    || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION
+    || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+    throw new Error("log-database-state-schema-mismatch");
+  }
+}
+
 export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" = "existing") {
   const liveWriter = mode === "live";
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
@@ -652,11 +660,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
     if (errors.length) throw new AggregateError(errors, "log-database-close-failed");
   };
   try {
-    if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
-      || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION
-      || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      throw new Error("log-database-state-schema-mismatch");
-    }
+    requireLogStateSchema(state);
     const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);

@@ -1,3 +1,4 @@
+import { SQLITE_BOUNDARY_PATHS } from "./fixtures/table-sql-owner/exceptions.js";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -8,58 +9,6 @@ import { describe, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 
-const PRIVATE_SQLITE_ADAPTERS = [
-  "src/backend/storage/sqlite/assistant-applied-edits.ts",
-  "src/backend/storage/sqlite/assistant-chains.ts",
-  "src/backend/storage/sqlite/assistant-attachments.ts",
-  "src/backend/storage/sqlite/assistant-authorization.ts",
-  "src/backend/storage/sqlite/assistant-effort-migration.ts",
-  "src/backend/storage/sqlite/assistant-grant-retirement.ts",
-  "src/backend/storage/sqlite/assistant-history.ts",
-  "src/backend/storage/sqlite/assistant-model-preference.ts",
-  "src/backend/storage/sqlite/assistant-proposals.ts",
-  "src/backend/storage/sqlite/assistant-run-watches.ts",
-  "src/backend/storage/sqlite/authority-change-admission.ts",
-  "src/backend/storage/sqlite/authority-connection.ts",
-  "src/backend/storage/sqlite/authority-dashboard-snapshot.ts",
-  "src/backend/storage/sqlite/authority-database.ts",
-  "src/backend/storage/sqlite/authority-inspection.ts",
-  "src/backend/storage/sqlite/authority-run-evidence.ts",
-  "src/backend/storage/sqlite/authority-stopped-reads.ts",
-  "src/backend/storage/sqlite/authority-stored-rows.ts",
-  "src/backend/storage/sqlite/authority-upgrades.ts",
-  "src/backend/storage/sqlite/backup-inspection.ts",
-  "src/backend/storage/sqlite/command-record-row.ts",
-  "src/backend/storage/sqlite/dashboard-read-host.ts",
-  "src/backend/storage/sqlite/exclusive-session-leases.ts",
-  "src/backend/storage/sqlite/failure-note-removal-migration.ts",
-  "src/backend/storage/sqlite/failure-resolution.ts",
-  "src/backend/storage/sqlite/generated-artifacts.ts",
-  "src/backend/storage/sqlite/imported-artifacts.ts",
-  "src/backend/storage/sqlite/isolated-history-store.ts",
-  "src/backend/storage/sqlite/log-database-maintenance.ts",
-  "src/backend/storage/sqlite/log-database-reconcile.ts",
-  "src/backend/storage/sqlite/native-run-deletion.ts",
-  "src/backend/storage/sqlite/notification-publications.ts",
-  "src/backend/storage/sqlite/pre-build-run-deletion.ts",
-  "src/backend/storage/sqlite/worker-custody-migration.ts",
-  "src/backend/storage/sqlite/ocr-review.ts",
-  "src/backend/storage/sqlite/profile-local-databases.ts",
-  "src/backend/storage/sqlite/readonly-authority-snapshot.ts",
-  "src/backend/storage/sqlite/run-record-row.ts",
-  "src/backend/storage/sqlite/run-search-index.ts",
-  "src/backend/storage/sqlite/run-settlement-row.ts",
-  "src/backend/storage/sqlite/run-state-facts.ts",
-  "src/backend/storage/sqlite/run-summaries.ts",
-  "src/backend/storage/sqlite/settings-activation.ts",
-  "src/backend/storage/sqlite/settings-storage.ts",
-  "src/backend/storage/sqlite/timeline-repository.ts",
-  "src/backend/storage/sqlite/transaction-selection.ts",
-  "src/backend/storage/sqlite/workbook-library-repository.ts",
-  "src/backend/storage/sqlite/workbook-migrations.ts",
-  "src/backend/storage/sqlite/workbook-storage-shared.ts",
-  "src/backend/storage/sqlite/worker-slots.ts",
-];
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
 const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime-resources.ts";
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
@@ -224,8 +173,8 @@ describe("SQLite authority boundary", () => {
       if (/from\s+["']node:sqlite["']/.test(source)) nodeSqliteImports.push(path);
       if (/\bDatabaseSync\b/.test(source)) databaseSyncIdentifiers.push(path);
     }
-    assert.deepEqual(nodeSqliteImports.sort(), [...PRIVATE_SQLITE_ADAPTERS].sort());
-    assert.deepEqual(databaseSyncIdentifiers.sort(), [...PRIVATE_SQLITE_ADAPTERS].sort());
+    assert.deepEqual(nodeSqliteImports.sort(), [...SQLITE_BOUNDARY_PATHS].sort());
+    assert.deepEqual(databaseSyncIdentifiers.sort(), [...SQLITE_BOUNDARY_PATHS].sort());
   });
 
   it("exports repositories and inspections without a raw connection or SQL escape hatch", () => {

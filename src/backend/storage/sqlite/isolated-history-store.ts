@@ -78,9 +78,11 @@ export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_wo
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
 
+type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
+
 /** `timelineLog` is a private verified backup or migrated predecessor log. */
-export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at: IsoInstant, timelineLog?: string) {
-  return materializeHistoryArchive(source, path, binding, at, timelineLog);
+export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, contents: HistoryArchiveContents) {
+  return materializeHistoryArchive(source, path, binding, contents);
 }
 
 /** The archive keeps its own `timeline_events` log beside its run evidence: Logs reads archived history from it. */
@@ -115,7 +117,7 @@ function createHistoryTable(archive: DatabaseSync, name: string, columns: readon
   if (columns.includes("run_id") && key !== "run_id") archive.exec(`CREATE INDEX ${name}_owner ON ${name}(run_id)`);
 }
 
-function materializeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at?: IsoInstant, timelineLog?: string) {
+function materializeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, { at, timelineLog }: Partial<HistoryArchiveContents>) {
   const archive = new DatabaseSync(path);
   try {
     archive.exec("BEGIN");
@@ -210,7 +212,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
 }
 
 export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding: ProfileDatabaseBinding, cloned: boolean, seed: CopyHistorySeed) {
-  if (!cloned) materializeHistoryArchive(local, path, binding);
+  if (!cloned) materializeHistoryArchive(local, path, binding, {});
   const archive = new DatabaseSync(path);
   try {
     archive.exec("PRAGMA secure_delete=ON; BEGIN IMMEDIATE");

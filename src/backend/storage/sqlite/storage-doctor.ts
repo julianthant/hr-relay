@@ -404,7 +404,7 @@ function spanAuthorityFold(sidecar = false) {
 }
 
 function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number,
-  includeRecoveryEvidence: boolean, includeLogDiagnostics: boolean) {
+  { includeRecoveryEvidence, includeLogDiagnostics }: Readonly<{ includeRecoveryEvidence: boolean; includeLogDiagnostics: boolean }>) {
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
@@ -524,7 +524,8 @@ function reconcileSpanAuthority(
       if (authorityName !== basename(authorityName) || authorityName === "." || authorityName === "..") {
         throw new SafeSpanCorpusError("timeline authority must be a direct state-root file");
       }
-      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, existsSync(join("backups", "suspects")), includeLogDiagnostics);
+      const includeRecoveryEvidence = existsSync(join("backups", "suspects"));
+      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, { includeRecoveryEvidence, includeLogDiagnostics });
       displaced = displacedAuthorityProblems(admission, current, busyTimeoutMs);
       return current;
     });
@@ -708,7 +709,6 @@ export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthor
     summary: `span/authority reconciliation is unavailable: ${reconciliation.cause.code}`,
   });
 }
-
 
 /** One verified candidate's eligibility, decided only while the admission that inspected it is live. */
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {

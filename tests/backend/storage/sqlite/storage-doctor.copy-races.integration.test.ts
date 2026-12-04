@@ -25,6 +25,17 @@ function journalWrite(f: Fixture): void {
     summary: "Concurrent fixture write", links: [{ kind: "run", runId: UUID_1 }], count: 1, lastSeenAt: NOW, version: 1, createdAt: NOW, updatedAt: NOW });
 }
 
+function changeSnapshotSource(f: Fixture, applicationId: unknown): void {
+  if (applicationId === timeline.applicationId) {
+    const path = join(f.options.stateRoot, timeline.file);
+    const { atime, mtimeMs } = statSync(path);
+    utimesSync(path, atime, new Date(mtimeMs + 1_000));
+  } else {
+    const live = new DatabaseSync(f.options.authorityPath);
+    try { live.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { live.close(); }
+  }
+}
+
 /** Changes the source of snapshot `raceAt` during inspection. A state WAL checkpoint changes file proofs without advancing authority. */
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
@@ -38,14 +49,7 @@ function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
       state.snapshots += 1;
       if (state.snapshots === raceAt) {
         const id = prepare.apply(this, ["PRAGMA application_id"]).get()?.application_id;
-        if (id === timeline.applicationId) {
-          const path = join(f.options.stateRoot, timeline.file);
-          const { atime, mtimeMs } = statSync(path);
-          utimesSync(path, atime, new Date(mtimeMs + 1_000));
-        } else {
-          const live = new DatabaseSync(f.options.authorityPath);
-          try { live.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { live.close(); }
-        }
+        changeSnapshotSource(f, id);
         state.raced = true;
       }
     }
