@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import {
-  WorkbookImportResultSchema, SavedWorkbookWireSchema, WorkbookRevisionSchema, WorkbookListWireSchema, WorkbookHistoryWireSchema,
+  WorkbookImportResultSchema, SavedWorkbookWireSchema, WorkbookListWireSchema, WorkbookHistoryWireSchema,
   WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema,
   encodeEditableWorkbook, decodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary,
   WorkbookTypeSchema,
@@ -30,7 +30,6 @@ export interface WorkbookLibraryQueries {
   workbookLibraryActionStatus(libraryId: string, operationId: string): Promise<z.infer<typeof WorkbookLibraryActionStatusSchema>>;
   workbookList(): Promise<readonly WorkbookSummary[]>;
   workbookOpen(libraryId: string): Promise<SavedWorkbook>;
-  workbookRevision(libraryId: string, version: number): Promise<SavedWorkbook>;
   workbookCreate(workbook: unknown): Promise<SavedWorkbook>;
   workbookSave(libraryId: string, expectedVersion: number, workbook: unknown): Promise<SavedWorkbook>;
   workbookCopyMapping(libraryId: string, expectedVersion: number, worksheetId: string): Promise<SavedWorkbook>;
@@ -122,13 +121,6 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
       const record = parseOrThrow(SavedWorkbookWireSchema, path, await transport.requestJson(path, { method: "POST", body: JSON.stringify(request) }));
       if (record.version !== 1 || record.createdAt !== record.savedAt
         || canonicalContent(record.workbook) !== canonicalContent({ ...request.workbook, libraryId: record.libraryId })) throw schemaError(path, "created workbook differs from request");
-      return decodeSavedWorkbook(record);
-    },
-    async workbookRevision(libraryId: string, version: number) {
-      const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/revisions/${version}`;
-      parseOrThrow(WorkbookRevisionSchema, path, version);
-      const record = parseOrThrow(SavedWorkbookWireSchema, path, await transport.requestJson(path));
-      if (record.libraryId !== libraryId || record.version !== version) throw schemaError(path, "workbook revision identity mismatch");
       return decodeSavedWorkbook(record);
     },
     async workbookSave(libraryId: string, expectedVersion: number, workbook: unknown) {
