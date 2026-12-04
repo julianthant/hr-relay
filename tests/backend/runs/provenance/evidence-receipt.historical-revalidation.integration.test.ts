@@ -187,7 +187,10 @@ it("refuses a publication from a different write generation and an altered recei
   assert.throws(() => ensureRunEvidenceReceipt({
     ...store, insertReceipt: refuseInsert,
     readConfirmedWrite: () => ({
-      ...publication, ledger: { ...publication.ledger, intentGeneration: publication.ledger.intentGeneration + 1 },
+      ...publication,
+      ledger: LedgerEntryPayloadSchema.parse({
+        ...publication.ledger, intentGeneration: publication.ledger.intentGeneration + 1,
+      }),
     }),
   }, revised, runId), /receipt-write-publication-conflict/u);
   const altered = RunEvidenceReceiptSchema.parse({

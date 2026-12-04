@@ -811,7 +811,8 @@ function deriveReceipt(
         const rule = node.commit.uses.writeSafety.completion;
         const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
         if (!sameRule) assertRetainedReceiptDependencies(bindingInput, result);
-        commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
+        commitAction.proved = retainedWriteProof({
+          intent: write.intent, outcome, record, envelope,
           readConfirmedWrite: input.readConfirmedWrite, ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
       } else if (retained !== undefined && descriptorDrifted && outcome.disposition === "already-present") {
         throw new ReceiptWriteCompletionAuthorityUnavailableError();
