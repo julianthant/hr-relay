@@ -166,6 +166,8 @@ const sharedConfig = defineConfig({
         "src/backend/runtime/writes/idempotency-probe.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runtime/writes/write-sequencer/transaction-admission.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runtime/writes/write-sequencer/transaction-preview.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runtime/writes/write-sequencer/write-commit.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,

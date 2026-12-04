@@ -431,6 +431,8 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/writes/idempotency-probe.ts",
       "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
       "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
+      "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
+      "src/backend/runtime/writes/write-sequencer/transaction-preview.ts",
       "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
       "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
       "src/backend/runtime/writes/write-sequencer/write-commit.ts",
