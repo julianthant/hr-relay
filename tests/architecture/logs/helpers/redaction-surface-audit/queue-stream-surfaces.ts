@@ -16,6 +16,7 @@ export const queueStreamCatalog: {
     readonly streamReadError: readonly SurfaceLeafOrigin[];
     readonly queueAndDay: readonly SurfaceLeafOrigin[];
     readonly dayAndStream: readonly SurfaceLeafOrigin[];
+    readonly actionDescriptor: readonly SurfaceLeafOrigin[];
   };
 } = {
   surfaces: {
@@ -227,6 +228,15 @@ export const queueStreamCatalog: {
       { surface: "wire/stream-envelope", path: "day.replacement.linkedRuns[].label", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "day.replacement.memberPreview.reason", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "day.replacement.memberPreview.value", origin: "captured-hr-value" },
+    ],
+    actionDescriptor: [
+      { surface: "wire/action-descriptor", path: "confirm.body", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "confirm.confirmLabel", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "confirm.title", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "detail", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "key", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "label", origin: "repository-authored" },
+      { surface: "wire/action-descriptor", path: "navigate.runId", origin: "repository-authored" },
     ],
   },
 };

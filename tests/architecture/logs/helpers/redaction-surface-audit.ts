@@ -371,13 +371,7 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "wire/cross-date-search", path: "results[].runNumber.reason", origin: "repository-authored" },
 
 
-  { surface: "wire/action-descriptor", path: "confirm.body", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "confirm.confirmLabel", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "confirm.title", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "detail", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "key", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "label", origin: "repository-authored" },
-  { surface: "wire/action-descriptor", path: "navigate.runId", origin: "repository-authored" },
+  ...queueStreamCatalog.origins.actionDescriptor,
 
   { surface: "wire/artifact-resource", path: "message", origin: "repository-authored" },
   { surface: "wire/artifact-resource", path: "reason", origin: "repository-authored" },
