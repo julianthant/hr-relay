@@ -5,7 +5,7 @@ import { afterEach, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
-import { WorkbookLibraryEntrySchema, WorkbookLibraryVersionViewSchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
@@ -25,14 +25,11 @@ const libraryEntry = (libraryId: string, name: string, worksheets: readonly stri
   type: { id: "any", name: "Any", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: libraryId },
   state: { libraryId, revision: 1, selectedVersionId: "v", removed: false, pinned, tags: [], origin: { kind: "local" },
     versions: [{ id: "v", name: "v6", snapshotId: "s", version: 2, savedAt: "2026-11-01T00:00:00Z", source: "operator" }, { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" }] } });
-const oldView = (libraryId: string, sheets: readonly string[]) => WorkbookLibraryVersionViewSchema.parse({ libraryId, version: { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" },
-  workbook: { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: sheets.map(id => ({ id, name: id, width: 1, hidden: [],
-    columnBindings: [{ id: "c", sourceColumn: 0, sourceHeader: "EID", fieldId: "eid", basis: "manual" }], rows: [{ id: "header", cells: [{ value: "EID" }] }] })) } });
 const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, versionId: "v", origin: { kind: "local" as const }, removed: false,
   sheets: Object.entries(sheets).map(([id, fields]) => ({ id, name: id, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: "manual" as const })) })) });
 function reads(entries: readonly ReturnType<typeof libraryEntry>[], sources: ReturnType<typeof source>[], workflows: Parameters<typeof projectWorkbookCompatibility>[0] = []) {
   const compatibility = projectWorkbookCompatibility(workflows, sources);
-  return { workbookList: async () => [], workbookCatalog: async () => entries, workbookCompatibility: async () => compatibility, workbookTypes: async () => [], workbookLibraryVersion: async (libraryId: string, versionId: string) => { assert.equal(versionId, "old"); return oldView(libraryId, libraryId === "roster" ? ["Earlier"] : ["Sheet1"]); } };
+  return { workbookList: async () => [], workbookCatalog: async () => entries, workbookCompatibility: async () => compatibility, workbookTypes: async () => [] };
 }
 const roster = libraryEntry("roster", "Contact roster", ["First", "Second"], true);
 const tracker = libraryEntry("tracker", "I-9 tracker", ["Sheet1"]);
@@ -55,7 +52,7 @@ async function add(region: string, name: string) {
 }
 async function start(dialog: Awaited<ReturnType<typeof h.openDialog>>) { await dialog.type(h.TYPED); await dialog.press("Next"); await dialog.press("Start run"); }
 
-it("offers the library spreadsheets that fit in the picker and leaves out one without the key column; a picked row shows its version and update date", async () => {
+it("offers the library spreadsheets that fit in the picker and leaves out one without the key column; a picked row shows its name and no version", async () => {
   await h.openDialog(h.stubClient({ ...served }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
   await h.settle();
   assert.match(text(), /References/u);
@@ -68,8 +65,7 @@ it("offers the library spreadsheets that fit in the picker and leaves out one wi
   assert.equal(text().includes("Notes"), false);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await add("References", "I-9 tracker");
-  assert.match(text(), /I-9 tracker/u); assert.match(text(), /v6 · [A-Z][a-z]{2} \d/u);
-  assert.equal(text().includes("Sheet1 · v6"), false, "the worksheet list lives in the picker, not the row");
+  assert.match(text(), /I-9 tracker/u); assert.equal(/\bv[56]\b/u.test(text()), false, "the row names no version");
 });
 
 it("picks and removes a row in place; the optional check starts with no pick and sends each pick with its declaration", async () => {
@@ -109,64 +105,6 @@ it("plans again without a check removed after its expired plan was rebuilt", asy
   assert.equal(planned.length, 3, "Start planned again");
   assert.equal(planned[1].workbookReferences?.length, 1);
   assert.equal(planned[2].workbookReferences, undefined);
-});
-
-it("offers the version select on a picked row and sends the named version's worksheet", async () => {
-  let planned: StartPlanRequest | undefined;
-  const dialog = await h.openDialog(h.stubClient({ ...served, submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),
-    { workflows: [lookup], panelWorkflowId: lookup.workflowId });
-  await h.settle(); await add("References", "Contact roster");
-  const trigger = h.buttons().find(button => h.buttonName(button) === "Contact roster version"); assert.ok(trigger);
-  await act(async () => { trigger.click(); });
-  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("v5")); assert.ok(option);
-  await act(async () => { option.click(); }); await h.settle(); await h.settle();
-  assert.match(text(), /Earlier/u);
-  await dialog.type(h.TYPED); await dialog.press("Next"); await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "old", sheetId: "Earlier", expectedVersion: 2 }]);
-});
-
-it("retries a failed historical worksheet read without changing the picked version", async () => {
-  const reads: [string, string | undefined][] = [];
-  const historical = oldView("roster", ["Earlier"]);
-  let finishRetry!: (view: typeof historical) => void;
-  const retry = new Promise<typeof historical>(resolve => { finishRetry = resolve; });
-  let planned: StartPlanRequest | undefined;
-  const dialog = await h.openDialog(h.stubClient({ ...served,
-    workbookLibraryVersion: async (libraryId, versionId) => {
-      reads.push([libraryId, versionId]);
-      if (reads.length === 1) throw new Error("Historical worksheet read failed");
-      return retry;
-    },
-    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); },
-  }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
-  await dialog.type(h.TYPED);
-  await add("References", "Contact roster");
-  assert.equal(dialog.disabled("Next"), false);
-  await click("Contact roster version");
-  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("v5")); assert.ok(option);
-  await act(async () => { option.click(); }); await h.settle();
-  const selectedVersion = () => h.buttons().find(button => h.buttonName(button) === "Contact roster version")?.textContent ?? "";
-  assert.match(selectedVersion(), /v5/u);
-  assert.match(text(), /Worksheets unavailable/u);
-  assert.equal(dialog.disabled("Next"), true);
-  assert.equal(await dialog.enter(), false);
-  assert.equal(dialog.stage(), "Input");
-  assert.deepEqual(reads, [["roster", "old"]]);
-
-  await click("Retry");
-  assert.match(text(), /Loading worksheets/u);
-  assert.match(selectedVersion(), /v5/u);
-  assert.equal(dialog.disabled("Next"), true);
-  assert.equal(await dialog.enter(), false);
-  assert.equal(dialog.stage(), "Input");
-  assert.deepEqual(reads, [["roster", "old"], ["roster", "old"]]);
-
-  await act(async () => { finishRetry(historical); }); await h.settle();
-  assert.match(selectedVersion(), /v5/u);
-  assert.match(text(), /Earlier/u);
-  assert.equal(dialog.disabled("Next"), false);
-  await dialog.press("Next"); await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "old", sheetId: "Earlier", expectedVersion: 2 }]);
 });
 
 it("picks several worksheets of one spreadsheet as separate references", async () => {

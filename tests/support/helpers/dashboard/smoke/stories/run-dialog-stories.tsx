@@ -269,13 +269,13 @@ const REFERENCE = {
   start: reference("Start, with the chosen spreadsheet", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page); await dialog(page).locator("textarea").first().fill(RUN_DIALOG_TYPED); await press(page, "Next"); await at(page, "Start"); } }),
 } satisfies Record<ReferenceState, Story>;
 
-/** Saved onboarding rows while their spreadsheet version loads or when it cannot be read. */
+/** Saved onboarding rows while their spreadsheet loads or when it cannot be read. */
 const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: async () => unreadable() });
 const SAVED_ROWS = {
   loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
     then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
   }),
-  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster (Reviewed): This could not load."' }),
+  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster: This could not load."' }),
 } satisfies Record<"loading" | "unavailable", Story>;
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;
