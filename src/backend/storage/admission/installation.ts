@@ -1,65 +1,36 @@
-import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, renameSync, unlinkSync } from "node:fs";
-import { dirname,join,resolve } from "node:path";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { z } from "zod";
-import { ConfigSchema } from "../../../models/config/schema.js";
-import { LogoutOperationSchema, ProfileDatabaseBindingSchema, ProfileOperationSchema, SignUpOperationSchema, type ProfileRegistryRow, type ProfileOperation, type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
-import { CanonicalCredentialPublicationSourceSchema, captureCanonicalCredentialStartupLocks, publishStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
+import { LogoutOperationSchema, ProfileOperationSchema, SignUpOperationSchema, type ProfileOperation, type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { CanonicalCredentialPublicationSourceSchema, captureCanonicalCredentialStartupLocks } from "../configuration/canonical-credential-store.js";
 import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath, type PrivateFileLock } from "../configuration/credential-safe-file.js";
-import { type FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
+import type { FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
 import type { StoppedBackupClosure } from "../maintenance/profile-inventory.js";
-import { createPrivateDirectory, fsyncPath, writePrivateStage } from "../private-path.js";
-import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { fsyncPath } from "../private-path.js";
+import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
-import { inspectAuthorityBackupReadOnly,openAuthorityBackupSourceReadOnly } from "../sqlite/backup-inspection.js";
-import { AuthorityBackupService,verifyBackupManifestAtPath } from "../sqlite/backup-service.js";
-import { assertCanonicalProfileBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
-import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
-import { OPENABLE_AUTHORITY_SCHEMA_VERSIONS, isOpenableAuthoritySchemaVersion, type OpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import { requireRuntimeAdmission } from "./admission-identity.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "./admission.js";
-import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
-import { assertNoOldBuildRuntimeArtifacts,assertNoSymlinkComponents,lstatMaybe } from "./process-root.js";
+import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
+import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents, lstatMaybe } from "./process-root.js";
 import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-worker-custody.js";
-
-import { systemClock } from "../../../rules/time/clock.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { BrowserRootsSchema,parseStoppedBrowserRootUpgradeSource,type BrowserRootsDocument,type StoppedBrowserRootsDocument } from "../browser-root-contract.js";
-import type { BrowserProfileProbeFactory } from "../browser-roots.js";
-import { readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,type StoppedCredentialKeyWitnessSchema as CredentialKeyWitnessSchema,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
-import { captureCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
-import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-
 import { fixedLayoutAdmits,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
 import { fail, privateDirectory, readProfileEvidence, readStrict } from "./installation/control-files.js";
 import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 import type { AuthorityRestoreMethods, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
-import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
+import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody } from "./installation/lease-custody.js";
 import { epochsOf, equalLocator, rawLocator, type InstallationLocator } from "./installation/locator-records.js";
 import {
   assertKnownDefaults, checkMarker, CONTROL, FENCE, type RuntimePair
 } from "./installation/root-ownership.js";
 
 import {
-  StoppedProfileContinuitySchema, StoppedProfileRegistryDocumentSchema
-} from "./installation/profile-control-formats.js";
-import {
   ProfilePublicationSchema, profileOperationInventory, readProfilePublicationSource
 } from "./installation/profile-registry-evidence.js";
 
-import { controlUpgradeBackupFiles, controlUpgradeFile, createRetainedControlEvidence, sameControlUpgradeFile } from "./installation/control-upgrade-files.js";
-import {
-  assertControlUpgradeReceiptCapacity, ControlUpgradeCommonSchema, ControlUpgradeReceiptSchema, controlUpgradeRuns, controlUpgradeStep,
-  readControlUpgradeReceipt, StoppedControlUpgradeReceiptSchema, writeControlUpgradeReceipt,
-  type StoppedControlUpgradeReceipt,
-} from "./installation/control-upgrade-receipt.js";
-import {
-  convertedProfileControl, convertedProfileRegistry, priorControlUpgradeEvidence, publishedBrowserJson, validateStoppedControlUpgrade
-} from "./installation/control-upgrade-source.js";
 import { createProfileRegistryProof } from "./installation/profile-registry-proof.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
 import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./installation/stopped-profile-logout.js";
@@ -72,6 +43,9 @@ import { createProfileDraftPublication, prepareIncompleteProfileDraft, prepareUn
 import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinish } from "./installation/profile-onboarding-finish.js";
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite } from "./installation/registry-publication.js";
 import { BROWSER_ROOTS_STAGE } from "./installation/registry-file-witness.js";
+import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
+export { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./installation/control-upgrade-inventory.js";
+export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 export {
   AUTHORITY_RESTORE_EVENTS, AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, authorityRestoreStageOf,
   authorityRestoreTransition, readAuthorityRestoreJournal,
@@ -369,41 +343,6 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   return issueInstallationLease(exclusive);
 }
 
-export interface StoppedProfileControlUpgradeAdmission {
-  readonly installationId: string;
-  machineControlCurrent(): boolean;
-  upgradeIntentPresent(): boolean;
-  prepareBrowserInventory(plan: boolean, createProbe: BrowserProfileProbeFactory): Promise<void>;
-  registeredProfileIds(): readonly string[];
-  profileInventory(profileId: string): StoppedControlProfileInventory;
-  recordProfileInventory(claim: StoppedControlProfileInventory, proof: StoppedControlCredentialAttestation): void;
-  run(plan: boolean): Promise<Readonly<{ state: "current" | "planned" | "upgraded"; runtimeAccess: "onboarding-incomplete" | "unchanged"; profileCount: number; receiptId?: string }>>;
-  release(): void;
-}
-
-export interface StoppedControlProfileInventory { readonly profileId: string }
-
-const stoppedControlInventories = new WeakMap<StoppedControlProfileInventory, Readonly<{
-  binding: z.infer<typeof ProfileDatabaseBindingSchema>; stateRoot: string; artifactRoot: string; machineRoot: string; locator: RuntimeLocator;
-  schemaVersion: OpenableAuthoritySchemaVersion; conversionOperationId: string; backupDirectory: string;
-  pendingPlan(): CanonicalCredentialConversionPlan | undefined;
-  assertCanonicalConversion(operationId: string, digest: string): void;
-  assertCanonicalPublication(operationId: string, digest: string): void;
-  readonly lifetime: RuntimeLifetimeLock;
-  readonly sessionGeneration: number;
-  browserPlan(): StoppedBrowserRootsDocument | undefined;
-  publishBrowserPlan(expected: StoppedBrowserRootsDocument, document: StoppedBrowserRootsDocument): void;
-  assertHeld(): void; revalidateSource(): void; retainSourceClosure(error: unknown): void; readInstallationContext(): ReturnType<InstallationLease["readInstallationContext"]>;
-} & ({ credentialFormat: "legacy"; key: z.infer<typeof CredentialKeyWitnessSchema>; head: z.infer<typeof CredentialErasureHeadSchema>; duo: DuoContinuityRow }
-  | { credentialFormat: "canonical" })>>();
-
-export function requireStoppedControlProfileInventory(value: StoppedControlProfileInventory) {
-  const issued = stoppedControlInventories.get(value);
-  if (issued === undefined) fail("profile-control-upgrade-inventory-unissued");
-  issued.assertHeld();
-  return issued;
-}
-
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
   return inspectFlatCustody(workspacePath, readLocator);
 }
@@ -419,402 +358,6 @@ export function assertStoppedMachineMaintenance(lease: InstallationLease, restor
 }
 
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
-  if (!(lifetime instanceof RuntimeLifetimeLock)) fail("runtime-lifetime-required");
-  lifetime.assertHeld();
-  const workspace = realpathSync(workspacePath);
-  if (resolve(workspacePath) !== workspace) fail("profile-control-upgrade-workspace-invalid");
-  assertRestoreHeld(workspace, restore);
-  lifetime.assertOfflineMaintenance(restore, workspace);
-  const ownsLease = heldLease === undefined;
-  if (heldLease !== undefined) {
-    assertInstallationLease(heldLease);
-    if (heldLease.lifetime !== lifetime) fail("runtime-lifetime-mismatch");
-    if (heldLease.mode !== "exclusive") fail("profile-control-upgrade-runtime-active");
-    const heldContext = heldLease.readInstallationContext();
-    if (realpathSync(heldContext.workspace) !== workspace) fail("profile-control-upgrade-workspace-invalid");
-  }
-  const lease = heldLease ?? acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore }), locator = lease.locator, control = join(workspace, CONTROL);
-  const markerPath = join(locator.stateRoot, "machine", "profile-registry-version.json"), controlPath = join(control, "profile-registry.json");
-  const intentPath = join(control, "profile-control-upgrade.json"), backupDirectory = join(control, "profile-control-upgrades");
-  try {
-    const marker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-    if (marker.schemaVersion !== 10 || lstatMaybe(intentPath)) assertMaintenanceCustodyAvailable("schema-upgrade");
-  } catch (error) {
-    if (ownsLease) {
-      try { restore.release(); lease.release(); }
-      catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { admission: lease, restore }); }
-    }
-    throw error;
-  }
-  const conversionOperationId = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).operationId : randomUUID();
-  const inventoryClaims = new Map<string, StoppedControlProfileInventory>();
-  const inventorySnapshots = new Set<Readonly<{ dispose(): void }>>();
-  const bindingProofs = new Map<string, ReturnType<typeof captureCanonicalProfileBinding>>();
-  const assertBinding: typeof assertCanonicalProfileBinding = (path, expected) => {
-    const key = canonicalJsonStringify([path, expected]);
-    let proof = bindingProofs.get(key);
-    if (proof === undefined) {
-      proof = captureCanonicalProfileBinding(path, expected);
-      inventorySnapshots.add(proof); bindingProofs.set(key, proof);
-    }
-    proof.assertUnchanged();
-  };
-  const controlEvidence = (prior: z.infer<typeof StoppedProfileContinuitySchema>, document?: z.infer<typeof StoppedProfileRegistryDocumentSchema>,
-    plans?: readonly { profileId: string; plan: CanonicalCredentialConversionPlan }[], browsers?: StoppedBrowserRootsDocument) =>
-    priorControlUpgradeEvidence({ resolvedLocator: locator, prior, document, plans, browsers, assertBinding });
-  const retainedEvidence = createRetainedControlEvidence(backupDirectory, locator);
-  const readRetained = retainedEvidence.read;
-  const validateControl = (receipt: StoppedControlUpgradeReceipt) => validateStoppedControlUpgrade(control, locator, receipt, { readRetained, assertBinding });
-  const issuedInventoryClaims = new Set<StoppedControlProfileInventory>();
-  const inventoryProofs = new Map<string, { claim: StoppedControlProfileInventory; proof: StoppedControlCredentialAttestation }>();
-  const publicationProofs = (profiles: readonly ProfileRegistryRow[]): (() => void)[] => profiles.map(profile => {
-    const entry = inventoryProofs.get(profile.profileId);
-    if (entry === undefined) fail("profile-control-upgrade-inventory-required");
-    const inventory = readStoppedCredentialConversion(entry.proof, entry.claim);
-    return () => { inventory.revalidate(); };
-  });
-  function held(): void {
-    lease.assertHeld(); assertRestoreHeld(workspace, restore);
-    lifetime.assertOfflineMaintenance(restore, workspace);
-    if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-control-upgrade-locator-changed");
-    if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-control-upgrade-publication-pending");
-  }
-  const registryPath = join(locator.stateRoot, "machine", "profiles.json");
-  function finish(receipt: StoppedControlUpgradeReceipt, afterPublication: readonly (() => void)[]): void {
-    held();
-    retainedEvidence.invalidate();
-    const stages = validateControl(receipt);
-    const prefix = join(backupDirectory, receipt.operationId);
-    if (!controlUpgradeRuns(receipt, "finish")) fail("profile-control-upgrade-verified-backup-required");
-    const browserPath = join(locator.stateRoot, "machine", "browser-roots.json"), browserStage = `${prefix}.browser.stage`;
-    if (lstatMaybe(browserStage)) { renameSync(browserStage, browserPath); fsyncPath(dirname(browserPath)); fsyncPath(backupDirectory); }
-    if (!sameControlUpgradeFile(browserPath, receipt.browserStage)) fail("profile-control-upgrade-browser-readback");
-    for (const [path, stage] of stages) {
-      if (lstatMaybe(stage)) renameSync(stage, path);
-      fsyncPath(dirname(path)); fsyncPath(backupDirectory);
-    }
-    for (const [path, , , after] of stages) if (!sameControlUpgradeFile(path, after)) fail("profile-control-upgrade-readback-failed");
-    if (controlEvidence(receipt.prior, receipt.priorDocument, receipt.credentials, receipt.browsers) !== receipt.sourceEvidence) fail("profile-control-upgrade-source-changed");
-    for (const revalidate of afterPublication) revalidate();
-    if (lstatMaybe(`${prefix}.receipt.json`)) {
-      if (canonicalJsonStringify(readControlUpgradeReceipt(`${prefix}.receipt.json`)) !== canonicalJsonStringify(receipt)) fail("profile-control-upgrade-receipt-changed");
-    } else writeControlUpgradeReceipt(`${prefix}.receipt.json`, receipt);
-    unlinkSync(intentPath); fsyncPath(control);
-    readMachineRegistry(control, locator, false);
-    held();
-  }
-  return Object.freeze({ installationId: locator.installationId,
-    async prepareBrowserInventory(plan: boolean, createProbe: BrowserProfileProbeFactory): Promise<void> {
-      held();
-      if (this.machineControlCurrent() && !this.upgradeIntentPresent()) return;
-      assertMaintenanceCustodyAvailable("schema-upgrade");
-      const pending = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath) : undefined;
-      if (pending !== undefined) {
-        if (plan) fail("profile-control-upgrade-recovery-required");
-        validateControl(pending);
-        if (!controlUpgradeRuns(pending, "plan-browsers") || pending.browserStageDigest !== undefined) return;
-      }
-      const prior = pending?.prior ?? readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
-      const priorDocument = pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
-      const sourceEvidence = controlEvidence(prior, priorDocument, pending?.credentials, pending?.browsers);
-      const claims = priorDocument.profiles.map(profile => this.profileInventory(profile.profileId));
-      const { assertStoppedCredentialSourceFormat } = await import("../configuration/credential-conversion.js");
-      const { RuntimeAdmission } = await import("./admission.js");
-      const admissions = claims.map(claim => RuntimeAdmission.forStoppedControlInventory(claim));
-      let primary: { error: unknown } | undefined;
-      try {
-        for (const [index, claim] of claims.entries()) {
-          const admission = admissions[index]; if (admission === undefined) fail("profile-control-upgrade-inventory-required");
-          assertStoppedCredentialSourceFormat(admission, claim);
-        }
-        if (!plan) {
-          const { planStoppedBrowserRoots, probeStoppedControlBrowserRoots } = await import("../browser-roots.js");
-          if (pending === undefined) {
-            let browsers: BrowserRootsDocument = BrowserRootsSchema.parse({ schemaVersion: 3, installationId: locator.installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] });
-            for (const [index, claim] of claims.entries()) {
-              const admission = admissions[index]; if (admission === undefined) fail("profile-control-upgrade-inventory-required");
-              const planned = planStoppedBrowserRoots(admission, claim, browsers.nextGeneration, browsers.nextHandle, systemClock);
-              browsers = BrowserRootsSchema.parse({ ...browsers, nextHandle: planned.nextHandle, nextGeneration: planned.nextGeneration, roots: [...browsers.roots, ...planned.roots] });
-            }
-            const document = convertedProfileRegistry(locator, priorDocument), current = convertedProfileControl(locator, prior, document), operationId = conversionOperationId;
-            withInstallationControl(control, () => {
-              held();
-              if (lstatMaybe(intentPath) || controlEvidence(prior, priorDocument) !== sourceEvidence) fail("profile-control-upgrade-source-changed");
-              const retained = lstatMaybe(backupDirectory) ? readdirSync(backupDirectory).sort().map(readRetained) : [];
-              ControlUpgradeCommonSchema.shape.retained.parse(retained);
-              ControlUpgradeCommonSchema.shape.sourceEvidence.parse(sourceEvidence);
-              assertControlUpgradeReceiptCapacity({ schemaVersion: 3, operationId, installationId: locator.installationId,
-                phase: "preparing", credentials: [], backups: [], browsers, prior, current, priorDocument, document, retained, sourceEvidence }, 12 * 256);
-              if (!lstatMaybe(backupDirectory)) { createPrivateDirectory(backupDirectory, { mode: 0o700 }); fsyncPath(control); }
-              privateDirectory(backupDirectory);
-              const prefix = join(backupDirectory, operationId), originals = [registryPath, controlPath, markerPath].map(path => {
-                const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 }); if (file === undefined) fail("profile-control-upgrade-evidence-missing"); return file;
-              });
-              const before = [controlUpgradeFile(registryPath), controlUpgradeFile(controlPath), controlUpgradeFile(markerPath)] as const;
-              for (const [index, role] of ["registry", "control", "marker"].entries()) {
-                const file = originals[index]; if (file === undefined) fail("profile-control-upgrade-evidence-missing");
-                writePrivateStage(`${prefix}.${role}.before.json`, file.bytes);
-                if (controlUpgradeFile(`${prefix}.${role}.before.json`).digest !== before[index]?.digest) fail("profile-control-upgrade-backup-diverged");
-              }
-              writePrivateStage(`${prefix}.registry.stage`, Buffer.from(JSON.stringify(document)));
-              writePrivateStage(`${prefix}.control.stage`, Buffer.from(JSON.stringify(current)));
-              writePrivateStage(`${prefix}.marker.stage`, Buffer.from(JSON.stringify({ schemaVersion: 10 })));
-              fsyncPath(backupDirectory);
-              const receipt = ControlUpgradeReceiptSchema.parse({ schemaVersion: 3, operationId, installationId: locator.installationId,
-                phase: "preparing", credentials: [], backups: [], browsers, prior, current, priorDocument, document, retained,
-                priorRegistry: before[0], priorControl: before[1], priorMarker: before[2],
-                registryBackup: controlUpgradeFile(`${prefix}.registry.before.json`), controlBackup: controlUpgradeFile(`${prefix}.control.before.json`), markerBackup: controlUpgradeFile(`${prefix}.marker.before.json`),
-                registryStage: controlUpgradeFile(`${prefix}.registry.stage`), controlStage: controlUpgradeFile(`${prefix}.control.stage`), markerStage: controlUpgradeFile(`${prefix}.marker.stage`), sourceEvidence });
-              writeControlUpgradeReceipt(intentPath, receipt); validateControl(receipt);
-            });
-          }
-          for (const [index, claim] of claims.entries()) {
-            const admission = admissions[index]; if (admission === undefined) fail("profile-control-upgrade-inventory-required");
-            const config = ConfigSchema.shape.browser.parse(undefined), timeouts = ConfigSchema.shape.timeouts.parse(undefined);
-            await probeStoppedControlBrowserRoots(admission, claim, createProbe({ clock: systemClock, closeProofMs: config.closeProofMs,
-              launchTimeoutMs: timeouts.sessionAcquireMs, signal: new AbortController().signal }));
-          }
-        }
-      } catch (error) { primary = { error }; }
-      if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) { lease.retainSourceClosure(primary.error); retainUnprovedSourceOwners(primary.error, { admission: { lease, admissions }, restore }); throw primary.error; }
-      for (const admission of admissions) {
-        try { admission.release(); } catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { admission: { lease, admissions }, restore }); }
-      }
-      if (primary !== undefined) throw primary.error;
-    },
-    machineControlCurrent(): boolean {
-      held();
-      const observedMarker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-      if (![2, 3, 4, 5, 6, 7, 8, 9, 10].includes(observedMarker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
-      return observedMarker.schemaVersion === 10;
-    },
-    upgradeIntentPresent(): boolean {
-      held();
-      return lstatMaybe(intentPath) !== undefined;
-    },
-    registeredProfileIds(): readonly string[] {
-      held();
-      if (this.machineControlCurrent() && !this.upgradeIntentPresent()) return readMachineRegistry(control, locator, false).profiles.map((row) => row.profileId);
-      return (lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).priorDocument : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema)).profiles.map(row => row.profileId);
-    },
-    profileInventory(profileId: string): StoppedControlProfileInventory {
-      held();
-      const existing = inventoryClaims.get(profileId);
-      if (existing !== undefined) {
-        const source = requireStoppedControlProfileInventory(existing); source.assertHeld();
-        const issued = Object.freeze({ profileId: existing.profileId });
-        stoppedControlInventories.set(issued, source); issuedInventoryClaims.add(issued);
-        return issued;
-      }
-      const pending = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath) : undefined;
-      const prior = pending?.prior ?? readProfileEvidence(controlPath, StoppedProfileContinuitySchema);
-      if (pending === undefined) readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.literal(prior.schemaVersion + 1) }));
-      else if ((!sameControlUpgradeFile(registryPath, pending.priorRegistry) && !sameControlUpgradeFile(registryPath, pending.registryStage))
-        || (!sameControlUpgradeFile(controlPath, pending.priorControl) && !sameControlUpgradeFile(controlPath, pending.controlStage))
-        || (!sameControlUpgradeFile(markerPath, pending.priorMarker) && !sameControlUpgradeFile(markerPath, pending.markerStage))) fail("profile-control-upgrade-publication-uncertain");
-      if (!(pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema)).profiles.some(row => row.profileId === z.uuid().parse(profileId))) fail("profile-control-upgrade-profile-unavailable");
-      const priorDocument = pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
-      const evidence = controlEvidence(prior, priorDocument, pending?.credentials, pending?.browsers), controlIdentity = controlUpgradeFile(controlPath), markerIdentity = controlUpgradeFile(markerPath);
-      const snapshot = createReadonlyAuthoritySnapshot(join(locator.stateRoot, "profiles", profileId, "state.db"));
-      inventorySnapshots.add(snapshot);
-      const revalidateSource = () => {
-        held(); snapshot.assertUnchanged();
-        if (controlEvidence(prior, priorDocument, lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).credentials : undefined, lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).browsers : undefined) !== evidence) fail("profile-control-upgrade-inventory-source-changed");
-      };
-      const assertHeld = () => {
-        held(); snapshot.assertUnchanged();
-        if (lstatMaybe(intentPath)) {
-          const receipt = readControlUpgradeReceipt(intentPath);
-          if (receipt.operationId !== conversionOperationId) fail("profile-control-upgrade-inventory-expired");
-          validateControl(receipt);
-          if (receipt.sourceEvidence !== evidence) fail("profile-control-upgrade-inventory-source-changed");
-        } else {
-          if (!sameControlUpgradeFile(controlPath, controlIdentity) || !sameControlUpgradeFile(markerPath, markerIdentity)) fail("profile-control-upgrade-inventory-expired");
-          if (controlEvidence(prior, priorDocument) !== evidence) fail("profile-control-upgrade-inventory-source-changed");
-        }
-      };
-      const binding = ProfileDatabaseBindingSchema.parse({ installationId: locator.installationId, profileId });
-      const databaseBinding = readProfileDatabaseBinding(join(locator.stateRoot, "profiles", profileId, "state.db"));
-      if (databaseBinding.state !== "bound" || !isOpenableAuthoritySchemaVersion(databaseBinding.schemaVersion)
-        || canonicalJsonStringify(databaseBinding.binding) !== canonicalJsonStringify(binding)) fail("profile-control-upgrade-database-schema-unsupported");
-      const schemaVersion = z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(databaseBinding.schemaVersion);
-      const pendingPlan = () => {
-        held();
-        const receipt = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath) : undefined;
-        if (receipt !== undefined && receipt.operationId !== conversionOperationId) fail("profile-control-upgrade-inventory-expired");
-        return receipt?.credentials.find(row => row.profileId === profileId)?.plan;
-      };
-      const assertCanonicalConversion = (operationId: string, digest: string) => {
-        held(); snapshot.assertUnchanged();
-        const plan = pendingPlan();
-        if (plan === undefined || operationId !== conversionOperationId || plan.operation.operationId !== operationId || plan.digest !== digest) fail("profile-control-upgrade-conversion-owner-mismatch");
-      };
-      const assertCanonicalPublication = (operationId: string, digest: string) => {
-        assertCanonicalConversion(operationId, digest);
-        const receipt = readControlUpgradeReceipt(intentPath);
-        if (!controlUpgradeRuns(receipt, "publish-credentials") || receipt.backups.length !== receipt.document.profiles.length) fail("profile-control-upgrade-verified-backup-required");
-      };
-      const stateRoot = join(locator.stateRoot, "profiles", profileId), issued = Object.freeze({ profileId });
-      const credential = prior.schemaVersion === 5 || prior.schemaVersion === 6 ? undefined : prior.erasures.find(row => row.profileId === profileId);
-      if (prior.schemaVersion !== 5 && prior.schemaVersion !== 6 && credential?.credentialKey === undefined) fail("profile-control-upgrade-credential-conversion-required");
-      const credentialSource = prior.schemaVersion === 5 || prior.schemaVersion === 6 ? { credentialFormat: "canonical" as const }
-        : { credentialFormat: "legacy" as const, key: credential?.credentialKey ?? fail("profile-control-upgrade-credential-conversion-required"),
-          head: credential?.head ?? fail("profile-control-upgrade-credential-conversion-required"),
-          duo: prior.schemaVersion === 1 ? { state: "never-initialized" as const, profileId, revision: 0 as const }
-            : prior.duo.find(row => row.profileId === profileId) ?? fail("duo-profile-membership-mismatch") };
-      stoppedControlInventories.set(issued, Object.freeze({ binding: Object.freeze(binding), stateRoot, artifactRoot: join(stateRoot, "artifacts"), machineRoot: locator.stateRoot,
-        ...credentialSource, lifetime, sessionGeneration: priorDocument.sessionGeneration,
-        browserPlan() { assertHeld(); return lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).browsers : undefined; },
-        publishBrowserPlan(expected, document) {
-          withInstallationControl(control, () => {
-            assertHeld();
-            const receipt = readControlUpgradeReceipt(intentPath);
-            if (!controlUpgradeRuns(receipt, "plan-browsers") || receipt.browserStageDigest !== undefined || canonicalJsonStringify(receipt.browsers) !== canonicalJsonStringify(expected)) fail("profile-control-upgrade-browser-plan-changed");
-            const next = parseStoppedBrowserRootUpgradeSource(document);
-            if (next.schemaVersion !== expected.schemaVersion || next.installationId !== locator.installationId || next.revision !== expected.revision + 1
-              || next.nextGeneration !== expected.nextGeneration || next.roots.length !== expected.roots.length) fail("profile-control-upgrade-browser-plan-changed");
-            writeControlUpgradeReceipt(intentPath, StoppedControlUpgradeReceiptSchema.parse({ ...receipt, browsers: next }));
-            if (canonicalJsonStringify(readControlUpgradeReceipt(intentPath).browsers) !== canonicalJsonStringify(next)) fail("profile-control-upgrade-browser-plan-readback");
-          });
-        },
-        schemaVersion, conversionOperationId, backupDirectory: join(backupDirectory, `${conversionOperationId}.${profileId}.authority`), pendingPlan, assertCanonicalConversion, assertCanonicalPublication, locator: Object.freeze({ ...locator }), assertHeld, revalidateSource,
-        retainSourceClosure: error => lease.retainSourceClosure(error), readInstallationContext: () => { assertHeld(); return lease.readInstallationContext(); } }));
-      assertHeld(); issuedInventoryClaims.add(issued); inventoryClaims.set(profileId, issued);
-      return issued;
-    },
-    recordProfileInventory(claim: StoppedControlProfileInventory, proof: StoppedControlCredentialAttestation): void {
-      held();
-      if (!issuedInventoryClaims.has(claim) || inventoryProofs.has(claim.profileId)) fail("profile-control-upgrade-attestation-owner-mismatch");
-      readStoppedCredentialConversion(proof, claim);
-      inventoryProofs.set(claim.profileId, { claim, proof });
-    },
-    async run(plan: boolean) {
-      try {
-      const prepared = withInstallationControl(control, () => {
-        held();
-        const current = this.machineControlCurrent(), hasIntent = this.upgradeIntentPresent();
-        if (!current || hasIntent) assertMaintenanceCustodyAvailable("schema-upgrade");
-        const pending = hasIntent ? readControlUpgradeReceipt(intentPath) : undefined;
-        const priorDocument = pending?.priorDocument ?? (current ? undefined : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema));
-        const profiles = (priorDocument ?? readMachineRegistry(control, locator, false)).profiles;
-        const runtimeAccess = profiles.some(row => row.registration.onboardingCompletion === undefined)
-          ? "onboarding-incomplete" as const : "unchanged" as const;
-        if (priorDocument === undefined) return { state: "current" as const, runtimeAccess, profileCount: profiles.length };
-        if (pending === undefined) {
-          controlEvidence(readProfileEvidence(controlPath, StoppedProfileContinuitySchema), priorDocument);
-          if (plan) return { state: "planned" as const, runtimeAccess, profileCount: profiles.length };
-          fail("profile-control-upgrade-browser-preparation-required");
-        }
-        if (plan) fail("profile-control-upgrade-recovery-required");
-        publicationProofs(pending.document.profiles);
-        validateControl(pending);
-        if (!controlUpgradeRuns(pending, "stage-browsers")) return { receipt: pending, runtimeAccess };
-        const { browserStageDigest, ...before } = pending;
-        const credentials = pending.document.profiles.flatMap(profile => {
-          const entry = inventoryProofs.get(profile.profileId); if (entry === undefined) fail("profile-control-upgrade-inventory-required");
-          const inventory = readStoppedCredentialConversion(entry.proof, entry.claim);
-          return inventory.plan === undefined ? [] : [{ profileId: profile.profileId, plan: inventory.plan }];
-        });
-        const backups = pending.document.profiles.map(profile => ({ profileId: profile.profileId, directory: `${pending.operationId}.${profile.profileId}.authority` }));
-        // Reserve the fixed stage witness and each bounded 64 KB backup manifest before effects.
-        const backingUp = { ...before, phase: "backing-up" as const, credentials, backups };
-        assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
-        const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
-        const digest = createHash("sha256").update(bytes).digest("hex");
-        // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
-        if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
-        if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
-        else fsyncPath(stage);
-        fsyncPath(backupDirectory);
-        const browserStage = controlUpgradeFile(stage);
-        if (browserStage.digest !== digest) fail("profile-control-upgrade-browser-stage-changed");
-        const receipt = StoppedControlUpgradeReceiptSchema.parse({ ...backingUp, browserStage });
-        validateControl(receipt); writeControlUpgradeReceipt(intentPath, receipt);
-        return { receipt, runtimeAccess };
-      });
-      if (prepared.receipt === undefined) return prepared;
-      let receipt = prepared.receipt;
-      for (const row of receipt.backups) {
-        const entry = inventoryProofs.get(row.profileId);
-        if (entry === undefined) fail("profile-control-upgrade-inventory-required");
-        const inventory = readStoppedCredentialConversion(entry.proof, entry.claim), admission = inventory.admission;
-        inventory.revalidate();
-        const sourceInfo = requireStoppedControlProfileInventory(entry.claim), databasePath = join(sourceInfo.stateRoot, "state.db");
-        const before = inspectAuthorityBackupReadOnly(admission, databasePath, sourceInfo.schemaVersion);
-        const directory = join(backupDirectory, row.directory);
-        let manifest = row.verifiedBackup?.manifest;
-        if (manifest === undefined) {
-          if (lstatMaybe(directory) !== undefined && readdirSync(directory).length !== 0) {
-            const names = readdirSync(directory);
-            const manifests = names.filter(name => /^authority-g\d+-\d+-[0-9a-f-]{36}\.sqlite\.manifest\.json$/u.test(name));
-            const name = manifests[0];
-            if (manifests.length !== 1 || name === undefined) fail("profile-control-upgrade-backup-recovery-required");
-            manifest = readProfileEvidence(join(directory, name), AuthorityBackupManifestSchema);
-            if (name !== `${manifest.backupFileName}.manifest.json`) fail("profile-control-upgrade-backup-recovery-required");
-            controlUpgradeBackupFiles(directory, manifest, "profile-control-upgrade-backup-recovery-required");
-          } else {
-            const source = openAuthorityBackupSourceReadOnly(admission, databasePath, 250, sourceInfo.schemaVersion);
-            let primary: { error: unknown } | undefined;
-            try {
-              const report = await new AuthorityBackupService(admission, source, { directory }).request({ trigger: "schema-migration", requiredGeneration: before.authorityGeneration });
-              manifest = AuthorityBackupManifestSchema.parse(report.manifests[0]);
-            } catch (error) { primary = { error }; }
-            if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) {
-              admission.retainSourceClosure(primary.error); retainUnprovedSourceOwners(primary.error, { admission: { admission, source }, restore }); throw primary.error;
-            }
-            try { source.close(); }
-            catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { admission: { admission, source }, restore }); }
-            if (primary !== undefined) throw primary.error;
-          }
-        }
-        if (manifest === undefined) fail("profile-control-upgrade-backup-recovery-required");
-        const verified = await verifyBackupManifestAtPath(admission, join(directory, `${manifest.backupFileName}.manifest.json`));
-        const copy = admission.verifiedReadOnlyCopy(verified.backupPath, manifest.sha256);
-        try {
-          const observed = inspectAuthorityBackupReadOnly(copy, verified.backupPath, sourceInfo.schemaVersion);
-          if (observed.installationId !== sourceInfo.binding.installationId || observed.profileId !== sourceInfo.binding.profileId
-            || observed.schemaVersion !== before.schemaVersion || observed.authorityGeneration !== before.authorityGeneration
-            || observed.authorityContentFingerprint !== before.authorityContentFingerprint) fail("profile-control-upgrade-backup-source-mismatch");
-        } finally { copy.release(); }
-        inventory.revalidate();
-        const verifiedBackup = { manifest: AuthorityBackupManifestSchema.parse(manifest), manifestSha256: controlUpgradeFile(verified.manifestPath, 64_000).digest };
-        receipt = StoppedControlUpgradeReceiptSchema.parse({ ...receipt, backups: receipt.backups.map(backup => backup.profileId === row.profileId ? { ...backup, verifiedBackup } : backup) });
-        withInstallationControl(control, () => { held(); const currentReceipt = StoppedControlUpgradeReceiptSchema.parse(receipt); validateControl(currentReceipt); writeControlUpgradeReceipt(intentPath, currentReceipt); });
-      }
-      if (controlUpgradeStep(receipt.phase, "publish") !== "run") fail("profile-control-upgrade-publication-uncertain");
-      receipt = StoppedControlUpgradeReceiptSchema.parse({ ...receipt, phase: "publishing" });
-      withInstallationControl(control, () => { held(); const currentReceipt = StoppedControlUpgradeReceiptSchema.parse(receipt); validateControl(currentReceipt); writeControlUpgradeReceipt(intentPath, currentReceipt); });
-      for (const row of receipt.credentials) {
-        const entry = inventoryProofs.get(row.profileId);
-        if (entry === undefined) fail("profile-control-upgrade-inventory-required");
-        publishStoppedCanonicalCredentials(readStoppedCredentialConversion(entry.proof, entry.claim).admission, entry.claim, row.plan);
-      }
-      withInstallationControl(control, () => finish(receipt, publicationProofs(receipt.document.profiles)));
-      return { state: "upgraded" as const, runtimeAccess: prepared.runtimeAccess, profileCount: receipt.document.profiles.length, receiptId: receipt.operationId };
-      } catch (error) {
-        if (hasUnprovedSourceClosure(error)) { lease.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { lease, inventoryProofs, inventorySnapshots }, restore }); }
-        throw error;
-      }
-    },
-    release() {
-      try {
-        for (const snapshot of inventorySnapshots) {
-          snapshot.dispose();
-          inventorySnapshots.delete(snapshot);
-        }
-        for (const entry of inventoryProofs.values()) releaseStoppedCredentialConversion(entry.proof);
-        inventoryProofs.clear(); issuedInventoryClaims.clear(); bindingProofs.clear(); retainedEvidence.release();
-        if (ownsLease) { restore.release(); lease.release(); }
-      } catch (error) {
-        if (hasUnprovedSourceClosure(error)) {
-          lease.retainSourceClosure(error);
-          retainUnprovedSourceOwners(error, { admission: { lease, inventorySnapshots, inventoryProofs }, restore });
-          throw error;
-        }
-        const failure = retainAuthoritySourceClosure([error], { admission: { lease, inventorySnapshots, inventoryProofs }, restore });
-        lease.retainSourceClosure(failure);
-        throw failure;
-      }
-    },
-  });
+  return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator, readMachineRegistry,
+    acquireLease: workspace => acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore }) });
 }
