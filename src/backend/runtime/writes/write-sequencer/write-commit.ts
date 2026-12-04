@@ -29,7 +29,7 @@ import {
   SequencedWriteCommitInputSchema,
   type AtomicWriteCommitReport,
 } from "../../../storage/sqlite/write-commit-contracts.js";
-import type { WriteSequencerAuthority, WriteSequencerHooks } from "../write-sequencer.js";
+import type { WriteSequencerAuthority, WriteSequencerHooks } from "./write-sequencer-ports.js";
 
 export const TRANSACTION_OUTCOME_SCHEMA_HASH = deriveSchemaHash(TransactionOutcomeSchema, "output");
 
