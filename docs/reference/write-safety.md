@@ -9,7 +9,9 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
-| Lease acquisition, subject observation, fence, commit, and saved-effect verification | `src/backend/runtime/writes/write-sequencer.ts` |
+| Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
+| Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
+| Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
 | Negative recovery evidence | `src/rules/write-safety/write-safety.ts` |
@@ -247,7 +249,7 @@ through native authority; ordinary worker logging retains its existing emergency
 Unproved browser or retained-configuration cleanup remains fatal to the worker control, including
 when probe, note drain or activity-end persistence also fails. It cannot become a swallowed refusal.
 
-`captureProof` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+`captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
 
 `settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
@@ -323,9 +325,9 @@ Confirmed-operation history is exempt from ordinary timeline expiry. Authorized 
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
 
-`write-sequencer.ts` delivers its optional saved-effect callback after verification and its
-optional durable-commit callback after settlement. The latter carries the intent, confirmation
-time, and proof digest. A delivery failure cannot undo durable write completion.
+`saved-effect-verification.ts` delivers the optional saved-effect callback after verification.
+`write-sequencer.ts` delivers the optional durable-commit callback after settlement with the intent,
+confirmation time, and proof digest. A delivery failure cannot undo durable write completion.
 
 ## Separation write protections
 
