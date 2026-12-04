@@ -339,6 +339,7 @@
       "privateImporters": [
         "tests/architecture/logs/helpers/redaction-surface-audit.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/served-settings-audit.ts",
         "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",
         "tests/backend/assistant/plugins/registry.test.ts"
       ],
@@ -357,7 +358,7 @@
     {
       "folder": "tests/architecture/logs/helpers",
       "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
-      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/{!(surface-contract.ts|schema-leaves.ts|redacted-name-audit.ts),*/**}"],
       "privateImporters": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
       "frozenImports": []
     }
