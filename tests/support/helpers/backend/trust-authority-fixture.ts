@@ -14,6 +14,7 @@ import { CONFIG_SNAPSHOT, HASH_A } from "../../fixtures/phase1c-contract-fixture
 import { personLookupDescriptor } from "../registered-workflows.js";
 import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { makeWorld, uuidOf } from "./dashboard-harness.js";
+import { bindFixtureLogQueue } from "../storage/captured-logs.js";
 
 /** Trust acceptance uses actual SQLite service reads; the empty projector supplies evidence only. */
 export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
@@ -22,6 +23,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path,
     busyTimeoutMs: 250, migrationOwner: "trust-linkage-test" }, world.clock, undefined, undefined, undefined,
     boundProfileCredentials(profile.admission));
+  bindFixtureLogQueue(database);
   assert.notEqual(world.database.getSourceDatabaseIdentity(), database.getSourceDatabaseIdentity());
   testWorkerPorts(database, world.clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   const active = database.authority.runtimeConfig.get();

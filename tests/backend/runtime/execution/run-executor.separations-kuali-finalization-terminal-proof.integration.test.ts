@@ -169,7 +169,7 @@ it("refuses a deleted UCPath filing after the real gate before Kuali prepare, fe
   try {
     assert.deepEqual({ intents: raw.prepare("SELECT count(*) AS n FROM write_intents").get()?.n,
       attempts: raw.prepare("SELECT count(*) AS n FROM write_attempts").get()?.n,
-      confirmations: raw.prepare("SELECT count(*) AS n FROM timeline_events WHERE retention_class = 'confirmed-operation'").get()?.n },
+      confirmations: raw.prepare("SELECT count(*) AS n FROM run_evidence WHERE retention_class = 'confirmed-operation'").get()?.n },
       { intents: 0, attempts: 0, confirmations: 0 });
   } finally { raw.close(); }
 });

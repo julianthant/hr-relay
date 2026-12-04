@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { aggregateAssistantUsage, type AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
-import { ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantAcceptedTurn, type AssistantHistoryWire, type AssistantM1RespondEnvelope } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantAcceptedTurn, type AssistantHistoryWire, type AssistantM1RespondEnvelope, type AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import type { AssistantM1Acceptance, AssistantM1HistoryRepository, AssistantQueuedTurn } from "../storage/sqlite/assistant-history.js";
 import type { createAssistantRunWatcher } from "./run-watcher.js";
 import { assistantFailurePart, assistantNavigation, assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
@@ -119,7 +119,9 @@ function selectedRunReference(subjectRef: string): { runId: string; revision: nu
   if (match === null || !z.uuid().safeParse(match[1]).success || !Number.isSafeInteger(revision)) throw new AssistantProtocolError("assistant-selected-run-invalid");
   return { runId: match[1], revision };
 }
-export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>, 'respond'> & Partial<Pick<ReturnType<typeof createAssistantM1Service>, 'activity' | 'stage' | 'models' | 'modelPreference' | 'historyView' | 'conversation' | 'history' | 'changeTurn'>>;
+export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>, 'respond'> & Partial<Pick<ReturnType<typeof createAssistantM1Service>, 'activity' | 'stage' | 'modelPreference' | 'historyView' | 'conversation' | 'history' | 'changeTurn'>> & {
+  models?(signal?: AbortSignal): AssistantModelCatalog | Promise<AssistantModelCatalog>;
+};
 
 export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions, "debugEvents"> {
   readonly history: () => AssistantM1HistoryRepository;

@@ -63,6 +63,7 @@
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "graceful-fs": "4.2.11",
+    "jscpd": "5.4.3",
     "jsdom": "^31.0.1",
     "knip": "6.51.0",
     "oxlint": "1.95.0",

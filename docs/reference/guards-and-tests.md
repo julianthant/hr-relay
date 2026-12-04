@@ -628,8 +628,9 @@ serves. A whole-table read kept by design records its reason in the guard's audi
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner
 `migrations.ts`, or the shared capture-trigger writer `authority-change-log.ts`.
-`timeline_events` and `debug_events` list both creators while the authority and log databases
-share those names. Start transactions through the authority connection owner
+`timeline_events` and `debug_events` retain their predecessor migration owners and their log
+database owner. Current `state.db` keeps durable run evidence in `run_evidence`.
+Start transactions through the authority connection owner
 `authority-database.ts`. Callers can use `withAuthorityTransaction` without taking ownership.
 The guard scans SQL strings under `src/` and pins existing cross-owner references, dynamic
 table identifiers, and outside transaction starts with reasons. Remove the corresponding pin

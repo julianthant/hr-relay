@@ -173,7 +173,7 @@ describe("atomic success terminal authority", () => {
 
 describe("public settlement write boundaries", () => {
   for (const kind of ["success", "failure"] as const) {
-    for (const table of [kind === "success" ? "run_results" : "run_failures", "runs", "timeline_events", "commands", "command_audits"]) {
+    for (const table of [kind === "success" ? "run_results" : "run_failures", "runs", "run_evidence", "commands", "command_audits"]) {
       it(`${kind} rolls back completion, consequence, timeline and journal after ${table} write`, async () => {
         const database = await openDatabase(); const running = startRunning(database);
         const built = kind === "success" ? resultRequest(database, running) : undefined;

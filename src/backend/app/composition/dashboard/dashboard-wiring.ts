@@ -8,15 +8,12 @@ import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
 import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
-import { admitOcrExtraction } from "../../../../models/ocr/extraction.js";
-import { buildExtractionInstruction } from "../../../../models/ocr/instruction.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
 import { requireStoppedPool, WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { ChatGptAccountError } from "../../../accounts/chatgpt-account-service.js";
+import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import { createChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
 import { createAssistantPlugins } from "../../../assistant/plugins/registry.js";
 import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
@@ -27,7 +24,7 @@ import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkf
 import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
 import { readAssistantFailurePatterns } from "./assistant-failure-patterns.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
-import { CHATGPT_OCR_MODEL,createChatGptOcrPageReader } from "../../../processing/providers/chatgpt-ocr-adapter.js";
+import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import { createCommandKernel } from "../../../runs/commands/command-kernel.js";
 import { createDashboardCommandService } from "../../../runs/commands/command-service.js";
@@ -58,6 +55,7 @@ import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 
 import { composeActivity } from "./activity.js";
@@ -77,12 +75,11 @@ import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeStorage } from "./storage.js";
 import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
+import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
-
-
 export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
   const workflowSources = parseDashboardWorkflowSources(configuredWorkflowSources, workflowId => DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true));
   const environment = prepareDashboardEnvironment(input, custody);
@@ -93,9 +90,12 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
-  const { settingsProcesses } = resources;
-  const { logWriter, stopLogWriter } = resources;
+  const { settingsProcesses, logWriter, stopLogWriter } = resources;
   const { requiredClosure, requireProducerClosure, dashboardPreflightRunners, env, clock, ids, machineAdmission, profile, assertCurrent, selected, stateRoot, appVersion, context, database, admission, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, preflightAuthority, readLanes } = resources;
+  const subscriptionAccount = { ...chatGptAccount, ...context.accountAuthority };
+  const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount,
+    { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
+  const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
   const history = database.dashboardHistory();
   // A copy profile serves its sample runs and Sessions cards from the history archive; production never attaches one.
   const samples = history === database ? undefined : createCopySamples({ stored: readCopySeedSamples(historyArchivePath(stateRoot), admission.profileBinding),
@@ -121,7 +121,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
   const workerMembers = (): readonly WorkerMemberView[] => samples === undefined ? snapshotWorkers() : [...snapshotWorkers(), ...samples.views()];
   let startupPending: (workflowId: string) => boolean = () => false;
-  const projection = createOperatorProjection({ workerMembers, workerStartupPending: workflowId => startupPending(workflowId), stateRoot, clock, appVersion, descriptorSetHash: setHash, ledger, database: history, descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }, reader: servedReader, readLanes, samples });
+  const projection = createOperatorProjection({ timeline: foldOnlyTimeline(history.authority.timelineEvents), workerMembers, workerStartupPending: workflowId => startupPending(workflowId), stateRoot, clock, appVersion, descriptorSetHash: setHash, ledger, database: history, descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }, reader: servedReader, readLanes, samples });
 
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = composeDashboardTimeline({ database, clock, loggingRepository, projection,
     startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
@@ -148,7 +148,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assertAssistantEffect = (commandId: string): void => { composedAssistant.assertEffect(commandId); };
   profile.runtime.activity.beginSupervisorConstruction(profile.token);
   const nominatim = createNominatimGeocodeAdapter({clock});
-  const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter);
+  const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter,
+    assistantAccess === undefined ? undefined : () => assistantAccess.read().mode);
   const workers = composeWorkerPool({
     admission,
     sessionGeneration: context.profileEpoch,
@@ -183,8 +184,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes,
-    waitForLogBatch: logWriter.waitForPending,
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
 
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
@@ -208,7 +208,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   // The kernel is made before the hub, so its ordinary settings commits reach the hub through this source.
   const settingsChanges = new Set<() => void>();
   const publishSettingsChanged = () => { for (const listener of [...settingsChanges]) listener(); };
-  const ocrReadiness = createOcrStartReadiness(chatGptAccount, CHATGPT_OCR_MODEL);
+  const ocrReadiness = createOcrStartReadiness(ocrAccount, CHATGPT_OCR_MODEL);
   const nativeKernel = createCommandKernel({
     commandNotices: notificationInbox,
     ensureReceipt: runId => trustReads.trust.ensureReceipt(runId),
@@ -253,7 +253,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         }
         return true;
       };
-      const prepared = await chatGptAccount.prepareAssistantModelPreference(choice, assertSelectionCurrent);
+      const prepared = await (assistantAccess ?? chatGptAccount).prepareAssistantModelPreference(choice, assertSelectionCurrent);
       assertSelectionCurrent();
       return prepared;
     },
@@ -378,7 +378,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         },
       },
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
-    service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority }, activity: assistantActivity,
+    service: { debugEvents, account: assistantAccess?.account ?? subscriptionAccount, activity: assistantActivity,
       assertComposition: assertCurrent, actorId: resolved.config.actor.id, facts: assistantFacts,
       owner: () => { assertCurrent(); return { profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }; },
       runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
@@ -388,9 +388,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         return read.state === "present" && surface !== undefined ? { run: read.run, surface } : undefined; },
       clock },
   });
-  const assistant = composedAssistant.assistant;
-
-
+  const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };
   const intake = composeIntake({ database, artifacts, parser: intakeParser, projections: intakeProjections, descriptors, clock, ids });
   const workbookCommands = createCommandBrowserManager({ admission, leases: database.authority.duoCeremonyLeases,
     clock, scheduler: createTimeoutDeadlineScheduler(clock), recordEvidence: () => {
@@ -460,23 +458,18 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   // Boot spawns the standing members; each one that fails shows on its card with its cause.
   void workers.startActive();
 
-  const chatGptOcrTest = createChatGptOcrTestService({ assertCurrent, dispatch: async (input, signal, source) => {
-    const reader = createChatGptOcrPageReader({ account: chatGptAccount, artifacts: source, clock, model: CHATGPT_OCR_MODEL, assertCurrent });
-    const { submitted } = await reader.readPage({ ...input, instruction: buildExtractionInstruction(input.formType) }, signal);
-    assertCurrent();
-    const result = admitOcrExtraction(submitted);
-    if (!result.admitted) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-    return result.extraction;
-  } });
   const app = createDashboardApp({
     debugEvents,
     debugReportRunReader: lifecycle,
     assistant,
+    ...(assistantAccess === undefined ? {} : { assistantAccess }),
     chatGptOcrModel: CHATGPT_OCR_MODEL,
-    chatGptOcrTest,
+    chatGptOcrTest: createChatGptOcrPageTest({ account: ocrAccount, clock, model: CHATGPT_OCR_MODEL, assertCurrent }),
     chatGptAccount: {
       readStatus: () => { assertCurrent(); return chatGptAccount.readStatus(); },
-      checkStatus: async (signal, options) => { assertCurrent(); const result = await chatGptAccount.checkStatus(signal, options); assertCurrent(); return result; },
+      checkStatus: async (signal, options) => { assertCurrent();
+        const result = await (options?.ocrModel === undefined ? chatGptAccount : ocrAccount).checkStatus(signal, options);
+        assertCurrent(); return result; },
       signIn: async fields => { assertCurrent(); const result = await chatGptAccount.signIn(fields); assertCurrent(); return result; },
       signOut: async () => { assertCurrent(); const result = await chatGptAccount.signOut(); assertCurrent(); return result; },
     },

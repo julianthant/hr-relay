@@ -1,0 +1,10 @@
+{
+  "path": ["src", "scripts", "tests", "electron"],
+  "format": ["typescript", "tsx"],
+  "crossFormats": [["typescript", "tsx"]],
+  "ignore": ["**/fast-duo/**", "**/generated/**", "**/*.generated.{ts,tsx}"],
+  "gitignore": true,
+  "minLines": 23,
+  "minTokens": 50,
+  "reporters": ["json"]
+}

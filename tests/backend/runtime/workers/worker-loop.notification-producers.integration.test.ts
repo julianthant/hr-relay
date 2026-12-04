@@ -1,3 +1,4 @@
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { createNotificationCompositionTestWorld } from "../../../support/helpers/backend/notification-composition-world.js";
 import { describe, expect, it } from "vitest";
 import { createTrustNotifications } from "../../../../src/backend/app/composition/dashboard/notifications.js";
@@ -15,6 +16,7 @@ const { fixture } = createNotificationCompositionTestWorld();
 describe("canonical notification producers", () => {
   it("reads a write park through the production composition", async () => {
     const f = await fixture();
+    bindFixtureLogQueue(f.db);
     try {
       const world = createWriteFixtureWorld();
       const stores = buildWriteFixtureRegistry(world);
