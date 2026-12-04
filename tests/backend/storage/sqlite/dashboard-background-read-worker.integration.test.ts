@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -29,8 +30,9 @@ it("returns ordered bounded pages and observes peer commits without advancing au
     const { lanes, reader } = navigationLane(fixture);
     try {
       const peer = fixture.database;
-      const start = peer.authority.timelineEvents.highWaterMark();
-      const request = { after: start, limit: 2, nowMs: systemClock.nowMs() };
+      using files = bindFixtureLogFiles(peer, fixture.profile);
+      const start = files.reader.highWaterMark();
+      const request = { after: start, limit: 2, nowMs: systemClock.nowMs(), readLogFiles: true as const };
       const before = await reader.read(request);
       assert.deepEqual(before.records, []);
       assert.equal(before.cursor, start);
@@ -41,15 +43,16 @@ it("returns ordered bounded pages and observes peer commits without advancing au
       const note = (message: string) => notes.emitNote({ workflow, address: { workerId: "worker-1", spanPath: "worker-1" },
         level: "step", message });
       const concurrent = reader.read(request);
-      const records = peer.withAuthorityTransaction(repositories => {
+      peer.withAuthorityTransaction(repositories => {
         const current = repositories.workerPools.get(workflow);
         const plan = repositories.workerPools.plan({ workflow, desiredWorkers: (current?.desiredWorkers ?? 0) + 1,
           expectedVersion: current?.version ?? 0, requestedBy: "local-operator", now: systemClock.now().toISOString() });
         assert.equal(plan.state, "applied");
         for (const message of ["first", "second", "third"]) note(message);
         debug.emit({ category: "http", phase: "failed", correlationId: "outside-timeline" });
-        return timeline.page({ after: start, limit: 4 });
+        assert.deepEqual(files.reader.page({ after: start, limit: 4 }), []);
       });
+      const records = files.reader.page({ after: start, limit: 4 });
       assert.equal(records.length, 3);
       assert.ok(records.every(record => record.payload.kind === "note"));
       const raced = await concurrent;
@@ -60,7 +63,11 @@ it("returns ordered bounded pages and observes peer commits without advancing au
       assert.equal(page.through, records[2].cursor);
       assert.notEqual(page.workers.fingerprint, before.workers.fingerprint);
       assert.deepEqual(peer.changeKey(), key);
-      assert.deepEqual(raced, raced.through === start ? before : page);
+      const expectedTimeline = raced.through === start ? before : page;
+      assert.deepEqual(raced.records, expectedTimeline.records);
+      assert.equal(raced.cursor, expectedTimeline.cursor);
+      assert.equal(raced.through, expectedTimeline.through);
+      assert.deepEqual(raced.workers, raced.workers.fingerprint === before.workers.fingerprint ? before.workers : page.workers);
       note("beyond-bound");
       const last = await reader.read({ ...request, after: page.cursor, through: page.through });
       assert.deepEqual(last.records, records.slice(2));
@@ -70,7 +77,7 @@ it("returns ordered bounded pages and observes peer commits without advancing au
       assert.deepEqual(empty.workers, page.workers);
       assert.deepEqual((await reader.read({ ...request, spanTypes: ["run.claimed"] })).records, []);
       await assert.rejects(reader.read({ ...request, limit: 1001 }));
-      await assert.rejects(reader.read({ ...request, after: last.cursor + 2 }), /timeline-cursor-reset-required/u);
+      await assert.rejects(reader.read({ ...request, after: last.cursor + 2, through: last.through }), /timeline-cursor-reset-required/u);
     } finally { await lanes.close(); }
   } finally { await fixture.close(); }
 });

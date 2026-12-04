@@ -1,3 +1,4 @@
+import { PROFILE_LOG_FILES } from "../../../../src/backend/storage/events/log-mutations.js";
 import { restorePrePreferencesSettingsRows, prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
@@ -44,6 +45,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const close of closers.splice
 async function fixture(){
  const profile=await createBoundProfileFixture({ pending: "onboarding" }); closers.push(async () => await profile.close());
  rmSync(profile.path);
+ for (const file of PROFILE_LOG_FILES) rmSync(join(profile.stateRoot, file), { force: true });
  const root=profile.stateRoot,path=profile.path,input={stateRoot:root,processLockRoot:join(profile.workspace,rebuildRuntimeIsolation.processLockRoot),plan:false};
  return {get admission(){return profile.admission;},profileId:profile.admission.profileBinding.profileId,machine:profile.machine,finish:async ()=>await profile.finish(),root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, clock, operation))};
 }
@@ -529,7 +531,7 @@ describe("stopped native upgrade admission",()=>{
    Reflect.apply(exec,this,[sql]);
    if(sql===`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`){
     reachedCurrentSchema=true;
-    assert.ok(this.prepare("SELECT name FROM sqlite_schema WHERE name='timeline_confirmed_action_head_idx'").get());
+    assert.ok(this.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get());
     Reflect.apply(exec,this,["DELETE FROM settings"]);
    }
   });
@@ -539,7 +541,7 @@ describe("stopped native upgrade admission",()=>{
   try {
    assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version,1);
    assert.equal(raw.prepare("SELECT schema_version FROM database_states").get()?.schema_version,1);
-   assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name='timeline_confirmed_action_head_idx'").get(),undefined);
+   assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name='run_evidence_run_idx'").get(),undefined);
    assert.equal(raw.prepare("SELECT count(*) AS count FROM database_upgrades").get()?.count,1);
    assert.equal(raw.prepare("SELECT count(*) AS count FROM settings").get()?.count,1);
   }finally{raw.close();}

@@ -1,3 +1,4 @@
+import { assertRelocatedFixtureLogRows } from "../../../../support/helpers/storage/ready-bound-upgrade.js";
 import { removeSchema16PersonPreferences, prePreferencesSettingsRow } from "../../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCatalog, removeEmptySchema17OcrReview, removeSchema15RunPause, removeEmptyExclusiveSessionLeaseFixture } from "../../../../support/fixtures/storage/historical-run-schema.js";
 import { restoreEmptyPreMasterWorkbookFixture } from '../../../../support/helpers/workbooks/pre-master-schema.js';
@@ -122,6 +123,7 @@ it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered sche
     const after = rows(profile.path, sourceVersion);
     for (const [table, previous] of Object.entries(before)) {
       if (custodyConverted(table, after)) continue;
+      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(profile.path, table, previous); continue; }
       if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
       else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);
@@ -463,6 +465,7 @@ it("upgrades a pending sign-up database before onboarding recovery without publi
     const after = rows(f.path, 10);
     for (const [table, previous] of Object.entries(before)) {
       if (custodyConverted(table, after)) continue;
+      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, previous); continue; }
       if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
       else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, previous.length), previous);

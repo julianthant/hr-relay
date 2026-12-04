@@ -1,3 +1,5 @@
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -241,7 +243,7 @@ it('refreshes cached workbooks after own and cross-process commits and discards 
   } finally { database.close(); }
 });
 
-it('rechecks collections after diagnostic writes while reusing unchanged decoded rows', async () => {
+it('rechecks collections after unrelated authority writes while reusing unchanged decoded rows', async () => {
   const f = await fixture(), database = f.open();
   try {
     const repository = database.authority.workbooks;
@@ -250,10 +252,7 @@ it('rechecks collections after diagnostic writes while reusing unchanged decoded
     const first = service.read(created.libraryId), list = repository.list(), catalog = repository.catalog();
     const selected = repository.libraryVersion(created.libraryId).workbook;
     const key = database.changeKey();
-    createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
-      category: 'http', phase: 'settled', area: 'storage', reason: 'slow-operation', code: 'read-snapshot',
-      durationMs: 123, correlationId: 'synthetic-slow-read',
-    });
+    commitFixtureHealthObservation(database, clock.now().toISOString());
     assert.notDeepEqual(database.changeKey(), key);
     assert.strictEqual(service.read(created.libraryId), first);
     assert.notStrictEqual(repository.list(), list);
@@ -272,10 +271,12 @@ it('reuses frozen wire records across diagnostic writes and refreshes edited wor
     assert.deepEqual(first, encodeSavedWorkbook(created));
     assert.strictEqual(service.listWire()[0], first);
     assert.equal(Reflect.set(first.workbook.sheets[0].rows[0].cells[0], 'value', 'Changed'), false);
-    createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
+    const diagnostics = captureLogs(database);
+    assert.equal(createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
       category: 'http', phase: 'settled', area: 'storage', reason: 'slow-operation', code: 'read-snapshot',
       durationMs: 123, correlationId: 'synthetic-wire-read',
-    });
+    }).state, 'queued');
+    assert.equal(diagnostics.debug().length, 1);
     assert.strictEqual(service.listWire()[0], first);
     service.save(created.libraryId, 1, { ...created.workbook, name: 'Edited.xlsx' });
     const edited = service.listWire()[0];

@@ -421,6 +421,15 @@ export function workerMemberOf(authority: AuthorityFake, input: Readonly<{
     activity: WorkerActivitySchema.parse(input.activity ?? { state: "idle" }), browsers: input.browsers ?? [], exit: input.exit, held: undefined };
 }
 
+export function commitFixtureHealthObservation(database: AuthorityDatabase, observedAt: string): void {
+  database.withAuthorityTransaction(({ notificationHealth }) => {
+    const previous = notificationHealth.get("disk-space");
+    const active = previous?.active !== true;
+    notificationHealth.put({ concern: "disk-space", active, occurrence: (previous?.occurrence ?? 0) + Number(active),
+      observedAt, createdAt: previous?.createdAt ?? observedAt, samples: [] });
+  });
+}
+
 export function runRecordOf(input: SeedRunInput): RunRecord {
   const enqueuedAt = input.enqueuedAt ?? AT.toISOString();
   const lifecycle = RunLifecycleSchema.parse(input.lifecycle ?? {state: "queued"});

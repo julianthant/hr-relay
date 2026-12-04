@@ -265,8 +265,8 @@ afterEach(cleanup);
       ["document", "extraction"], ["plan", "extraction"],
     ]);
     for (const event of detailOf(w, CATEGORIES).timeline.events) {
-      assert.ok(event.native);
-      const stored = w.timeline.get(event.native.eventId); assert.ok(stored);
+      const native = event.native; assert.ok(native);
+      const stored = w.timeline.page({ runId: native.runId }).find(row => row.eventId === native.eventId); assert.ok(stored);
       assert.equal(event.native.order, stored.cursor);
       assert.equal(event.categoryKey, "extraction");
     }
