@@ -6,7 +6,17 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { DuoCeremonyLeaseRepository, DuoCeremonyLeaseAcquireOutcome } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function writeDuoCeremonyLease(connection: AuthorityConnection, record: DuoCeremonyLeaseRecord, mode: "insert" | "update"): void {
+type DuoCeremonyLeaseConnection = Pick<
+  AuthorityConnection,
+  "authorityWrite" | "mintCeremonyToken" | "prepare" | "readRecord" | "retireCeremonyToken" | "withAuthorityTransaction"
+>;
+type DuoCeremonyLeaseWriterConnection = Pick<AuthorityConnection, "authorityWrite" | "prepare">;
+
+export function writeDuoCeremonyLease(
+  connection: DuoCeremonyLeaseWriterConnection,
+  record: DuoCeremonyLeaseRecord,
+  mode: "insert" | "update",
+): void {
   const json = canonicalJsonStringify(record);
   connection.authorityWrite("auth_leases", () => {
     const result = mode === "insert"
@@ -36,7 +46,7 @@ export function writeDuoCeremonyLease(connection: AuthorityConnection, record: D
   });
 }
 
-export function createDuoCeremonyLeaseRepository(connection: AuthorityConnection): DuoCeremonyLeaseRepository {
+export function createDuoCeremonyLeaseRepository(connection: DuoCeremonyLeaseConnection): DuoCeremonyLeaseRepository {
   function readDuoCeremonyLease(credentialKey: string): DuoCeremonyLeaseRecord | undefined {
     return connection.readRecord("auth_leases", credentialKey, DuoCeremonyLeaseRecordSchema);
   }
