@@ -203,7 +203,7 @@ The sequencer measures probe completion to fence with the injected monotonic clo
 
 ### Binding the staged page
 
-`buildBindingProof` in `write-sequencer.ts` observes the subject after preparation on the retained lease. `SubjectProofSchema` binds run, attempt, lease, task, staged page state, observation, and matching expected/observed identity digests.
+`observeStagedSubject` in `write-sequencer/write-staging.ts` observes the subject after preparation on the retained lease. `SubjectProofSchema` binds run, attempt, lease, task, staged page state, observation, and matching expected/observed identity digests.
 
 Person binding normalizes the declared `eid` or `name` and requires exact equality. The commit contract selects the expected identity and observation. For example, UCPath termination binds the independently observed displayed name and Kuali finalization binds the displayed EID.
 
@@ -385,7 +385,7 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 ## Not built yet
 
-- Artifact subject observation remains a refusal in `buildBindingProof`; the first artifact-writing workflow needs its implemented observation arm.
+- `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
 - ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
