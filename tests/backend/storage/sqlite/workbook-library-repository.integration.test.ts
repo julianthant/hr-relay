@@ -1,3 +1,4 @@
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -358,6 +359,7 @@ it("scans a retained worksheet linearly across a batch of late keys", () => {
 it("checks duplicate person matches in physical row order with one worksheet scan", async () => {
   const clock = manualClock(new Date(NOW));
   const f = await openBoundDatabaseFixture("retained-workbook-person-check", clock);
+  bindFixtureLogQueue(f.database);
   try {
     const { authority } = f.database, repository = authority.workbooks;
     const runtimeConfig = authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

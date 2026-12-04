@@ -6,6 +6,7 @@ import { AuthorityDatabaseOptionsSchema } from "../../../src/backend/storage/sql
 import { dirname, join, resolve, sep } from "node:path";
 import { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import type { Clock } from "../../../src/rules/time/clock.js";
+import { bindFixtureLogQueue } from "./storage/captured-logs.js";
 
 type FixtureWorker = Readonly<{ database: RealAuthorityDatabase; workerId: string; clock: Clock }>;
 const boundProfiles = new Map<string, { admission: RuntimeAdmission; machine: RuntimeAdmission; credentials: CredentialStore;
@@ -28,6 +29,7 @@ export function transferBoundFixtureWorkers(prior: RealAuthorityDatabase, admiss
   const credentials = productionCredentialStore({ admission, stateRoot: admission.stateRoot });
   const successor = RealAuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixture-session-change" }, clock,
     undefined, undefined, undefined, credentials);
+  bindFixtureLogQueue(successor);
   for (const worker of retained) {
     const member = successor.authority.workerSlots.get(worker.workerId);
     if (member === undefined || member.retiredAt !== null) {
@@ -195,6 +197,7 @@ export const AuthorityDatabase = new Proxy(RealAuthorityDatabase, {
         const [clock, writeHooks, terminalHooks, lifecycleHooks, credentials, slowOperation] = rest;
         const database = target.open(admission, input, clock, writeHooks, terminalHooks, lifecycleHooks,
           credentials ?? boundProfileCredentials(admission), slowOperation);
+        bindFixtureLogQueue(database);
         fixturePaths.set(database, path);
         return database;
       };

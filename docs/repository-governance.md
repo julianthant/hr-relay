@@ -33,6 +33,14 @@ fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan. `Sta
 for staging releases and `release` for hotfix and manual releases. Production also runs CodeQL
 on pushes to `main`. Pull request runs are titled with their pull request title.
 
+`Mac Release` ([`release.yml`](../.github/workflows/release.yml)) builds Mac packages on `v*` tag
+pushes. Its publish job waits for approval in the `production` environment before signing the
+release manifest and uploading the release assets. The environment requires the operator as its
+sole reviewer, allows self-review, and admits tags matching `v*` with no branch rules.
+`RELEASE_SIGNING_KEY` is stored only as an environment secret there and is available only after
+approval. Dry-run tags use an ephemeral signing key and upload verification artifacts to the
+workflow run without requiring production approval.
+
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
 eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,

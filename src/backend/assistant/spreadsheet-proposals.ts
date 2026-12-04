@@ -5,20 +5,17 @@ import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../r
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import type { AssistantEditDetails } from "../storage/sqlite/assistant-applied-edits.js";
 import { editValueSpellings, operatorEditSource, requireEditRead, requireOperatorEdit, requireOperatorSource } from "./applied-edits.js";
-import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantChangeContext, type AssistantChangeTool, type AssistantToolContext } from "./plugins/plugin.js";
+import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantChangeTool, type AssistantToolContext } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 
-const Sheet = referenceSchema("S"), Version = referenceSchema("V"), Text = z.string().min(1).max(320);
+const Sheet = referenceSchema("S"), Text = z.string().min(1).max(320);
 const Position = z.number().int().positive();
 const Parameters = z.strictObject({ change: z.union([
   z.strictObject({ action: z.literal("rename"), sheet: Sheet, source: Text.nullable() }),
   z.strictObject({ action: z.literal("set-type"), sheet: Sheet, type: referenceSchema("T") }),
   z.strictObject({ action: z.literal("link"), sheet: Sheet, source: Text.nullable() }),
   z.strictObject({ action: z.literal("unlink"), sheet: Sheet }),
-  z.strictObject({ action: z.literal("new-version"), sheet: Sheet, file: referenceSchema("A") }),
-  z.strictObject({ action: z.literal("create-version"), sheet: Sheet, version: Version, source: Text.nullable() }),
-  z.strictObject({ action: z.literal("use-version"), sheet: Sheet, version: Version }),
-  z.strictObject({ action: z.literal("rename-version"), sheet: Sheet, version: Version, source: Text.nullable() }),
+  z.strictObject({ action: z.literal("replace-content"), sheet: Sheet, file: referenceSchema("A") }),
   z.strictObject({ action: z.literal("set-cell"), sheet: Sheet, worksheet: Position, row: Position, column: Position,
     format: z.enum(["text", "number", "boolean", "blank"]), source: Text.nullable() }),
 ]) });
@@ -26,14 +23,6 @@ type WorkbookEdit = Extract<AssistantEditDetails, { kind: "spreadsheets" }>;
 type LocalChange = Extract<z.infer<typeof WorkbookLibraryChangeSchema>, { kind: WorkbookEdit["command"] }>;
 
 export const workbookEditRevision = (entry: WorkbookLibraryEntry) => `${String(entry.version)}:${String(entry.state.revision)}`;
-
-function namedVersion(context: AssistantChangeContext, entry: WorkbookLibraryEntry, token: string) {
-  const id = context.references.resolve(token, ["V"]).target;
-  const version = entry.state.versions.find(row => `${entry.libraryId}:${row.id}` === id);
-  if (version === undefined) throw new AssistantToolRefusal("ASSISTANT_EDIT_STALE");
-  requireEditRead(context, `workbook-version:${entry.libraryId}:${version.id}`, workbookEditRevision(entry));
-  return version;
-}
 
 function cellValue(format: "text" | "number" | "boolean" | "blank", source: string) {
   if (format === "text") return source;
@@ -63,14 +52,14 @@ export async function attachmentWorkbook(deps: Pick<AssistantPluginDeps, "attach
 export function spreadsheetChange(deps: Pick<AssistantPluginDeps, "workbooks" | "attachment">, edits: NonNullable<AssistantPluginDeps["edits"]>): AssistantChangeTool {
   return {
     kind: "change", tier: "write-local", name: "change_spreadsheet",
-    description: "Edit a local library workbook after reading it. Rename, set type, link or unlink SharePoint, use or rename a version, create a named version from a saved one, save an attachment as the next version, or change one cell. "
+    description: "Edit a local library workbook after reading it. Rename, set type, link or unlink SharePoint, replace its contents with an attachment, or change one cell. "
       + 'Require a direct command naming the only spreadsheet or spreadsheet "Name" and its value. Use 1-based worksheet, row and column. Pass the decoded value as source. URLs ending a sentence with a period need quotes.',
     parameters: Parameters, output: AssistantChangeOutput, privacy: [],
     async change(input, context) {
       const { change } = Parameters.parse(input);
       const sourceText = "source" in change ? requireOperatorSource(context, change.source) : undefined;
       const library = deps.workbooks(), libraryId = context.references.resolve(change.sheet, ["S"]).target;
-      const attachment = change.action === "new-version" ? await attachmentWorkbook(deps, context, change.file) : undefined;
+      const attachment = change.action === "replace-content" ? await attachmentWorkbook(deps, context, change.file) : undefined;
       return () => {
         try {
           return edits.apply(context, owner => {
@@ -81,10 +70,6 @@ export function spreadsheetChange(deps: Pick<AssistantPluginDeps, "workbooks" | 
             const targets = catalog.length === 1 ? ["the spreadsheet", "the only spreadsheet"] : [];
             if (catalog.every(row => row === entry || row.name !== entry.name)) targets.push(`spreadsheet ${JSON.stringify(entry.name)}`);
             const requireRequest = (commands: (target: string) => readonly string[]) => requireOperatorEdit(context, targets.flatMap(commands));
-            const versionName = (name: string) => {
-              if (entry.state.versions.filter(row => row.name === name).length !== 1) throw new AssistantToolRefusal("ASSISTANT_VALUE_NEEDS_SOURCE");
-              return JSON.stringify(name);
-            };
             const revision = () => {
               const current = library.catalog().find(row => row.libraryId === libraryId);
               if (current === undefined || current.state.removed) throw new Error("assistant-edit-workbook-readback-missing");
@@ -134,22 +119,16 @@ export function spreadsheetChange(deps: Pick<AssistantPluginDeps, "workbooks" | 
                 const metadata = { ...entry.metadata, sharePoint: null };
                 return local({ kind: "metadata", metadata }, `Changed the link for ${entry.name}`, entry.metadata, metadata, "Linked", "Unlinked");
               }
-              case "create-version": {
-                const source = namedVersion(context, entry, change.version), name = text();
-                const from = versionName(source.name);
-                requireRequest(target => editValueSpellings(name).map(value => `create version ${value} of ${target} from version ${from}`));
-                return local({ kind: "create-version", name, from: { kind: "version", versionId: source.id }, useNow: false },
-                  `Named a version of ${entry.name}`, null, { id: owner.id, name, sourceVersionId: source.id }, "Unnamed", name,
-                  { kind: "version", versionId: owner.id });
-              }
-              case "new-version": {
+              case "replace-content": {
                 const current = attachment === undefined ? undefined : deps.attachment(context.conversationId, attachment.id);
                 if (attachment === undefined || current === undefined || current.sha256 !== attachment.sha256) {
                   throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNAVAILABLE");
                 }
                 const files = context.references.issued().filter(([, ref]) => ref.kind === "A" && deps.attachment(context.conversationId, ref.target)?.name === current.name);
                 if (files.length !== 1) throw new AssistantToolRefusal("ASSISTANT_VALUE_NEEDS_SOURCE");
-                requireRequest(target => [`save attachment ${JSON.stringify(current.name)} as a new version of ${target}`]);
+                requireRequest(target => [`replace the contents of ${target} with attachment ${JSON.stringify(current.name)}`,
+                  `replace ${target} with attachment ${JSON.stringify(current.name)}`]);
+                const priorWorkbook = encodeEditableWorkbook(library.read(libraryId).workbook);
                 const workbook = encodeEditableWorkbook({ ...attachment.workbook, name: entry.name, libraryId });
                 const saved = edits.workbooks().operatorOperation(libraryId, owner.id, { kind: "save", expectedVersion: entry.version, workbook });
                 if (saved.state !== "applied") throw new AssistantToolRefusal("ASSISTANT_SPREADSHEET_REFUSED");
@@ -157,24 +136,8 @@ export function spreadsheetChange(deps: Pick<AssistantPluginDeps, "workbooks" | 
                 if (ownerRevision.version !== saved.version) throw new Error("assistant-edit-workbook-version-mismatch");
                 return { details: { kind: "spreadsheets", libraryId, command: "save", ownerRevision,
                   prior: entry.version, next: saved.version, location: { kind: "workbook" },
-                  attachment: { id: attachment.id, sha256: attachment.sha256, priorSelectedVersionId: entry.state.selectedVersionId } },
-                  label: `Changed the saved revision of ${entry.name}`, before: String(entry.version), after: String(saved.version) };
-              }
-              case "rename-version": {
-                const version = namedVersion(context, entry, change.version), name = text();
-                const prior = versionName(version.name);
-                requireRequest(target => editValueSpellings(name).map(value => `rename version ${prior} of ${target} to ${value}`));
-                return local({ kind: "rename-version", versionId: version.id, name }, `Renamed a version of ${entry.name}`,
-                  version.name, name, version.name, name, { kind: "version", versionId: version.id });
-              }
-              case "use-version": {
-                const version = namedVersion(context, entry, change.version);
-                const name = versionName(version.name);
-                requireRequest(target => [`use version ${name} of ${target}`]);
-                const selected = entry.state.versions.find(row => row.id === entry.state.selectedVersionId);
-                if (selected === undefined) throw new Error("assistant-edit-workbook-selected-version-missing");
-                return local({ kind: "use-version", versionId: version.id }, `Changed the version of ${entry.name}`,
-                  selected.id, version.id, selected.name, version.name);
+                  attachment: { id: attachment.id, sha256: attachment.sha256, priorWorkbook } },
+                  label: `Changed the contents of ${entry.name}`, before: "Previous contents", after: "Attachment contents" };
               }
               case "set-cell": {
                 const source = text();

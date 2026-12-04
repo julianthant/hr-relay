@@ -11,6 +11,7 @@ import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflo
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { HASH_A, HASH_B, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
+import type { LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 
@@ -110,7 +111,8 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
     const run = h.database.authority.runs.get(runId);
     assert.ok(run !== undefined);
     const writer = startLogWriter({ statePath: join(h.stateRoot, "state.db"), root: h.stateRoot, onFault: () => {} });
-    const unbind = h.database.bindLogPublisher(writer.publish);
+    const published: LogMutation[] = [];
+    const unbind = h.database.bindLogPublisher(mutation => { published.push(mutation); writer.publish(mutation); });
     try {
       await writer.ready;
       const repository = h.database.authority.timelineEvents, { envelope } = run;
@@ -121,7 +123,7 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
       createDebugEventWriter({ repository, clock: h.clock, build: "test" }).emit({
         category: "worker", phase: "settled", area: "deletion-test", correlationId: "9b49cef9-694a-4d00-b65c-8d60dd6f6cff",
       }, { kind: "run", runId: envelope.runId }, envelope.workflow);
-      const savedNote = repository.page({ runId, limit: 10 }).find(row => row.payload.kind === "note");
+      const savedNote = published.flatMap(mutation => mutation.kind === "append" ? [mutation.record] : []).find(record => record.payload.kind === "note");
       assert.ok(savedNote !== undefined);
       await writer.flush();
       using timeline = new DatabaseSync(join(h.stateRoot, "timeline.db"), { readOnly: true });
@@ -134,7 +136,7 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
       assert.equal(debug.all(runId).length, 1);
       const result = h.kernel.execute(runCommand("delete", runId, settle(h, runId)));
       assert.equal(result.state, "applied");
-      writer.publish({ kind: "append", row: savedNote });
+      writer.publish({ kind: "append", record: savedNote });
       await writer.flush();
       assert.deepEqual([notes.all(runId), index.all(), debug.all(runId)], [[], [], []]);
     } finally {

@@ -34,6 +34,16 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
   scrolls below that size. No mobile layouts, touch styling or phone test variants. Keep zoom
   behavior and full keyboard access.
 
+## Component shape
+
+- Limit each component to 8 direct hook calls and 10 distinct props. Count locally declared and
+  inherited props, excluding props declared by external libraries.
+- Keep JSX depth at or below 6, with the outer element at depth zero. Define components at module
+  level. Keep `.tsx` value exports to components.
+- Follow the [root code-shape rules](../../AGENTS.md#code-shape) for file and function size.
+  Use the [shape lint config](../../.oxlintrc.shape.json) for JSX and component exports and the
+  [shape arms](../../tests/architecture/tooling/helpers/shape-arms.ts) for hook and prop budgets.
+
 ## Before a change
 
 Use `/ui`. Keep absent product features absent unless assigned; the dashboard contract owns that scope.
@@ -72,7 +82,7 @@ judging a visual difference.
 
 ## Checks
 
-- Follow the [root test path](../../AGENTS.md#checks) for runner placement and slots.
+- Follow the [root test instructions](../../AGENTS.md#testing-instructions) for runner placement and slots.
 - Prove dashboard behaviour with Vitest unit/integration tests, the `tests/smoke/` browser suite
   and `/verify` browser checks.
 - Add browser coverage as `tests/smoke/*.smoke.ts` on the seeded backend, through the fixtures and

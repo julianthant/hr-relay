@@ -18,6 +18,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { happySessionHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 
 for (const failure of ["none", "artifact", "artifact-and-close"] as const) it(`owns every bound worker startup stage with ${failure} failure`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
@@ -58,6 +59,7 @@ for (const failure of ["none", "artifact", "artifact-and-close"] as const) it(`o
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(store);
         database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, store);
+        bindFixtureLogQueue(database);
         return database;
       },
       closeDatabase: database => {

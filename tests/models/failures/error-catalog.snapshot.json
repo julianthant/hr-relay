@@ -64,7 +64,7 @@
   {"code":"ASSISTANT_SUBJECT_REQUIRED","text":"Select one person before preparing a proposal.","parameterKeys":[]},
   {"code":"ASSISTANT_UNAVAILABLE","text":"The assistant is not available right now. Try again later.","parameterKeys":[]},
   {"code":"ASSISTANT_UNCLASSIFIED","text":"The assistant cannot do this action. Nothing was done.","parameterKeys":[]},
-  {"code":"ASSISTANT_UNDO_PRIOR_UNPROVED","text":"Not undone: the previous version could not be verified.","parameterKeys":[]},
+  {"code":"ASSISTANT_UNDO_PRIOR_UNPROVED","text":"Not undone: the previous spreadsheet contents could not be verified.","parameterKeys":[]},
   {"code":"ASSISTANT_UNDO_STALE","text":"Not undone: changed since.","parameterKeys":[]},
   {"code":"ASSISTANT_UNKNOWN_NOT_REPLAYABLE","text":"An unclear result cannot be repeated. Check it before doing more.","parameterKeys":[]},
   {"code":"ASSISTANT_USAGE_LIMIT","text":"Your ChatGPT messages are used up for now. Try again later.","parameterKeys":[]},

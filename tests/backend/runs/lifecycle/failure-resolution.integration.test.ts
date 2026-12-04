@@ -7,11 +7,11 @@ import { NOW,failure,id,terminalizeFixtureFailure } from "../../../support/helpe
 import { resolutionCommand,resolutionFixture,resolutionKernel } from "../../../support/helpers/failure-resolution/fixtures.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
-function snapshot(f: Awaited<ReturnType<typeof resolutionFixture>>, excludeHttpDiagnostics = false) {
+function snapshot(f: Awaited<ReturnType<typeof resolutionFixture>>) {
   const sql = new DatabaseSync(f.path);
-  try { return JSON.stringify({ ...(excludeHttpDiagnostics ? {} : { generation: f.db.getMeta().authorityGeneration }),
-    tables: Object.fromEntries(["runs", "run_failures", "commands", "command_audits", "timeline_events", "run_receipts"]
-      .map(table => [table, sql.prepare(`SELECT * FROM ${table}${excludeHttpDiagnostics && table === "timeline_events" ? " WHERE kind <> 'debug'" : ""} ORDER BY 1`).all()])) }); }
+  try { return JSON.stringify({ generation: f.db.getMeta().authorityGeneration,
+    tables: Object.fromEntries(["runs", "run_failures", "commands", "command_audits", "run_evidence", "run_receipts"]
+      .map(table => [table, sql.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()])) }); }
   finally { sql.close(); }
 }
 
@@ -94,7 +94,7 @@ describe("D resolution command authority", () => {
       const prior = JSON.parse(original) as { generation: number; tables: Record<string, unknown[]> };
       const after = JSON.parse(snapshot(f)) as { generation: number; tables: Record<string, unknown[]> };
       assert.equal(after.generation, prior.generation + 1);
-      for (const table of ["runs", "run_failures", "command_audits", "timeline_events", "run_receipts"]) assert.deepEqual(after.tables[table], prior.tables[table]);
+      for (const table of ["runs", "run_failures", "command_audits", "run_evidence", "run_receipts"]) assert.deepEqual(after.tables[table], prior.tables[table]);
       assert.equal(after.tables.commands.length, prior.tables.commands.length + 1);
       assert.equal(f.db.authority.commands.get(command.commandId)?.commandId, command.commandId);
       assert.equal(f.db.authority.commandAudits.findByCommand(command.commandId), undefined);
@@ -114,7 +114,7 @@ describe("D resolution command authority", () => {
         const prior = JSON.parse(before) as { generation: number; tables: Record<string, unknown[]> };
         const after = JSON.parse(snapshot(f)) as { generation: number; tables: Record<string, unknown[]> };
         assert.equal(after.generation, prior.generation + 2);
-        for (const table of ["runs", "run_failures", "timeline_events", "run_receipts"]) assert.deepEqual(after.tables[table], prior.tables[table]);
+        for (const table of ["runs", "run_failures", "run_evidence", "run_receipts"]) assert.deepEqual(after.tables[table], prior.tables[table]);
         assert.equal(after.tables.commands.length, prior.tables.commands.length + 1);
         assert.equal(after.tables.command_audits.length, prior.tables.command_audits.length + 1);
         before = snapshot(f);

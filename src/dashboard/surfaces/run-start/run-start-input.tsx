@@ -19,7 +19,7 @@ export function RunStartInput({
   workflow, workflowId, inputRun, pdfSurface, pdfInput, draft: { text, referenceDrafts, referenceSelections, selectedWorkbookRows },
   typedValues, typedInputRef, preview, busy, sending, recovery, update, referencesOnly = false,
   spreadsheets: { library, selectedWorkflow, workbookCheck, requiredTypes, compatibilityMissing, referenceSources, checkSheets, versionSources },
-  savedRows: { rowCapability, rowLibrary, rowVersion, workbookRows, rowSource, rowSelectionFresh, rowChoices },
+  savedRows: { rowCapability, rowLibrary, workbookRows, rowSource, rowSelectionFresh, rowChoices },
 }: {
   workflow: RunStartWorkflow | undefined;
   workflowId: string;
@@ -44,7 +44,6 @@ export function RunStartInput({
   const checkHandlers = {
     onAdd: (libraryId: string) => { const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
       if (sheet !== undefined) update(current => launchDraft.pickCheck(current, libraryId, { versionId: sheet.versionId, sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
-    onVersion: (libraryId: string, versionId: string) => update(current => launchDraft.pickCheck(current, libraryId, { versionId, sheetIds: [] })),
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
       return pick === undefined ? current : launchDraft.pickCheck(current, libraryId, { versionId: pick.versionId, sheetIds });
@@ -66,13 +65,15 @@ export function RunStartInput({
       const sheetOptions = versionSources.state === 'ready' ? versionSources.sources : [];
       const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
       const sheets = library.catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned,
-        versions: entry.state.versions.map((version, index) => ({ id: version.id, savedAt: version.savedAt, name: version.name || `v${entry.state.versions.length - index}` })), currentVersionId: entry.state.selectedVersionId, worksheets: referenceSources.filter(source => source.libraryId === entry.libraryId).map(source => source.sheetName) }));
+        worksheets: referenceSources.filter(source => source.libraryId === entry.libraryId).map(source => source.sheetName) }));
       return <RunSpreadsheets key={typeId} check={check !== undefined && checkSheets.length > 0 ? check : undefined} busy={library.catalogRefreshing || library.compatibility === undefined} locked={referencesLocked} catalogError={library.catalogError}
         onRefresh={() => void library.adapter.refreshCatalog()} inspectWorksheets={referencesOnly}
-        reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets, chosenLibraryId: draft?.libraryId, chosenVersionId: draft?.versionId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
+        reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets, chosenLibraryId: draft?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
           worksheets: sheetOptions.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })), worksheetsState: versionSources.state, worksheetsError: versionSources.error,
-          onPick: (libraryId, versionId) => update(current => launchDraft.pickReference(current, typeId, libraryId, versionId)),
-          onVersion: versionId => update(current => launchDraft.pickReferenceVersion(current, typeId, versionId)),
+          onPick: libraryId => {
+            const entry = library.catalog.find(candidate => candidate.libraryId === libraryId);
+            if (entry !== undefined) update(current => launchDraft.pickReference(current, typeId, libraryId, entry.state.selectedVersionId));
+          },
           onWorksheets: sheetIds => {
             const sources = sheetOptions.filter(candidate => sheetIds.includes(candidate.sheetId));
             const [source] = sources;
@@ -103,9 +104,9 @@ export function RunStartInput({
                         {referenceControls([rowCapability.typeId], true)}
                         {library.catalogRefreshing && <p role="status">Refreshing reference data. Row selection is disabled.</p>}
                         {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
-                        {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}${rowVersion === undefined ? "" : ` (${rowVersion.name})`}: ${workbookRows.error}`} action={{ label: "Refresh reference data", disabled: sending, onClick: () => void library.adapter.refreshCatalog() }} />}
+                        {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`} action={{ label: "Refresh reference data", disabled: sending, onClick: () => void library.adapter.refreshCatalog() }} />}
                         {!rowSelectionFresh && <Banner tone="warning" title="Previous row selection"><p>Selected rows are out of date.</p><Button variant="secondary" disabled={sending} onClick={() => update(launchDraft.clearWorkbookRows)}>Clear previous row selection</Button></Banner>}
-                        {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This version has only headers." />}
+                        {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This spreadsheet has only headers." />}
                         {rowChoices.length > 0 && <Table label="Saved spreadsheet rows"><THead><TR><TH>Select</TH><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rowChoices.map(choice => {
                           const selected = selectedWorkbookRows?.choices.some(row => row.sheetId === choice.sheetId && row.rowId === choice.rowId) ?? false;
                           const label = `${choice.sourceLabel}: ${choice.key.state === "available" ? choice.key.value : WORKBOOK_ROW_UNAVAILABLE_TEXT[choice.key.reason]}`;

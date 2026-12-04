@@ -30,7 +30,7 @@ const upgrade = (database: DatabaseSync) => applyAuthorityMigrationsAfter(databa
 
 it('is schema version 36, under the current schema 56, and adds no table', () => {
   expect(WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version).toBe(36);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(56);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(57);
   expect(migrationTableNames(36)).toEqual(migrationTableNames(35));
 });
 

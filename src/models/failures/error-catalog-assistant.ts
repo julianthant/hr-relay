@@ -38,7 +38,7 @@ export const ASSISTANT_ERRORS = Object.freeze({
   ASSISTANT_VALUE_NEEDS_SOURCE: catalogEntry("Provide the exact value or a source for it.", EmptyParametersSchema),
   ASSISTANT_EDIT_STALE: catalogEntry("This changed since I read it. Ask again to use the current value.", EmptyParametersSchema),
   ASSISTANT_UNDO_STALE: catalogEntry("Not undone: changed since.", EmptyParametersSchema),
-  ASSISTANT_UNDO_PRIOR_UNPROVED: catalogEntry("Not undone: the previous version could not be verified.", EmptyParametersSchema),
+  ASSISTANT_UNDO_PRIOR_UNPROVED: catalogEntry("Not undone: the previous spreadsheet contents could not be verified.", EmptyParametersSchema),
   ASSISTANT_EDIT_REFUSED: catalogEntry("Relay could not apply this edit.", EmptyParametersSchema),
   ASSISTANT_WATCH_TARGET_REQUIRED: catalogEntry("Which run or batch should I watch or unwatch?", EmptyParametersSchema),
   ASSISTANT_SPREADSHEET_REFUSED: catalogEntry("Spreadsheets refused this change. Review the workbook there.", EmptyParametersSchema),

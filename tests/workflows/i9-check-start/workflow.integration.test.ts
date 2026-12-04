@@ -13,6 +13,7 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildRunLogsWhole } from "../../../src/backend/runs/queries/run-logs.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
@@ -299,6 +300,11 @@ describe("an I-9 dry run previews the workbook and leaves every local output unt
   });
 });
 
+function readFixtureTimeline(f: Awaited<ReturnType<ReturnType<typeof createI9CheckStartWorld>["fixture"]>>) {
+  const { reader, close } = bindFixtureLogFiles(f.database, f.harness.authority.profile);
+  return { timeline: { ...f.database.authority.timelineEvents, ...reader }, [Symbol.dispose]: close };
+}
+
 describe("I-9 Check Start omissions", () => {
   const world = createI9CheckStartWorld();
   afterEach(world.cleanup);
@@ -307,14 +313,15 @@ describe("I-9 Check Start omissions", () => {
     const f = await world.fixture({ dryRun: true, selection: { selectedStepKeys: [],
       stepOmissions: ["documents", "roster-reference", "retention", "publication"].map(step => ({ step, facts: {} })) } });
     const { database, clock, root: { descriptor } } = f;
+    using logs = readFixtureTimeline(f);
     const { run } = await f.canonical.execute(f.run, new AbortController().signal);
     assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
     const runId = run.envelope.runId, reader = f.canonical.lifecycle, stateRoot = f.harness.authority.stateRoot;
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+    const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
     projection.ingestFromTimeline();
-    const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+    const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
     const preview = buildRunLogsWhole(deps, runId, projection.runFold(runId), run).payload.dryRunPreview;
     assert.ok(preview?.state === "available");
     expect(preview.stages.find(stage => stage.id === "save-workbook")).toMatchObject({ state: "skipped", detail: "required-evidence-unavailable" });
@@ -332,6 +339,7 @@ describe("I-9 Check Start omissions", () => {
       stepOmissions: omitted.map(key => ({ step: key, facts: {} })),
     } });
     const { root: { descriptor }, database, run: queued, clock } = f;
+    using logs = readFixtureTimeline(f);
     const runId = queued.envelope.runId;
     if (review) for (let i = 0; i < 2; i++) {
       const reviewing = await f.canonical.execute(queued, signal);
@@ -367,10 +375,10 @@ describe("I-9 Check Start omissions", () => {
     const reader = f.canonical.lifecycle;
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
     const stateRoot = f.harness.authority.stateRoot;
-    const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+    const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
     projection.ingestFromTimeline();
-    const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+    const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
     const detail = buildRunDetail(deps, runId);
     const publicationStep = detail.timeline.steps?.find(entry => entry.key === "publication");
     assert.ok(publicationStep);

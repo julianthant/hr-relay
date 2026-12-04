@@ -10,12 +10,22 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
-      "private": ["src/backend/storage/admission/installation/control-files.ts"],
+      "private": ["src/backend/storage/admission/installation/**"],
       "privateImporters": [
         "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-files.ts",
+        "src/backend/storage/admission/installation/control-upgrade-receipt.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/installation-types.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
         "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts",
+        "src/backend/storage/admission/installation/registry-file-witness.ts",
         "src/backend/storage/admission/installation/root-ownership.ts"
       ],
       "frozenImports": []
@@ -23,8 +33,90 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/authority-restore-evidence.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/installation-types.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/authority-restore-lease.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-files.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-files.ts",
+        "src/backend/storage/admission/installation/control-upgrade-receipt.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts",
+        "src/backend/storage/admission/installation/registry-file-witness.ts",
+        "src/backend/storage/admission/installation/root-ownership.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-upgrade-files.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-upgrade-receipt.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/control-upgrade-files.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-upgrade-source.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/installation/fixed-layout-publication.ts"],
       "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/installation-types.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -43,8 +135,60 @@
       "private": ["src/backend/storage/admission/installation/locator-records.ts"],
       "privateImporters": [
         "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-files.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
-        "src/backend/storage/admission/installation/lease-custody.ts"
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts",
+        "src/backend/storage/admission/installation/registry-file-witness.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-control-formats.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-receipt.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-registry-evidence.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts",
+        "src/backend/storage/admission/installation/registry-file-witness.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-registry-proof.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/registry-file-witness.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/control-upgrade-files.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts"
       ],
       "frozenImports": []
     },
@@ -56,7 +200,8 @@
         "src/backend/storage/admission/installation.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
-        "src/backend/storage/admission/installation/locator-records.ts"
+        "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/registry-file-witness.ts"
       ],
       "frozenImports": []
     },
@@ -64,7 +209,10 @@
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-timeline-fold.ts"],
-      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-logs.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -73,9 +221,19 @@
       "private": ["src/backend/runs/projections/run-queue-projection/**"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-logs.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-rows.ts"
+        "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-worker-authority.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts"
       ],
       "frozenImports": []
     },
@@ -95,7 +253,11 @@
       "private": ["src/backend/runs/projections/run-queue-projection/projection-row-reads.ts"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-rows.ts"
+        "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts"
       ],
       "frozenImports": []
     },
@@ -103,6 +265,87 @@
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-queue-projection/projection-rows.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-activity.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-day-builder.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection/projection-day-cache.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-day-cache.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-day-reads.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection/projection-day-builder.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-logs.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-worker-authority.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-background-poll.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": [
+        "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
       "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
       "frozenImports": []
     },
@@ -527,8 +770,16 @@
         "tests/architecture/logs/helpers/redaction-surface-audit.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/assistant-surfaces.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/command-result-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/notification-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/operator-administration-surfaces.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/queue-stream-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/reporting-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/run-detail-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/run-evidence-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/run-start-surfaces.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/workbook-intake-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/workflow-definition-surfaces.ts",
         "tests/architecture/logs/helpers/run-panel-leaf-origins.ts"
       ],
       "frozenImports": []
@@ -539,6 +790,7 @@
       "private": ["tests/architecture/logs/helpers/redaction-surface-audit/schema-leaves.ts"],
       "privateImporters": [
         "tests/architecture/logs/helpers/redaction-surface-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/notification-surfaces.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/served-settings-audit.ts",
         "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",

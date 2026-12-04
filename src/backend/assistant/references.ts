@@ -1,5 +1,5 @@
 /** Opaque `[[K<n>.g<generation>]]` references: the model sees tokens, never the personal values behind them. */
-export const ASSISTANT_REFERENCE_KINDS = ["P", "E", "R", "N", "S", "A", "T", "V", "U", "X"] as const;
+export const ASSISTANT_REFERENCE_KINDS = ["P", "E", "R", "N", "S", "A", "T", "U", "X"] as const;
 export type AssistantReferenceKind = typeof ASSISTANT_REFERENCE_KINDS[number];
 export interface AssistantReferenceEntry {
   readonly kind: AssistantReferenceKind;
@@ -15,9 +15,9 @@ export class AssistantReferenceError extends Error {
   constructor(readonly reason: "reference-unknown" | "reference-expired" | "reference-kind" | "reference-limit") { super(reason); this.name = "AssistantReferenceError"; }
 }
 
-const TOKEN = /\[\[([PERNSATVUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]/gu;
+const TOKEN = /\[\[([PERNSATUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]/gu;
 const TOKEN_SHAPED = /\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/gu;
-const EXACT_TOKEN = /^\[\[([PERNSATVUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]$/u;
+const EXACT_TOKEN = /^\[\[([PERNSATUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]$/u;
 const MAX_ENTRIES = 500;
 
 export function createAssistantReferenceTable(generation: number) {

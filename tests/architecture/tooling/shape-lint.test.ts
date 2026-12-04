@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,6 +7,7 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import { developmentRatchetBase, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { SHAPE_ARM_RULES } from "./helpers/shape-arms.js";
 import {
   auditShapeBaseline,
   auditShapeRatchet,
@@ -39,7 +41,8 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
   const base = parseShapeBaseline(git(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8"));
   const priorRules = configuredRules(git(["show", `${commit}:${SHAPE_LINT_CONFIG}`]).toString("utf8"));
   const currentRules = configuredRules(readFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), "utf8"));
-  const introduced = [...currentRules].filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
+  const introduced = [...currentRules, ...Object.values(SHAPE_ARM_RULES)]
+    .filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
   if (introduced.length === 0) return base;
 
   // New rules freeze findings from development under the candidate config.
@@ -58,14 +61,26 @@ describe("shape lint", () => {
     assert.deepEqual(violations, [], violations.join("\n"));
   });
 
-  it("reports each enabled rule through the pinned Oxlint config", () => {
+  it("reports each enabled shape rule through the frozen-count audit", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-shape-lint-"));
     const codeLine = "  run();\n";
     const ignoredLines = "\n  // Comment-only line.\n";
     const nestedCallbacks = "run(() => run(() => run(() => {})))";
     const longTest = `import { it } from "vitest";\nit("allows a long nested callback", () => {\n${codeLine.repeat(48)}  ${nestedCallbacks};\n});`;
+    const imports = Array.from({ length: 20 }, (_, index) => `import { dep${index} } from "./dep-${index}.js";`).join("\n");
+    const extraImport = `\nimport { extra, type ExtraOptions } from "./extra.js";`;
+    const typeImports = `\nimport type { A } from "./a.js";\nimport { type B } from "./b.js";`;
+    const exports = Array.from({ length: 16 }, (_, index) => `export const value${index} = ${index};`).join("\n");
     const fixtures = {
       "src/default-export.ts": "export default 1;",
+      "src/import-fan-out.ts": imports + extraImport,
+      "src/import-fan-out-at-limit.ts": `${imports}${typeImports}\nimport { second } from "./dep-0.js";`,
+      "src/backend/app/composition/import-fan-out.ts": imports + extraImport,
+      "src/value-exports.ts": exports,
+      "src/run-types.ts": "export type Run = string;",
+      "scripts/import-fan-out.ts": imports + extraImport,
+      "docs/español/types.md": "",
+      "tests/utils.test.ts": "",
       "scripts/BadName.ts": "export const goodName = 1;",
       "tests/focused.test.ts": `import { it } from "vitest"; it.only("focused", () => {});`,
       "tests/duplicate.test.ts": `import { it } from "vitest"; it("same", () => {}); it("same", () => {});`,
@@ -89,6 +104,7 @@ describe("shape lint", () => {
       "fast-duo/BadName.ts": "export default 1;",
     };
     try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
       copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
       for (const [file, source] of Object.entries(fixtures)) {
         const path = join(root, file);
@@ -102,10 +118,58 @@ describe("shape lint", () => {
         "eslint/max-lines-per-function: src/long-factory.ts has no baseline entry (found 1).",
         "eslint/max-nested-callbacks: src/deep-callbacks.ts has no baseline entry (found 1).",
         "eslint/max-params: tests/params.test.ts has no baseline entry (found 1).",
+        "import/max-dependencies: src/import-fan-out.ts has no baseline entry (found 1).",
         "import/no-default-export: src/default-export.ts has no baseline entry (found 1).",
+        "shape/generic-file-name: docs/español/types.md has no baseline entry (found 1).",
+        "shape/generic-file-name: tests/utils.test.ts has no baseline entry (found 1).",
+        "shape/value-exports: src/value-exports.ts has no baseline entry (found 1).",
         "unicorn/filename-case: scripts/BadName.ts has no baseline entry (found 1).",
         "vitest/no-focused-tests: tests/focused.test.ts has no baseline entry (found 1).",
         "vitest/no-identical-title: tests/duplicate.test.ts has no baseline entry (found 1).",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces the React shape rules only in the Dashboard", () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
+    const hooks = "useState(); ";
+    const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
+    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
+    const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
+    const fixtures = {
+      "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,
+      "prop-contract.ts": `export interface PropContract { ${props} }`,
+      "prop-budget.tsx": `import type { PropContract } from "./prop-contract.js";
+        export const Panel = (props: PropContract & { k: string }) => <div />;`,
+      "inherited-library-props.tsx": `import type { LibraryProps } from "fixture-lib";
+        import type { PropContract } from "./prop-contract.js";
+        type Props = PropContract & LibraryProps;
+        export const Panel = (props: Props) => <div />;`,
+      "jsx-depth.tsx": `export const Panel = () => ${view(7)};`,
+      "nested-component.tsx": "export function Parent() { function Child() { return <div />; } return <Child />; }",
+      "constant-export.tsx": "export const value = 1; export const Panel = () => <div />;",
+      "at-limit.tsx": `export function Panel(props: { ${props} }) { ${hooks.repeat(8)}return ${view(6)}; }`,
+      "other-functions.tsx": `function BuildCallback() { ${hooks.repeat(9)}return () => <div />; }
+        export function Panel() { const callback = () => { ${hooks.repeat(9)} }; return <button onClick={callback} />; }`,
+    };
+    try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
+      const library = join(root, "node_modules", "fixture-lib");
+      mkdirSync(library, { recursive: true });
+      writeFileSync(join(library, "index.d.ts"), "export interface LibraryProps { libraryOnly: string }");
+      for (const folder of ["src/dashboard", "src/dashboard-other", "scripts", "tests", "electron"]) {
+        mkdirSync(join(root, folder), { recursive: true });
+        for (const [file, source] of Object.entries(fixtures)) writeFileSync(join(root, folder, file), source);
+      }
+      assert.deepEqual(auditShapeBaseline(runShapeLint(root), {}), [
+        "react/jsx-max-depth: src/dashboard/jsx-depth.tsx has no baseline entry (found 1).",
+        "react/no-unstable-nested-components: src/dashboard/nested-component.tsx has no baseline entry (found 1).",
+        "react/only-export-components: src/dashboard/constant-export.tsx has no baseline entry (found 1).",
+        "shape/component-hooks: src/dashboard/hook-budget.tsx has no baseline entry (found 1).",
+        "shape/component-props: src/dashboard/prop-budget.tsx has no baseline entry (found 1).",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });

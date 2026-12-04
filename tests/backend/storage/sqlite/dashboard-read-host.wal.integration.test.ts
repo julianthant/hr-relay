@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
-import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
 import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -33,9 +33,7 @@ it("checks WAL size after a write and skips idle ticks", async () => {
     vi.advanceTimersByTime(POLICY.minRetryMs * 8);
     assert.equal(walChecks(), baseline);
 
-    createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({
-      workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "write while idle",
-    });
+    commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
     const afterWrite = walChecks();
     await vi.waitFor(() => assert.ok(walChecks() > afterWrite));
   } finally {
@@ -54,7 +52,6 @@ async function walHost(checkpoint: typeof POLICY = POLICY, withSearch = false) {
   const wal = `${fixture.path}-wal`;
   const walBytes = () => { try { return statSync(wal).size; } catch { return 0; } };
   let peak = 0;
-  const notes = createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock });
   /**
    * A continuous peer writer on the main connection, one commit per tick at up to WRITER_COMMITS_PER_SECOND, sampling the
    * WAL after each commit. It shares the host's thread, so it never commits in a burst. A held read keeps the WAL from
@@ -66,8 +63,8 @@ async function walHost(checkpoint: typeof POLICY = POLICY, withSearch = false) {
     const timer = setInterval(() => {
       if (written >= limit) return;
       const startedAt = systemClock.nowMs();
-      notes.emitNote({ workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step",
-        message: `peer write ${String(++written)} ${"x".repeat(512)}` });
+      commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
+      written += 1;
       ticks.push({ startedAt, finishedAt: systemClock.nowMs() });
       peak = Math.max(peak, walBytes());
     }, 1_000 / WRITER_COMMITS_PER_SECOND);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
-import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadReply } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { prepareReadLaneStart, type ReadLaneName } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
@@ -169,8 +169,7 @@ it("runs a queued checkpoint first, then the interactive request before the back
   try {
     await until(() => existsSync(join(dir, "started")));
     const before = lanes.status().checkpoints.length;
-    createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-      address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "grow the write-ahead log" });
+    commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
     // Keep the lane held until the asynchronous WAL watcher posts the checkpoint.
     await until(() => postMessage.mock.calls.some(call => checkpointPost.safeParse(call).success));
     const scan = lanes.read(laneBackground, { tag: "scan", ms: 0 });
@@ -211,8 +210,7 @@ it("holds a checkpoint until the other lane's running read ends, so the checkpoi
   // The search lane holds its read snapshot for 300 ms; a TRUNCATE run beside it would report busy.
   const search = lanes.read(laneSearch, { tag: "search", ms: 300 });
   await new Promise(resolve => setTimeout(resolve, 50));
-  createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-    address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "grow the write-ahead log beside a search" });
+  commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
   const before = lanes.status().checkpoints.length;
   const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
   await Promise.all([run(search), run(click)]);
@@ -247,8 +245,7 @@ it("truncates at the boundary between a running Search read and its queued succe
   postSearch(1, first.dir);
   await until(() => existsSync(join(first.dir, "started")));
   postSearch(2, next.dir);
-  createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-    address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "grow the WAL while Search is busy" });
+  commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
   const wal = `${fixture.path}-wal`;
   assert.ok(statSync(wal).size > 0);
 

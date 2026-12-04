@@ -101,7 +101,7 @@ describe("native terminal run deletion", () => {
     });
     expect(f.db.prepare("SELECT * FROM runs").all()).toEqual([]);
     expect(f.db.prepare("SELECT * FROM run_checkpoints").all()).toEqual([]);
-    expect(f.db.prepare("SELECT * FROM timeline_events").all()).toEqual([]);
+    expect(f.db.prepare("SELECT * FROM run_evidence").all()).toEqual([]);
     expect(f.db.prepare("SELECT * FROM deleted_runs").all()).toHaveLength(2);
     expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });

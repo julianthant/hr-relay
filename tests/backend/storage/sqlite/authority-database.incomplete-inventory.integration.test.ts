@@ -1,7 +1,8 @@
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
@@ -88,6 +89,8 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
     try { initialize(database); } finally { database.close(); }
     const before = readFileSync(f.databasePath);
     await convertHistoricalIncompleteProfileFixture(f);
+    const sidecars = [join(f.profileRoot, "timeline.db"), join(f.profileRoot, "dashboard.db")];
+    const sidecarBytes = sidecars.map(path => readFileSync(path));
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const child = machine.forStoppedIncompleteProfileInventory(f.profileId);
@@ -100,10 +103,17 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
         }
         assert.equal(inventory.artifactReferenceCount, 0);
       } finally { child.release(); }
+      const dashboard = join(f.profileRoot, "dashboard.db"), displaced = join(f.workspace, "displaced-dashboard.db");
+      renameSync(dashboard, displaced);
+      try {
+        await assert.rejects(machine.reclassifyIncompleteProfileAsDraft(f.profileId), /authority-backup-source-missing|log-database-file-unsafe/u);
+        assert.equal(machine.readProfileRegistry().profiles.length, 1);
+      } finally { renameSync(displaced, dashboard); }
       await machine.reclassifyIncompleteProfileAsDraft(f.profileId);
       assert.equal(machine.readProfileRegistry().profiles.length, 0);
     } finally { machine.release(); }
     assert.deepEqual(readFileSync(f.databasePath), before);
+    assert.deepEqual(sidecars.map(path => readFileSync(path)), sidecarBytes);
   } finally { await f.close(); }
 });
 

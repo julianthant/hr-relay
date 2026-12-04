@@ -11,7 +11,7 @@ Read [the architecture](../../docs/ARCHITECTURE.md) and
   validated proposal only after explicit operator confirmation. Give the assistant no arbitrary
   backend, shell, HTTP or credential access, gate approval or safety bypass. Allow no other agent
   or external API access.
-- Limit product AI to OCR and the dashboard assistant through the operator's ChatGPT subscription.
+- Limit product AI to OCR and the dashboard assistant through the operator's ChatGPT subscription or, on development and staging copies, the operator's selected OpenAI API key.
   Connect Settings with OpenAI's open-source "Sign in with ChatGPT" flow: OAuth with PKCE, a
   loopback redirect and the Responses API. Store tokens only in the local credential store.
   Add no other AI provider.
