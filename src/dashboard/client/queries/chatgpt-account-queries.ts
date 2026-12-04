@@ -1,8 +1,7 @@
-import { ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
+import { AssistantAccessViewSchema, AssistantAccessChangeSchema, type AssistantAccessView, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
   ChatGptOcrTestResultSchema, ChatGptSignInCompletionSchema, ChatGptSignInRequestSchema, ChatGptSignOutResultSchema, ChatGptSignInStartResultSchema,
   type ChatGptSignInRequest } from "../../../models/dashboard/chatgpt-account.js";
 import type { z } from "zod";
-import { AssistantAccessViewSchema, AssistantAccessChangeSchema, type AssistantAccessView } from "../../../models/dashboard/assistant/shared.js";
 import type { DashboardTransport } from "../transport.js";
 import { parseOrThrow } from "./query-parse.js";
 import { schemaError } from "../errors.js";

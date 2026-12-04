@@ -5,8 +5,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { ChatGptAccountError, type ChatGptAccountService, type ChatGptAuthorization } from "../../../accounts/chatgpt-account-service.js";
 import { ChatGptCredentialError } from "../../../storage/configuration/chatgpt-credential-repository.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantAccessView } from "../../../../models/dashboard/assistant/shared.js";
-import { ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
+import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantAccessView, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
   ChatGptOcrTestResultSchema, ChatGptSignInCompletionSchema, ChatGptSignOutResultSchema, ChatGptSignInRequestSchema, ChatGptSignInStartResultSchema,
   type ChatGptAccountStatus, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
 import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
@@ -77,11 +76,11 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
   app.post("/api/v1/settings/chatgpt-account/assistant-access", async c => {
     c.header("Cache-Control", "no-store");
     if (deps.assistantAccess === undefined) return c.notFound();
-    const invalid = () => c.json(wireError("CHATGPT_AUTH_INVALID", ERROR_CATALOG.CHATGPT_AUTH_INVALID.text, false), 400);
+    const invalid = wireError("CHATGPT_AUTH_INVALID", ERROR_CATALOG.CHATGPT_AUTH_INVALID.text, false);
     let input: unknown;
-    try { input = await c.req.json(); } catch { return invalid(); }
+    try { input = await c.req.json(); } catch { return c.json(invalid, 400); }
     const parsed = AssistantAccessChangeSchema.safeParse(input);
-    if (!parsed.success) return invalid();
+    if (!parsed.success) return c.json(invalid, 400);
     const saved = deps.assistantAccess.set(parsed.data);
     return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
       : c.json(AssistantAccessViewSchema.parse(saved));

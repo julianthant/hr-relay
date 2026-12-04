@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
@@ -10,9 +8,9 @@ import { ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_REQUEST_MAX_BYTES, Assista
   AssistantInferenceResultSchema, AssistantModelCatalogSchema, assistantInputMedia, assistantUserParts,
   type AssistantInferenceRequest, type AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import { AssistantCallUsageSchema } from "../../models/dashboard/assistant-usage.js";
-import { AssistantAccessModeSchema, type AssistantAccessChangeSchema, type AssistantAccessView } from "../../models/dashboard/assistant/shared.js";
+import type { AssistantAccessChangeSchema, AssistantAccessView } from "../../models/dashboard/chatgpt-account.js";
 import { noSymlinkAncestry, readPrivateFile } from "../storage/configuration/credential-safe-file.js";
-import { fsyncPath, replacePrivateFile, writePrivateStage } from "../storage/private-path.js";
+import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ChatGptAccountError, ChatGptDeliveryUncertainError, type ChatGptAccountAuthority,
   type ChatGptAccountService } from "./chatgpt-account-service.js";
 
@@ -27,16 +25,19 @@ type AssistantAccount = Pick<ChatGptAccountService, "inferAssistant" | "listAssi
 type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch };
 type SubscriptionAccount = AssistantAccount & Pick<ChatGptAccountService, "prepareAssistantModelPreference">;
 
-function readKey(path: string): { state: "available"; key: string } | { state: "unavailable" } {
+function readKey(path: string): string | undefined {
   try {
-    if (!noSymlinkAncestry(dirname(path), new Map())) return { state: "unavailable" };
+    if (!noSymlinkAncestry(dirname(path), new Map())) return undefined;
     const file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
-    if (file === undefined || (Number(file.stat.mode) & 0o7777) !== 0o600) return { state: "unavailable" };
+    if (file === undefined) return undefined;
     try {
       const key = parseEnv(file.bytes.toString("utf8"))["OPENAI_API_KEY"];
-      return typeof key === "string" && /^[A-Za-z0-9_-]{16,4096}$/u.test(key) ? { state: "available", key } : { state: "unavailable" };
+      return typeof key === "string" && /^[A-Za-z0-9_-]{16,4096}$/u.test(key) ? key : undefined;
     } finally { file.bytes.fill(0); }
-  } catch { return { state: "unavailable" }; }
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    return undefined;
+  }
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -132,9 +133,9 @@ function inferenceRequest(input: AssistantInferenceRequest, key: string) {
 }
 
 export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): AssistantAccount | undefined {
-  const credential = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
-  if (credential.state === "unavailable") return undefined;
-  const { key } = credential, send = createApiRequest(key, options.fetch ?? fetch);
+  const key = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
+  if (key === undefined) return undefined;
+  const send = createApiRequest(key, options.fetch ?? fetch);
   const authority: ChatGptAccountAuthority = Object.freeze({ revision: null, attemptGeneration: 0, availability: "available" });
   let catalog: AssistantModelCatalog | undefined;
 
@@ -162,15 +163,6 @@ export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {})
       return completedInference(value, request, key);
     },
   });
-}
-
-function saveMode(path: string, choice: AssistantAccessView["mode"]): void {
-  const directory = dirname(path), stage = join(directory, `.${randomUUID()}.tmp`);
-  try {
-    writePrivateStage(stage, Buffer.from(`${JSON.stringify(choice)}\n`));
-    replacePrivateFile(stage, path);
-    fsyncPath(directory);
-  } finally { rmSync(stage, { force: true }); }
 }
 
 type AccessSelection = { account: AssistantAccount; generation: number; assertCurrent(): true };
@@ -222,28 +214,20 @@ async function prepareModelPreference(subscription: SubscriptionAccount, selecti
   };
 }
 
-export function createCopyAssistantAccess(profile: RuntimeProfile, runtime: { stateRoot: string; assertCurrent: () => void },
+export function createCopyAssistantAccess(profile: RuntimeProfile, assertCurrent: () => void,
   subscription: SubscriptionAccount, options?: ApiKeyAccountOptions) {
   if (profile !== "development" && profile !== "staging") return undefined;
-  const { stateRoot, assertCurrent } = runtime;
   assertCurrent();
   const keyAccount = createAssistantApiKeyAccount(options);
-  const path = join(stateRoot, "assistant-access.json");
-  const readMode = () => {
-    const file = readPrivateFile(path, { label: "launcher", maxBytes: 32 });
-    return file === undefined ? "subscription" : AssistantAccessModeSchema.parse(JSON.parse(file.bytes.toString("utf8")));
-  };
-  let mode = readMode(), generation = 0;
+  let mode: AssistantAccessView["mode"] = keyAccount === undefined ? "subscription" : "api-key";
+  let generation = 0;
   const read = (): AssistantAccessView => { assertCurrent(); return { mode, apiKeyAvailable: keyAccount !== undefined }; };
   const set = ({ mode: choice, expectedMode }: z.infer<typeof AssistantAccessChangeSchema>) => {
     assertCurrent();
     if (mode !== expectedMode || choice === "api-key" && keyAccount === undefined) return undefined;
     if (choice !== mode) {
-      try { saveMode(path, choice); }
-      finally {
-        const saved = readMode();
-        if (saved !== mode) { mode = saved; generation++; }
-      }
+      mode = choice;
+      generation++;
     }
     return read();
   };

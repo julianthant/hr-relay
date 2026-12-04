@@ -76,8 +76,3 @@ export const DisplayText = z.string().max(8000);
 export const FailureCode = z.enum(Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]);
 
 export const ReplyLabelSchema = z.string().min(1).max(160);
-
-export const AssistantAccessModeSchema = z.enum(["subscription", "api-key"]);
-export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean() });
-export const AssistantAccessChangeSchema = z.strictObject({ mode: AssistantAccessModeSchema, expectedMode: AssistantAccessModeSchema });
-export type AssistantAccessView = z.infer<typeof AssistantAccessViewSchema>;

@@ -49,10 +49,10 @@ it("keeps the API bearer out of served replies, stored history, logs and diagnos
     composeCopyAccess("development", runtime, subscription, { keyFile, fetch: provider }));
   try {
     await withServedAssistant(async fixture => {
-      const { context, origin, originalFetch, post } = fixture;
+      const { context, origin, originalFetch } = fixture;
       const { runId, bundleId } = seedRunAndBundle(fixture);
-      const choice = await post("settings/chatgpt-account/assistant-access", { mode: "api-key", expectedMode: "subscription" });
-      expect(choice).toEqual({ mode: "api-key", apiKeyAvailable: true });
+      const account = await originalFetch(`${origin}/api/v1/settings/chatgpt-account`);
+      expect(await account.json()).toMatchObject({ assistantAccess: { mode: "api-key", apiKeyAvailable: true } });
       const client = createDashboardClient({ baseUrl: origin });
       expect(await send(clientDoor(client), { message: "Say hello" })).toMatchObject({ state: "refused", code: "ASSISTANT_INVALID" });
       expect(provider).toHaveBeenCalledTimes(2);
@@ -62,7 +62,9 @@ it("keeps the API bearer out of served replies, stored history, logs and diagnos
         expect((await response.text()).includes(key), route).toBe(false);
       }
       const state = context.admission.stateRoot;
-      for (const file of readdirSync(state, { withFileTypes: true, recursive: true }).filter(entry => entry.isFile())) {
+      const files = readdirSync(state, { withFileTypes: true, recursive: true }).filter(entry => entry.isFile());
+      expect(files.map(file => file.name)).not.toContain("assistant-access.json");
+      for (const file of files) {
         expect(readFileSync(join(file.parentPath, file.name)).includes(key), file.name).toBe(false);
       }
     });

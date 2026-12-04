@@ -1,7 +1,6 @@
 import { CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, readWithDeadline } from "../../../client/read-deadline.js";
 import type { ChatGptAccountQueries } from "../../../client/queries/chatgpt-account-queries.js";
-import { ChatGptAuthorizationUrlSchema, type ChatGptAccountState, type ChatGptAccountStatus, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
-import type { AssistantAccessView } from "../../../../models/dashboard/assistant/shared.js";
+import { ChatGptAuthorizationUrlSchema, type AssistantAccessView, type ChatGptAccountState, type ChatGptAccountStatus, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createContext, useSyncExternalStore } from "react";
@@ -118,7 +117,8 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
   let completionController: AbortController | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
-  const nowMs = options.nowMs ?? (() => systemClock.nowMs()), { queryStatus, ...assistantAccess } = createAssistantAccessState(client, () => !disposed, () => notify());
+  const nowMs = options.nowMs ?? (() => systemClock.nowMs());
+  const { queryStatus, ...assistantAccess } = createAssistantAccessState(client, () => !disposed, () => notify());
   const queryAccount = async () => (await queryStatus()).account;
   const current = (request: number) => !disposed && request === epoch;
   /** Reads the stored account, then has the guarded check renew or forget it unless it is signed out or signing in. */

@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, Select, Skeleton, dsIcon } from "../../../ds/ui.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { AssistantAccessModeSchema, type AssistantAccessView } from "../../../../models/dashboard/assistant/shared.js";
+import { AssistantAccessModeSchema, type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
 import { ASSISTANT_API_KEY_UNAVAILABLE, CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort } from "./chatgpt-account-model.js";
 
 const FIT = "[&_.ds-result-row-value]:max-w-full [&_.ds-result-row-value]:min-w-0 [&_.ds-result-row-side]:max-w-full";
@@ -123,7 +123,7 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
             {!signingIn && !erroring && !renewalRefused && (expired || !held && (!connected || plan === "disabled")) && <Button variant="secondary" disabled={pending !== undefined} loading={pending === "sign-in"} onClick={() => { void perform("sign-in"); }}>{expired ? "Reconnect" : signInExpired ? "Sign in" : "Connect"}</Button>}
           </div>} />;
   const accessRow = access === undefined ? null : <ResultRow label="Assistant access"
-    description={<>{!access.apiKeyAvailable && ASSISTANT_API_KEY_UNAVAILABLE}{accessError && <span role="alert" className="block">Couldn’t confirm the change.</span>}</>}
+    description={<>{access.apiKeyAvailable ? "Resets when Relay restarts." : ASSISTANT_API_KEY_UNAVAILABLE}{accessError && <span role="alert" className="block">Couldn’t confirm the change.</span>}</>}
     value={<Select aria-label="Assistant access" value={accessDraft ?? access.mode} disabled={accessDraft !== undefined} onChange={event => {
       const choice = AssistantAccessModeSchema.parse(event.target.value);
       if (choice === access.mode || accessDraft !== undefined || port.chooseAssistantAccess === undefined) return;

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -43,7 +43,7 @@ function routes(access: ReturnType<typeof createCopyAssistantAccess>, account: R
   return app;
 }
 
-it("serves and persists only the copy choice, and changes the next inference account", async () => {
+it("defaults to the API key, switches the next inference account, and resets the choice on restart", async () => {
   const account = subscription(), seen: string[] = [];
   const options = { keyFile, fetch: async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(url instanceof Request ? url.url : url).pathname;
@@ -53,33 +53,37 @@ it("serves and persists only the copy choice, and changes the next inference acc
       id: "key-reply", model, status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Hello" }] }],
     });
   } };
-  const runtime = { stateRoot: directory, assertCurrent() {} };
-  const access = createCopyAssistantAccess("development", runtime, account, options);
+  const assertCurrent = () => {};
+  const access = createCopyAssistantAccess("development", assertCurrent, account, options);
   if (access === undefined) throw new Error("development copy access was refused");
   const app = routes(access, account);
   const choose = (mode: string, expectedMode: string) => app.request(`http://127.0.0.1${accessPath}`, { method: "POST",
     headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "content-type": "application/json" }, body: JSON.stringify({ mode, expectedMode }) });
-  expect((await access.account.inferAssistant(inference)).responseId).toBe("subscription-reply");
-  const authority = await access.account.readAuthority();
-  const selected = await choose("api-key", "subscription");
-  expect(selected.status).toBe(200);
-  expect(await selected.json()).toEqual({ mode: "api-key", apiKeyAvailable: true });
-  expect(access.account.revalidateAuthority(authority)).toBe(false);
+  expect(await (await app.request("/api/v1/settings/chatgpt-account")).json()).toMatchObject({ assistantAccess: { mode: "api-key", apiKeyAvailable: true } });
   expect(await (await app.request("/api/v1/assistant/models")).json()).toEqual({ models: [{ slug: model, displayName: "GPT-fixture" }] });
   expect((await access.account.inferAssistant(inference)).responseId).toBe("key-reply");
-  expect(seen).toEqual(["/v1/models", "/v1/responses"]);
-  expect(createCopyAssistantAccess("development", runtime, account, options)?.read()).toEqual({ mode: "api-key", apiKeyAvailable: true });
-  expect(readFileSync(join(directory, "assistant-access.json"), "utf8")).toBe('"api-key"\n');
-  expect((await choose("subscription", "api-key")).status).toBe(200);
+  const authority = await access.account.readAuthority();
+  const selected = await choose("subscription", "api-key");
+  expect(selected.status).toBe(200);
+  expect(await selected.json()).toEqual({ mode: "subscription", apiKeyAvailable: true });
+  expect(access.account.revalidateAuthority(authority)).toBe(false);
+  expect(await (await app.request("/api/v1/assistant/models")).json()).toEqual(account.readAssistantModels());
   expect((await access.account.inferAssistant(inference)).responseId).toBe("subscription-reply");
-  expect(account.inferAssistant).toHaveBeenCalledTimes(2);
+  expect((await choose("api-key", "api-key")).status).toBe(409);
+  expect(createCopyAssistantAccess("development", assertCurrent, account, options)?.read()).toEqual({ mode: "api-key", apiKeyAvailable: true });
+  expect((await choose("api-key", "subscription")).status).toBe(200);
+  expect((await access.account.inferAssistant(inference)).responseId).toBe("key-reply");
+  expect(access.account.revalidateAuthority(authority)).toBe(false);
+  expect(account.inferAssistant).toHaveBeenCalledTimes(1);
+  expect(seen).toEqual(["/v1/models", "/v1/responses", "/v1/responses"]);
+  expect(readdirSync(directory)).toEqual(["openai-api-key.env"]);
 });
 
 it("serves only the subscription in production even when a private key file exists", async () => {
   const account = subscription();
   const options = { get keyFile(): string { throw new Error("production tried to construct the API-key account"); } };
-  expect(readFileSync(keyFile, "utf8").length).toBeGreaterThan(0);
-  const access = createCopyAssistantAccess("production", { stateRoot: directory, assertCurrent() {} }, account, options);
+  expect(readdirSync(directory)).toContain("openai-api-key.env");
+  const access = createCopyAssistantAccess("production", () => {}, account, options);
   expect(access).toBeUndefined();
   const app = routes(access, account);
   expect(await (await app.request("/api/v1/assistant/models")).json()).toEqual(account.readAssistantModels());
@@ -88,7 +92,7 @@ it("serves only the subscription in production even when a private key file exis
 
 it("shows API-key mode as unavailable on staging when the private key file is missing", async () => {
   rmSync(keyFile);
-  const account = subscription(), access = createCopyAssistantAccess("staging", { stateRoot: directory, assertCurrent() {} }, account, { keyFile });
+  const account = subscription(), access = createCopyAssistantAccess("staging", () => {}, account, { keyFile });
   const app = routes(access, account);
   const response = await app.request("/api/v1/settings/chatgpt-account");
   expect(await response.json()).toMatchObject({ assistantAccess: { mode: "subscription", apiKeyAvailable: false } });
