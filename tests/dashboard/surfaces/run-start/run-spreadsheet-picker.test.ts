@@ -8,33 +8,28 @@ import { SpreadsheetRow } from "../../../../src/dashboard/surfaces/run-start/run
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.innerHTML = ""; });
+afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
-it("offers the versions by name, current first choice, and reports the chosen version", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const onVersion = vi.fn();
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SpreadsheetRow, {
-    name: "Roster", versionId: "b", versions: [{ id: "a", name: "Before audit", savedAt: "2026-11-01T00:00:00Z" }, { id: "b", name: "Current", savedAt: "2026-11-05T00:00:00Z" }],
-    worksheets: [], picked: [], mode: "one", busy: false, worksheetsReady: true, onVersion, onWorksheets: () => undefined, onRemove: () => undefined }))));
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Roster version"]'); assert.ok(trigger);
-  await act(async () => { trigger.click(); });
-  const options = [...document.body.querySelectorAll('[role="option"]')];
-  assert.deepEqual(options.map(option => option.textContent?.split(" · ")[0]), ["Before audit", "Current"]);
-  await act(async () => { (options[0] as HTMLElement).click(); });
-  assert.deepEqual(onVersion.mock.calls, [["a"]]);
-});
-
-it("shows the stored version names and keeps a long name inside the trigger", async () => {
+it("shows the spreadsheet name and keeps worksheet selection and removal available", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const same = { name: "Reviewed", savedAt: "2026-11-05T01:00:00Z" };
+  const onWorksheets = vi.fn();
+  const onRemove = vi.fn();
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SpreadsheetRow, {
-    name: "Roster", versionId: "c", versions: [{ id: "a", ...same }, { id: "b", ...same, name: "Reviewed (2)" }, { id: "c", name: "A very long version name that must not push the controls", savedAt: "2026-11-06T00:00:00Z" }],
-    worksheets: [], picked: [], mode: "one", busy: false, worksheetsReady: true, onVersion: () => undefined, onWorksheets: () => undefined, onRemove: () => undefined }))));
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Roster version"]'); assert.ok(trigger);
-  assert.match(trigger.className, /max-w-52/u);
-  await act(async () => { trigger.click(); });
-  const labels = [...document.body.querySelectorAll('[role="option"]')].map(option => option.textContent ?? "");
-  assert.deepEqual(labels.map(label => label.split(" · ")[0]), ["Reviewed", "Reviewed (2)", "A very long version name that must not push the controls"]);
+    name: "Roster",
+    worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }],
+    picked: ["first"], mode: "one", busy: false, worksheetsReady: true, onWorksheets, onRemove }))));
+  assert.match(host.textContent ?? "", /Roster/u);
+  assert.equal(host.querySelector('button[aria-label="Roster version"]'), null);
+  const worksheet = host.querySelector<HTMLButtonElement>('button[aria-label="Roster worksheet, First"]');
+  assert.ok(worksheet);
+  await act(async () => worksheet.click());
+  const last = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.trim() === "Last");
+  assert.ok(last);
+  await act(async () => last.click());
+  assert.deepEqual(onWorksheets.mock.calls, [[["last"]]]);
+  const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Remove Roster"]');
+  assert.ok(remove);
+  await act(async () => remove.click());
+  assert.equal(onRemove.mock.calls.length, 1);
 });

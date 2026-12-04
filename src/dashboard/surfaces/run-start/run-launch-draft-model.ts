@@ -228,11 +228,6 @@ export function pickReference(draft: LaunchDraft, typeId: string, libraryId: str
   return { ...draft, referenceDrafts: { ...draft.referenceDrafts, [typeId]: { libraryId, versionId } }, referenceSelections: omit(draft.referenceSelections, typeId) };
 }
 
-export function pickReferenceVersion(draft: LaunchDraft, typeId: string, versionId: string): LaunchDraft {
-  const picked = draft.referenceDrafts[typeId];
-  return picked === undefined ? draft : pickReference(draft, typeId, picked.libraryId, versionId);
-}
-
 export function pickWorksheet(draft: LaunchDraft, typeId: string, selection: ReferenceSelection): LaunchDraft {
   return { ...draft, referenceSelections: { ...draft.referenceSelections, [typeId]: selection } };
 }

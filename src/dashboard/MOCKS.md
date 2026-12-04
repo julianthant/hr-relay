@@ -34,7 +34,7 @@ Each former scene file, what replaced it, and why. "Story" names the gallery fil
 | --- | --- |
 | `onboarding-mock` | Story: `sign-in-stories.tsx` (login, signup, duo, ready and the session states). |
 | `settings-general-chatgpt-mock` | Story: `settings-stories.tsx` (General, ChatGPT connect states, plan usage). |
-| `spreadsheets-fills-mock`, `spreadsheets-library-mock`, `sweep-fixtures-workbooks` | Story: `spreadsheets-stories.tsx` (library, empty, versions, row menu, sync, import dialog, grid). |
+| `spreadsheets-fills-mock`, `spreadsheets-library-mock`, `sweep-fixtures-workbooks` | Story: `spreadsheets-stories.tsx` (library, empty, row menu, sync, import dialog, grid). |
 | `needs-duo-mock`, `sweep-fixtures-shell` (Sessions Needs Duo) | Story: `sessions-stories.tsx` (`needs-duo` browser card, bar states). |
 | `sweep-fixtures-shell` (Work Study queue, run input sentences) | Story: `shell-stories.tsx` and `run-dialog-stories.tsx`; input wording is held by `run-start.wording.integration.test.ts`. |
 | `failure-notice-mock` | Story: `run-panel-stories.tsx` (failed, retryable and after-write failure cards). |

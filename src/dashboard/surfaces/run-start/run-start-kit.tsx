@@ -30,7 +30,7 @@ import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
 import { RunChoice } from "./run-launch-layout.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES } from "../../../rules/spreadsheets/workbook-size.js";
-import { SpreadsheetPicker, SpreadsheetRow, SpreadsheetSection, type PickerOption, type SheetVersion, type SheetWorksheet } from "./run-spreadsheet-picker.js";
+import { SpreadsheetPicker, SpreadsheetRow, SpreadsheetSection, type PickerOption, type SheetWorksheet } from "./run-spreadsheet-picker.js";
 import { typedInputMode, typedInputDefaults, inputRunFieldLabel, type RunInputPreview, type StepOmissionDraft, type StepOmissionFactDraft } from "./run-start-model.js";
 import type { StepOmissionForm } from "../../../models/workflow/step-omission.js";
 /** the non-default run flags shown in the preview and confirmation */
@@ -419,22 +419,22 @@ export function TypedInput({
   </>;
 }
 
-export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly versions: readonly SheetVersion[]; readonly currentVersionId: string; readonly worksheets: readonly string[] }
-/** One library spreadsheet that fits the optional check, as the card draws it: its named versions, the version in use and the worksheets of that version that map the key field. `pickedSheetIds` is absent while the row is unpicked. */
+export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly worksheets: readonly string[] }
+/** One library spreadsheet that fits the optional check, as the card draws it: its worksheets that map the key field. `pickedSheetIds` is absent while the row is unpicked. */
 export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
-  readonly versions: readonly SheetVersion[]; readonly versionId: string; readonly versionName: string;
+  readonly versionId: string;
   readonly worksheets: readonly ReferenceWorksheet[]; readonly worksheetsState: "loading" | "ready" | "error";
   readonly pickedSheetIds?: readonly string[]; readonly onRetry?: () => void;
 }
 export type ReferenceWorksheet = SheetWorksheet;
 
-/** The reference spreadsheet a run looks people up in: one per run, with the worksheets of the chosen version that carry the key fields. `several` lets more than one be chosen. */
+/** The reference spreadsheet a run looks people up in: one per run, with the worksheets that carry the key fields. `several` lets more than one be chosen. */
 export interface RunReferenceSheet {
   readonly requiredLabel: string; readonly sheets: readonly ReferenceSheet[];
-  readonly chosenLibraryId?: string | undefined; readonly chosenVersionId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
+  readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
   readonly worksheets: readonly ReferenceWorksheet[]; readonly worksheetsState: "loading" | "ready" | "error"; readonly worksheetsError: string | null;
-  readonly onPick: (libraryId: string, versionId: string) => void; readonly onVersion: (versionId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
+  readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
 }
 
 /** The served Run and Rerun dialogs' one Spreadsheets field: the reference spreadsheet the run looks people up in and the optional extra spreadsheets it checks each person against. One Add spreadsheet button: it fills the reference first, then adds checks; with no check available it changes the reference. */
@@ -460,33 +460,33 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><ReferenceFailure locked={locked} onRefresh={onRefresh} /></RunSection></div>;
   const addsCheck = check !== undefined && (reference === undefined || chosen !== undefined);
   const referenceOptions = reference === undefined ? [] : reference.sheets.map((sheet): PickerOption => {
-    const uncoverable = sheet.worksheets.length === 0 && sheet.versions.length < 2;
-    return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled: uncoverable,
-      ...(sheet.worksheets.length > 0 ? {} : { description: uncoverable ? `No worksheet has ${reference.requiredLabel}` : `No current worksheet has ${reference.requiredLabel}. Pick an earlier version.` }) };
+    const disabled = sheet.worksheets.length === 0;
+    return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled,
+      ...(disabled ? { description: `No worksheet has ${reference.requiredLabel}` } : {}) };
   });
   const picker = addsCheck
     ? <SpreadsheetPicker label="Add spreadsheet" options={checkOptions(check.sheets)} busy={busy} onPick={check.onAdd} />
     : <SpreadsheetPicker label={chosen ? "Change spreadsheet" : "Add spreadsheet"} options={referenceOptions} busy={busy}
-      onPick={libraryId => reference?.onPick(libraryId, reference.sheets.find(sheet => sheet.libraryId === libraryId)?.currentVersionId ?? "")} />;
+      onPick={libraryId => reference?.onPick(libraryId)} />;
   const note = worksheetsState === "loading" ? "Loading worksheets…"
     : worksheetsState === "ready" && missingSheet ? (inspectWorksheets ? "A saved worksheet is unavailable." : "Previous worksheet unavailable; choose again") : undefined;
   return <div className="flex min-w-0 flex-col gap-3">
     <SpreadsheetSection title={title} description={description} picker={inspectWorksheets ? null : picker}>
       {(reference !== undefined && chosen !== undefined || check?.sheets.some(sheet => sheet.pickedSheetIds !== undefined)) && <>
-      {reference !== undefined && chosen && <SpreadsheetRow name={chosen.name} versions={chosen.versions} versionId={reference.chosenVersionId ?? chosen.currentVersionId} note={note}
+      {reference !== undefined && chosen && <SpreadsheetRow name={chosen.name} note={note}
         worksheets={worksheets} picked={chosenSheetIds} mode={reference.several ? "many" : "one"} max={reference.several ? MAX_SELECTED_WORKBOOK_SOURCES : undefined} busy={busy} locked={locked} worksheetsReady={worksheetsState === "ready" && !reading}
         inspectWorksheets={inspectWorksheets}
-        onVersion={reference.onVersion} onWorksheets={reference.onWorksheets} onRemove={reference.onRemove} />}
+        onWorksheets={reference.onWorksheets} onRemove={reference.onRemove} />}
       {check !== undefined && <CheckPickedRows busy={busy} locked={locked} {...check} />}
       </>}
     </SpreadsheetSection>
     {reference !== undefined && worksheetsState === "error" && <p role="alert" className="m-0 text-caption text-ui-danger">{reference.worksheetsError}</p>}
-    {reference !== undefined && chosen && worksheetsState === "ready" && worksheets.length === 0 && <p role="status" className="m-0 text-caption text-ui-muted">No worksheets in this version have {reference.requiredLabel}.</p>}
+    {reference !== undefined && chosen && worksheetsState === "ready" && worksheets.length === 0 && <p role="status" className="m-0 text-caption text-ui-muted">No worksheets in this spreadsheet have {reference.requiredLabel}.</p>}
   </div>;
 }
 
 interface CheckCallbacks {
-  onAdd: (libraryId: string) => void; onVersion: (libraryId: string, versionId: string) => void;
+  onAdd: (libraryId: string) => void;
   onSheets: (libraryId: string, sheetIds: readonly string[]) => void; onRemove: (libraryId: string) => void;
 }
 
@@ -494,13 +494,13 @@ const checkOptions = (sheets: readonly CheckSheet[]): PickerOption[] => sheets.f
   .map(sheet => ({ libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned, disabled: false }));
 
 /** The picked spreadsheets of the optional check, one row each. */
-function CheckPickedRows({ sheets, busy, locked, onVersion, onSheets, onRemove }: { sheets: readonly CheckSheet[]; busy: boolean; locked: boolean } & Omit<CheckCallbacks, "onAdd">) {
+function CheckPickedRows({ sheets, busy, locked, onSheets, onRemove }: { sheets: readonly CheckSheet[]; busy: boolean; locked: boolean } & Omit<CheckCallbacks, "onAdd">) {
   return <>{sheets.filter(sheet => sheet.pickedSheetIds !== undefined).map(sheet => {
     const picked = sheet.pickedSheetIds ?? [];
     const names = sheet.worksheets.filter(worksheet => picked.includes(worksheet.sheetId));
-    const note = sheet.worksheetsState === "loading" ? "Loading worksheets…" : sheet.worksheetsState === "error" ? "Worksheets unavailable" : names.length === 0 ? "No worksheet in this version has Employee ID" : undefined;
-    return <SpreadsheetRow key={sheet.libraryId} name={sheet.name} versions={sheet.versions} versionId={sheet.versionId} note={note} onRetry={sheet.onRetry}
+    const note = sheet.worksheetsState === "loading" ? "Loading worksheets…" : sheet.worksheetsState === "error" ? "Worksheets unavailable" : names.length === 0 ? "No worksheet in this spreadsheet has Employee ID" : undefined;
+    return <SpreadsheetRow key={sheet.libraryId} name={sheet.name} note={note} onRetry={sheet.onRetry}
       worksheets={sheet.worksheets} picked={picked} mode="many" busy={busy} locked={locked} worksheetsReady={sheet.worksheetsState === "ready"}
-      onVersion={versionId => onVersion(sheet.libraryId, versionId)} onWorksheets={ids => onSheets(sheet.libraryId, ids)} onRemove={() => onRemove(sheet.libraryId)} />;
+      onWorksheets={ids => onSheets(sheet.libraryId, ids)} onRemove={() => onRemove(sheet.libraryId)} />;
   })}</>;
 }
