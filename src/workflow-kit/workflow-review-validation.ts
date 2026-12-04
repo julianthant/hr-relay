@@ -1,13 +1,13 @@
 import { assertSchemaOffersCollectionPath, contractCollectionFieldOptions } from "../models/validation/contract-boundary.js";
 import { WorkflowStepReviewSchema } from "../models/workflow/review-spec.js";
-import type { AnyWorkflowDefinition, WorkflowTimelineTuple } from "./workflow-definition.js";
+import type { AnyWorkflowDefinition } from "./workflow-definition.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "./workflow.js";
 
 export function assertCompiledWorkflowReview(
   descriptor: AnyWorkflowDescriptor,
-  definition: Pick<AnyWorkflowDefinition, "id" | "input">,
-  steps: readonly WorkflowTimelineTuple[],
+  definition: Pick<AnyWorkflowDefinition, "id" | "input" | "steps">,
 ): void {
+  const { steps } = definition;
   for (const [group] of steps) {
     if (group.review === undefined) continue;
     const review = WorkflowStepReviewSchema.parse(group.review);

@@ -1444,7 +1444,7 @@ export function compileWorkflow<
     flow: compileFlow(definition, dependencies),
     ...(usesDefaultTimeline ? {} : { timeline }),
   });
-  assertCompiledWorkflowReview(descriptor, definition, steps);
+  assertCompiledWorkflowReview(descriptor, definition);
   const compiled: CompiledWorkflow<InputSchema, ResultSchema, Completion> = Object.freeze({
     kind: "compiled-workflow",
     definition,
