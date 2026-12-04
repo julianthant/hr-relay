@@ -20,6 +20,7 @@ import { createArtifactVerificationPass } from "./artifact-bytes.js";
 import { VerifiedArtifactOperationalError } from "../../storage/artifacts/server-verified-artifact-reader.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireTrustRun } from "../trust/run-reader.js";
+import { readStoredCaptureArtifacts, readStoredRunWorkflow } from "./stored-run-read.js";
 
 type RunCaptureQueryDeps = Pick<RunDetailQueryDeps, "runReader" | "captures">;
 
@@ -66,19 +67,19 @@ function captureArtifactRef(runId: string, attachment: DiagnosticBundle["attachm
   }
 }
 
-/** A retention marker committed after the run index was listed, for this same run and bundle. */
-function checkRetentionMarker(
+/** Recheck the exact bundle, including a retention marker committed after the run index was listed. */
+function checkListedBundle(
   captures: NonNullable<RunCaptureQueryDeps["captures"]>,
   runId: string,
   listed: DiagnosticBundle,
-): "purged" | "unconfirmed" | "unreadable" {
+): "retained" | "purged" | "unconfirmed" | "unreadable" {
   let stored: unknown;
   try { stored = captures.authority.get(listed.bundleId); } catch { return "unreadable"; }
   const current = DiagnosticBundleSchema.safeParse(stored);
-  if (!current.success || current.data.availability?.state !== "purged") return "unconfirmed";
-  const { availability: _marker, ...retained } = current.data;
-  return current.data.runId === runId && canonicalJsonStringify(retained) === canonicalJsonStringify(listed)
-    ? "purged" : "unconfirmed";
+  if (!current.success || current.data.runId !== runId) return "unconfirmed";
+  const { availability, ...retained } = current.data;
+  if (canonicalJsonStringify(retained) !== canonicalJsonStringify(listed)) return "unconfirmed";
+  return availability?.state === "purged" ? "purged" : "retained";
 }
 
 async function verifyRunCaptures(
@@ -106,7 +107,7 @@ async function verifyRunCaptures(
     }
     bundleIds.add(bundle.bundleId);
   }
-  const artifacts = new Map<string, RunCaptureAccumulator>();
+  const verified: DiagnosticBundle[] = [];
   const verificationPass = createArtifactVerificationPass(deps.captures.artifactReader, signal);
   for (const bundle of listed) {
     if (bundle.availability?.state === "purged") continue;
@@ -117,7 +118,7 @@ async function verifyRunCaptures(
       if (signal?.aborted === true && error === signal.reason) throw error;
       requireTrustRun(deps.runReader, runId);
       if (error instanceof VerifiedArtifactOperationalError) throw error;
-      if (checkRetentionMarker(deps.captures, runId, bundle) === "purged") continue;
+      if (checkListedBundle(deps.captures, runId, bundle) === "purged") continue;
       if (error instanceof DiagnosticBundleBytesMissingError) throw error;
       captureCorrupt(runId, `bundle ${bundle.bundleId} failed exact verification`, error);
     }
@@ -125,6 +126,13 @@ async function verifyRunCaptures(
       || readback.manifest !== canonicalJsonStringify(bundle)) {
       captureCorrupt(runId, `bundle ${bundle.bundleId} exact-id readback disagrees with the run index`);
     }
+    verified.push(bundle);
+  }
+  const artifacts = new Map<string, RunCaptureAccumulator>();
+  for (const bundle of verified) {
+    const current = checkListedBundle(deps.captures, runId, bundle);
+    if (current === "purged") continue;
+    if (current !== "retained") captureCorrupt(runId, `bundle ${bundle.bundleId} changed after verification`);
     const field = (key: string): unknown => {
       const fields = bundle.redaction.fields.filter(field => field.key === key);
       if (fields.length !== 1 || fields[0]?.transform !== "allow") return undefined;
@@ -191,15 +199,16 @@ export async function readRunCaptureAvailability(
 }
 
 /** Read one capture section through its trust-owned admission and verification. */
-export async function readRunCaptureSection(deps:RunCaptureQueryDeps,runId:string,signal?:AbortSignal):Promise<RunDetailSectionResponse> {
+export async function readRunCaptureSection(deps: RunCaptureQueryDeps & Pick<RunDetailQueryDeps, "canonical" | "descriptors">,
+  runId: string, signal?: AbortSignal): Promise<RunDetailSectionResponse> {
   requireTrustRun(deps.runReader, runId);
   const inspected = await verifyRunCaptures(deps, runId, signal);
-  requireTrustRun(deps.runReader, runId);
+  const run = requireTrustRun(deps.runReader, runId);
   if (inspected.state === "absent") {
     throw new SectionUnavailableError(`section captures is not available for run ${runId}: ${inspected.reason}`);
   }
   return RunDetailSectionResponseSchema.parse({
     section: "captures",
-    payload: { runId, artifacts: inspected.artifacts },
+    payload: { runId, artifacts: readStoredCaptureArtifacts(inspected.artifacts, readStoredRunWorkflow(deps, run)) },
   });
 }
