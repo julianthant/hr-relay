@@ -246,6 +246,9 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
     if (changed.some(file => runStateSources.has(file))) {
       for (const file of runStateProjectionTests) if (files.has(file)) distances.set(file, 0);
     }
+    if (changed.includes("src/backend/storage/sqlite/emergency-contact-filing-retry.ts")) {
+      distances.set("tests/workflows/emergency-contact/workflow.stop-during-filing.integration.test.ts", 0);
+    }
     // Explorer and committed-facts tests assert whole workflow definitions but import them many hops away; rank them first so the shard limit keeps them.
     if (changed.some(file => file.startsWith("src/workflows/"))) {
       for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
