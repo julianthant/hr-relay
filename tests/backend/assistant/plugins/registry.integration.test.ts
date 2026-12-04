@@ -136,7 +136,7 @@ it("keeps every seeded personal value out of the provider requests across all pr
       const calls: readonly (readonly [string, unknown] | null)[] = [["find_runs", { workflow: null, status: null, day: null, limit: 5 }], ["find_people", { query: tokens.person }],
         ["read_run", { run: tokens.run }], ["read_run_logs", { run: tokens.run, last: 5 }], ["list_notifications", { unreadOnly: false }], ["read_settings", { key: null }], null,
         ["read_spreadsheets", { view: "list", sheet: null, limit: 10 }], ["read_spreadsheets", { view: "open", sheet: tokens.sheet, limit: 10 }],
-        ["read_spreadsheets", { view: "versions", sheet: tokens.sheet, limit: 10 }], ["read_spreadsheets", { view: "types", sheet: null, limit: 10 }], null];
+        ["read_spreadsheets", { view: "types", sheet: null, limit: 10 }], null];
       const next = calls[step++];
       const output = next === null || next === undefined ? [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: `Found ${String(tokens.person)} in ${String(tokens.run)}.` }] }]
         : [{ type: "function_call", namespace: "relay", name: next[0], call_id: `call_${String(step)}`, arguments: JSON.stringify(next[1]), status: "completed" }];
@@ -158,10 +158,10 @@ it("keeps every seeded personal value out of the provider requests across all pr
     assert.ok(envelope.receipt);
     const library = await service.respond({ conversationId, expectedRevision: envelope.receipt.revision, messageId: randomUUID(), message: "What is in the Spreadsheets library?" }, new AbortController().signal);
     assert.equal(library.kind === "result" ? library.result.state : library.kind, "answered");
-    assert.equal(bodies.length, 12);
+    assert.equal(bodies.length, 11);
     for (const [index, body] of bodies.entries()) for (const [name, value] of Object.entries(CANARIES)) assert.equal(body.includes(value), false, `request ${String(index + 1)} carried ${name}`);
     for (const value of [owners.run.envelope.runId, owners.run.envelope.traceId]) assert.ok(bodies.every(body => !body.includes(value)));
-    const [runs, people, read, logs, notifications, settings, sheets, opened, versions, types] = outputs;
+    const [runs, people, read, logs, notifications, settings, sheets, opened, types] = outputs;
     assert.equal(z.object({ runs: z.array(z.object({ person: z.string() })).length(1) }).parse(runs).runs.length, 1);
     assert.deepEqual(z.object({ people: z.array(z.object({ person: z.string() })) }).parse(people).people.map(entry => entry.person), [tokens.person]);
     assert.equal(z.object({ person: z.string(), workflow: z.literal("person-lookup") }).parse(read).person, tokens.person);
@@ -170,7 +170,9 @@ it("keeps every seeded personal value out of the provider requests across all pr
     const Library = { sheet: z.string(), type: z.string(), version: z.number(), sharePointLinked: z.boolean(), formulas: z.literal(false), unsupportedMetadata: z.literal(false) };
     assert.equal(z.strictObject({ view: z.literal("list"), sheets: z.array(z.strictObject({ ...Library, worksheets: z.literal(1), rows: z.literal(1) })), more: z.literal(false) }).parse(sheets).sheets.length, 1);
     assert.deepEqual(z.strictObject({ view: z.literal("open"), ...Library, worksheets: z.array(z.unknown()) }).parse(opened).worksheets, [{ position: 1, rows: 1, columns: 1, hiddenColumns: 0 }]);
-    assert.equal(z.object({ versions: z.array(z.object({ version: z.string().regex(/^\[\[V1\.g\d+\]\]$/u), inUse: z.literal(true) })).length(1) }).parse(versions).versions.length, 1);
+    const readSpreadsheets = owners.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === "read_spreadsheets");
+    assert.ok(readSpreadsheets);
+    assert.equal(readSpreadsheets.parameters.safeParse({ view: "versions", sheet: tokens.sheet, limit: 10 }).success, false);
     assert.ok(z.object({ types: z.array(z.object({ type: z.string(), workbooks: z.number() })) }).parse(types).types.some(entry => entry.workbooks === 1));
     const served = z.object({ settings: z.array(z.object({ key: z.string(), value: z.unknown() })) }).parse(settings).settings;
     for (const entry of served) assert.ok(typeof entry.value === "boolean" || typeof entry.value === "number" || entry.value === "set" || entry.value === "unset", entry.key);
