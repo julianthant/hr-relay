@@ -236,10 +236,12 @@ export function createWorkerCompositionTestWorld() {
     const diagnosticCodes: Set<string>[] = [];
     const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
     const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
+    // The dashboard keeps the state WAL open until its workers have stopped.
+    using _controllerDatabase = { [Symbol.dispose]: () => database.close() };
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
     const settingsRevision = readSettings(database.authority).revision;
-    try { database.withAuthorityTransaction(repositories => { for (const index of [1, 2, 3]) admitFixtureSlot(repositories, WORKFLOW_ID, index, clock.now().toISOString()); }); }
-    finally { database.close(); }
+    database.withAuthorityTransaction(repositories => { for (const index of [1, 2, 3]) admitFixtureSlot(repositories, WORKFLOW_ID, index, clock.now().toISOString()); });
+    assert.ok(statSync(fixture.path + "-wal").size > 32);
     const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
       device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
       workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.string(),
