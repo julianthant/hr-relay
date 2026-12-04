@@ -38,44 +38,48 @@ export async function readContactOtherPhones(
 
   async function snapshot() {
     const section = await current(() => panel.evaluate((root, selectors) => {
-      const visible = (element: Element) => element.getClientRects().length > 0
-        && getComputedStyle(element).visibility === "visible";
-      const text = (parent: Element, selector: string): string => {
-        const elements = [...parent.querySelectorAll(selector)].filter(visible);
-        if (elements.length !== 1) throw new Error("Other Phone Numbers display is missing or ambiguous");
-        return elements[0]?.textContent?.trim() ?? "";
-      };
-      const input = (row: Element, selector: string): string => {
-        const elements = [...row.querySelectorAll(selector)].filter(visible);
-        const element = elements[0];
-        if (elements.length !== 1 || !(element instanceof HTMLInputElement)) {
-          throw new Error("Other Phone Numbers input is missing or ambiguous");
-        }
-        return element.value.trim();
+      // Object methods keep tsx's name helper out of the browser callback.
+      const read = {
+        visible(element: Element): boolean {
+          return element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+        },
+        text(parent: Element, selector: string): string {
+          const elements = [...parent.querySelectorAll(selector)].filter(read.visible);
+          if (elements.length !== 1) throw new Error("Other Phone Numbers display is missing or ambiguous");
+          return elements[0]?.textContent?.trim() ?? "";
+        },
+        input(row: Element, selector: string): string {
+          const elements = [...row.querySelectorAll(selector)].filter(read.visible);
+          const element = elements[0];
+          if (elements.length !== 1 || !(element instanceof HTMLInputElement)) {
+            throw new Error("Other Phone Numbers input is missing or ambiguous");
+          }
+          return element.value.trim();
+        },
       };
       return {
-        displayedEid: text(root, selectors.displayedEid), displayedName: text(root, selectors.displayedName),
-        groups: [...root.querySelectorAll(`[id^="${selectors.contact}"]`)].filter(visible).map(group => {
+        displayedEid: read.text(root, selectors.displayedEid), displayedName: read.text(root, selectors.displayedName),
+        groups: [...root.querySelectorAll(`[id^="${selectors.contact}"]`)].filter(read.visible).map(group => {
           const suffix = group.id.slice(selectors.contact.length);
-          const count = text(group, selectors.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
+          const count = read.text(group, selectors.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
           if (count?.[1] === undefined) throw new Error("Other Phone Numbers count is unreadable");
-          const phoneRows = [...group.querySelectorAll(selectors.row)].filter(visible);
+          const phoneRows = [...group.querySelectorAll(selectors.row)].filter(read.visible);
           if (new Set(phoneRows.map(row => row.id)).size !== phoneRows.length) {
             throw new Error("Other Phone Numbers rows are ambiguous");
           }
           return {
             id: group.id, suffix,
-            name: text(group, `[id="${selectors.name}$${suffix}"]`),
-            relationship: text(group, `[id="${selectors.relationship}$${suffix}"]`),
+            name: read.text(group, `[id="${selectors.name}$${suffix}"]`),
+            relationship: read.text(group, `[id="${selectors.relationship}$${suffix}"]`),
             total: Number(count[1]),
             phones: phoneRows.map(row => {
-              const types = [...row.querySelectorAll(selectors.type)].filter(visible);
+              const types = [...row.querySelectorAll(selectors.type)].filter(read.visible);
               const type = types[0];
               if (types.length !== 1 || !(type instanceof HTMLSelectElement) || type.selectedOptions.length !== 1) {
                 throw new Error("Other Phone Numbers type is missing or ambiguous");
               }
-              return { type: type.selectedOptions[0]?.label.trim() ?? "", number: input(row, selectors.number),
-                extension: input(row, selectors.extension) || null };
+              return { type: type.selectedOptions[0]?.label.trim() ?? "", number: read.input(row, selectors.number),
+                extension: read.input(row, selectors.extension) || null };
             }),
           };
         }),
