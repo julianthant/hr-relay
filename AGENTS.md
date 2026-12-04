@@ -39,14 +39,16 @@ Relay runs HR workflows for internal staff from one local dashboard. Read the [R
 
 ### Code shape
 
-Give each file one job. Choose split points by responsibility and keep the new files private behind the module interface.
+Give each file one job. Split by responsibility. To stay within an owned file's size ceiling, move an existing responsibility
+to a new private file in the same directory without asking. Preserve validation and error handling, keep all ceilings in force,
+and keep the file behind the module interface. Register it under the guard-enumeration allowance in [PR instructions](#pr-instructions).
+List the new file in the PR body. Ask for a ruling before splitting into another directory or adding a public interface.
 Keep new factories thin. Define their inner functions at module level and pass dependencies as a parameter.
 Use `it.each` for repeated cases. Keep test payloads in `tests/support/fixtures/`. Keep one route group per transport file.
 
-Apply the first matching file budget to each TypeScript file in `src/`, `scripts/`, `tests/` and `electron/`.
-Count physical lines. Limit each class in those trees to 15 methods, including constructors, accessors,
-private methods and callable fields. Keep physical function spans in `src/` and `scripts/` within the
-[size guard](tests/architecture/tooling/source-size-ceilings.test.ts)'s separate ceiling.
+Apply the first matching file budget to each TypeScript file in `src/`, `scripts/`, `tests/` and `electron/`. Count physical lines. Limit each
+class in those trees to 15 methods, including constructors, accessors, private methods and callable fields. Keep physical function spans in
+`src/` and `scripts/` within the [size guard](tests/architecture/tooling/source-size-ceilings.test.ts)'s separate ceiling.
 
 | Role | Scope | Max lines |
 | --- | --- | ---: |
@@ -68,13 +70,11 @@ private methods and callable fields. Keep physical function spans in `src/` and 
 | Dashboard models, state and client | `.ts` under `src/dashboard/` | 200 |
 | Scripts and Electron | `scripts/`, `electron/` | 300 |
 
-Follow [shape lint](.oxlintrc.shape.json) in `src/`, `scripts/`, `tests/` and `electron/`. Use at most 50
-lines per function or 100 in `.tsx`. Skip blank and comment lines and count nested functions inside the
-enclosing span. Limit callback nesting to 3. Both limits exempt `*.test.ts` and `*.test.tsx`.
-Limit block nesting to 3, cyclomatic complexity to 15 and positional parameters to 4. Use an options object
-when more inputs are needed. Limit imports in `src/` to 20 distinct modules per file, excluding type-only
-imports and exempting `src/backend/app/composition/`. Use named exports except in the configured
-`tests/perf/frontend/vite.config.ts` and `tests/support/helpers/dashboard/smoke/gallery-teardown.ts`.
+Follow [shape lint](.oxlintrc.shape.json) in `src/`, `scripts/`, `tests/` and `electron/`. Use at most 50 lines per function or 100 in `.tsx`.
+Skip blank and comment lines and count nested functions inside the enclosing span. Limit callback nesting to 3. Both limits exempt `*.test.ts`
+and `*.test.tsx`. Limit block nesting to 3, cyclomatic complexity to 15 and positional parameters to 4. Use an options object when more inputs
+are needed. Limit imports in `src/` to 20 distinct modules per file, excluding type-only imports and exempting `src/backend/app/composition/`.
+Use named exports except in the configured `tests/perf/frontend/vite.config.ts` and `tests/support/helpers/dashboard/smoke/gallery-teardown.ts`.
 Use kebab-case filenames. In tests, remove focused cases (`.only`) and give cases unique titles.
 
 Follow the [shape arms](tests/architecture/tooling/helpers/shape-arms.ts). Limit each JS or TS module in `src/` to
