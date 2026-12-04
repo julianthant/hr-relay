@@ -94,8 +94,7 @@ describe("publication preview boundary", () => {
     const store = defineServiceStore("ocr", { fixture: task });
     const registry = defineTaskStoreRegistry([store], { scenarioIds: [SCENARIO], tasks: [{ id: task.contract.id, effect: task.contract.effect }] });
     const harness = await wiringHarness(descriptor, registry);
-    const { database, clock } = harness.authority;
-    using logFiles = bindFixtureLogFiles(database, harness.authority.profile);
+    const { database, clock, profile } = harness.authority;
     const logs: { level: string; message: string }[] = [];
     const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
     let ids = 0;
@@ -114,11 +113,11 @@ describe("publication preview boundary", () => {
     const finished = database.authority.runs.get(RUN_ID);
     const failure = finished?.lifecycle.state === "terminal" && finished.lifecycle.failureId !== undefined
       ? database.authority.failures.get(finished.lifecycle.failureId) : undefined;
-    return { outcome, database, clock, calls: adapter.calls().length - callsBefore, logs, failure };
+    return { outcome, database, clock, profile, calls: adapter.calls().length - callsBefore, logs, failure };
   }
 
   it("previews the declared save, leaves dependents unavailable, and never calls the provider in a dry run", async () => {
-    const { outcome, database, clock, calls, logs, failure } = await run({ dryRun: true });
+    const { outcome, database, clock, profile, calls, logs, failure } = await run({ dryRun: true });
     assert.equal(outcome.state, "done", failure?.summary ?? "");
     const stored = database.authority.runResults.get(RUN_ID);
     assert.ok(stored);
@@ -127,6 +126,7 @@ describe("publication preview boundary", () => {
     assert.deepEqual(preview.steps.map(step => [step.nodeId, step.state]), [["extract", "publication-preview"], ["after", "unavailable"]]);
     assert.equal(calls, 0);
     assert.ok(logs.some(log => log.level === "step" && log.message === PREVIEW_LOG));
+    using logFiles = bindFixtureLogFiles(database, profile, true);
     const world = await makeWorld();
     try {
       const finished = database.authority.runs.get(RUN_ID); assert.ok(finished);

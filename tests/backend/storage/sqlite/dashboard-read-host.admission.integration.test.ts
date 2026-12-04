@@ -350,6 +350,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-history" },
     systemClock, undefined, undefined, undefined, credentials);
   cleanups.push(() => { database.close(); });
+  if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const nativeRun = runRecordOf({ seed: 860, enqueuedAt: systemClock.now().toISOString() });
   database.authority.runs.enqueue(nativeRun);
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock }).emit(
