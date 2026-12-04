@@ -17,9 +17,8 @@ describe("scoped check plan", () => {
   });
 
   it("reports the run evidence schema probe as a bounded scan", () => {
-    expect(audit.scans).toContainEqual(expect.objectContaining({
-      table: "sqlite_schema", growth: "bounded", sql: expect.stringContaining("run_evidence"),
-    }));
+    const probes = audit.scans.filter(scan => scan.table === "sqlite_schema" && scan.sql.includes("run_evidence"));
+    expect(probes.map(scan => scan.growth)).toContain("bounded");
   });
 
   it("scans no growing table for any change kind it checks scoped", () => {
