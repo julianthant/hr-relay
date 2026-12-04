@@ -4,8 +4,8 @@ import { afterEach, test } from "vitest";
 import type { WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest, repeatProofDigest } from "../../../../src/models/run/rerun.js";
-import { retainedRunProtectedBindings } from "../../../../src/models/write-safety/protected-input.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { retainedRunProtectedBindings } from "../../../../src/models/write-safety/protected-input.js";
 import { WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import {
   absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WriteFixtureCommit, WriteFixtureProofSchema, writeFixtureQueuedRun,
