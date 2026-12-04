@@ -51,7 +51,7 @@ import { assertIssuedInstallationLease, assertRestoreHeld, hasLocalAdmission, is
 import { epochsOf, equalLocator, InstallationSchema, LocatorSchema, rawLocator, RuntimeLocatorSchema, type InstallationLocator } from "./installation/locator-records.js";
 import {
   assertKnownDefaults, assertNoDefaultWitness, checkMarker, CONTROL, defaultEmpty, FENCE, fixedLockRoot, installMarker,
-  MARKER, markerPath, preflightPair, type RuntimePair,
+  MARKER, preflightPair, type RuntimePair,
 } from "./installation/root-ownership.js";
 
 import {
