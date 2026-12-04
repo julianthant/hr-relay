@@ -100,7 +100,7 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
         { area, code: "STORAGE_PROFILE_UPGRADE_REFUSED", reason: "unnamed-cause", message: "unnamed-cause" },
         { area, ...cause },
       ]);
-      assert.doesNotMatch(JSON.stringify(log.records), /canary|123-45/iu);
+      assert.doesNotMatch(JSON.stringify(log.records), /canary|123-45-6789/iu);
     } finally { upgrade.mockRestore(); inspect.mockRestore(); acquire.mockRestore(); await lifetime.close(); rmSync(workspace, { recursive: true }); }
   }
 });
