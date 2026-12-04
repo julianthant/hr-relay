@@ -55,6 +55,7 @@ it.each([
 
     const { activeProfileId, sessionGeneration } = profile.machine.readProfileRegistry();
     assert.ok(activeProfileId);
+    assert.ok(sessionGeneration > 0);
     const open = AuthorityDatabase.open;
     vi.spyOn(AuthorityDatabase, "open").mockImplementation((admission, options, ...rest) => {
       assert.equal(admission.profileBinding.profileId, activeProfileId);
@@ -81,7 +82,7 @@ it.each([
       repoRoot: profile.workspace, clock, env: {},
       args: [workflow, "--pool-index", failure === "slot" || failure === "close" ? "2" : "1",
         "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
-        "--profile-id", activeProfileId, "--session-generation", String(failure === "generation" ? sessionGeneration + 1 : sessionGeneration)],
+        "--profile-id", activeProfileId, "--session-generation", String(failure === "generation" ? sessionGeneration - 1 : sessionGeneration)],
       closeDatabase: database => {
         events.push("authority close attempted");
         if (failure === "close") database.withAuthorityTransaction(() => database.close());
