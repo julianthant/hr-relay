@@ -40,7 +40,7 @@ export async function readContactOtherPhones(
     const section = await current(() => panel.evaluate((root, selectors) => {
       // Object methods keep tsx's name helper out of the browser callback.
       const read = {
-        visible(element: Element): boolean {
+        visible(this: void, element: Element): boolean {
           return element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
         },
         text(parent: Element, selector: string): string {
