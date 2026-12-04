@@ -1,18 +1,15 @@
-import { fileStatus, privateFileNumber } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { createHash,randomBytes,randomUUID } from "node:crypto";
-import { existsSync,readdirSync,realpathSync,renameSync,rmdirSync,unlinkSync,writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readdirSync, realpathSync, renameSync, unlinkSync } from "node:fs";
 import { dirname,join,resolve } from "node:path";
 import { z } from "zod";
 import { ConfigSchema } from "../../../models/config/schema.js";
-import { LogoutOperationSchema, ProfileDatabaseBindingSchema, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, advanceProfileRegistryDocument, type ProfileRegistryRow, type ProfileOperation, type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
-import { CanonicalCredentialHeadSchema, CanonicalCredentialOperationSchema, CanonicalCredentialPublicationSourceSchema, CredentialMaintenanceHold, captureCanonicalCredentialStartupLocks, publishStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
-import { credentialKeyCustody } from "../configuration/credential-key-custody.js";
-import { sameDirectory, fileIdentityObservation, capturePriorPrivateFileLock, noSymlinkAncestry, readPrivateFile, removeExactPath, type PrivateFileLock } from "../configuration/credential-safe-file.js";
-import { SourceRecordSchema, file as backupFile, hash as backupHash, retainedStorageBackup } from "../maintenance/existing-data-backup-files.js";
-import { FlatStartCleanIntentSchema,assertFlatStartCleanCredentials,flatStartCleanAfter,assertFlatStartCleanFiles,flatStartCleanPlan,readFlatStartCleanSource,type FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
+import { LogoutOperationSchema, ProfileDatabaseBindingSchema, ProfileOperationSchema, SignUpOperationSchema, type ProfileRegistryRow, type ProfileOperation, type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
+import { CanonicalCredentialPublicationSourceSchema, captureCanonicalCredentialStartupLocks, publishStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
+import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath, type PrivateFileLock } from "../configuration/credential-safe-file.js";
+import { type FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
 import type { StoppedBackupClosure } from "../maintenance/profile-inventory.js";
-import { createPrivateDirectory,fsyncPath,privatePathRejects,writePrivateStage } from "../private-path.js";
+import { createPrivateDirectory, fsyncPath, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
@@ -25,12 +22,10 @@ import { requireRuntimeAdmission } from "./admission-identity.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "./admission.js";
 import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts,assertNoSymlinkComponents,lstatMaybe } from "./process-root.js";
-import { readProcessCustodyFile } from "./flat-worker-custody.js";
+import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-worker-custody.js";
 
 import { systemClock } from "../../../rules/time/clock.js";
-import { credentialHeadStateOf } from "../../../rules/storage/credential-head.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { BrowserRootsSchema,parseStoppedBrowserRootUpgradeSource,type BrowserRootsDocument,type StoppedBrowserRootsDocument } from "../browser-root-contract.js";
 import type { BrowserProfileProbeFactory } from "../browser-roots.js";
 import { readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,type StoppedCredentialKeyWitnessSchema as CredentialKeyWitnessSchema,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
@@ -38,25 +33,22 @@ import { captureCanonicalProfileBinding } from "../sqlite/profile-local-database
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 
 import { fixedLayoutAdmits,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
-import { assertCompletedRestoreCustody, checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
+import { checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
-import { atomicJson, fail, privateDirectory, readProfileEvidence, readStrict } from "./installation/control-files.js";
+import { fail, privateDirectory, readProfileEvidence, readStrict } from "./installation/control-files.js";
 import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 import type { AuthorityRestoreMethods, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
-import { assertIssuedInstallationLease, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { epochsOf, equalLocator, InstallationSchema, LocatorSchema, rawLocator, RuntimeLocatorSchema, type InstallationLocator } from "./installation/locator-records.js";
+import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
+import { epochsOf, equalLocator, rawLocator, type InstallationLocator } from "./installation/locator-records.js";
 import {
-  assertKnownDefaults, assertNoDefaultWitness, checkMarker, CONTROL, defaultEmpty, FENCE, fixedLockRoot, installMarker,
-  MARKER, preflightPair, type RuntimePair,
+  assertKnownDefaults, checkMarker, CONTROL, FENCE, type RuntimePair
 } from "./installation/root-ownership.js";
 
 import {
-  ProfileContinuitySchema, StoppedLogicalProfileContinuitySchema, StoppedProfileContinuitySchema,
-  StoppedProfileOperationSchema, StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema,
-  StoppedRestoreProfileContinuitySchema, securityKeyOnlyOperation, securityKeyOnlyRegistry, seededTimekeeperInitials,
+  StoppedProfileContinuitySchema, StoppedProfileRegistryDocumentSchema
 } from "./installation/profile-control-formats.js";
 import {
-  ProfilePublicationSchema, profileOperationInventory, profileRegistryWitness, readProfilePublicationSource,
+  ProfilePublicationSchema, profileOperationInventory, readProfilePublicationSource
 } from "./installation/profile-registry-evidence.js";
 
 import { controlUpgradeBackupFiles, controlUpgradeFile, createRetainedControlEvidence, sameControlUpgradeFile } from "./installation/control-upgrade-files.js";
@@ -66,15 +58,20 @@ import {
   type StoppedControlUpgradeReceipt,
 } from "./installation/control-upgrade-receipt.js";
 import {
-  assertPriorRegistryLogicalBinding, convertedProfileControl, convertedProfileRegistry, priorControlUpgradeEvidence, publishedBrowserJson, validateStoppedControlUpgrade,
+  convertedProfileControl, convertedProfileRegistry, priorControlUpgradeEvidence, publishedBrowserJson, validateStoppedControlUpgrade
 } from "./installation/control-upgrade-source.js";
 import { createProfileRegistryProof } from "./installation/profile-registry-proof.js";
-import { createMachineRegistry, readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
+import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
+import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./installation/stopped-profile-logout.js";
+import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
+import { createFlatStartClean } from "./installation/flat-start-clean.js";
+import { preflightProfileFormats, readStoppedRegistry } from "./installation/profile-control-preflight.js";
+import { createMachineRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
 import { createProfileAccountDeletion, finishAccountDeletion } from "./installation/profile-account-deletion.js";
 import { createProfileDraftPublication, prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./installation/profile-draft.js";
 import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinish } from "./installation/profile-onboarding-finish.js";
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite } from "./installation/registry-publication.js";
-import { BROWSER_ROOTS_STAGE, profileObservation } from "./installation/registry-file-witness.js";
+import { BROWSER_ROOTS_STAGE } from "./installation/registry-file-witness.js";
 export {
   AUTHORITY_RESTORE_EVENTS, AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, authorityRestoreStageOf,
   authorityRestoreTransition, readAuthorityRestoreJournal,
@@ -82,6 +79,7 @@ export {
   type AuthorityRestoreVerifier, type ProfileRestoreContext,
 } from "./installation/authority-restore-evidence.js";
 export { controlUpgradeReceiptSchema, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "./installation/control-upgrade-receipt.js";
+export { type AuthorityVerifier, type ExistingAuthorityEvidence, type FreshInitializationWitness, type FreshInitializer } from "./installation/installation-adoption.js";
 export { readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
 export { PROFILE_CUSTODY_PROOF } from "./installation/profile-registry-proof.js";
 export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
@@ -95,10 +93,6 @@ const { readMachineRegistry, openProfilePublicationRead } = createMachineRegistr
 });
 
 export type RuntimeLocator = InstallationLocator;
-export type ExistingAuthorityEvidence = Readonly<{ kind: "verified-existing"; pair: RuntimePair; authorityGeneration: number; databaseIdentity: string }>;
-export type AuthorityVerifier = (pair: RuntimePair) => ExistingAuthorityEvidence;
-export type FreshInitializationWitness = Readonly<{ installationId: string; pair: RuntimePair; assertHeld(): void }>;
-export type FreshInitializer = (witness: FreshInitializationWitness) => void;
 export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): void; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; mode: InstallationMode; locator: RuntimeLocator;
   assertHeld(): void; assertFixedProcessLockRoot(workspaceRoot: string, processLockRoot: string): void;
   beginOfflineMaintenance(): OfflineMaintenanceOperation;
@@ -166,341 +160,6 @@ function readLocator(control: string, workspace: string,
   if (existsSync(join(locator.stateRoot, FENCE)) || existsSync(join(locator.artifactRoot, FENCE))) fail("locator points to a fenced source");
   return locator;
 }
-function readProfileUpgradeAuthority(control: string, workspace: string, locator: RuntimeLocator, id: string, assertHeld: () => void, purpose: "manual" | "startup" | "layout"): string {
-  assertHeld();
-  if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-stopped-upgrade-locator-changed");
-  const before = profileObservation(control, locator);
-  const document = readMachineRegistry(control, locator, false);
-  const row = document.profiles.find(entry => entry.profileId === id);
-  const signups = purpose !== "manual" ? profileOperationInventory(locator.stateRoot).map(entry =>
-    readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${entry.operationId}.json`), ProfileOperationSchema))
-    .filter((operation): operation is z.infer<typeof SignUpOperationSchema> => operation.kind === "sign-up" && operation.profileId === id) : [];
-  const signup = signups[0];
-  if (purpose === "manual" ? row?.lifecycle !== "ready" || row.credentialState !== "saved"
-    : signups.length > 1 || row === undefined && signup === undefined || row !== undefined && row.credentialState !== "saved" && signup === undefined) fail("profile-stopped-upgrade-ready-required");
-  const key = join(locator.stateRoot, "machine", "credential-keys", `${id}.json`);
-  const headFile = readPrivateFile(key, { label: "lock", maxBytes: 25 * 1024 * 1024 });
-  if (headFile === undefined) {
-    if (signup?.credentials.phase !== "planned") fail("profile-stopped-upgrade-key-required");
-  } else {
-    const head = CanonicalCredentialHeadSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(headFile.bytes)));
-    if (head.installationId !== locator.installationId || head.profileId !== id) fail("profile-stopped-upgrade-key-required");
-    if (credentialHeadStateOf(head, "unread") === "active") {
-      if (head.key.installationId !== head.installationId || head.key.profileId !== head.profileId) fail("profile-stopped-upgrade-key-required");
-      credentialKeyCustody.read(head.key);
-    } else if (signup?.onboarding?.abort === undefined) fail("profile-stopped-upgrade-key-required");
-  }
-  const pending = join(locator.stateRoot, "machine", "credential-operations", `${id}.json`);
-  const credentialOperation = readPrivateFile(pending, { label: "lock", maxBytes: 100 * 1024 * 1024 });
-  if (credentialOperation !== undefined) {
-    if (signup === undefined) fail("profile-stopped-upgrade-credential-operation-pending");
-    const operation = CanonicalCredentialOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(credentialOperation.bytes)));
-    if (operation.installationId !== locator.installationId || operation.profileId !== id
-      || operation.operationId !== (operation.kind === "create" ? signup.credentials.operationId : signup.onboarding?.abort?.operationId)) fail("profile-stopped-upgrade-credential-operation-pending");
-  }
-  const files = [key, join(locator.stateRoot, "profiles", id, "credentials", "protected.json"),
-    join(locator.stateRoot, "profiles", id, "credentials", "chatgpt-account.json"), join(locator.stateRoot, "machine", "duo-credentials", `${id}.json`), ...(purpose !== "manual" ? [pending] : [])].map(path => {
-      const file = path === pending ? credentialOperation : readPrivateFile(path, { label: "protected.json", maxBytes: 25 * 1024 * 1024 });
-      if (file === undefined) {
-        if (path !== pending && signup?.credentials.phase !== "planned" && signup?.onboarding?.abort === undefined) fail("profile-stopped-upgrade-evidence-required");
-        return { path, state: "absent" };
-      }
-      return { path, identity: fileIdentityObservation(file.identity), digest: createHash("sha256").update(file.bytes).digest("hex") };
-    });
-  if (profileObservation(control, locator) !== before || lstatMaybe(join(control, "profile-publication.json"))) fail("profile-stopped-upgrade-observation-changed");
-  assertHeld();
-  const directories = [control, join(locator.stateRoot, "machine"), join(locator.stateRoot, "machine", "credential-keys"),
-    join(locator.stateRoot, "machine", "credential-operations"), join(locator.stateRoot, "machine", "operations")].map(path => {
-      privateDirectory(path);
-      const info = fileStatus(path);
-      return { path, ...fileIdentityObservation({ device: info.dev, inode: info.ino }, { preserveSafeNumbers: true }), mode: privateFileNumber(info.mode), owner: privateFileNumber(info.uid) };
-    });
-  return canonicalJsonStringify({ document, observation: before, files, directories });
-}
-
-function flatStartCleanPepper(control: string, locator: RuntimeLocator, intent: FlatStartCleanIntent) {
-  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), target = join(locator.stateRoot, "machine", "profile-pepper");
-  noSymlinkAncestry(dirname(stage), new Map()); noSymlinkAncestry(dirname(target), new Map());
-  const prepared = readPrivateFile(stage, { label: "lock", maxBytes: 32 }), published = readPrivateFile(target, { label: "lock", maxBytes: 32 });
-  const pepper = prepared ?? published;
-  if (pepper?.bytes.length !== 32 || backupHash(pepper.bytes) !== intent.pepperDigest || prepared !== undefined && published !== undefined
-    || intent.phase === "erasing" && prepared === undefined) fail("flat-start-clean-pepper-changed");
-  return { stage, target };
-}
-
-function initializeMachineRegistry(control: string, locator: RuntimeLocator, flat?: FlatStartCleanIntent): void {
-  const directory = join(locator.stateRoot, "machine");
-  if (!lstatMaybe(directory)) { createPrivateDirectory(directory, { mode: 0o700 }); fsyncPath(locator.stateRoot); }
-  privateDirectory(directory);
-  const allowed = ["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"];
-  if (readdirSync(directory).some(name => !allowed.includes(name))) fail("profile-machine-initialization-membership-refused");
-  const publish = (path: string, value: unknown) => {
-    if (!lstatMaybe(path)) atomicJson(path, value);
-    else if (canonicalJsonStringify(readStrict(path, z.unknown())) !== canonicalJsonStringify(value)) fail("profile-machine-initialization-changed");
-  };
-  const document = ProfileRegistryDocumentSchema.parse({ schemaVersion: 5, installationId: locator.installationId, revision: 0, profiles: [], activeProfileId: null, sessionGeneration: 0 });
-  publish(join(directory, "browser-roots.json"), BrowserRootsSchema.parse({ schemaVersion: 3, installationId: locator.installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] }));
-  publish(join(directory, "profile-registry-version.json"), { schemaVersion: 10 });
-  publish(join(directory, "profiles.json"), document);
-  publish(join(directory, "profile-verifiers.json"), { schemaVersion: 1, profiles: [] });
-  const pepperPath = join(directory, "profile-pepper");
-  if (flat !== undefined) {
-    const { stage, target } = flatStartCleanPepper(control, locator, flat);
-    if (!lstatMaybe(target)) { renameSync(stage, target); fsyncPath(control); fsyncPath(directory); }
-  } else if (!lstatMaybe(pepperPath)) writeFileSync(pepperPath, randomBytes(32), { mode: 0o600, flag: "wx" });
-  const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
-  if (pepper?.bytes.length !== 32) fail("profile-machine-pepper-invalid");
-  fsyncPath(pepperPath); fsyncPath(directory);
-  publish(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(directory, "profiles.json"), document));
-}
-
-function adopt(control: string, workspace: string, defaultPair: RuntimePair, verifier?: AuthorityVerifier,
-  initializeFresh?: FreshInitializer, machine = false): RuntimeLocator {
-  const pair = Object.freeze({ stateRoot: defaultPair.stateRoot, artifactRoot: defaultPair.artifactRoot });
-  assertKnownDefaults(workspace, pair);
-  preflightPair(pair);
-  if (existsSync(join(control, "installation.json")) || existsSync(join(control, "locator.json")) || existsSync(join(control, "journal.json"))) fail("incomplete adoption; offline recovery required");
-  assertNoDefaultWitness(pair);
-  const fresh = defaultEmpty(pair);
-  if (!fresh && machine) fail("profile-stopped-conversion-required");
-  if (fresh && !machine && (!verifier || !initializeFresh)) fail("fresh authority requires initializer and verifier");
-  if (!fresh) {
-    if (!verifier) fail("existing authority requires verifier");
-    const evidence = verifier(Object.freeze({ ...pair }));
-    if (evidence.kind !== "verified-existing" || evidence.pair.stateRoot !== pair.stateRoot || evidence.pair.artifactRoot !== pair.artifactRoot || !Number.isSafeInteger(evidence.authorityGeneration) || evidence.authorityGeneration < 0 || !evidence.databaseIdentity) fail("invalid authority evidence");
-  }
-  preflightPair(pair);
-  assertNoDefaultWitness(pair);
-  const installationId = randomUUID();
-  atomicJson(join(control, "installation.json"), { schemaVersion: 1, installationId, workspace });
-  atomicJson(join(control, "journal.json"), { schemaVersion: 1, phase: "adopting", installationId });
-  installMarker(pair.stateRoot, { installationId, workspace, role: "state", generation: 0 });
-  installMarker(pair.artifactRoot, { installationId, workspace, role: "artifact", generation: 0 });
-  if (fresh && machine) {
-    const processLockRoot = fixedLockRoot(workspace);
-    assertNoSymlinkComponents(processLockRoot);
-    createPrivateDirectory(processLockRoot, { mode: 0o700 });
-    privateDirectory(processLockRoot);
-    fsyncPath(dirname(processLockRoot));
-    initializeMachineRegistry(control, { schemaVersion: 3, installationId, generation: 0, ...pair });
-  }
-  if (fresh && !machine) {
-    let active = true;
-    const witness: FreshInitializationWitness = Object.freeze({ installationId, pair,
-      assertHeld() {
-        if (!active) fail("fresh initialization capability expired");
-        const pending = readStrict(join(control, "journal.json"), JournalSchema);
-        if (pending.phase !== "adopting" || pending.installationId !== installationId) fail("fresh initialization journal changed");
-        if (readStrict(join(control, "installation.json"), InstallationSchema).installationId !== installationId) {
-          fail("fresh initialization installation changed");
-        }
-        if (lstatMaybe(join(control, "locator.json"))) fail("fresh initialization locator already published");
-        checkMarker(pair.stateRoot, { installationId, workspace, role: "state", generation: 0 });
-        checkMarker(pair.artifactRoot, { installationId, workspace, role: "artifact", generation: 0 });
-      },
-    });
-    try {
-      const completed: unknown = initializeFresh!(witness);
-      if (completed !== undefined) fail("fresh initializer must complete synchronously");
-    }
-    finally { active = false; }
-    const database = lstatMaybe(join(pair.stateRoot, "state.db"));
-    if (!database || !database.isFile() || database.isSymbolicLink() || database.nlink !== 1
-      || privatePathRejects(join(pair.stateRoot, "state.db"), database, "group-write")) {
-      fail("fresh authority database missing or unsafe");
-    }
-    const evidence = verifier!(Object.freeze({ ...pair }));
-    if (evidence.kind !== "verified-existing" || evidence.pair.stateRoot !== pair.stateRoot
-      || evidence.pair.artifactRoot !== pair.artifactRoot || !Number.isSafeInteger(evidence.authorityGeneration)
-      || evidence.authorityGeneration < 0 || !evidence.databaseIdentity) fail("invalid fresh authority evidence");
-  }
-  const persisted = LocatorSchema.parse({ schemaVersion: 3, installationId, generation: 0 });
-  const locator = RuntimeLocatorSchema.parse({ ...persisted, ...pair });
-  atomicJson(join(control, "locator.json"), persisted);
-  unlinkSync(join(control, "journal.json")); fsyncPath(control);
-  return locator;
-}
-function upgradeRestoreControl(control: string, locator: RuntimeLocator): void {
-  if (hasLocalAdmission(control)) fail("restore-control-upgrade-admission-busy");
-  const path = join(control, "profile-registry.json"), markerPath = join(locator.stateRoot, "machine", "profile-registry-version.json"),
-    intentPath = join(control, "restore-control-upgrade.json"), registryPath = join(locator.stateRoot, "machine", "profiles.json");
-  const schema = z.strictObject({ schemaVersion: z.literal(1), prior: StoppedRestoreProfileContinuitySchema, current: ProfileContinuitySchema });
-  let intent = lstatMaybe(intentPath) ? readStrict(intentPath, schema) : undefined;
-  if (intent === undefined) {
-    const marker = readStrict(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-    if (marker.schemaVersion !== 7) return;
-    for (const name of ["journal.json", "profile-publication.json", "profile-control-upgrade.json"]) if (lstatMaybe(join(control, name))) fail("restore-control-upgrade-pending-unsupported");
-    const prior = readStrict(path, StoppedRestoreProfileContinuitySchema), document = readStrict(registryPath, StoppedProfileRegistryDocumentV3Schema);
-    assertPriorRegistryLogicalBinding(locator, prior, document);
-    for (const row of prior.completedRestores) assertCompletedRestoreCustody(locator, row);
-    intent = schema.parse({ schemaVersion: 1, prior, current: profileRegistryWitness(locator.installationId, registryPath, document, StoppedProfileOperationSchema) });
-    atomicJson(intentPath, intent);
-  }
-  const document = readStrict(registryPath, StoppedProfileRegistryDocumentV3Schema), actual = readStrict(path, z.union([StoppedRestoreProfileContinuitySchema, ProfileContinuitySchema]));
-  if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, document, StoppedProfileOperationSchema)) !== canonicalJsonStringify(intent.current)
-    || canonicalJsonStringify(actual) !== canonicalJsonStringify(intent.prior) && canonicalJsonStringify(actual) !== canonicalJsonStringify(intent.current)) fail("restore-control-upgrade-source-changed");
-  const marker = readStrict(markerPath, z.strictObject({ schemaVersion: z.union([z.literal(7), z.literal(8)]) }));
-  if (marker.schemaVersion === 8 && actual.schemaVersion !== 7) fail("restore-control-upgrade-prefix-invalid");
-  atomicJson(path, intent.current); atomicJson(markerPath, { schemaVersion: 8 });
-  unlinkSync(intentPath); fsyncPath(control);
-}
-const RegistryInitialsUpgradeIntentSchema = z.strictObject({ schemaVersion: z.literal(1), priorDocument: StoppedProfileRegistryDocumentV3Schema,
-  document: StoppedProfileRegistryDocumentV4Schema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema });
-/** Registry version 3 to 4 (marker 8 to 9). The intent fixes both documents first, so a stop at any later step finishes the same upgrade. */
-function upgradeRegistryTimekeeperInitials(control: string, locator: RuntimeLocator): void {
-  if (hasLocalAdmission(control)) fail("registry-initials-upgrade-admission-busy");
-  const registryPath = join(locator.stateRoot, "machine", "profiles.json"), witnessPath = join(control, "profile-registry.json"),
-    versionPath = join(locator.stateRoot, "machine", "profile-registry-version.json"), intentPath = join(control, "registry-initials-upgrade.json");
-  let intent = lstatMaybe(intentPath) ? readStrict(intentPath, RegistryInitialsUpgradeIntentSchema) : undefined;
-  if (intent === undefined) {
-    if (readStrict(versionPath, z.strictObject({ schemaVersion: z.number().int() })).schemaVersion !== 8) return;
-    for (const name of ["journal.json", "profile-publication.json", "profile-control-upgrade.json", "account-deletion.json"]) if (lstatMaybe(join(control, name))) fail("registry-initials-upgrade-pending-unsupported");
-    const priorDocument = readStrict(registryPath, StoppedProfileRegistryDocumentV3Schema), prior = readStrict(witnessPath, ProfileContinuitySchema);
-    if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, priorDocument, StoppedProfileOperationSchema)) !== canonicalJsonStringify(prior)) fail("profile-registry-continuity-mismatch");
-    const document = seededTimekeeperInitials(priorDocument);
-    intent = RegistryInitialsUpgradeIntentSchema.parse({ schemaVersion: 1, priorDocument, document, prior, current: profileRegistryWitness(locator.installationId, registryPath, document, StoppedProfileOperationSchema) });
-    atomicJson(intentPath, intent);
-  }
-  const step = (value: unknown, before: unknown, after: unknown): number => canonicalJsonStringify(value) === canonicalJsonStringify(before) ? 0
-    : canonicalJsonStringify(value) === canonicalJsonStringify(after) ? 1 : fail("registry-initials-upgrade-source-changed");
-  const steps = [step(readStrict(registryPath, z.union([StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema])), intent.priorDocument, intent.document),
-    step(readStrict(witnessPath, ProfileContinuitySchema), intent.prior, intent.current),
-    readStrict(versionPath, z.strictObject({ schemaVersion: z.union([z.literal(8), z.literal(9)]) })).schemaVersion === 9 ? 1 : 0];
-  if (steps.some((done, index) => index > 0 && done > (steps[index - 1] ?? 0))) fail("registry-initials-upgrade-prefix-invalid");
-  if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, intent.document, StoppedProfileOperationSchema)) !== canonicalJsonStringify(intent.current)) fail("registry-initials-upgrade-source-changed");
-  atomicJson(registryPath, intent.document); atomicJson(witnessPath, intent.current); atomicJson(versionPath, { schemaVersion: 9 });
-  unlinkSync(intentPath); fsyncPath(control);
-}
-const SecurityKeyOnlyUpgradeIntentSchema = z.strictObject({ schemaVersion: z.literal(1), priorDocument: StoppedProfileRegistryDocumentV4Schema,
-  document: ProfileRegistryDocumentSchema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema,
-  operations: z.array(z.strictObject({ operationId: z.uuid(), prior: StoppedProfileOperationSchema, next: ProfileOperationSchema })).max(10_000) });
-/** Registry version 4 to 5 (marker 9 to 10): Duo is security-key only. Stored operations lose their `touch` attempts, then the registry its retired `touch` receipts. */
-function upgradeSecurityKeyOnly(control: string, locator: RuntimeLocator): void {
-  if (hasLocalAdmission(control)) fail("security-key-upgrade-admission-busy");
-  const machine = join(locator.stateRoot, "machine"), registryPath = join(machine, "profiles.json"), witnessPath = join(control, "profile-registry.json"),
-    versionPath = join(machine, "profile-registry-version.json"), intentPath = join(control, "security-key-only-upgrade.json");
-  const operationPath = (operationId: string) => join(machine, "operations", `${operationId}.json`);
-  const digest = (value: unknown) => createHash("sha256").update(canonicalJsonStringify(value)).digest("hex");
-  let intent = lstatMaybe(intentPath) ? readStrict(intentPath, SecurityKeyOnlyUpgradeIntentSchema) : undefined;
-  if (intent === undefined) {
-    if (readStrict(versionPath, z.strictObject({ schemaVersion: z.number().int() })).schemaVersion !== 9) return;
-    for (const name of ["journal.json", "profile-publication.json", "profile-control-upgrade.json", "account-deletion.json"]) if (lstatMaybe(join(control, name))) fail("security-key-upgrade-pending-unsupported");
-    const priorDocument = readStrict(registryPath, StoppedProfileRegistryDocumentV4Schema), prior = readStrict(witnessPath, ProfileContinuitySchema);
-    if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, priorDocument, StoppedProfileOperationSchema)) !== canonicalJsonStringify(prior)) fail("profile-registry-continuity-mismatch");
-    const operations = prior.operations.map(({ operationId }) => {
-      const before = readStrict(operationPath(operationId), StoppedProfileOperationSchema);
-      return { operationId, prior: before, next: securityKeyOnlyOperation(before) };
-    }).filter(row => digest(row.prior) !== digest(row.next));
-    const document = securityKeyOnlyRegistry(priorDocument), changed = new Map(operations.map(row => [row.operationId, digest(row.next)]));
-    intent = SecurityKeyOnlyUpgradeIntentSchema.parse({ schemaVersion: 1, priorDocument, document, prior, operations,
-      current: { ...prior, digest: digest(document), operations: prior.operations.map(row => ({ ...row, digest: changed.get(row.operationId) ?? row.digest })) } });
-    atomicJson(intentPath, intent);
-  }
-  const step = (value: unknown, before: unknown, after: unknown): number => canonicalJsonStringify(value) === canonicalJsonStringify(before) ? 0
-    : canonicalJsonStringify(value) === canonicalJsonStringify(after) ? 1 : fail("security-key-upgrade-source-changed");
-  const steps = [...intent.operations.map(row => step(readStrict(operationPath(row.operationId), z.union([StoppedProfileOperationSchema, ProfileOperationSchema])), row.prior, row.next)),
-    step(readStrict(registryPath, z.union([StoppedProfileRegistryDocumentV4Schema, ProfileRegistryDocumentSchema])), intent.priorDocument, intent.document),
-    step(readStrict(witnessPath, ProfileContinuitySchema), intent.prior, intent.current),
-    readStrict(versionPath, z.strictObject({ schemaVersion: z.union([z.literal(9), z.literal(10)]) })).schemaVersion === 10 ? 1 : 0];
-  if (steps.some((done, index) => index > 0 && done > (steps[index - 1] ?? 0))) fail("security-key-upgrade-prefix-invalid");
-  for (const row of intent.operations) atomicJson(operationPath(row.operationId), row.next);
-  atomicJson(registryPath, intent.document);
-  if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, intent.document)) !== canonicalJsonStringify(intent.current)) fail("security-key-upgrade-source-changed");
-  atomicJson(witnessPath, intent.current); atomicJson(versionPath, { schemaVersion: 10 });
-  unlinkSync(intentPath); fsyncPath(control);
-}
-
-function preflightProfileFormats(control: string, workspace: string, stoppedForward: boolean, restoreOperationId?: string): void {
-  if (!lstatMaybe(join(control, "installation.json"))) return;
-  const locator = rawLocator(control, workspace), machine = join(locator.stateRoot, "machine");
-  const completed = join(control, "flat-start-clean-complete.json");
-  if (lstatMaybe(completed)) {
-    const intent = readStrict(completed, FlatStartCleanIntentSchema);
-    if (intent.phase !== "complete" || intent.installationId !== locator.installationId) fail("flat-start-clean-completion-invalid");
-    flatStartCleanPepper(control, locator, intent);
-  }
-  const clean = join(control, "flat-start-clean.json");
-  if (lstatMaybe(clean)) {
-    const intent = readStrict(clean, FlatStartCleanIntentSchema);
-    readFlatStartCleanSource(workspace, locator.installationId, intent);
-    return;
-  }
-  if (!lstatMaybe(machine)) return;
-  const operationDirectory = join(machine, "operations");
-  if (lstatMaybe(operationDirectory) !== undefined) {
-    assertNoSymlinkComponents(operationDirectory); privateDirectory(operationDirectory);
-    for (const name of readdirSync(operationDirectory)) {
-      if (!/^[0-9a-f-]{36}\.json$/u.test(name)) fail("profile-operation-identity-mismatch");
-      const file = readPrivateFile(join(operationDirectory, name), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined) fail("profile-operation-identity-mismatch");
-      const version = z.looseObject({ schemaVersion: z.number().int(), kind: z.string(), phase: z.string().optional() })
-        .refine(value => value.kind === "duo-reenrol" || value.phase !== undefined, "profile-operation-phase-required").parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-      if (version.kind === "logout" && version.schemaVersion !== 3) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED", {
-        cause: new Error(version.phase === "complete" ? "profile-control-upgrade-legacy-logout-completion-unproved" : "profile-control-upgrade-legacy-logout-epoch-unproved") });
-    }
-  }
-  if (restoreOperationId !== undefined) {
-    const pending = readProfileEvidence(join(control, "journal.json"), JournalSchema);
-    if (pending.phase !== "restoring" || pending.restore.operationId !== restoreOperationId || pending.installationId !== locator.installationId) fail("profile-restore-context-unavailable");
-  }
-  if (stoppedForward) { upgradeRestoreControl(control, locator); upgradeRegistryTimekeeperInitials(control, locator); upgradeSecurityKeyOnly(control, locator); }
-  const marker = readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-  if (marker.schemaVersion === 10) {
-    if (!stoppedForward && lstatMaybe(join(control, "browser-root-upgrade.json"))) fail("browser-root-upgrade-pending");
-    const browsers = stoppedForward || restoreOperationId !== undefined ? parseStoppedBrowserRootUpgradeSource(readProfileEvidence(join(machine, "browser-roots.json"), z.unknown()))
-      : readProfileEvidence(join(machine, "browser-roots.json"), BrowserRootsSchema);
-    if (browsers.installationId !== locator.installationId) fail("browser-registry-installation-mismatch");
-  }
-  const pending = join(control, "profile-control-upgrade.json");
-  if (lstatMaybe(join(control, "device-recertification.json"))) fail("profile-control-upgrade-pending-conversion-unsupported");
-  if (lstatMaybe(pending)) {
-    if (!stoppedForward) fail("profile-control-upgrade-pending");
-    for (const name of ["profile-publication.json", "journal.json"]) if (lstatMaybe(join(control, name))) fail("profile-control-upgrade-pending-conversion-unsupported");
-    validateStoppedControlUpgrade(control, locator, readControlUpgradeReceipt(pending));
-    return;
-  }
-  if (marker.schemaVersion === 10) {
-    const document = readProfileEvidence(join(machine, "profiles.json"), ProfileRegistryDocumentSchema);
-    const continuity = readProfileEvidence(join(control, "profile-registry.json"), ProfileContinuitySchema);
-    if (document.installationId !== locator.installationId || continuity.installationId !== locator.installationId) fail("profile-registry-installation-mismatch");
-    if (lstatMaybe(join(control, "profile-publication.json"))) {
-      const file = readPrivateFile(join(control, "profile-publication.json"), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined) fail("profile-control-upgrade-pending-conversion-unsupported");
-      const intent = ProfilePublicationSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-      if (!intent.success) fail("profile-control-upgrade-pending-conversion-unsupported");
-      if (intent.data.kind === "incomplete-profile-draft") prepareIncompleteProfileDraft(control, locator, intent.data);
-    }
-    if (lstatMaybe(join(control, "journal.json"))) {
-      const file = readPrivateFile(join(control, "journal.json"), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined || !JournalSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).success) fail("profile-control-upgrade-pending-conversion-unsupported");
-    }
-    if (!lstatMaybe(join(control, "profile-publication.json")) && !lstatMaybe(join(control, "journal.json")) && !lstatMaybe(join(control, "account-deletion.json"))
-      && canonicalJsonStringify(profileRegistryWitness(locator.installationId, join(machine, "profiles.json"), document)) !== canonicalJsonStringify(continuity)) fail("profile-registry-continuity-mismatch");
-    return;
-  }
-  if (!stoppedForward) fail("profile-control-upgrade-required");
-  if (![2, 3, 4, 5, 6].includes(marker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
-  for (const name of ["profile-publication.json", "journal.json"]) if (lstatMaybe(join(control, name))) fail("profile-control-upgrade-pending-conversion-unsupported");
-  const prior = readProfileEvidence(join(control, "profile-registry.json"), StoppedProfileContinuitySchema);
-  if (marker.schemaVersion !== prior.schemaVersion + 1) fail("profile-control-upgrade-prior-mismatch");
-  assertPriorRegistryLogicalBinding(locator, prior, readProfileEvidence(join(machine, "profiles.json"), StoppedProfileRegistryDocumentSchema));
-}
-
-function assertStoppedLogoutMaintenance(lease: InstallationLease, operation: OfflineMaintenanceOperation): void {
-  assertInstallationLease(lease);
-  const lifetime = lease.lifetime, workspace = lease.readInstallationContext().workspace;
-  if (!(lifetime instanceof RuntimeLifetimeLock)) fail("profile-logout-controller-required");
-  lifetime.assertOfflineMaintenance(operation, workspace);
-  if (!equalLocator(readLocator(join(workspace, CONTROL), workspace), lease.locator)) fail("profile-logout-locator-changed");
-}
-
-const startupLogoutObservations = new WeakMap<RuntimeLifetimeLock | WorkerRuntimeLifetimeLock, Map<string, string>>();
-
-function logoutIdentity(operation: z.infer<typeof LogoutOperationSchema>): string {
-  const { phase: _phase, settlement: _settlement, ...identity } = operation;
-  return canonicalJsonStringify(identity);
-}
-
 export function acquireInstallation(workspacePath: string, mode: "shared", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock, options?: { machine?: true; readonlyControl?: true }): InstallationLease;
 export function acquireInstallation(workspacePath: string, mode: "exclusive", lifetime: RuntimeLifetimeLock, options?: { offlineOperation?: OfflineMaintenanceOperation; readonlyControl?: true; stoppedControlForward?: true; defaultPair?: RuntimePair; verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer; machine?: true; recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }): ExclusiveInstallationLease;
 export function acquireInstallation(workspacePath: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock, options?: { offlineOperation?: OfflineMaintenanceOperation; readonlyControl?: true; stoppedControlForward?: true; defaultPair?: RuntimePair; verifyExisting?: AuthorityVerifier; initializeFresh?: FreshInitializer; machine?: true; recoverAuthorityRestore?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation } }): InstallationLease | ExclusiveInstallationLease {
@@ -517,8 +176,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     lifetime.assertAdmissionOperation(options?.offlineOperation, workspace);
     if (options?.offlineOperation !== undefined) assertNoOldBuildRuntimeArtifacts(workspace);
   }
-  const coldLogoutObservations = startupLogoutObservations.get(lifetime) ?? new Map<string, string>();
-  startupLogoutObservations.set(lifetime, coldLogoutObservations);
+  const coldLogoutObservations = observeColdLogoutLifetime(lifetime);
   if (options?.stoppedControlForward === true) {
     if (options.offlineOperation === undefined || !(lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
     lifetime.assertOfflineMaintenance(options.offlineOperation, workspace);
@@ -562,11 +220,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
         for (const entry of profileOperationInventory(priorLocator.stateRoot)) {
           const operation = readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema);
           if (operation.kind !== "logout" || operation.phase === "complete") continue;
-          const source = fileStatus(join(priorLocator.stateRoot, "profiles", operation.profileId, "state.db"));
-          if (!source.isFile() || privateFileNumber(source.nlink) !== 1 || privatePathRejects(join(priorLocator.stateRoot, "profiles", operation.profileId, "state.db"), source, "owner")
-            || !sameDirectory({ device: source.dev, inode: source.ino }, operation.source.database)) fail("profile-logout-native-source-changed");
-          lifetime.assertStartupWorkspace(workspace);
-          coldLogoutObservations.set(operation.operationId, logoutIdentity(operation));
+          coldLogoutObservations.record(priorLocator, operation, () => lifetime.assertStartupWorkspace(workspace));
         }
         const registered = new Set(readProfilePublicationSource(control, priorLocator).document.profiles.map(row => row.profileId));
         const operating = new Set(profileOperationInventory(priorLocator.stateRoot)
@@ -614,51 +268,27 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     lifetime.assertExclusiveWorkspace(workspace);
   }
   const control = join(workspace, CONTROL);
-  if (!existsSync(control)) {
-    if (mode !== "exclusive" || !options?.defaultPair) fail("installation locator missing");
-    assertKnownDefaults(workspace, options.defaultPair);
-    preflightPair(options.defaultPair);
-    assertNoDefaultWitness(options.defaultPair);
-    if (defaultEmpty(options.defaultPair) && !options.machine && (!options.initializeFresh || !options.verifyExisting)) {
-      fail("fresh authority requires initializer and verifier");
-    }
-    const parent = dirname(control);
-    if (lstatMaybe(parent) === undefined) { createPrivateDirectory(parent, { mode: 0o700 }); fsyncPath(workspace); }
-    privateDirectory(parent);
-    createPrivateDirectory(control, { mode: 0o700 }); fsyncPath(parent);
-  }
-  privateDirectory(control);
+  prepareInstallationControl(control, workspace, mode, options);
   const custody = openLeaseCustody({
     control, workspace, mode, lifetime, options,
   }, () => {
     const resolved = existsSync(join(control, "installation.json"))
       ? readLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined)
       : mode === "exclusive" && options?.defaultPair
-        ? adopt(control, workspace, options.defaultPair, options.verifyExisting, options.initializeFresh, options.machine)
+        ? adoptInstallation(control, workspace, {
+          defaultPair: options.defaultPair, verifyExisting: options.verifyExisting, initializeFresh: options.initializeFresh, machine: options.machine,
+        })
         : fail("installation locator missing");
     if (options?.machine === true) readMachineRegistry(control, resolved, options.readonlyControl !== true);
     return resolved;
   });
   const { resolvedLocator: locator, publicLocator, assertHeld, assertLocalRestoreHeld, retainSourceClosure } = custody;
-  function readStoppedRegistry(): ProfileRegistryDocument | undefined {
-    if (options?.stoppedControlForward === true
-      && readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion === 5) {
-      if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-registry-publication-pending");
-      const before = profileObservation(control, locator);
-      const prior = readProfileEvidence(join(control, "profile-registry.json"), StoppedLogicalProfileContinuitySchema);
-      const document = readProfileEvidence(join(locator.stateRoot, "machine", "profiles.json"), StoppedProfileRegistryDocumentV3Schema);
-      priorControlUpgradeEvidence({ resolvedLocator: locator, prior, document });
-      assertHeld();
-      if (before !== profileObservation(control, locator)) fail("profile-registry-observation-changed");
-      return securityKeyOnlyRegistry(seededTimekeeperInitials(document));
-    }
-    return undefined;
-  }
   function assertCurrentLocator(): void {
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-machine-authority-changed");
   }
   const { reads: registryReads, proofInvalidation } = createProfileRegistryProof({
-    control, workspace, resolvedLocator: locator, assertHeld, retainSourceClosure, readStoppedRegistry, mutate,
+    control, workspace, resolvedLocator: locator, assertHeld, retainSourceClosure, mutate,
+    readStoppedRegistry: () => readStoppedRegistry(control, locator, options?.stoppedControlForward === true, assertHeld),
     assertCurrentLocator,
     readMachineRegistry: recoverPublication => readMachineRegistry(control, locator, recoverPublication),
     stoppedControlForward: () => options?.stoppedControlForward === true,
@@ -682,6 +312,8 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     },
   });
   const deleteProfileAccount = createProfileAccountDeletion({ control, resolvedLocator: locator, assertHeld, readRegistry, mutate });
+  const logout = createStoppedProfileLogout({ control, workspace, resolvedLocator: locator, lifetime, assertHeld, assertCurrentLocator,
+    readLocator, readRegistry, openProfilePublicationRead, coldLogoutObservations, mutate });
   const shared = Object.freeze({
     retainSourceClosure,
     lifetime,
@@ -692,97 +324,8 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     offlineMaintenanceOperation: custody.offlineMaintenanceOperation,
     assertOfflineMaintenance: custody.assertOfflineMaintenance,
     assertFixedProcessLockRoot: custody.assertFixedProcessLockRoot,
-    requiresFlatStoreMigration() {
-      assertHeld();
-      if (!equalLocator(readLocator(control, workspace), locator)) fail("existing-data-owner-source-changed");
-      if (lstatMaybe(join(control, "flat-start-clean.json"))) return true;
-      const machine = lstatMaybe(join(locator.stateRoot, "machine")), continuity = lstatMaybe(join(control, "profile-registry.json"));
-      if (machine !== undefined || continuity !== undefined) {
-        readMachineRegistry(control, locator);
-        if (lstatMaybe(join(locator.stateRoot, "state.db"))) fail("existing-data-source-ambiguous");
-        return false;
-      }
-      if (lstatMaybe(join(locator.stateRoot, "profiles"))) fail("existing-data-source-ambiguous");
-      if (readPrivateFile(join(locator.stateRoot, "state.db"), { label: "authority database", maxBytes: 512 * 1024 * 1024 }) === undefined) fail("existing-data-source-required");
-      return true;
-    },
-    flatStoreMigrationPending() { assertHeld(); return lstatMaybe(join(control, "flat-start-clean.json")) !== undefined; },
-    readFlatStartCleanIntent() {
-      assertHeld();
-      const path = join(control, "flat-start-clean.json");
-      if (!lstatMaybe(path)) return undefined;
-      const intent = readStrict(path, FlatStartCleanIntentSchema);
-      readFlatStartCleanSource(workspace, locator.installationId, intent);
-      flatStartCleanPepper(control, locator, intent);
-      return intent;
-    },
-    prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]) {
-      return mutate(() => {
-        assertStoppedMachineMaintenance(this, restore);
-        if (!this.requiresFlatStoreMigration() || this.flatStoreMigrationPending()) fail("flat-start-clean-source-required");
-        const reference = retainedStorageBackup(workspace, locator.installationId);
-        if (reference === undefined) fail("flat-start-clean-backup-required");
-        const bytes = backupFile(join(dirname(reference.backupPath), "source.json")).bytes;
-        const source = SourceRecordSchema.parse(JSON.parse(bytes.toString("utf8")));
-        const pepper = randomBytes(32);
-        const intent = FlatStartCleanIntentSchema.parse({ schemaVersion: 2, kind: "flat-start-clean", installationId: locator.installationId,
-          operationId: source.operationId, sourceDigest: backupHash(bytes), backup: reference, credentialLayout: "flat-plaintext",
-          pepperDigest: backupHash(pepper), timing, phase: "erasing", cursor: 0, pending: false });
-        readFlatStartCleanSource(workspace, locator.installationId, intent);
-        assertFlatStartCleanFiles(source, intent); assertFlatStartCleanCredentials(source);
-        const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`);
-        if (lstatMaybe(stage)) fail("flat-start-clean-pepper-stage-exists");
-        atomicJson(join(control, "flat-start-clean.json"), intent);
-        writePrivateStage(stage, pepper); fsyncPath(control);
-      });
-    },
-    async startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure) {
-      const { assertStoppedBackupClosure } = await import("../maintenance/profile-inventory.js");
-      return mutate(() => {
-        const assertClosed = () => {
-          assertStoppedMachineMaintenance(this, restore);
-          if (!backup.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
-          assertStoppedBackupClosure(closure, backup, restore);
-        };
-        assertClosed();
-        const intentPath = join(control, "flat-start-clean.json");
-        const pending = this.readFlatStartCleanIntent();
-        if (pending === undefined) fail("flat-start-clean-backup-required");
-        let intent: FlatStartCleanIntent = pending;
-        const source = readFlatStartCleanSource(workspace, locator.installationId, intent), plan = flatStartCleanPlan(source);
-        const current = () => {
-          assertStoppedMachineMaintenance(this, restore);
-          const observed = this.readFlatStartCleanIntent();
-          if (observed === undefined || canonicalJsonStringify(observed) !== canonicalJsonStringify(intent)) fail("flat-start-clean-intent-changed");
-          assertFlatStartCleanFiles(source, intent); assertClosed();
-        };
-        current();
-        while (intent.cursor < plan.length) {
-          if (!intent.pending) { intent = flatStartCleanAfter(intent, { type: "begin-member" }, plan.length); atomicJson(intentPath, intent); }
-          current();
-          const member = plan[intent.cursor];
-          if (member === undefined) fail("flat-start-clean-cursor-invalid");
-          const path = join(locator.stateRoot, ...member.path.split("/").slice(1));
-          if (lstatMaybe(path)) {
-            if (member.kind === "directory") rmdirSync(path); else unlinkSync(path);
-          }
-          fsyncPath(dirname(path));
-          intent = flatStartCleanAfter(intent, { type: "member-deleted" }, plan.length); atomicJson(intentPath, intent);
-          current();
-        }
-        const published = flatStartCleanAfter(intent, { type: "all-deleted" }, plan.length);
-        if (published !== intent) { intent = published; atomicJson(intentPath, intent); }
-        current(); initializeMachineRegistry(control, locator, intent);
-        current();
-        const document = readMachineRegistry(control, locator, false);
-        const registryDigest = backupHash(Buffer.from(canonicalJsonStringify(document)));
-        intent = flatStartCleanAfter(intent, { type: "published", registryDigest }, plan.length);
-        atomicJson(intentPath, intent);
-        const completed = join(control, "flat-start-clean-complete.json");
-        if (lstatMaybe(completed)) fail("flat-start-clean-completion-exists");
-        renameSync(intentPath, completed); fsyncPath(control);
-      });
-    },
+    ...createFlatStartClean({ control, workspace, resolvedLocator: locator, assertHeld, readRegistry, assertStoppedMachineMaintenance, mutate,
+      locatorCurrent: () => equalLocator(readLocator(control, workspace), locator) }),
     ...registryReads,
     reclassifyIncompleteProfile(profile: RuntimeAdmission) { reclassifyDraft(profile, this); },
     resumeIncompleteProfileDraft(profileId: string, restore: OfflineMaintenanceOperation): boolean {
@@ -795,177 +338,15 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
       });
     },
     abortUnpublishedProfile,
-    readStartupProfileIds() {
-      if (mode !== "exclusive") fail("profile-stopped-upgrade-exclusive-required");
-      assertHeld();
-      const document = readMachineRegistry(control, locator, false);
-      const pending = profileOperationInventory(locator.stateRoot).map(entry =>
-        readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${entry.operationId}.json`), ProfileOperationSchema));
-      return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
-        && (operation.credentials.phase !== "planned" || lstatMaybe(join(locator.stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
-          || lstatMaybe(join(locator.stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
-    },
-    captureStoppedProfileUpgrade(profileId: string, purpose: "manual" | "startup" | "layout") {
-      if (mode !== "exclusive") fail("profile-stopped-upgrade-exclusive-required");
-      const id = z.uuid().parse(profileId);
-      assertHeld();
-      const read = () => readProfileUpgradeAuthority(control, workspace, locator, id, assertHeld, purpose);
-      const logout = purpose !== "manual" ? profileOperationInventory(locator.stateRoot).map(entry =>
-        readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${entry.operationId}.json`), ProfileOperationSchema))
-        .find((operation): operation is z.infer<typeof LogoutOperationSchema> => operation.kind === "logout" && operation.profileId === id && operation.phase !== "complete") : undefined;
-      if (purpose === "startup" && logout?.settlement !== undefined) assertMaintenanceCustodyAvailable("schema-upgrade");
-      let original = read();
-      const guard = () => {
-        if (read() !== original) fail("profile-stopped-upgrade-authority-changed");
-      };
-      return Object.freeze({ assertHeld: guard, ...(logout === undefined ? {} : { logout }), settleLogout: (conversion: StartupLogoutConversion) => {
-        if (purpose !== "startup" || logout === undefined) fail("profile-startup-logout-required");
-        mutate(held => {
-          guard(); held.assertHeld();
-          const { expected, next } = AuthorityDatabase.consumeStartupLogoutConversion(conversion, this);
-          if (canonicalJsonStringify(expected) !== canonicalJsonStringify(logout)
-            || canonicalJsonStringify(readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${logout.operationId}.json`), LogoutOperationSchema)) !== canonicalJsonStringify(expected)) fail("profile-startup-logout-source-changed");
-          const { settlement: _before, ...beforeIdentity } = logout, { settlement: _after, ...afterIdentity } = next;
-          if (canonicalJsonStringify(beforeIdentity) !== canonicalJsonStringify(afterIdentity)) fail("profile-startup-logout-identity-changed");
-          const document = readMachineRegistry(control, locator, false), prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-          const intent = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior, document,
-            operation: { kind: "write", operation: LogoutOperationSchema.parse(next) } });
-          if (intent.kind !== "profile" || Buffer.byteLength(JSON.stringify(intent)) > 1_048_576) fail("profile-startup-logout-publication-refused");
-          atomicJson(join(control, "profile-publication.json"), intent);
-          atomicJson(join(locator.stateRoot, "machine", "operations", `${next.operationId}.json`), next);
-          prepareProfileRegistryPublication({ control, resolvedLocator: locator, path: join(locator.stateRoot, "machine", "profiles.json"), document, witness: prior, intent })();
-          original = read();
-        });
-      } });
-    },
+    ...createStoppedProfileUpgrade({ control, resolvedLocator: locator, mode, assertHeld, mutate, readRegistry,
+      locatorCurrent: () => equalLocator(readLocator(control, workspace), locator) }),
+    assertColdPendingLogout: logout.assertColdPendingLogout,
+    capturePendingProfileLogout: logout.capturePendingProfileLogout,
     completeStoppedLogout(admission: RuntimeAdmission, input: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void {
-      mutate(() => {
-        assertStoppedLogoutMaintenance(this, restore);
-        const operation = LogoutOperationSchema.parse(input);
-        admission.assertPendingLogoutCompletionOwner(this, operation, restore);
-        if (!(source instanceof AuthorityDatabase)) fail("profile-logout-native-completion-required");
-        const operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), publicationPath = join(control, "profile-publication.json");
-        let removed = lstatMaybe(operationPath) === undefined;
-        const guard = () => {
-          assertStoppedLogoutMaintenance(this, restore); source.assertPendingLogoutCompletion(admission, operation);
-          if (removed ? lstatMaybe(operationPath) !== undefined : canonicalJsonStringify(readProfileEvidence(operationPath, LogoutOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-logout-completion-operation-changed");
-        };
-        guard();
-        let document = readMachineRegistry(control, locator, false);
-        const row = document.profiles.find(profile => profile.profileId === operation.profileId);
-        if (document.activeProfileId !== null || document.sessionGeneration !== operation.sessionGeneration + 1
-          || row === undefined || row.lifecycle !== "ready" && row.lifecycle !== "cancelling" || operation.settlement?.phase !== "done") fail("profile-logout-completion-epoch-changed");
-        if (lstatMaybe(operationPath) === undefined) {
-          if (row.lifecycle !== "ready" || lstatMaybe(publicationPath)) fail("profile-logout-completion-prefix-uncertain");
-          return;
-        }
-        if (canonicalJsonStringify(readProfileEvidence(operationPath, LogoutOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-logout-completion-operation-changed");
-        if (lstatMaybe(publicationPath)) {
-          const pending = readStrict(publicationPath, ProfilePublicationSchema);
-          if (pending.kind !== "profile" || pending.operation !== undefined && (pending.operation.kind !== "delete" || pending.operation.operationId !== operation.operationId)) fail("profile-logout-completion-publication-foreign");
-          const current = readProfilePublicationSource(control, locator);
-          guard(); prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...current, intent: pending })();
-          document = readMachineRegistry(control, locator, false);
-        }
-        if (document.profiles.find(profile => profile.profileId === operation.profileId)?.lifecycle !== "ready") {
-          const next = advanceProfileRegistryDocument(document, { profiles: document.profiles.map(profile => profile.profileId === operation.profileId ? { ...profile, lifecycle: "ready" } : profile) });
-          const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-          const intent = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior, document: next });
-          if (intent.kind !== "profile") fail("profile-logout-completion-publication-foreign");
-          if (Buffer.byteLength(JSON.stringify(intent)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");
-          guard(); atomicJson(publicationPath, intent);
-          guard(); atomicJson(join(locator.stateRoot, "machine", "profiles.json"), next);
-          guard(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), next));
-          guard(); unlinkSync(publicationPath); fsyncPath(control);
-          document = next;
-        }
-        const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-        const intent = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior, document,
-          operation: { kind: "delete", operationId: operation.operationId } });
-        if (Buffer.byteLength(JSON.stringify(intent)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");
-        guard(); atomicJson(publicationPath, intent);
-        guard(); unlinkSync(operationPath); removed = true; fsyncPath(dirname(operationPath));
-        guard(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document));
-        guard(); unlinkSync(publicationPath); fsyncPath(control);
-      });
-    },
-    assertColdPendingLogout(input: z.infer<typeof LogoutOperationSchema>): void {
-      assertHeld();
-      if (!(lifetime instanceof RuntimeLifetimeLock)) fail("profile-logout-cold-controller-required");
-      const operation = LogoutOperationSchema.parse(input);
-      if (coldLogoutObservations.get(operation.operationId) !== logoutIdentity(operation)) fail("profile-logout-cold-source-unobserved");
-      const current = readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), LogoutOperationSchema);
-      if (logoutIdentity(current) !== logoutIdentity(operation)) fail("profile-logout-cold-source-changed");
-      const path = join(locator.stateRoot, "profiles", operation.profileId, "state.db"), source = fileStatus(path);
-      if (!source.isFile() || privateFileNumber(source.nlink) !== 1 || privatePathRejects(path, source, "owner")
-        || !sameDirectory({ device: source.dev, inode: source.ino }, operation.source.database)) fail("profile-logout-native-source-changed");
+      logout.completeStoppedLogout(this, { admission, input, restore, source });
     },
     publishStoppedLogoutSettlement(admission: RuntimeAdmission, expected: z.infer<typeof LogoutOperationSchema>, input: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void {
-      mutate(held => {
-        const scope = openProfilePublicationRead({ control, resolvedLocator: locator, operationId: expected.operationId, held, assertLease: assertHeld, assertCurrentLocator });
-        try {
-          assertStoppedLogoutMaintenance(this, restore);
-          requireRuntimeAdmission(admission, scope).assertPendingLogoutPublicationOwner(this, restore, scope);
-          if (!(source instanceof AuthorityDatabase)) fail("profile-logout-native-publication-owner-required");
-          const next = LogoutOperationSchema.parse(input);
-          if (Buffer.byteLength(JSON.stringify(next)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");
-          source.assertPendingLogoutPublication(admission, next);
-          const path = join(locator.stateRoot, "machine", "operations", `${expected.operationId}.json`);
-          const { settlement: beforeSettlement, ...beforeIdentity } = expected, { settlement: afterSettlement, ...afterIdentity } = next;
-          if (canonicalJsonStringify(readProfileEvidence(path, LogoutOperationSchema)) !== canonicalJsonStringify(expected)
-            || canonicalJsonStringify(afterIdentity) !== canonicalJsonStringify(beforeIdentity)) fail("profile-logout-settlement-operation-changed");
-          const beforePhase = expected.settlement?.phase, afterPhase = next.settlement?.phase;
-          if (!(beforePhase === undefined && afterPhase === "prepared" || beforePhase === "prepared" && afterPhase === "commit-intent"
-            || beforePhase === "commit-intent" && afterPhase === "done")) fail("profile-logout-settlement-transition-refused");
-          if (beforeSettlement !== undefined && afterSettlement !== undefined) {
-            const { phase: _beforePhase, after: beforeAfter, ...beforeInputs } = beforeSettlement;
-            const { phase: _afterPhase, after: afterAfter, ...afterInputs } = afterSettlement;
-            if (canonicalJsonStringify(beforeInputs) !== canonicalJsonStringify(afterInputs) || beforeAfter !== undefined && beforeAfter !== afterAfter) fail("profile-logout-settlement-input-changed");
-          }
-          const document = readMachineRegistry(control, locator, false), row = document.profiles.find(profile => profile.profileId === expected.profileId);
-          if (document.activeProfileId !== null || document.sessionGeneration !== expected.sessionGeneration + 1 || row?.lifecycle !== "cancelling") fail("profile-logout-settlement-epoch-changed");
-          const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-          const intent = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior, document,
-            operation: { kind: "write", operation: next } });
-          if (intent.kind !== "profile") fail("profile-logout-settlement-transition-refused");
-          if (Buffer.byteLength(JSON.stringify(intent)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");
-          if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-publication-pending");
-          atomicJson(join(control, "profile-publication.json"), intent);
-          atomicJson(path, next);
-          prepareProfileRegistryPublication({ control, resolvedLocator: locator, path: join(locator.stateRoot, "machine", "profiles.json"), document, witness: prior, intent })();
-        } finally { scope.expire(); }
-      });
-    },
-    capturePendingProfileLogout(input: z.infer<typeof LogoutOperationSchema>) {
-      const operation = LogoutOperationSchema.parse(input);
-      const observe = (document: ProfileRegistryDocument) => {
-        assertHeld();
-        if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-pending-logout-locator-changed");
-        const row = document.profiles.find(entry => entry.profileId === operation.profileId);
-        if (document.activeProfileId !== null || document.sessionGeneration !== operation.sessionGeneration + 1 || (row?.lifecycle !== "cancelling" && !(row?.lifecycle === "ready" && operation.settlement?.phase === "done")) || operation.phase === "complete") {
-          fail("profile-pending-logout-unavailable");
-        }
-        const file = readPrivateFile(join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-        if (file === undefined) fail("profile-pending-logout-operation-changed");
-        const current = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-        if (canonicalJsonStringify(current) !== canonicalJsonStringify(operation)) fail("profile-pending-logout-operation-changed");
-        const observation = profileObservation(control, locator);
-        const publication = readPrivateFile(join(control, "profile-publication.json"), { label: "lock", maxBytes: 1_048_576 });
-        const pending = publication === undefined ? { absent: true } : { ...fileIdentityObservation(publication.identity),
-          digest: createHash("sha256").update(publication.bytes).digest("hex") };
-        assertHeld();
-        return canonicalJsonStringify({ document, observation, pending, operationIdentity: fileIdentityObservation(file.identity) });
-      };
-      const read = (publication?: ProfilePublicationRead) => {
-        if (publication === undefined) return mutate(() => observe(readMachineRegistry(control, locator, false)));
-        const document = readProfilePublicationRegistry(publication);
-        publication.assertOperation(locator.stateRoot, operation.operationId);
-        return observe(document);
-      };
-      const original = read();
-      return Object.freeze({ assertHeld(publication?: ProfilePublicationRead) {
-        if (read(publication) !== original) fail("profile-pending-logout-authority-changed");
-      } });
+      logout.publishStoppedLogoutSettlement(this, { admission, expected, input, restore, source });
     },
     ...registryPublication,
     publishProfileRegistration(operation: z.infer<typeof SignUpOperationSchema>, profile: RuntimeAdmission, proof?: StartupRegistrationProof) {
@@ -1024,23 +405,7 @@ export function requireStoppedControlProfileInventory(value: StoppedControlProfi
 }
 
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
-  const workspace = realpathSync(workspacePath), control = join(workspace, CONTROL);
-  if (resolve(workspacePath) !== workspace) fail("worker-process-recovery-workspace-unsafe");
-  assertNoSymlinkComponents(control); privateDirectory(control);
-  const locator = readLocator(control, workspace), state = join(workspace, rebuildRuntimeIsolation.stateRoot),
-    artifacts = join(workspace, rebuildRuntimeIsolation.artifactRoot), locks = fixedLockRoot(workspace);
-  if (locator.stateRoot !== state || locator.artifactRoot !== artifacts
-    || [join(state, "machine"), join(state, "profiles"), ...["journal.json", "profile-registry.json", "profile-flat-claim.json", "profile-publication.json", "profile-owner-claims"]
-      .map(name => join(control, name))].some(path => lstatMaybe(path) !== undefined)) fail("worker-process-recovery-flat-source-unproved");
-  const witnesses = [join(control, "installation.json"), join(control, "locator.json"), join(state, MARKER), join(artifacts, MARKER)]
-    .map(path => readProcessCustodyFile(path).witness);
-  return { workspace, installationId: locator.installationId, processLockRoot: locks, witnesses,
-    roots: [state, artifacts, locks].map(path => {
-      assertNoSymlinkComponents(path);
-      const stat = fileStatus(path);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || privatePathRejects(path, stat, "group-write")) fail("worker-process-recovery-root-unsafe");
-      return { path, ...fileIdentityObservation({ device: stat.dev, inode: stat.ino }, { preserveSafeNumbers: true }), mode: privateFileNumber(stat.mode), owner: privateFileNumber(stat.uid) };
-    }) };
+  return inspectFlatCustody(workspacePath, readLocator);
 }
 
 export function assertStoppedMachineMaintenance(lease: InstallationLease, restore: OfflineMaintenanceOperation): void {
