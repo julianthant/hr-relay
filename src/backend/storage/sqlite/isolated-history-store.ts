@@ -401,7 +401,7 @@ function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
 }
 
 /** Each step lifts an archive written at its key's schema to the next one; the archive keeps every row it imported. */
-const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
+export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
   39: archive => archive.exec(`ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id;
     UPDATE delegation_dependencies SET parent_run_id=json_extract(payload_json,'$.parentRunId')`),
   40: archive => {
@@ -412,9 +412,7 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   42: () => undefined, // The new assistant tables live in the person database.
   43: () => undefined, // Assistant message payloads live in the person database.
   44: upgradeArchivedSettings,
-  45: archive => {
-    for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement);
-  },
+  45: archive => { for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement); },
   46: () => undefined, // Applied assistant edits live in the person database.
   47: () => undefined, // Version names live in the workbook catalogue in the person database.
   48: () => undefined, // Activity's confirmation index is copied from the native store below.
@@ -440,6 +438,7 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
+  57: () => undefined, // Reused write checkpoint links add no archive tables.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 

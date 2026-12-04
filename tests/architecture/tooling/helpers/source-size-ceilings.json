@@ -85,7 +85,7 @@
     "src/backend/storage/sqlite/backup-service.ts": 769,
     "src/backend/storage/sqlite/dashboard-read-host.ts": 964,
     "src/backend/storage/sqlite/delegation-authority.ts": 1092,
-    "src/backend/storage/sqlite/isolated-history-store.ts": 519,
+    "src/backend/storage/sqlite/isolated-history-store.ts": 518,
     "src/backend/storage/sqlite/offline-restore.ts": 775,
     "src/backend/storage/sqlite/profile-local-databases.ts": 771,
     "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 516,
