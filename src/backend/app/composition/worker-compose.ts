@@ -268,8 +268,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const log = input.log ?? lineTaskLogger(write, clock);
   const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
 
-
-
   const hostFacts = hostConfigFacts(env);
   const stateRoot = dirname(selected.authorityPath);
   const authorityPath = selected.authorityPath;
@@ -295,6 +293,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const assertBrowserRoot = (root: string): void => { assertCurrent(); assertProfileBrowserRoot(admission, root); };
   const slowOperations = createSlowOperationEvents("worker", clock);
   let opened: AuthorityDatabase | undefined;
+  let channelFailure: unknown;
   const bound = (() => {
     try {
       assertCurrent();
@@ -321,7 +320,16 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           || launch !== undefined && slot.ordinal !== launch.ordinal) throw new Error("worker-slot-unavailable");
         return WorkerIdSchema.parse(slot.workerId);
       });
-      return { database, workerId };
+      const stopController = new AbortController();
+      const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
+        channelFailure = error;
+        // Stop admitting work while the current claim can still commit or park.
+        stopController.abort(error);
+      });
+      const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
+      const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build });
+      const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
+      return { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher };
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) {
         admission.retainSourceClosure(error); machine.retainSourceClosure(error);
@@ -335,7 +343,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       throw error;
     }
   })();
-  const { database, workerId } = bound;
+  const { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = bound;
   let runtimeError: unknown, closureFailure: unknown;
   const cleanupErrors: unknown[] = [];
   let runtimeReport: WorkerLoopReport | undefined;
@@ -346,19 +354,9 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
-  const stopController = new AbortController();
-  let channelFailure: unknown, announcedWorkerReady = false, receivedProcessSignal = false;
-  const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
-    channelFailure = error;
-    // Stop admitting work while the current claim can still commit or park.
-    stopController.abort(error);
-  });
-  const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
-  const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
-  const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build });
-  slowOperations.attach(debugEvents);
-
+  let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
+  slowOperations.attach(debugEvents);
   importLocalDebugLog(stateRoot, database.authority.timelineEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
