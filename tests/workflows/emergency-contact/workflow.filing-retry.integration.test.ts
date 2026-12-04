@@ -61,7 +61,7 @@ function storedResult(fixture: Fixture, run: RunRecord) {
   return result;
 }
 
-function assertCites(fixture: Fixture, owner: RunResultRecord, nodeId: string, run: RunRecord, lifecycle: "done" | "failed") {
+function assertCites(fixture: Fixture, owner: RunResultRecord, nodeId: string, { run, lifecycle }: { run: RunRecord; lifecycle: "done" | "failed" }) {
   const child = storedResult(fixture, run);
   const evidence = owner.dependencies.find(entry => entry.nodeId === nodeId);
   assert.ok(evidence?.state === "delegation-resolved");
@@ -116,7 +116,7 @@ describe("registered all-settled filing", () => {
     const save = EmergencyContactMemberResultSchema.parse(memberResult.result.value);
     assert.ok(save.disposition === "committed");
     assert.equal(save.proof.contacts.observation, "persisted");
-    assert.equal(assertCites(f, memberResult, "onbase-filing", filing, "failed").manifest.join, "all-settled");
+    assert.equal(assertCites(f, memberResult, "onbase-filing", { run: filing, lifecycle: "failed" }).manifest.join, "all-settled");
 
     assert.equal(f.canonical.kernel.execute(f.runCommand("resume", f.current(other.envelope.runId))).state, "applied");
     await settle(f);
@@ -125,7 +125,7 @@ describe("registered all-settled filing", () => {
     const rootResult = storedResult(f, root);
     const result = EmergencyContactResultSchema.parse(rootResult.result.value);
     assert.deepEqual(result.members[0], { state: "done", runId: member.envelope.runId, itemId: member.envelope.itemId, output: save });
-    for (const child of f.children()) assertCites(f, rootResult, "members", child, "done");
+    for (const child of f.children()) assertCites(f, rootResult, "members", { run: child, lifecycle: "done" });
 
     const runIds = [member.envelope.runId, root.envelope.runId];
     const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle,
@@ -160,8 +160,8 @@ describe("registered all-settled filing", () => {
     assert.ok(preview);
     assert.equal(preview.externalCommit, "none");
     assert.equal(preview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
-    assert.equal(assertCites(f, result, "onbase-filing", filing, "failed").manifest.join, "all-settled");
-    assertCites(f, storedResult(f, root), "members", member, "done");
+    assert.equal(assertCites(f, result, "onbase-filing", { run: filing, lifecycle: "failed" }).manifest.join, "all-settled");
+    assertCites(f, storedResult(f, root), "members", { run: member, lifecycle: "done" });
     assert.equal(served(f, filing), false);
     assert.equal(retry(f, filing).state, "rejected");
     for (const run of [member, other, filing]) assert.deepEqual(f.database.authority.writeIntents.listByRun(run.envelope.runId), []);
