@@ -2,8 +2,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { z } from "zod";
+import type { LogoutOperationSchema } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { fileIdentityObservation, readPrivateFile } from "../../configuration/credential-safe-file.js";
+import { fileIdentityObservation, readPrivateFile, sameDirectory } from "../../configuration/credential-safe-file.js";
+import { fileStatus, privateFileNumber } from "../../file-identity.js";
+import { privatePathRejects } from "../../private-path.js";
 import { windowsPathSecurityWitness } from "../../windows-private-path.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { fail } from "./control-files.js";
@@ -137,4 +141,10 @@ export function profileObservation(control: string, locator: InstallationLocator
       digest: createHash("sha256").update(file.bytes).digest("hex") };
   });
   return canonicalJsonStringify({ files, operations });
+}
+
+export function assertNativeLogoutSource(locator: InstallationLocator, operation: z.infer<typeof LogoutOperationSchema>): void {
+  const path = join(locator.stateRoot, "profiles", operation.profileId, "state.db"), source = fileStatus(path);
+  if (!source.isFile() || privateFileNumber(source.nlink) !== 1 || privatePathRejects(path, source, "owner")
+    || !sameDirectory({ device: source.dev, inode: source.ino }, operation.source.database)) fail("profile-logout-native-source-changed");
 }

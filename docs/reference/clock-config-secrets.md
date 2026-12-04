@@ -528,6 +528,9 @@ reads the installation ID and generation zero from `locator.json` schema 3 and d
 the admitted workspace. `root-ownership.ts` checks the `.runtime-owner.json` markers and the
 `.runtime-source-fence.json` fence that prevents reuse of a departed source.
 Established missing, foreign, or malformed authority refuses without an empty replacement.
+`installation-adoption.ts` owns fresh adoption and empty-registry initialization.
+`profile-control-preflight.ts` checks boot formats and runs approved stopped format conversions.
+`flat-start-clean.ts` owns the durable deletion intent and its cursor.
 `registry-file-witness.ts` observes the registry and its roots, including Windows security
 metadata. `profile-registry-proof.ts` holds dashboard and operation-local read proofs and
 invalidates them around installation mutations. Stopped control receipts, their retained file
