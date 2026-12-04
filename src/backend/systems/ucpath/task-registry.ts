@@ -1,4 +1,5 @@
 import { readEmergencyContactsTask } from "./tasks/read-emergency-contacts.js";
+import { readContactsWithOtherPhonesTask } from "./tasks/read-contacts-with-other-phones.js";
 import { stageEmergencyContactTask } from "./tasks/stage-emergency-contact.js";
 import { probeEmergencyContactTask } from "./tasks/match-emergency-contact-plan.js";
 import { verifyEmergencyContactTask } from "./tasks/verify-emergency-contact-plan.js";
@@ -30,6 +31,7 @@ import { verifyPendingTerminationsClearedTask } from "./tasks/verify-pending-ter
 import { verifyTerminationTask } from "./tasks/verify-termination.js";
 import { readPendingTerminationSetTask } from "./tasks/read-pending-termination-set.js";
 import { readTransactionFindingsTask } from "./tasks/read-transaction-findings.js";
+import { readExactTransactionTask } from "./tasks/read-exact-transaction.js";
 import { verifyTerminationFilingPresentTask } from "./tasks/verify-termination-filing-present.js";
 
 
@@ -38,6 +40,7 @@ export const ucpathStore = defineBrowserStore(
   ucpathDriver,
   ucpathSession,
   {
+    readContactsWithOtherPhones: readContactsWithOtherPhonesTask,
     readEmergencyContacts: readEmergencyContactsTask, stageEmergencyContact: stageEmergencyContactTask,
     probeEmergencyContact: probeEmergencyContactTask, verifyEmergencyContact: verifyEmergencyContactTask, saveEmergencyContact: saveEmergencyContactTask,
     readHireReceipt: readHireReceiptTask, readHireFindings: readHireFindingsTask, matchHire: matchHireTask, verifyHire: verifyHireTask,
@@ -56,6 +59,7 @@ export const ucpathStore = defineBrowserStore(
     verifyTerminationFilingPresent: verifyTerminationFilingPresentTask,
     readPendingTerminationSet: readPendingTerminationSetTask,
     readTransactionFindings: readTransactionFindingsTask,
+    readExactTransaction: readExactTransactionTask,
     probePendingTerminations: matchPendingTerminationsTask,
     preparePendingTerminationSweep: stagePendingTerminationSweepTask,
     clearPendingTerminations: deletePendingTerminationsTask,

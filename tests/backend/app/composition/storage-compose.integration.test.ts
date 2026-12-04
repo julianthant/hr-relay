@@ -9,12 +9,13 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { withStoppedProfileMaintenanceSync, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
+import { transactionCheckpointProvenance } from "../../../../src/backend/runs/provenance/task-provenance.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { testAdmittedWorker, testRunContinuation } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { DatabaseSync } from "node:sqlite";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
@@ -25,7 +26,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join as join_m0 } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
-import { composeStorageCommand as composeStorageCommand_m0 } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand as composeStorageCommand_m0 } from "../../../../src/backend/transports/cli/storage-command.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createCredentialSecretSource } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { type RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -36,8 +37,7 @@ import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, initialSettingsFi
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase as AuthorityDatabase_m0, composeStorageCommand as syntheticComposeStorageCommand_m1 } from "../../../support/helpers/synthetic-storage-admission.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { RunRecordService, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { buildCommittedSettlement, executeSequencedWriteCommit } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { withAuthorityDatabaseReadOnly } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
@@ -45,11 +45,11 @@ import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-rec
 import { timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { checkpointLookupKey } from "../../../../src/models/workflow/checkpoint.js";
-import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
-import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { TransactionOutcomeSchema, WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
+import { atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { z } from "zod";
 
 
@@ -532,10 +532,29 @@ try {
   const proofValue = WriteFixtureProofSchema.parse({ transactionId: "T654321" });
   const node = descriptorRuntimeNodes(writeFixtureDescriptor).find(node => node.id === WRITE_FIXTURE_NODE_ID);
   if (node?.kind !== "transaction") throw new Error("resolution transaction fixture required");
-  const settlement = buildCommittedSettlement({ descriptor: writeFixtureDescriptor, nodeId: String(node.id), run: parked, intent,
-    commitContract: node.commit.uses, operator: ActorIdSchema.parse("local-operator"), implFingerprint: WRITE_FIXTURE_IMPL_FINGERPRINT,
-    proofSource: "recovery-probe", proofValue, outputValue: JsonValueSchema.parse(node.commit.uses.output.parse(Reflect.apply(node.commit.uses.writeSafety.completion.outputFromProof, undefined, [proofValue]))),
-    confirmedAt: clock.now().toISOString(), ids: { uuid: randomUUID } });
+  const confirmedAt = IsoInstantSchema.parse(clock.now().toISOString());
+  const { envelope } = parked;
+  const instance = envelope.resolvedInstance[intent.system];
+  assert.ok(instance !== undefined && intent.bindingProof.kind === "subject-match");
+  const completion = node.commit.uses.writeSafety.completion;
+  const proof = { schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: proofValue };
+  const outcome = TransactionOutcomeSchema.parse({ disposition: "committed", proofSource: "recovery-probe", proof,
+    output: { schemaHash: deriveSchemaHash(node.commit.uses.output, "output"), value: proofValue }, confirmedAt });
+  const operation = { writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, runId: envelope.runId,
+    traceId: envelope.traceId, workflowId: intent.workflowId, itemId: intent.itemId, attempt: envelope.attempt,
+    system: intent.system, idempotencyKey: intent.idempotencyKey, idempotencyKeyDigest: intent.idempotencyKeyDigest,
+    bindingProofDigest: intent.bindingProofDigest };
+  const commit = {
+    writeIntentId: intent.writeIntentId, generation: intent.generation, completionProof: proof, confirmedAt, outcome,
+    transaction: { ...operation, proof, proofSource: outcome.proofSource, completionKind: completion.kind,
+      subject: { state: "present", value: intent.bindingProof.expected }, operator: LOCAL_OPERATOR_ACTOR_ID,
+      instance, configFingerprint: envelope.configFingerprint, dryRun: false, fencedAt: intent.fencedAt, confirmedAt,
+      externalOccurredAt: { state: "absent" } },
+    committedSpan: { ...operation, kind: "write-committed-span", occurredAt: confirmedAt, outcome },
+  };
+  const checkpoint = { ...atomicWriteCheckpoint(commit), nodeId: node.id, claimGeneration: parked.claimGeneration,
+    descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
+    implFingerprint: WRITE_FIXTURE_IMPL_FINGERPRINT, provenance: transactionCheckpointProvenance(outcome, confirmedAt) };
   const command = rehearsal.resolutionCommand("recheck-write", { runId: parked.envelope.runId, expectedVersion: parked.version,
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {
   });
@@ -546,7 +565,7 @@ try {
     const operation = WriteIntentRecordSchema.parse(nativeOrdinaryRecordFromRow("write_intents", db.prepare("SELECT * FROM write_intents WHERE id=?").get(intent.writeIntentId)));
     return { runId: run.envelope.runId, version: run.version, lifecycle: run.lifecycle.state, claimGeneration: run.claimGeneration,
       attempt, attemptId: attempt.writeAttemptId, outcome: attempt.outcome.state, outcomeCode: attempt.outcome.state === "parked" ? attempt.outcome.code : undefined, operationStatus: operation.status,
-      checkpoint: db.prepare("SELECT 1 FROM run_checkpoints WHERE id=?").get(checkpointLookupKey(settlement.checkpoint.workflowId, settlement.checkpoint.itemId, settlement.checkpoint.nodeId, settlement.checkpoint.attempt, run.claimGeneration)) !== undefined,
+      checkpoint: db.prepare("SELECT 1 FROM run_checkpoints WHERE id=?").get(checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, run.claimGeneration)) !== undefined,
       events: db.prepare("SELECT * FROM timeline_events ORDER BY cursor").all().map(timelineEventFromRow).map(record => record.payload.kind === "span" ? record.payload.event.t : record.payload.kind) };
   }, 500);
   const before = inspect(p.authorityPath);
@@ -570,14 +589,11 @@ try {
   const newer = openAuthority({ path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "known-present-resolution" }, clock);
   try {
     const service = new RunRecordService({ database: newer, clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("test must not enqueue"); } });
-    const claim = { workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID), claimGeneration: PositiveIntSchema.parse(before.claimGeneration) };
     const generation = newer.getMeta().authorityGeneration;
     assert.deepEqual(service.retry({ commandId: randomUUID(), runId: before.runId, expectedVersion: before.version,
       runtimeConfig: selectRunRuntime(newer.authority) }, writeFixtureDescriptor), { state: "refused", refusal: { reason: "invalid-state" } });
     assert.equal(newer.getMeta().authorityGeneration, generation);
-    assert.throws(() => executeSequencedWriteCommit(newer, { run: { runId: before.runId, expectedVersion: before.version, claim },
-      commit: settlement.commit, checkpoint: settlement.checkpoint }, { kind: "advance-running", claim, claimedAt: parked.createdAt,
-      port: workerRunLifecyclePort(service) }));
+    assert.throws(() => newer.commitWriteAttempt(commit, checkpoint));
     assert.deepEqual(inspect(p.authorityPath), before);
     assert.equal(newer.getMeta().authorityGeneration, generation);
     const worker = testAdmittedWorker(newer, clock, { path: p.authorityPath, workflow: writeFixtureDescriptor.id, poolIndex: 2, browserSystems: [] });
@@ -598,9 +614,8 @@ try {
     const requested = newer.authority.writeIntents.get(intent.writeIntentId);
     assert.ok(requested?.status === "parked" && requested.recheck !== undefined);
     const recheck = requested.recheck;
-    const checkpoint = { ...settlement.checkpoint, claimGeneration: running.run.claimGeneration };
     newer.withAuthorityTransaction(() => {
-      newer.commitRecheckedParkedWrite({ commit: settlement.commit, checkpoint, claim: recheckClaim,
+      newer.commitRecheckedParkedWrite({ commit, checkpoint: { ...checkpoint, claimGeneration: running.run.claimGeneration }, claim: recheckClaim,
         expectedIntentVersion: requested.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
           expectedRunVersion: before.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
           generation: intent.generation, bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,

@@ -169,6 +169,7 @@ describe("provider capability boundary", () => {
       gitVisibleFiles(["src/backend/processing/providers"]).map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/")),
       [
         "src/backend/processing/providers/chatgpt-ocr-adapter.ts",
+        "src/backend/processing/providers/chatgpt-ocr-policy.ts",
         "src/backend/processing/providers/geocode-adapters.ts",
         "src/backend/processing/providers/nominatim-owner.ts",
         "src/backend/processing/providers/ocr-approved-snapshot-adapter.ts",

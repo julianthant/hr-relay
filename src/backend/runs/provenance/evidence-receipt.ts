@@ -1,10 +1,9 @@
-import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { publicTransactionKeyDigest,retainedRunProtectedBindings,valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
 
 import { z } from "zod";
-import { OcrApprovedSnapshotSchema,ocrSnapshotDigest,type OcrApprovedSnapshot } from "../../../models/ocr/review.js";
+import { OcrApprovedSnapshotSchema,ocrSnapshotDigest } from "../../../models/ocr/review.js";
 import { RunRecordSchema,type RunRecord } from "../../../models/run/record.js";
 import {
 DelegationTerminalEvidenceSchema,
@@ -16,6 +15,7 @@ deriveTerminalFailureDigest,
 terminalEvidenceResult,
 type RunResultRecord,
 type RunPreviewResult,
+type TerminalDependencyRecord,
 type TerminalNotRunReason,
 } from "../../../models/run/result.js";
 import type { AnyCommitTaskContract,AnyTaskContract } from "../../../models/task/task-contract.js";
@@ -54,7 +54,7 @@ RunCheckpointRecordSchema,checkpointRecordKey,
 type FactProvenance,
 type RunCheckpointRecord,
 } from "../../../models/workflow/checkpoint.js";
-import { GateResultRecordSchema,type GateResultRecord,type OperatorGateResultRecord } from "../../../models/workflow/gates.js";
+import { GateResultRecordSchema,type GateResultRecord } from "../../../models/workflow/gates.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { stepOmissionFactsSchema } from "../../../models/workflow/step-omission.js";
@@ -74,7 +74,7 @@ import {
 TransactionOutcomeSchema,
 WriteAttemptRecordSchema,
 WriteIntentRecordSchema,
-type WriteAttemptRecord,
+type TransactionOutcome,
 type WriteIntentRecord,
 } from "../../../rules/write-safety/write-safety.js";
 import {
@@ -91,37 +91,18 @@ evaluateReceiptDerivationBinding,
 evaluateReceiptRederivation,
 type ReceiptBindingCheckResult,
 } from "../../runtime/writes/receipt-derivation-binding.js";
+import {
+  LATEST_RECEIPT_COMPOSITION,
+  ensureReceiptFromStore,
+  type EnsureReceiptOutcome,
+  type EvidenceReceiptStore,
+  type ReadConfirmedWrite,
+  type ReceiptBuildInput,
+  type ReceiptComposition,
+  type ReceiptWriteEvidence,
+} from "./receipt-persistence.js";
 
-/* ── inputs ──────────────────────────────────────────────────────────────── */
-
-export interface ReceiptWriteEvidence {
-  readonly intent: WriteIntentRecord;
-  readonly attempts: readonly WriteAttemptRecord[];
-}
-
-type ReadConfirmedWrite = (writeIntentId: string) => Pick<ConfirmationPublication, "checkpoint" | "ledger"> | undefined;
-
-export interface ReceiptBuildInput {
-  readonly readConfirmedWrite?: ReadConfirmedWrite;
-  readonly schemaReader?: EvidenceSchemaReader;
-  readonly settlementVersion?: number;
-  readonly descriptor: AnyWorkflowDescriptor;
-  /** The TERMINAL run record. A non-terminal run has no settled verdict. */
-  readonly run: unknown;
-  /** Present exactly when the run ended `done`. */
-  readonly result?: unknown;
-  /** Present exactly when the run ended `failed`. */
-  readonly failure?: unknown;
-  /** Every checkpoint row for the run's logical item, any attempt. */
-  readonly checkpoints: readonly unknown[];
-  /** Every write intent this run fenced, with its attempt rows. */
-  readonly writes?: readonly ReceiptWriteEvidence[];
-
-  readonly gateResults?: readonly unknown[];
-  readonly continuedGateResults?: readonly unknown[];
-  readonly delegations?: readonly unknown[];
-  readonly authenticateSnapshotApproval?: (gate: OperatorGateResultRecord) => OcrApprovedSnapshot;
-}
+export type { EnsureReceiptOutcome, EvidenceReceiptStore, ReceiptBuildInput, ReceiptWriteEvidence };
 
 /* ── node helpers ────────────────────────────────────────────────────────── */
 
@@ -131,37 +112,13 @@ function contractOf(node: RuntimeFlowNode): AnyTaskContract | undefined {
   return undefined;
 }
 
-// Transaction checkpoints wrap output and proof; resolve output paths inside that wrapper.
-interface TransactionOutcomeShape {
-  readonly disposition: "committed" | "already-present";
-  readonly proofSource: string;
-  readonly output: unknown;
-}
-
-function transactionOutcomeOf(record: RunCheckpointRecord): TransactionOutcomeShape {
-  const stored: unknown = record.output.value;
-  if (stored === null || typeof stored !== "object" || Array.isArray(stored)) {
-    throw new Error(`transaction checkpoint ${record.nodeId} does not store a transaction outcome object`);
-  }
-  const candidate = stored as Record<string, unknown>;
-  const { disposition, proofSource } = candidate;
-  if ((disposition !== "committed" && disposition !== "already-present") || typeof proofSource !== "string") {
-    throw new Error(
-      `transaction checkpoint ${record.nodeId} stores no closed disposition/proofSource pair; `
-      + "refusing to describe a write whose outcome is not recorded",
-    );
-  }
-  if (!("output" in candidate)) {
-    throw new Error(`transaction checkpoint ${record.nodeId} stores no commit-contract output`);
-  }
-  // Durable checkpoint values are schema-bound canonical data; graph scope holds parsed values.
-  const bound = SchemaBoundCanonicalValueSchema.parse(candidate.output);
-  return Object.freeze({ disposition, proofSource, output: bound.value });
+function transactionOutputValue(record: RunCheckpointRecord): unknown {
+  return SchemaBoundCanonicalValueSchema.parse(recordedTransactionOutcome(record).output).value;
 }
 
 function contractOutputOf(node: RuntimeFlowNode, record: RunCheckpointRecord): unknown {
   if (node.kind !== "transaction") return record.output.value;
-  return transactionOutcomeOf(record).output;
+  return transactionOutputValue(record);
 }
 
 function scopeOf(node: RuntimeFlowNode): EvidenceValueScope {
@@ -212,7 +169,6 @@ function canonicalInputFingerprint(run: RunRecord) {
   ));
 }
 
-
 function provenanceFor(record: RunCheckpointRecord, lookupPath: string): FactProvenance | undefined {
   return record.provenance
     .filter((fact) => fact.path === lookupPath || lookupPath.startsWith(`${fact.path}.`))
@@ -222,19 +178,37 @@ function provenanceFor(record: RunCheckpointRecord, lookupPath: string): FactPro
 function pickCheckpoint(
   records: readonly RunCheckpointRecord[],
   nodeId: string,
-  attempt: number,
+  envelope: RunRecord["envelope"],
+  dependency: TerminalDependencyRecord | undefined,
 ): RunCheckpointRecord | undefined {
+  const candidates = records.filter(row => row.nodeId === nodeId && row.attempt <= envelope.attempt);
+  if (candidates.length === 0) return undefined;
+  if (dependency?.state === "not-run") {
+    const current = candidates.find(row => row.attempt === envelope.attempt);
+    if (current?.assertion !== undefined) {
+      throw new Error(
+        `run ${envelope.runId}'s terminal record cites node "${nodeId}" as not-run (${dependency.reason}), and its `
+        + `checkpoint is marked as an operator assertion for step "${current.assertion.step}"; a receipt may not call an `
+        + "asserted value a node that produced nothing",
+      );
+    }
+    if (current !== undefined) throw new Error(`receipt-not-run-conflict: ${nodeId}`);
+    return undefined;
+  }
+  if (dependency?.state === "resolved") {
+    const cited = dependency.checkpoint;
+    const record = candidates.find(row => row.runId === cited.runId && row.workflowId === cited.workflowId
+      && row.itemId === cited.itemId && row.attempt === cited.attempt && row.claimGeneration === cited.claimGeneration);
+    if (record === undefined || record.output.schemaHash !== dependency.outputSchemaHash
+      || record.descriptorVersion !== dependency.descriptorVersion || record.contractFingerprint !== dependency.contractFingerprint
+      || record.implFingerprint !== dependency.implFingerprint) throw new Error(`receipt-checkpoint-citation-mismatch: ${nodeId}`);
+    return record;
+  }
   // Select the latest execution within the latest attempt; a gate resume can re-execute a node.
-  return records
-    .filter((record) => record.nodeId === nodeId && record.attempt <= attempt)
-    .sort((left, right) =>
-      right.attempt - left.attempt
-      || (right.claimGeneration ?? 0) - (left.claimGeneration ?? 0))[0];
+  return candidates.filter(row => dependency?.state !== "asserted"
+    || (row.attempt === envelope.attempt && row.runId === envelope.runId))
+    .sort((left, right) => right.attempt - left.attempt || right.claimGeneration - left.claimGeneration)[0];
 }
-
-
-export type ReceiptComposition = RunEvidenceReceipt["composition"];
-export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
 
 /** The one sentence a receipt says about each closed not-run reason; a new reason must be authored here, never inherited. */
 const NOT_RUN_SENTENCE: Record<TerminalNotRunReason, (id: string) => string> = {
@@ -247,7 +221,7 @@ const NOT_RUN_SENTENCE: Record<TerminalNotRunReason, (id: string) => string> = {
   "operator-asserted": (id) => `node "${id}" did not run: the operator asserted its facts at start`,
 };
 
-function recordedTransactionOutcome(record: RunCheckpointRecord): z.infer<typeof TransactionOutcomeSchema> {
+function recordedTransactionOutcome(record: RunCheckpointRecord): TransactionOutcome {
   const parsed = TransactionOutcomeSchema.safeParse(record.output.value);
   if (!parsed.success) {
     throw new Error(
@@ -293,44 +267,66 @@ export function deriveActionWriteProof(input: Readonly<{
   return writeProofFromOutcome(commitContract.id, commitContract.writeSafety.completion.kind, outcome, intent);
 }
 
-function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"]): boolean {
+export class ReceiptWriteCompletionAuthorityUnavailableError extends Error {
+  constructor() {
+    super("receipt-write-completion-authority-unavailable");
+    this.name = "ReceiptWriteCompletionAuthorityUnavailableError";
+  }
+}
+
+function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"], outcome: TransactionOutcome): boolean {
   return intent.workflowId === envelope.workflow && intent.itemId === envelope.itemId
-    && (intent.status === "observed-present" || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
+    && (intent.status === "observed-present" || (intent.status === "committed" && outcome.proofSource === "durable-intent")
+      || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
 }
 
 function retainedWriteProof(input: {
   intent: WriteIntentRecord;
-  outcome: z.infer<typeof TransactionOutcomeSchema>;
+  outcome: TransactionOutcome;
   record: RunCheckpointRecord;
   envelope: RunRecord["envelope"];
   readConfirmedWrite: ReadConfirmedWrite | undefined;
   declaredCompletion?: ActionWriteProof["completion"];
 }): ActionWriteProof {
-  const { intent, outcome, record, envelope } = input;
-  if (!matchesReceiptWriteOwner(intent, envelope)) throw new Error("receipt-write-owner-conflict");
+  const { intent, outcome, record, envelope, declaredCompletion } = input;
+  if (!matchesReceiptWriteOwner(intent, envelope, outcome)) throw new Error("receipt-write-owner-conflict");
   if (intent.status === "observed-present" && outcome.disposition !== "already-present") throw new Error("receipt-write-proof-conflict");
   const durable = intent.status === "committed" ? intent.completionProof : intent.status === "observed-present" ? intent.observedProof : undefined;
   if (durable !== undefined && canonicalJsonStringify(durable) !== canonicalJsonStringify(outcome.proof)) {
     throw new Error("receipt-write-proof-conflict");
   }
-  let completion = input.declaredCompletion;
-  if (outcome.disposition === "committed") {
-    const publication = input.readConfirmedWrite?.(intent.writeIntentId);
-    if (publication === undefined) throw new Error("receipt-write-completion-authority-unavailable");
-    const { ledger } = publication;
-    if (intent.status !== "committed" || ledger.runId !== envelope.runId || ledger.traceId !== envelope.traceId
-      || ledger.writeIntentId !== intent.writeIntentId || ledger.intentGeneration !== intent.generation
-      || ledger.bindingProofDigest !== intent.bindingProofDigest || ledger.proofSource !== outcome.proofSource
-      || ledger.confirmedAt !== outcome.confirmedAt || canonicalJsonStringify(ledger.proof) !== canonicalJsonStringify(outcome.proof)
-      || canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(record)) throw new Error("receipt-write-publication-conflict");
-    completion = ledger.completionKind;
+  const publication = intent.status === "committed" && outcome.proofSource !== "live-probe"
+    ? input.readConfirmedWrite?.(intent.writeIntentId) : undefined;
+  if (publication === undefined) {
+    if (outcome.disposition === "committed" || declaredCompletion === undefined
+      || (intent.status === "committed" && (intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt))) {
+      throw new ReceiptWriteCompletionAuthorityUnavailableError();
+    }
+    return writeProofFromOutcome(intent.taskId, declaredCompletion, outcome, intent);
   }
-  if (completion === undefined) throw new Error("receipt-write-completion-authority-unavailable");
-  return writeProofFromOutcome(intent.taskId, completion, outcome, intent);
+  // A reused write's publication belongs to the intent that originally crossed the fence.
+  const { ledger, checkpoint } = publication;
+  const published = recordedTransactionOutcome(checkpoint);
+  if (intent.status !== "committed" || ledger.runId !== intent.runId || ledger.attempt !== intent.runAttempt
+    || ledger.workflowId !== intent.workflowId || ledger.itemId !== intent.itemId || ledger.system !== intent.system
+    || ledger.idempotencyKey !== intent.idempotencyKey || ledger.idempotencyKeyDigest !== intent.idempotencyKeyDigest
+    || ledger.writeIntentId !== intent.writeIntentId || ledger.intentGeneration !== intent.generation
+    || ledger.bindingProofDigest !== intent.bindingProofDigest || ledger.fencedAt !== intent.fencedAt
+    || ledger.confirmedAt !== intent.confirmedAt || (ledger.runId === envelope.runId && ledger.traceId !== envelope.traceId)) {
+    throw new Error("receipt-write-publication-conflict");
+  }
+  if (checkpoint.runId !== ledger.runId || checkpoint.attempt !== ledger.attempt || checkpoint.workflowId !== ledger.workflowId
+    || checkpoint.itemId !== ledger.itemId || checkpoint.writtenAt !== ledger.confirmedAt
+    || published.disposition !== "committed" || published.proofSource !== ledger.proofSource || published.confirmedAt !== ledger.confirmedAt
+    || canonicalJsonStringify(ledger.proof) !== canonicalJsonStringify(outcome.proof)
+    || canonicalJsonStringify(published.proof) !== canonicalJsonStringify(ledger.proof)
+    || (outcome.disposition === "committed" ? canonicalJsonStringify(checkpoint) !== canonicalJsonStringify(record)
+      : Date.parse(ledger.confirmedAt) > Date.parse(outcome.observedAt))) throw new Error("receipt-write-publication-conflict");
+  return writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
 }
 
 function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, actionId: string,
-  outcome: TransactionOutcomeShape, intent?: WriteIntentRecord): Decision[] {
+  outcome: TransactionOutcome, intent?: WriteIntentRecord): Decision[] {
   const evidence = [evidenceEntryRef(actionId)];
   const decisions: Decision[] = [{
     id: entryId("decision", `dedupe.${nodeId}`),
@@ -347,7 +343,7 @@ function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: str
 }
 
 function writeProofFromOutcome(taskId: WriteIntentRecord["taskId"], completion: ActionWriteProof["completion"],
-  outcome: z.infer<typeof TransactionOutcomeSchema>, intent: WriteIntentRecord): ActionWriteProof {
+  outcome: TransactionOutcome, intent: WriteIntentRecord): ActionWriteProof {
   const scope: EvidenceValueScope = { kind: "write-proof", taskId };
   return ActionWriteProofSchema.parse({
     system: intent.system,
@@ -550,24 +546,11 @@ function deriveReceipt(
 
   /* ── node walk ─────────────────────────────────────────────────────────── */
 
-  const notRunByNode = new Map<string, TerminalNotRunReason>();
-
-  const assertedByNode = new Map<string, CitedAssertion>();
-  const resolvedByNode = new Set<string>();
-  for (const dependency of result?.dependencies ?? []) {
-    if (dependency.state === "not-run") notRunByNode.set(dependency.nodeId, dependency.reason);
-    if (dependency.state === "asserted") {
-      assertedByNode.set(dependency.nodeId, {
-        step: dependency.step,
-        assertedAt: dependency.assertedAt,
-        outputSchemaHash: dependency.outputSchemaHash,
-        outputDigest: dependency.outputDigest,
-      });
-    }
-    if (dependency.state === "resolved") resolvedByNode.add(String(dependency.nodeId));
-  }
-  for (const [nodeId, cited] of assertedByNode) {
-    const stored = pickCheckpoint(checkpoints, nodeId, envelope.attempt);
+  const terminalByNode = new Map(result.dependencies.map(dependency => [String(dependency.nodeId), dependency]));
+  for (const cited of result.dependencies) {
+    if (cited.state !== "asserted") continue;
+    const nodeId = cited.nodeId;
+    const stored = pickCheckpoint(checkpoints, nodeId, envelope, cited);
     if (stored?.assertion === undefined) {
       throw new Error(
         `run ${envelope.runId}'s terminal record cites node "${nodeId}" as asserted for step "${cited.step}", `
@@ -607,10 +590,11 @@ function deriveReceipt(
   const byNode = new Map<string, NodeEvidence>();
   for (const node of nodes) {
     const id = String(node.id);
+    const dependency = terminalByNode.get(id);
     byNode.set(id, {
       node,
-      record: pickCheckpoint(checkpoints, id, envelope.attempt),
-      notRun: notRunByNode.get(id),
+      record: pickCheckpoint(checkpoints, id, envelope, dependency),
+      notRun: dependency?.state === "not-run" ? dependency.reason : undefined,
       verificationId: entryId("verification", `node.${id}`),
       factIds: new Map(),
       values: new Map(),
@@ -628,7 +612,6 @@ function deriveReceipt(
     if (evidence === undefined) continue;
     const { record } = evidence;
     const contract = contractOf(node);
-
 
     if (node.kind === "gate") {
       const snapshotApproval = findSnapshotApprovalDecision(descriptor.id, id);
@@ -689,7 +672,6 @@ function deriveReceipt(
     if (record === undefined) {
       const reason = evidence.notRun;
       if (reason !== undefined) {
-
         const decisionId = entryId("decision", `not-run.${id}`);
         decisions.push({
           id: decisionId,
@@ -706,7 +688,6 @@ function deriveReceipt(
           evidence: [evidenceEntryRef(decisionId)],
         });
       } else {
-
         verification.push({
           id: evidence.verificationId,
           obligation: `node.${id}`,
@@ -720,8 +701,6 @@ function deriveReceipt(
     if (contract === undefined) {
       throw new Error(`node "${id}" stored a checkpoint but owns no task contract to interpret it`);
     }
-
-
     if (record.assertion !== undefined) {
       emitAssertedNodeEvidence({
         composition,
@@ -736,8 +715,7 @@ function deriveReceipt(
         evidence,
         omittedSteps,
         runId: envelope.runId,
-        ...(evidence.notRun === undefined ? {} : { citedNotRun: evidence.notRun }),
-        citedResolved: resolvedByNode.has(id),
+        citedResolved: terminalByNode.get(id)?.state === "resolved",
         observations,
         decisions,
         verification,
@@ -803,17 +781,17 @@ function deriveReceipt(
         occurredAt,
       });
       const commitAction = commitActionOf({
-        id: entryId("action", `${id}.commit`),
-        taskId: contract.id,
-        occurredAt,
-        write,
+        id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, write,
       });
+      const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
       if (retained !== undefined && write !== undefined && (write.intent.status === "committed" || write.intent.status === "observed-present")) {
-        if (outcome.proof.schemaHash !== deriveSchemaHash(node.commit.uses.writeSafety.completion.proofSchema, "output")) {
-          assertRetainedReceiptDependencies(bindingInput, result);
-        }
+        const rule = node.commit.uses.writeSafety.completion;
+        const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
+        if (!sameRule) assertRetainedReceiptDependencies(bindingInput, result);
         commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
-          readConfirmedWrite: input.readConfirmedWrite, declaredCompletion: node.commit.uses.writeSafety.completion.kind });
+          readConfirmedWrite: input.readConfirmedWrite, ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
+      } else if (retained !== undefined && descriptorDrifted && outcome.disposition === "already-present") {
+        throw new ReceiptWriteCompletionAuthorityUnavailableError();
       } else {
         commitAction.proved = deriveActionWriteProof({
           ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
@@ -1207,6 +1185,7 @@ function checkHistoricalReceipt(input: {
   const leaves = terminalEvidenceResult(result) === undefined && preview === undefined ? evidenceLeaves(result.result.value) : [];
   if (leaves.length !== receipt.output.length) throw new Error("receipt-output-conflict");
   const id = (kind: Parameters<typeof deriveEvidenceEntryId>[1], key: string) => deriveEvidenceEntryId(receiptId, kind, key);
+  assertHistoricalNotRun(receipt, result, id);
   const outputRefs = result.dependencies.map(dep => evidenceEntryRef(id("verification", `node.${dep.nodeId}`)));
   const terminalCheck = receipt.verification.find(row => row.id === id("verification", "completion.terminal-result"));
   const previewWarning = receipt.warnings.find(row => row.id === id("warning", "dry-run-preview"));
@@ -1264,8 +1243,9 @@ function checkHistoricalReceipt(input: {
   const nodeOrder = new Map(receipt.verification.flatMap((row, index) =>
     row.obligation.startsWith("node.") && row.id === id("verification", row.obligation)
       ? [[evidenceEntryRef(row.id), { id: row.id, index }] as const] : []));
+  const terminalByNode = new Map(result.dependencies.map(dependency => [dependency.nodeId, dependency]));
   for (const nodeId of new Set(checkpoints.map(row => row.nodeId))) {
-    const record = pickCheckpoint(checkpoints, nodeId, envelope.attempt);
+    const record = pickCheckpoint(checkpoints, nodeId, envelope, terminalByNode.get(nodeId));
     if (record === undefined) continue;
     const read = actions.get(id("action", `${nodeId}.read`)), commit = actions.get(id("action", `${nodeId}.commit`));
     const marker = receipt.verification.find(row => row.id === id("verification", `node.${nodeId}`));
@@ -1280,7 +1260,7 @@ function checkHistoricalReceipt(input: {
       if (checked.warning !== undefined) expectedWarnings.push(checked.warning);
       remainingReuse.delete(reuse.id);
     }
-    const fields = evidenceLeaves(commit === undefined ? record.output.value : transactionOutcomeOf(record).output);
+    const fields = evidenceLeaves(commit === undefined ? record.output.value : transactionOutputValue(record));
     const asserted = record.assertion;
     const citations = fields.map(leaf => evidenceEntryRef(id("observation", `${nodeId}.${leaf.path}`)));
     if (marker.verdict !== (asserted === undefined ? "verified" : "present") || !same(marker.evidence, citations)) {
@@ -1341,11 +1321,12 @@ function checkHistoricalReceipt(input: {
       actions.delete(read.id);
     }
     if (commit !== undefined) {
-      const matching = writes.filter(({ intent }) => intent.taskId === commit.taskId && matchesReceiptWriteOwner(intent, envelope));
-      const write = matching[0], outcome = TransactionOutcomeSchema.parse(record.output.value);
-      const prepare = actions.get(id("action", `${nodeId}.prepare`)), proof = commit.proved;
+      const outcome = recordedTransactionOutcome(record);
+      const matching = writes.filter(({ intent }) => intent.taskId === commit.taskId && matchesReceiptWriteOwner(intent, envelope, outcome));
+      const write = matching[0], prepare = actions.get(id("action", `${nodeId}.prepare`));
+      if (write === undefined && outcome.disposition === "already-present") throw new ReceiptWriteCompletionAuthorityUnavailableError();
       if (matching.length !== 1 || write === undefined || prepare?.kind !== "prepare" || prepare.writeState !== "prepared"
-        || prepare.occurredAt !== record.writtenAt || proof === undefined) throw new Error("receipt-write-owner-conflict");
+        || prepare.occurredAt !== record.writtenAt || commit.proved === undefined) throw new Error("receipt-write-owner-conflict");
       const { intent } = write;
       const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, write });
       expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite: input.readConfirmedWrite });
@@ -1370,73 +1351,26 @@ function checkHistoricalReceipt(input: {
   if (observations.size || actions.size) throw new Error("receipt-evidence-owner-missing");
 }
 
-/* ── persistence ─────────────────────────────────────────────────────────── */
-
-/** What the ensure step needs from authority. Reads only, plus the one insert. */
-export interface EvidenceReceiptStore {
-  readonly readConfirmedWrite?: ReadConfirmedWrite;
-  readonly schemaReader?: EvidenceSchemaReader;
-  refreshedSettlementVersion?(runId: string): number | undefined;
-  getRun(runId: string): unknown;
-  getResult(runId: string): unknown;
-  getFailure(failureId: string): unknown;
-  listCheckpointsByRun(runId: string): readonly unknown[];
-  listWritesByRun(runId: string): readonly ReceiptWriteEvidence[];
-
-  listGateResultsByRun(runId: string): readonly unknown[];
-  listContinuedGateResultsByRun?(runId: string): readonly unknown[];
-  readonly listDelegationsByRun?: (runId: string, retained?: RunResultRecord) => readonly unknown[];
-  readonly authenticateSnapshotApproval?: ReceiptBuildInput["authenticateSnapshotApproval"];
-  findReceiptByRun(runId: string): unknown;
-  insertReceipt(receipt: unknown): Readonly<{ state: "inserted" | "existing"; record: RunEvidenceReceipt }>;
+function assertHistoricalNotRun(receipt: RunEvidenceReceipt, result: RunResultRecord, id: GateEvidenceInput["entryId"]): void {
+  for (const { state, nodeId } of result.dependencies) {
+    if (state !== "not-run") continue;
+    const marker = receipt.verification.find(row => row.id === id("verification", `node.${nodeId}`));
+    const decision = receipt.decisions.find(row => row.id === id("decision", `not-run.${nodeId}`));
+    if (marker?.obligation !== `node.${nodeId}` || marker.verdict !== "absent" || marker.mandatory
+      || decision?.kind !== "branch" || decision.outcome !== "not-taken"
+      || marker.evidence.length !== 1 || marker.evidence[0] !== evidenceEntryRef(decision.id)) {
+      throw new Error(`receipt-not-run-conflict: ${nodeId}`);
+    }
+  }
 }
-
-export type EnsureReceiptOutcome = Readonly<{
-  state: "derived" | "existing";
-  receipt: RunEvidenceReceipt;
-}>;
 
 export function ensureRunEvidenceReceipt(
   store: EvidenceReceiptStore,
   descriptor: AnyWorkflowDescriptor,
   runId: string,
 ): EnsureReceiptOutcome {
-  const run = RunRecordSchema.parse(store.getRun(runId));
-  const { lifecycle } = run;
-  if (lifecycle.state !== "terminal") {
-    throw new Error(`run ${runId} is ${lifecycle.state}; only a terminal run has a receipt`);
-  }
-  if (lifecycle.outcome === "interrupted") throw new Error(`run ${runId} ended interrupted; recovery has not admitted a final receipt`);
-  const existingRaw: unknown = store.findReceiptByRun(runId);
-  const existing = existingRaw === undefined || existingRaw === null
-    ? undefined
-    : RunEvidenceReceiptSchema.parse(existingRaw);
-  const result = store.getResult(runId);
-  const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
-  const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
-  const { receipt: derived } = deriveReceipt({
-    ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
-    ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
-    descriptor,
-    run,
-    result,
-    ...(store.refreshedSettlementVersion === undefined ? {} : { settlementVersion: store.refreshedSettlementVersion(runId) }),
-    ...(lifecycle.failureId === undefined ? {} : { failure: store.getFailure(lifecycle.failureId) }),
-    checkpoints: store.listCheckpointsByRun(runId),
-    writes: store.listWritesByRun(runId),
-    gateResults: store.listGateResultsByRun(runId),
-    continuedGateResults: store.listContinuedGateResultsByRun?.(runId),
-    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, citeDelegations ? RunResultRecordSchema.parse(result) : undefined) }),
-    ...(store.authenticateSnapshotApproval === undefined ? {} : { authenticateSnapshotApproval: store.authenticateSnapshotApproval }),
-  }, composition, existing);
-  const stored = store.insertReceipt(derived);
-  return Object.freeze({
-    state: stored.state === "inserted" ? "derived" : "existing",
-    receipt: stored.record,
-  });
+  return ensureReceiptFromStore(store, descriptor, runId, deriveReceipt);
 }
-
-
 
 interface GateEvidenceInput {
   readonly stored: GateResultRecord;
@@ -1591,14 +1525,6 @@ function emitGateEvidence(input: GateEvidenceInput): void {
 
 
 
-// Reconcile both the asserted act and its schema-bound value against the checkpoint.
-interface CitedAssertion {
-  readonly step: string;
-  readonly assertedAt: string;
-  readonly outputSchemaHash: string;
-  readonly outputDigest: string;
-}
-
 interface AssertedEvidenceInput {
   readonly composition: ReceiptComposition;
   readonly assertion: NonNullable<RunCheckpointRecord["assertion"]>;
@@ -1612,8 +1538,6 @@ interface AssertedEvidenceInput {
   readonly evidence: NodeEvidence;
   readonly omittedSteps: readonly string[];
   readonly runId: string;
-  /** The terminal record's `not-run` reason for this node, when it cites one — a contradiction. */
-  readonly citedNotRun?: TerminalNotRunReason;
   /** True when the terminal record cites this node as RESOLVED — a contradiction. */
   readonly citedResolved: boolean;
   readonly observations: Fact[];
@@ -1654,14 +1578,6 @@ function emitAssertedNodeEvidence(input: AssertedEvidenceInput): void {
       + "value an observed one",
     );
   }
-  if (input.citedNotRun !== undefined) {
-    throw new Error(
-      `run ${input.runId}'s terminal record cites node "${nodeId}" as not-run (${input.citedNotRun}), and its `
-      + `checkpoint is marked as an operator assertion for step "${assertion.step}"; a receipt may not call an `
-      + "asserted value a node that produced nothing",
-    );
-  }
-
   if (!input.omittedSteps.includes(assertion.step)) {
     throw new Error(
       `run ${input.runId}'s checkpoint for node "${nodeId}" is asserted for step "${assertion.step}", `

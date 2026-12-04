@@ -95,6 +95,22 @@ it("reads only the strict UCPath check result for the selected run revision", as
     result = { state };
     assert.deepEqual(await read(), { state });
   }
+  const otherPhones = [{ type: "Work", number: "202-555-0110", extension: "12" }];
+  const contact = {
+    name: "Example Contact", relationship: "Parent",
+    phone: { type: "Primary", number: "2025550100" },
+    otherPhones,
+    address: { kind: "explicit", fields: {
+      address1: "1 Example Street", address2: null, city: "Example", state: "CA", postalCode: "90000", country: null,
+    } },
+  } as const;
+  result = { state: "contacts-on-file", contacts: [contact] };
+  assert.deepEqual(await read(), { state: "contacts-on-file", contacts: [contact] });
+  result = { state: "no-contacts" };
+  assert.deepEqual(await read(), { state: "no-contacts" });
+  const unexpectedContact = { ...contact, extraField: "private" };
+  result = { state: "contacts-on-file", contacts: [unexpectedContact] };
+  await assert.rejects(read(), /unrecognized|Unrecognized/u);
   const unexpected = { ...allowed, ssn: "private" };
   result = unexpected;
   await assert.rejects(read(), /unrecognized|Unrecognized/u);

@@ -30,19 +30,19 @@ const ROSTER = { name: "Fall roster", sheet: "Hires", fields: ["eid", "fullName"
 const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["10000001"]] };
 
 async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
-  const f = await owner.fixture(options);
-  const approvePdfs = async () => {
-    await f.canonical.execute(f.run, new AbortController().signal);
-    f.approveNext();
-    await f.canonical.execute(f.run, new AbortController().signal);
-    f.approveNext();
+  const f = await owner.fixture({ ...options, singlePdf: true });
+  const execute = () => f.canonical.execute(f.run, new AbortController().signal);
+  const approvePdf = async () => {
+    await execute();
+    const approved = f.database.authority.ocrReviews.latest(f.approveNext());
+    assert.equal(approved?.records.length, 4);
   };
   const checkPeople = async () => {
-    const result = await f.canonical.execute(f.run, new AbortController().signal);
+    const result = await execute();
     return result.run;
   };
   const runToEnd = async () => {
-    await approvePdfs();
+    await approvePdf();
     return checkPeople();
   };
   const people = () => f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
@@ -70,7 +70,7 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision.context;
   };
-  return { ...f, approvePdfs, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
+  return { ...f, execute, approvePdf, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
 }
 
 describe("I-9 Check reference spreadsheet check", () => {
@@ -79,7 +79,7 @@ describe("I-9 Check reference spreadsheet check", () => {
     let f: Awaited<ReturnType<typeof fixture>>;
     beforeAll(async () => {
       f = await fixture({}, owner);
-      await f.approvePdfs();
+      await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
     afterAll(owner.cleanup);
@@ -101,7 +101,7 @@ describe("I-9 Check reference spreadsheet check", () => {
     let f: Awaited<ReturnType<typeof fixture>>;
     beforeAll(async () => {
       f = await fixture({ checks: [ROSTER, BADGES] }, owner);
-      await f.approvePdfs();
+      await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
     afterAll(owner.cleanup);
@@ -123,7 +123,7 @@ describe("I-9 Check reference spreadsheet check", () => {
         target: { runId: parked.envelope.runId, gateId: parked.lifecycle.gateId, expectedVersion: parked.version },
         payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } },
       }).state, "applied");
-      const settled = (await f.canonical.execute(f.run, new AbortController().signal)).run;
+      const settled = (await f.execute()).run;
       assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
       assert.equal(f.fieldReads.length, 2);
       for (const child of f.people()) {
@@ -175,6 +175,8 @@ describe("I-9 Check reference spreadsheet check", () => {
         assert.deepEqual(f.database.authority.gateResults.listByRun(child.envelope.runId), []);
       }
       assert.deepEqual(f.fieldReads, []);
+      const documents = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "ocr");
+      assert.equal(documents.length, 1, "one approved PDF supplies both people to the reference proof");
     },
   );
 

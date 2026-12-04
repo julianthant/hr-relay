@@ -32,7 +32,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
 

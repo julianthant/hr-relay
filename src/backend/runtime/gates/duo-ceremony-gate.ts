@@ -39,12 +39,13 @@ export class DuoCeremonyLeaseHeldError extends Error {
 
 /** §10.3 — this holder's lease TTL elapsed before the verifier returned. */
 export class DuoCeremonyLeaseExpiredError extends Error {
-  constructor(system: BrowserSystemId, token: DuoCeremonyLeaseToken) {
+  constructor(system: BrowserSystemId, token: DuoCeremonyLeaseToken, options?: ErrorOptions) {
     super(
       `${system} login abandoned: this holder's Duo ceremony lease (generation ${String(token.generation)}) `
       + `expired at ${token.expiresAt} before the content verifier returned, so a waiter may now hold the `
       + "credential at the next generation. The ceremony is cancelled and the session is poison-closed rather "
       + "than presenting an assertion under a superseded lease (ref execution-and-sessions §10.3).",
+      options,
     );
     this.name = "DuoCeremonyLeaseExpiredError";
   }
@@ -188,8 +189,13 @@ class Gate implements DuoCeremonyGateHandle {
     }
     const hold = this.#hold;
     const ttl = scheduler.schedule(hold.expiresAtMonotonicMs, () => {
-      this.#options.onDebug({ phase: "expired", correlationId: this.#options.correlationId, code: "duo-ceremony-lease-expired", pinned: true });
-      cancelCeremony(new DuoCeremonyLeaseExpiredError(system, hold.token));
+      let diagnosticFailure: ErrorOptions | undefined;
+      try {
+        this.#options.onDebug({ phase: "expired", correlationId: this.#options.correlationId, code: "duo-ceremony-lease-expired", pinned: true });
+      } catch (cause) {
+        diagnosticFailure = { cause };
+      }
+      cancelCeremony(new DuoCeremonyLeaseExpiredError(system, hold.token, diagnosticFailure));
     });
 
     const settled = await run(hold.token).then(

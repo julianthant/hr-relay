@@ -233,7 +233,8 @@ export function createWorkerCompositionTestWorld() {
     finally { database.close(); }
     const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
       device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
-      workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.literal("idle") });
+      workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.literal("idle"),
+      loadedParsers: z.array(z.string()) });
     let failure: unknown;
     let reports: z.infer<typeof report>[] = [];
     try {

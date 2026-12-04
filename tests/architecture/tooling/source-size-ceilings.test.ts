@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { DEVELOPMENT_REF, gitVisibleFiles } from "../support/helpers/guard-files.js";
+import { auditRatchet, developmentRatchetTarget, git, readDevelopmentBaseline } from "./helpers/development-ratchet.js";
 
 const ROOTS = ["src", "scripts", "tests"];
 const BASELINE_PATH = "tests/architecture/tooling/helpers/source-size-ceilings.json";
-const DEVELOPMENT = "refs/remotes/origin/development";
 const KINDS = ["files", "functions", "classes"] as const;
 type Kind = typeof KINDS[number];
 const UNITS = { files: "lines", functions: "lines", classes: "methods" };
@@ -71,23 +73,36 @@ function methodName(node: Method | ts.PropertyDeclaration, source: ts.SourceFile
 
 function declarationName(
   node: ts.ClassLikeDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.FunctionDeclaration,
+  parent: ts.Node,
   source: ts.SourceFile,
 ): string {
   if (node.name) return node.name.getText(source);
-  const parent = node.parent;
   if (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) {
     return parent.name.getText(source);
   }
   return "<anonymous>";
 }
 
-function measureSizes(sources: Iterable<readonly [string, string]>): Measurements {
+function measureSizes(
+  sources: Iterable<readonly [string, string]>,
+  baseline = emptyBaseline(),
+  parseSource = ts.createSourceFile,
+): Measurements {
   const measured: Measurements = { files: new Map(), functions: new Map(), classes: new Map() };
+  const frozenDeclarations = [...Object.keys(baseline.functions), ...Object.keys(baseline.classes)];
   for (const [path, text] of sources) {
-    measured.files.set(path, text.split("\n").length - Number(text.endsWith("\n") || text === ""));
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    const lines = text.split("\n").length - Number(text.endsWith("\n") || text === "");
+    measured.files.set(path, lines);
     const measureFunctions = !path.startsWith("tests/");
+    // TypeScript can count line breaks that do not contribute to the file's physical line total.
+    const canExceedFunctionBudget = measureFunctions && (lines > budget("functions", path) || /[\r\u2028\u2029]/u.test(text));
+    const declarationPrefix = `${path}#`;
+    if (!canExceedFunctionBudget && !/\bclass\b/u.test(text) && !text.includes("\\u") &&
+      !frozenDeclarations.some(key => key.startsWith(declarationPrefix))) continue;
+    const source = parseSource(path, text, ts.ScriptTarget.Latest, false);
     const labels = new Map<string, number>();
+    let scope = "";
+    let parent: ts.Node = source;
 
     function qualify(scope: string, name: string): string {
       const key = scope ? `${scope}.${name}` : `${path}#${name}`;
@@ -96,15 +111,17 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
       return occurrence === 1 ? key : `${key}[${occurrence}]`;
     }
 
-    function visit(node: ts.Node, scope: string): void {
+    function visit(node: ts.Node): void {
+      const enclosingScope = scope;
+      const enclosingNode = parent;
       if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-        scope = qualify(scope, declarationName(node, source));
+        scope = qualify(scope, declarationName(node, parent, source));
         const methods = new Set(node.members.filter(member => isMethod(member) || isCallableField(member))
           .map(member => methodName(member, source)));
         measured.classes.set(scope, methods.size);
       } else if ((isMethod(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
         ts.isArrowFunction(node)) && node.body) {
-        const name = isMethod(node) ? methodName(node, source) : declarationName(node, source);
+        const name = isMethod(node) ? methodName(node, source) : declarationName(node, parent, source);
         scope = qualify(scope, name);
         if (measureFunctions) {
           const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
@@ -112,9 +129,12 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
           measured.functions.set(scope, last - first + 1);
         }
       }
-      ts.forEachChild(node, child => visit(child, scope));
+      parent = node;
+      ts.forEachChild(node, visit);
+      scope = enclosingScope;
+      parent = enclosingNode;
     }
-    visit(source, "");
+    visit(source);
   }
   return measured;
 }
@@ -154,56 +174,38 @@ function auditSizes(measured: Measurements, baseline: Baseline): string[] {
   return violations;
 }
 
-function auditRatchet(head: Baseline, base: Baseline): string[] {
-  const violations: string[] = [];
-  for (const kind of KINDS) {
+function auditSizeRatchet(head: Baseline, base: Baseline): string[] {
+  return KINDS.flatMap(kind => {
     const units = UNITS[kind];
-    for (const [key, value] of Object.entries(head[kind])) {
-      const previous = base[kind][key];
-      if (previous !== undefined && value > previous) {
-        violations.push(`${key}: baseline sets ${value} ${units}, above the development ceiling of ${previous} ${units}. ${REMEDY}`);
-      }
-    }
-    const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, value) => total + value, 0);
-    const headTotal = sum(head[kind]);
-    const baseTotal = sum(base[kind]);
-    if (headTotal > baseTotal) {
-      violations.push(`${kind} baseline (${BASELINE_PATH}): total ${headTotal} ${units} exceeds the development ceiling of ${baseTotal} ${units}. ${REMEDY}`);
-    }
-  }
-  return violations;
+    return auditRatchet(head[kind], base[kind], {
+      entry: (key, value, previous) => `${key}: baseline sets ${value} ${units}, above the development ceiling of ${previous} ${units}. ${REMEDY}`,
+      total: (headTotal, baseTotal) => `${kind} baseline (${BASELINE_PATH}): total ${headTotal} ${units} exceeds the development ceiling of ${baseTotal} ${units}. ${REMEDY}`,
+    });
+  });
 }
 
-function git(args: string[], input?: string): Buffer {
-  return execFileSync("git", args, { cwd: REPO_ROOT, input, maxBuffer: 128 * 1024 * 1024 });
-}
-
-function* sourceAt(commit: string): Generator<[string, string]> {
-  const entries = git(["ls-tree", "-rz", commit, "--", ...ROOTS]).toString("utf8").split("\0");
+function* sourceAt(commit: string, readGit: typeof git): Generator<[string, string]> {
+  const entries = readGit(["ls-tree", "-rz", commit, "--", ...ROOTS]).toString("utf8").split("\0");
   const blobs = entries.flatMap(entry => {
     const tab = entry.indexOf("\t");
     const path = entry.slice(tab + 1);
     return entry.startsWith("100") && isSourceFile(path) ? [{ path, oid: entry.slice(12, tab) }] : [];
   });
-  const data = git(["cat-file", "--batch"], blobs.map(({ oid }) => `${oid}\n`).join(""));
+  const data = readGit(["cat-file", "--batch"], blobs.map(({ oid }) => `${oid}\n`).join(""));
   let offset = 0;
   for (const { path, oid } of blobs) {
     const newline = data.indexOf(10, offset);
     const header = data.toString("utf8", offset, newline).match(/^(\S+) blob (\d+)$/u);
     const end = newline + 1 + Number(header?.[2]);
-    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${DEVELOPMENT}`);
+    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${commit}`);
     yield [path, data.toString("utf8", newline + 1, end)];
     offset = end + 1;
   }
 }
 
-function developmentBaseline(): Baseline {
-  const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).toString("utf8").trim();
-  if (git(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length > 0) {
-    return baselineSchema.parse(JSON.parse(git(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8")));
-  }
-  // The introducing branch starts with the actual offenders on development.
-  return oversizedBaseline(measureSizes(sourceAt(commit)));
+function developmentBaseline(readGit = git): Baseline {
+  return readDevelopmentBaseline(BASELINE_PATH, source => baselineSchema.parse(JSON.parse(source)),
+    commit => oversizedBaseline(measureSizes(sourceAt(commit, readGit))), readGit);
 }
 
 function auditTargetRatchet(
@@ -211,11 +213,13 @@ function auditTargetRatchet(
   target = "development",
   readDevelopmentBaseline = developmentBaseline,
 ): string[] {
-  return target === "development" ? auditRatchet(baseline, readDevelopmentBaseline()) : [];
+  return target === "development" ? auditSizeRatchet(baseline, readDevelopmentBaseline()) : [];
 }
 
-function checkoutSizes(): Measurements {
-  return measureSizes(gitVisibleFiles(ROOTS).filter(isSourceFile).map(path => [path, readFileSync(path, "utf8")]));
+function* checkoutSources(): Generator<[string, string]> {
+  for (const path of gitVisibleFiles(ROOTS).filter(isSourceFile)) {
+    yield [path, readFileSync(path, "utf8")];
+  }
 }
 
 function fixture(lines: number, functionLines = 200, methods = 35): string {
@@ -228,10 +232,9 @@ function fixture(lines: number, functionLines = 200, methods = 35): string {
 describe("source-size ceilings", () => {
   it("keeps the checkout within its budgets and checks ceilings for development", () => {
     const baseline = baselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, "utf8")));
-    const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"])
-      .toString("utf8").trim();
+    const target = developmentRatchetTarget();
     const violations = [
-      ...auditSizes(checkoutSizes(), baseline),
+      ...auditSizes(measureSizes(checkoutSources(), baseline), baseline),
       ...auditTargetRatchet(baseline, target),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
@@ -291,6 +294,37 @@ describe("source-size ceilings", () => {
     ]);
   });
 
+  it("checks class budgets for classes declared inside test callbacks", () => {
+    const path = "tests/example.test.ts";
+    const methods = Array.from({ length: 36 }, (_, index) => `method${index}() {}`).join("\n");
+    const source = `it("example", () => { class Counter {\n${methods}\n} });`;
+    assert.deepEqual(auditSizes(measureSizes([[path, source]]), emptyBaseline()), [
+      `${path}#<anonymous>.Counter: 36 methods exceeds the budget of 35 methods. ${REMEDY}`,
+    ]);
+  });
+
+  it("parses only files that can affect a class or function ceiling", () => {
+    const baseline = { ...emptyBaseline(), functions: { "src/shrunk.ts#shrunk": 201 } };
+    const parsed: string[] = [];
+    const measured = measureSizes([
+      ["tests/dom.test.ts", 'const className = "example";'],
+      ["tests/status.test.ts", 'const classification = "example";'],
+      ["src/small.ts", "function small() {}"],
+      ["src/counter.ts", "class Counter {}"],
+      ["src/shrunk.ts", "function shrunk() {}"],
+      ["src/cr-only.ts", `function oversized() {\r${"// body\r".repeat(199)}}`],
+    ], baseline, (...args) => {
+      parsed.push(args[0]);
+      return ts.createSourceFile(...args);
+    });
+    assert.deepEqual(parsed, ["src/counter.ts", "src/shrunk.ts", "src/cr-only.ts"]);
+    assert.equal(measured.files.size, 6);
+    assert.deepEqual(auditSizes(measured, baseline), [
+      `src/shrunk.ts#shrunk: measured 1 lines, within the budget of 200 lines. Remove the baseline entry. ${REMEDY}`,
+      `src/cr-only.ts#oversized: 201 lines exceeds the budget of 200 lines. ${REMEDY}`,
+    ]);
+  });
+
   it("requires a frozen size to equal the entry and drops entries at the budget", () => {
     const baseline = { ...emptyBaseline(), files: { [FILE]: 802 } };
     const audit = (lines: number) => auditSizes(measureSizes([[FILE, fixture(lines, 2)]]), baseline);
@@ -309,7 +343,7 @@ describe("source-size ceilings", () => {
   it("blocks a raised entry even when another entry shrinks enough to offset it", () => {
     const base = { ...emptyBaseline(), files: { [FILE]: 810, "src/other.ts": 820 } };
     const head = { ...base, files: { [FILE]: 811, "src/other.ts": 819 } };
-    assert.deepEqual(auditRatchet(head, base), [
+    assert.deepEqual(auditSizeRatchet(head, base), [
       `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
     ]);
   });
@@ -322,6 +356,52 @@ describe("source-size ceilings", () => {
         `${FILE}: baseline sets 802 lines, above the development ceiling of 801 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 802 lines exceeds the development ceiling of 801 lines. ${REMEDY}`,
       ]);
+    }
+  });
+
+  it("uses shared history for task branches and the first parent for development", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "relay-size-ceilings-"));
+    const readGit: typeof git = (args, input) => execFileSync("git", args, { cwd, input });
+    const baselinePath = join(cwd, BASELINE_PATH);
+    const commit = (baseline: Baseline) => {
+      writeFileSync(baselinePath, JSON.stringify(baseline));
+      readGit(["add", BASELINE_PATH]);
+      readGit(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "Set size ceilings"]);
+    };
+    const base = { ...emptyBaseline(), files: { [FILE]: 810, "src/other.ts": 820 } };
+    const lowered = { ...base, files: { ...base.files, "src/other.ts": 818 } };
+    const task = { ...base, files: { ...base.files, [FILE]: 809 } };
+    const raised = { ...base, files: { ...base.files, [FILE]: 811 } };
+    const developmentRaise = { ...lowered, files: { ...lowered.files, [FILE]: 811 } };
+    try {
+      readGit(["init", "-q", "-b", "development"]);
+      mkdirSync(dirname(baselinePath), { recursive: true });
+      commit(base);
+      commit(lowered);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
+      commit(task);
+      assert.deepEqual(auditSizeRatchet(task, lowered), [
+        `src/other.ts: baseline sets 820 lines, above the development ceiling of 818 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
+      ]);
+      assert.deepEqual(auditSizeRatchet(task, developmentBaseline(readGit)), []);
+      commit(raised);
+      assert.deepEqual(auditSizeRatchet(raised, developmentBaseline(readGit)), [
+        `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1631 lines exceeds the development ceiling of 1630 lines. ${REMEDY}`,
+      ]);
+
+      readGit(["switch", "-q", "development"]);
+      commit(developmentRaise);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      assert.deepEqual(auditSizeRatchet(developmentRaise, developmentBaseline(readGit)), [
+        `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
+      ]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
     }
   });
 
@@ -339,10 +419,10 @@ describe("source-size ceilings", () => {
     const base = oversizedBaseline(original);
     const head = oversizedBaseline(moved);
     assert.deepEqual(auditSizes(moved, head), []);
-    assert.deepEqual(auditRatchet(head, base), []);
+    assert.deepEqual(auditSizeRatchet(head, base), []);
 
     const grown = oversizedBaseline(measureSizes([["src/moved.ts", fixture(800, 202)]]));
-    assert.deepEqual(auditRatchet(grown, base), [
+    assert.deepEqual(auditSizeRatchet(grown, base), [
       `functions baseline (tests/architecture/tooling/helpers/source-size-ceilings.json): total 407 lines exceeds the development ceiling of 405 lines. ${REMEDY}`,
     ]);
   });

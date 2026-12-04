@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { projectRunLogs, type RunLogSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import type { RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailWireSchema, usesTypedLine } from "../../../src/models/dashboard/run-detail.js";
 

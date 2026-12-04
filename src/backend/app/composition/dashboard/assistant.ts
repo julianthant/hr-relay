@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
@@ -9,6 +10,7 @@ import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
+import { parseCommand } from '../../../../rules/commands/parse-command.js';
 import { CrossDateSearchQuerySchema, SearchCoverageSchema } from '../../../../models/dashboard/search.js';
 import { buildRunDetail, type RunDetailQueryDeps } from '../../../runs/queries/run-detail.js';
 import type { CrossDateSearchQueryService } from '../../../runs/queries/search.js';
@@ -24,15 +26,27 @@ import type { Clock } from '../../../../rules/time/clock.js';
 import type { RunRecordService } from '../../../runs/lifecycle/run-record-service.js';
 import type { RunRecord } from '../../../../models/run/record.js';
 import { PersonLookupCanonicalInput, personLookupWorkflow } from '../../../../workflows/person-lookup/workflow.js';
+import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 import { directIdentifierDisplay } from '../../../../rules/redaction/redaction.js';
 import { parseCanonicalInputSnapshot } from '../../../../models/workflow/canonical-input.js';
 import { searchPartitionDay } from '../../../../models/dashboard/search-calendar.js';
 import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
-import { deriveSchemaHash } from '../../../../models/validation/schema-bound-value.js';
-import { UcpathCheckResultSchema } from '../../../../models/workflows/ucpath-check/read-job-row.js';
-import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
+import { readCrossCheckResult, readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
+import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
+import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
+
+function liveAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string): RunRecord | undefined {
+  const found = runs.read(runId);
+  return found.state === 'present' && found.disposition === 'live' && found.run.envelope.runId === runId ? found.run : undefined;
+}
+
+function versionedAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string, version: number): RunRecord {
+  const run = liveAssistantRun(runs, runId);
+  if (run?.version !== version) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
+  return run;
+}
 
 function lookupEid(row: RunRecord): string | undefined {
   if (row.envelope.workflow !== personLookupWorkflow.id || (row.envelope.shape !== 'single' && row.envelope.shape !== 'operation-member')
@@ -96,26 +110,8 @@ export function createAssistantPluginDeps(options: Readonly<{
     })),
     search: query => current(() => options.search().search(CrossDateSearchQuerySchema.parse(query))),
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
-    ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() => {
-      const found = options.runs.read(runId);
-      if (found.state !== 'present' || found.disposition !== 'live' || found.run.version !== expectedVersion
-        || found.run.envelope.runId !== runId) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
-      const { envelope, lifecycle, completion } = found.run;
-      if (envelope.workflow !== ucpathCheckWorkflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== ucpathCheckWorkflow.version
-        || hasProtectedSubject(found.run.input.parsed.protectedBindings)) throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
-      if (lifecycle.state !== 'terminal' || lifecycle.outcome !== 'done') return null;
-      const result = options.database.authority.runResults.get(runId);
-      if (result === undefined || completion?.kind !== 'done' || completion.resultDigest !== result.resultDigest
-        || result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
-        || result.descriptorVersion !== envelope.descriptorVersion || result.contractFingerprint !== envelope.contractFingerprint
-        || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId
-        || result.resultSchemaHash !== deriveSchemaHash(UcpathCheckResultSchema, 'output') || result.result.protectedBindings !== undefined) {
-        throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
-      }
-      const parsed = UcpathCheckResultSchema.safeParse(result.result.value);
-      if (!parsed.success) throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
-      return parsed.data;
-    })),
+    ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
+      readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
     workbooks: () => { const library = options.workbooks();
       return { catalog: () => current(() => library.catalog()), read: libraryId => current(() => library.read(libraryId)), types: () => current(() => library.types()) }; },
@@ -175,6 +171,7 @@ export function composeAssistant(options: Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
+  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult> }>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>) {
@@ -187,6 +184,15 @@ export function composeAssistant(options: Readonly<{
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
   const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
+      service.owner();
+      const run = liveAssistantRun(options.starts.runs, runId);
+      if (run === undefined) return { state: 'ineligible' };
+      const binding = readSaveDecisionBinding(database.authority, run, options.starts.descriptors.resolve(run.envelope.workflow));
+      if (typeof binding === 'string') return { state: binding };
+      const check = checkId === null ? undefined : liveAssistantRun(options.starts.runs, checkId);
+      return check === undefined ? { state: 'no-proof' } : compareSaveDecision(binding, check, database.authority, ucpathCheckWorkflow);
+    }),
     workflowChoices: () => service.facts().facts,
     plannedInputs: startPlanId => {
       const record = database.authority.startPlans.get(startPlanId);
@@ -216,6 +222,28 @@ export function composeAssistant(options: Readonly<{
   });
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+  const crossCheck = options.crossCheck, observe = options.onRunChange;
+  const crossCheckPorts: CrossCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
+    clock: service.clock, workbooks: crossCheck.workbooks, runs: {
+      observe,
+      read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
+      result: (runId, version) => database.withAuthorityReadSnapshot(() => {
+        service.owner();
+        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version), ucpathCheckWorkflow);
+      }),
+      async cancel(run) {
+        service.owner();
+        const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
+        if (current === undefined || current.envelope.workflow !== ucpathCheckWorkflow.id || current.envelope.attempt !== run.envelope.attempt) return false;
+        if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
+        const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
+          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));
+        service.owner();
+        const after = liveAssistantRun(options.starts.runs, runId);
+        return result.state === 'applied' || after?.lifecycle.state === 'terminal' || after?.cancelRequested === true;
+      },
+    },
+  };
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
@@ -245,6 +273,7 @@ export function composeAssistant(options: Readonly<{
     },
   });
   const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
+    ...(crossCheckPorts === undefined ? {} : { crossCheck: crossCheckPorts }),
     startedRunLabel: row => assistantRunLabel(row, () => options.starts.descriptors.resolve(row.envelope.workflow)?.label ?? row.envelope.workflow),
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
     tools: () => ({ plugins: plugins(), sessions,

@@ -125,6 +125,50 @@ it("offers the version select on a picked row and sends the named version's work
   assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "old", sheetId: "Earlier", expectedVersion: 2 }]);
 });
 
+it("retries a failed historical worksheet read without changing the picked version", async () => {
+  const reads: [string, string | undefined][] = [];
+  const historical = oldView("roster", ["Earlier"]);
+  let finishRetry!: (view: typeof historical) => void;
+  const retry = new Promise<typeof historical>(resolve => { finishRetry = resolve; });
+  let planned: StartPlanRequest | undefined;
+  const dialog = await h.openDialog(h.stubClient({ ...served,
+    workbookLibraryVersion: async (libraryId, versionId) => {
+      reads.push([libraryId, versionId]);
+      if (reads.length === 1) throw new Error("Historical worksheet read failed");
+      return retry;
+    },
+    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); },
+  }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
+  await dialog.type(h.TYPED);
+  await add("References", "Contact roster");
+  assert.equal(dialog.disabled("Next"), false);
+  await click("Contact roster version");
+  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("v5")); assert.ok(option);
+  await act(async () => { option.click(); }); await h.settle();
+  const selectedVersion = () => h.buttons().find(button => h.buttonName(button) === "Contact roster version")?.textContent ?? "";
+  assert.match(selectedVersion(), /v5/u);
+  assert.match(text(), /Worksheets unavailable/u);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(await dialog.enter(), false);
+  assert.equal(dialog.stage(), "Input");
+  assert.deepEqual(reads, [["roster", "old"]]);
+
+  await click("Retry");
+  assert.match(text(), /Loading worksheets/u);
+  assert.match(selectedVersion(), /v5/u);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(await dialog.enter(), false);
+  assert.equal(dialog.stage(), "Input");
+  assert.deepEqual(reads, [["roster", "old"], ["roster", "old"]]);
+
+  await act(async () => { finishRetry(historical); }); await h.settle();
+  assert.match(selectedVersion(), /v5/u);
+  assert.match(text(), /Earlier/u);
+  assert.equal(dialog.disabled("Next"), false);
+  await dialog.press("Next"); await dialog.press("Start run");
+  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "old", sheetId: "Earlier", expectedVersion: 2 }]);
+});
+
 it("picks several worksheets of one spreadsheet as separate references", async () => {
   let planned: StartPlanRequest | undefined;
   const dialog = await h.openDialog(h.stubClient({ ...served, submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),
@@ -310,8 +354,10 @@ it("says None added in the References card until a spreadsheet is picked, and ag
   await h.settle();
   const card = () => document.body.querySelector('[role="region"][aria-label="References"]')?.textContent ?? "";
   assert.match(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await add("References", "Contact roster");
   assert.doesNotMatch(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await click("Remove Contact roster");
   assert.match(card(), /None added/u);
 });

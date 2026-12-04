@@ -119,7 +119,7 @@ describe("bootstrap start-surface block", () => {
         "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
-        "ucpath-check": { "job-row": ["ucpath"] },
+        "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({

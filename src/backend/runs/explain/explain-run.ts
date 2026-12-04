@@ -153,8 +153,9 @@ function nextSafeAction(
       : "A pause is requested; the worker stops it after the current step. Then Resume or Cancel it from Logs.";
   }
   switch (lifecycle.state) {
-    case "terminal":
-      switch (lifecycle.outcome) {
+    case "terminal": {
+      const { outcome } = lifecycle;
+      switch (outcome) {
         case "done":
           return "Nothing. This run is settled; its receipt is the record.";
         case "failed":
@@ -164,9 +165,14 @@ function nextSafeAction(
         case "interrupted":
           return "Nothing by hand. Ref write-safety recovery will requeue or settle this run; a manual "
             + "transition here would race it.";
+        case "cancelled":
+        case "discarded":
+        case "superseded":
+          return `This run ended ${outcome}. Start a new run if the work still needs doing.`;
         default:
-          return `This run ended ${lifecycle.outcome}. Start a new run if the work still needs doing.`;
+          throw new Error(`explain-unhandled-terminal-outcome: ${String(outcome satisfies never)}`);
       }
+    }
     case "parked-write": {
       const intent = writes.find((candidate) => candidate.writeIntentId === lifecycle.writeIntentId);
       if (intent === undefined) {

@@ -22,7 +22,7 @@ owns preview eligibility, accounting and receipts.
 | --- | --- |
 | Run | `RunRecord.envelope.runId`; `src/backend/runs/lifecycle/run-record-service.ts` owns lifecycle mutation. |
 | Worker slot | `WorkerSlotRecord` in `src/models/run/worker-slot.ts`; `worker_slots` stores its workflow, global `ordinal`, `poolIndex`, and `membershipRevision`. |
-| Worker lifetime | `WorkerLeaseRecord` in `src/models/run/worker.ts`; `worker_leases` retains each `leaseGeneration` and its process, lifecycle, control, heartbeat, and version. |
+| Worker lifetime | `WorkerMemberView` in `src/backend/runtime/workers/worker-pool.ts` tracks the supervised child’s lifetime ID, version, process, directive, and observed exit. |
 | Browser session | A resource's `sessionId`; `WorkerSessionManager` owns the context-backed driver, and `browser_sessions` stores observed identity and health. |
 | Profile | `<browserProfileRoot>/w<ordinal>/<system>`; `workerProfileDirectory` in `src/backend/runtime/browser/browser-session-factory.ts` derives the path from an admitted slot. |
 | Driver lease | Callback access through `WorkerSessionManager.withDriver` or the write sequencer's `withTransactionDriver`. |
@@ -49,7 +49,7 @@ Only authored needs create boundaries. `browser-session:close` and `browser-sess
 boundaries; `browser-session:reset` leaves the browser span open.
 
 `BROWSER_SYSTEM_BINDINGS` in `src/backend/runtime/browser/system-bindings.ts` binds `ucpath`,
-`crm`, `kuali`, and `new-kronos` to drivers, login recipes, and authenticated-application verifiers.
+`crm`, `i9`, `onbase`, `kuali`, and `new-kronos` to drivers, login recipes, and authenticated-application verifiers.
 The factory refuses an absent binding before browser launch. OnBase additionally acquires the
 durable identity-session lease for its configured application directory and normalized account.
 The identity is stored as a hash. A held lease has no expiry or worker-death takeover; waiters are
@@ -79,11 +79,16 @@ and the aggregate failure names the systems that could not close.
 ## 3. Worker loop and lease lifecycle
 
 `composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its exact process custody, starts its lease, and runs `runWorkerLoop`. CLI parsing requires
+binds its process custody, then runs `runWorkerLoop`. CLI parsing requires
 `worker <workflow-id> --pool-index <positive-int>` with a positive integer index. `--drain` exits
 at the first idle claim result. Supervised launches additionally carry `--worker-id`, `--ordinal`,
-`--membership-revision`, and `--launch-command-id`; `admitSupervisedWorker` verifies those values
-against the executing Spawn reservation before admitting the child.
+`--launch-command-id`, `--profile-id`, and `--session-generation`.
+`parseWorkerArgumentSyntax` validates the launch fields.
+
+The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
+preparation loads the selected workflow’s task stores before the synchronous claim transaction.
+Browser preparation and execution share that registry. OCR loads when an extraction task invokes
+its provider, and Excel retention loads when a pending workbook projection is applied.
 
 The loop handles browser controls, then reads the durable `run`, `pause`, or `stop` directive
 between runs. Pause claims nothing and keeps the process alive. Stop ends the loop after the
@@ -93,15 +98,10 @@ the worker's claimed run, so its current step is cancelled (section 11.2).
 SIGINT, SIGTERM, or an injected stop aborts the active run. The executor abandons interrupted
 ownership rather than inventing a terminal result. The controller recovers that claim on child exit or the next startup.
 
-One heartbeat renews the exact worker and `claimGeneration`; lost renewal aborts execution.
-`RunRecordService` re-reads authority versions before lifecycle mutation.
-Current execution also requires the retained physical worker lifetime, current profile admission,
-slot, lease and process birth. The executor checks this authority after a child await, and native
-worker mutations check it in their transaction. A requested pause or cancellation cancels the
-current step (section 11.2); ordinary graceful stop does not revoke the current item. Exact-worker
-reset, lifecycle and recovery reservations still fence it. An independent
-delegation edge stops ancestor cancellation propagation, without bypassing the child's own home-worker
-or profile lifetime.
+One heartbeat renews the exact worker and `claimGeneration`. Lost renewal aborts execution.
+`RunRecordService` re-reads authority versions before lifecycle mutation. Native execution checks
+the current owner and a delegated run’s admitted worker home. Pause and cancellation reach the
+current step through the work signal. Graceful process stop lets the current item settle.
 
 Parallel child-run leaves enter through one canonical admission transaction. Every declared fan-out
 is durable before the parent releases its execution claim once; the worker retains its home slot.
@@ -155,40 +155,28 @@ retain their individual ingestion cursors and order within the page.
 Multi-event pages and multiple row patches publish one replacement snapshot so cursor jumps do
 not force a reconnect or discard another row's patch.
 
-Worker composition renews its own lease every `WORKER_HEARTBEAT_INTERVAL_MS = 5_000`.
-Heartbeat age never proves death or transfers a claim. Recovery follows actual child exit or
-exclusive startup; workers do not reclaim each other's runs or leases.
+The worker defaults its claim heartbeat to `WORKER_HEARTBEAT_INTERVAL_MS = 5_000`. Recovery
+follows observed child exit or controller admission with the exclusive listener.
 
 An uncertain browser launch throws `WorkerLaunchUncertainError` with a strict report containing
 `state: "launch-uncertain"`, `custody: "held"`, worker and workflow identity. It retains root and
-source custody and leaves the lease unchanged; it does not report a crashed or stopped lease.
+source custody.
 
 ### 3.0 Startup claim recovery
 
 The controller holds the exclusive runtime lifetime listener before selecting a profile. Workers
-hold duplicated handles until exit, so a successor cannot acquire the listener while an earlier
-worker survives. Before supervisor construction, `startup-crash-recovery.ts` reconciles every
-claimed run in the selected profile. Workers never perform startup reconciliation themselves.
-The controller also reconciles one exact worker generation synchronously on its child's OS exit.
-A failed exit reconciliation blocks replacement and successful shutdown.
+hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns
+startup reconciliation and the separate path for one exited worker.
 
-The explicit `recover-crash` lifecycle door requires the held controller and fences the exact run
-version, claim generation, worker membership and lease generation. A run with no unfinished write
-ends failed with `RUN_INTERRUPTED_BY_CRASH`, a structured failure and terminal result. One attempting
-or parked write keeps its original intent and attempt and surfaces as `parked-write` with
-`RUN_CRASH_WRITE_UNRESOLVED`. Other unproved write states refuse with
-`STARTUP_CRASH_RECOVERY_REFUSED` before any cleanup commits. Normal worker terminalization continues
-to require current execution authority.
+The `recover-crash` lifecycle operation checks run version, worker and claim generation under
+controller custody. A crashed run with an unresolved submission retains its intent and attempt
+and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. Other interrupted runs record a
+structured crash failure, or settle an admitted cancellation when write state permits it.
 
-Interrupted worker leases stop as crashed, their browser observations close, and held Duo leases
-release in the same transaction. Never-claimed, ownerless queues from a previous local calendar day
-are cancelled through the normal lifecycle transition after checking that no intent or checkpoint
-exists. The cancellation records `RUN_STALE_QUEUE_CANCELLED`; today's queues and previously claimed
-queues are preserved. Each cleanup publishes a durable notification; lifecycle events and
-failure/park messages feed Logs and Queue. Repeated reconciliation preserves settled runs, writes
-and notification identities.
-
-
+Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued
+runs from earlier local calendar days. This cancellation records `RUN_STALE_QUEUE_CANCELLED`.
+Recovery mutations and their notification writes use the same authority transaction. Failure
+refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying source closure error.
 
 ### 3.1 Dispatch and fairness
 
@@ -215,8 +203,8 @@ Manual workbook Sync uses `runtime/browser/command-browser.ts` with a genuine pr
 capability and the fixed `<browserProfileRoot>/commands/sharepoint` slot. Its owner is a command UUID
 and request digest, never a worker or onboarding identity. The one browser-root registry records its
 launch and native closure, and ordinary/stopped profile inventories retain its exact membership.
-`storage-compose.ts` registers command activity beside worker activity so logout and shutdown cancel
-and drain both before releasing storage. A command retains activity through import and final CAS,
+`src/backend/profiles/profile-runtime.ts` tracks command activity alongside worker activity so
+logout and shutdown can cancel and drain both before releasing storage. A command retains activity through import and final CAS,
 even after its browser has closed. Unproved native or authentication closure retains the actual
 owners and blocks reuse and clean profile closure. Command and worker Duo ceremonies share the
 same credential-keyed durable lease; a command holder has a command UUID and no worker FK.
@@ -250,8 +238,8 @@ the whole-authority storage doctor while the active run is writing checkpoints o
 Full workflow preflight remains required at start and worker claim; explicit storage doctor retains
 its fail-loud mixed-authority-snapshot check.
 Claim admission returns typed `PREFLIGHT_BLOCKED` and `PREFLIGHT_OBSERVATION_CHANGED` refusals
-without claiming the queued run. Standing workers stay alive, wait on the configured idle cadence,
-and poll again; readiness still gates browser preparation and every claim. Drain workers exit with
+without claiming the queued run. Standing workers stay alive and retry with exponential backoff from the configured idle cadence,
+capped at one minute; readiness still gates browser preparation and every claim. Drain workers exit with
 `stopped: preflight-refused` and retain the exact refusal in their report, including a blocked or
 changed-observation boot check. Standing workers defer boot readiness to the selected claim.
 Other detector failures and unproved resource closure retain their failure behavior.
@@ -289,6 +277,7 @@ runs its ceremony and verifies inside the Duo lease before returning `logged-in`
 | `src/backend/systems/new-kronos/session.ts` | Non-empty WFD `kronosAuthToken` cookie, polled up to 80 times at 250 ms intervals after landing. |
 | `src/backend/systems/kuali/session.ts` | Rendered Kuali Build application chrome. The recipe has no verified authentication-only cookie and records that weaker marker. |
 | `src/backend/systems/i9/login.ts` | Exact I-9 Complete application origin, visible Search Options control, and absent TritON form. UCOP launch and campus selection join the shared backend Fast Duo ceremony. Training dismissal must complete before application proof. No authentication-only cookie is claimed. |
+| `src/backend/systems/onbase/login.ts` | Exact OnBase application route and one visible Main Menu, with the TritON form absent. |
 
 `verifyUcsdAuthenticatedApplication` in
 `src/backend/systems/browser-shared/ucsd-sso.ts` combines the positive observation with absence
@@ -381,15 +370,15 @@ remains unclaimed. Selection and version are checked again after asynchronous pr
 `WorkerSessionManager.closeAll` throws `WorkerSessionClosureUnprovedError`, an `AggregateError`
 retaining cleanup failures, when closure cannot be proved. `runWorkerLoop` returns accumulated
 outcomes with required `closure: "proved" | "unproved"`; other closure errors still reject.
-Unproved closure ends the worker span as failed and settles its lease as crashed. The worker CLI
-prints the closure classification and exits nonzero; the dry-run runtime refuses with the named error.
+Unproved closure ends the worker span as failed. The worker CLI
+prints the closure classification and exits nonzero.
 
 `src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners, then closes
-the database before releasing its process record. Database closure failure retains that record;
+the database before releasing its runtime custody. Database closure failure retains custody;
 aggregated cleanup preserves the runtime error.
 
-`src/backend/app/composition/dashboard/shutdown-custody.ts` closes HTTP and stream consumers, stops
-observers, and awaits `drainOwnedChildren`. The supervisor uses the ordinary graceful stop and
+`src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
+composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
@@ -484,14 +473,13 @@ hands-on approval. Neither mode is a fallback for the other.
 
 The new-purpose Duo document keeps its own reserved counter. That counter is not the ceremony-lease
 generation. Reservation publishes the next count before signing. An UNKNOWN or crashed attempt is not
-retried or reset. Ordinary reads do not settle a pending publication. Stopped
-`storage recover-duo-publication` can complete only the publication that was already written.
+retried or reset. Ordinary reads do not settle a pending publication. Stopped recovery handles the retained publication.
 After erasure, the purpose decrypt owner checks the authenticated current retired identities and
 canonical physical document before returning material. The refusal survives a later distinct
 enrollment; valid same-enrollment backups retain their counter-floor contract. Decrypt-only currentness
 rejects a pending publication without blocking the same-issued or stopped settlement owners.
 
-`AuthorityDatabase.#buildDuoCeremonyLeaseRepository` stores one row per key in `auth_leases`.
+[`createDuoCeremonyLeaseRepository`](../../src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts) stores one row per key in `auth_leases`.
 Acquisition and release advance its version under CAS. The row stays retained across generations.
 
 ### 10.2 Ceremony scope and token
@@ -532,8 +520,8 @@ closure, calls the factory's `discardProfile` for the admitted profile, and atte
 once more under that same gate. A second refusal fails with the profile named; a factory without
 `discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
 
-`deleteOwnedBrowserProfile` checks containment, ownership, types, links, permissions, reservations,
-and Chromium singleton markers before deletion, then verifies absence.
+`PlaywrightWorkerSessionFactory.discardProfile` delegates removal of the admitted directory to
+the browser-root owner, which verifies native exclusion before cleanup.
 
 ## 11. Workflow batches and worker pools
 
@@ -548,34 +536,19 @@ or inconsistent roster authority refuses admission; leases never reconstruct mem
 
 ### 11.1 Process effects and retirement
 
-`createWorkerPoolRuntimeExecutor` freezes requests and validates acknowledgements against the
-original member. `src/backend/app/composition/dashboard/worker-process.ts` launches argv without a shell;
-`src/backend/runtime/workers/worker-pool.ts` validates the child's ready message before acknowledging startup. The dashboard
-uses `scripts/dev/secure-env-bootstrap.ts` with `cli`; `workerCliArgv` adds the exact admitted
-member and launch-command identity.
+`composeWorkerPool` in `src/backend/app/composition/dashboard/worker-process.ts` builds the
+child’s argument list and launches it without a shell.
+`src/backend/runtime/workers/worker-pool.ts` validates the child’s ready message before
+acknowledging startup.
 
 Mutating controls require this supervisor's live child with matching member, PID, and lease start.
 External leases grant no control or adoption. Restart does not reconstruct ownership from PIDs.
-Crashed capacity stays unmet until Run, Rerun or Sessions explicitly launches a worker. Dashboard
-boot never launches a worker.
+Dashboard boot starts retained active members. A settled crash can trigger one supervised
+replacement while that workflow has queued work.
 
-`admitWorkerPoolRoster` selects retained slots in ordinal order and records the exact selected and
-excess roster. Scale-down stops each owned excess member through the bounded policy. Retirement
-requires stopped process custody, a non-live lease, closed browser observations, exact membership,
-and exclusive profile deletion through `composeWorkerProcessControl`. Only then does authority
-retire the slot and update the declaration. A failed closure cannot become a smaller completed pool.
-
-A fresh additive Run allocation refused before the spawner is entered has no child CLOSE to observe.
-Its original supervisor records that positive control-flow proof privately, bound to the allocating
-controller and exact refused command. Every spawner invocation irreversibly invalidates non-birth
-proof before the call. During admitted drainage, a private capability-gated transaction may retire
-only that exact final allocation using the existing Plan shapes, with an unchanged selected peer
-roster and pool basis. Request, control, application, audit, slot and pool changes commit together;
-consumption waits for the outermost COMMIT. The original refused Spawn and audit remain unchanged.
-Replay never recreates proof or admits a missing settlement Plan, including its derived command
-identity. Crash before COMMIT stays uncertain; completed retirement is historical settlement.
-An absent child, lease, file or elapsed deadline never authorizes this path. Born children still
-require actual CLOSE, and independent browser, write, database and backup closure requirements remain.
+A scale-down plan stops excess members before applying the new count. `composeWorkerPool`
+settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster
+after the removal effect succeeds.
 
 Internal pool retirement and lifetime shutdown request the durable stop directive, wait `WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000`, sends
 SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL. Observed escalation stages
@@ -585,45 +558,18 @@ During shutdown, final exit observation is bounded by `WORKER_EXIT_OBSERVATION_T
 
 ### 11.2 Durable worker and browser controls
 
-`src/backend/runs/commands/worker-pool-commands.ts` admits `plan-worker-count`, `spawn-worker`,
-`pause-worker`, `resume-worker`, `refresh-browser`, and `reopen-browser` into
-`worker_controls` before asynchronous effects. `src/models/run/worker-control.ts`
-defines worker browser observations and the control refusal error. Fresh ordinary targeted
-controls also capture their authenticated member and full process lifetime at admission, after the
-exact control reservation. Worker cards project them only for that member and lifetime. Historical
-records without this binding remain unavailable; reads and replay never attach current identity.
+`src/backend/runs/commands/worker-pool-commands.ts` applies and audits worker commands. Targeted
+commands check the selected slot and the supervisor’s `lifetimeId` and `expectedVersion`.
+Refresh and Reopen also name `browserSessionId` and refuse while the worker has a claimed run.
 
-`pause-worker` also requests a pause on the worker's claimed run, under
-`lifecycleCommandId("worker-pause", { workerId, runId, claimGeneration })`. An existing pause is
-kept, and a pending cancellation wins. `resume-worker` resumes only runs paused under that id, and
-refuses `worker-pause-settling` while such a pause is still requested. Stop on a worker cancels the
-paused run its Pause holds, with its cascade-cancel children, through the operator Cancel arm in the
-same admission transaction.
+`pause-worker` pauses the slot and requests a pause on its claimed run when that run has no
+pending pause or cancellation. `resume-worker` releases acknowledged pauses created by that
+worker’s Pause command. It refuses while one of those pauses is still settling.
 
-Pause and Resume carry `controlBasis` with `leaseGeneration` and `controlRevision`.
-Refresh and Reopen also name `browserSessionId`. Reservation increments the control revision.
-Heartbeats preserve the basis; another instruction or lifetime invalidates it. Composition and
-child execution recheck the reserved basis before effects.
-
-Ordinary controls expire after 180,000 ms. Their phases are `admitted`, `ready`, `executing`, `succeeded`,
-`refused`, and `uncertain`. Replay consults the retained outcome rather than repeating the effect.
-An unresolved control blocks another effect in its scope. An expired unstarted request refuses;
-an expired executing request becomes uncertain. Reused command identity with different bytes
-refuses. Requested directives remain distinct from observed lifecycle.
-
-Public Stop returns a pending command identity after durable admission; the same-process worker
-completes reset independently of the HTTP client. Before new admission, the supervisor must prove
-its exact born, running child and member against the current lease PID/start identity. A stopped
-failed lifetime instead requires original retained birth custody and proven OS death before browserless
-replacement admission. External live, unborn, changed or uncertain ownership refuses without
-reservation. Exact journal replay
-does not depend on current child ownership. New Stop admission requires `membershipRevision` and
-`controlBasis`; optional carried `expectedVersion` is observation evidence and does not gate Stop
-on a heartbeat row version. The internal `admitWorkerReset` boundary binds the existing journal to the exact
-member, process lifetime, reserved control revision, current run/claim/attempt or explicit absence,
-and queued cascade dependencies. A separately claimed child refuses as foreign custody. Admission
-atomically blocks subsequent claims and both write-fence paths. A prior fenced callback remains
-owned by its sequencer and may settle or park UNKNOWN; reset never cancels or retries that write.
+Stop issues journaled run Cancel commands for the worker’s claimed and Pause-held runs, pauses
+the slot to hold new claims, then asks the supervisor to stop the old process. After observing
+exit, it restores the slot’s prior pause state and starts a replacement. The worker-command audit
+records admission before those process effects. The worker card reflects observed process state.
 
 During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms). A requested pause
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
@@ -637,62 +583,10 @@ pauses or stops at the next boundary. A failure after the fence never becomes a 
 that does not commit parks the write `UNKNOWN`, and a pause is never acknowledged over an
 `attempting` write.
 
-The worker observes reset during current execution, acquisition and sign-in using a work abort
-signal separate from lifetime shutdown. Actual read callback promises retain run/claim/attempt
-ownership across deadline races and loop iterations. An admitted reset blocks another claim and
-cannot report idle while callbacks remain unresolved. Ordinary task deadlines remain bounded.
-A scheduled observer remains live through callback and browser-close waits; expiry marks uncertainty
-while retaining ownership and reservation. After actual callbacks settle, the lifecycle service cancels
-safe residual work and queued cascade members atomically. Settled committed receipts remain intact;
-a safely released parked UNKNOWN remains parked and resolvable without delaying browserless idle.
-The session manager closes its actual acquisitions and browsers and proves Duo/exclusivity release.
-It mints a one-use closure capability bound to its immutable member and lifetime; any new driver,
-authentication or reopen invalidates that proof. Only the dedicated authority settlement transaction
-can persist exact closed-session identities, same-generation idle, reset acknowledgement, application
-and audit before releasing the claim barrier. It rechecks the entire graph and parked write identity.
-Missing callback, custody or closure proof retains uncertainty; generic journal setters and ordinary
-audit cannot release a reset. Historical success survives later work in the same worker lifetime.
-Historical Stop journal bytes remain immutable evidence. Missing historical reset authority remains
-unavailable and reserved when unresolved, and cannot authorize replay or a reset success.
-
-Remove and Retry use the same native worker-control journal and pool exclusion. They bind the
-selected member revision, old process lifetime, control basis and pool version. Remove admits
-only an actually owned idle child without current work. The session manager closes its warm and
-late resources and releases Duo before recording the exact closure milestone. The supervisor
-then sends the authenticated internal shutdown, observes OS exit and proves process/profile
-custody release. Its one-use effect capability binds that original operation to actual retirement.
-A dedicated transaction rechecks release, tombstones only the selected slot, decrements the pool
-once and persists application/audit together. Surviving identities and ordinals remain unchanged;
-the last member leaves a zero-size pool. Missing closure or exit proof retains the member and
-reservation, and replay never repeats an uncertain effect.
-
-Retry admits only a stopped failed lifetime with proven owned-child OS death or authenticated
-retained birth custody, and released process, browser, Duo and write custody. A stopped lease alone cannot prove death. Replacement retains the
-logical slot and advances its lease generation, using the admitted current descriptor and effective
-settings. Actual supervised birth produces the starting acknowledgement and application/audit;
-a separate same-generation initialization barrier prevents claims until required browser systems
-are physically authenticated. Initialization uses registered session needs without creating a run,
-releases its config binding on success or failure and retains warm resource provenance. Authentication
-failure remains a worker lifetime failure, independent of the starting acknowledgement. Stop can
-abort initialization work and, after actual closure, atomically cancel its readiness barrier while
-recording reusable browserless idle. Browserless replacement mode opens no session. Public Stop
-recovery for a dead failed lifetime retains its original reset binding and adds an exact browserless
-replacement binding. The supervisor records actual replacement birth before the fresh new owner
-can finalize original-to-replacement idle, application and audit. Missing effect evidence retains the
-barrier across generations; an ordinary Retry acknowledgement cannot prove that reset. For a stopped
-owner with safe pre-fence work, strict reset binding and canonical residual cancellation occur in the
-same synchronous admission transaction before the full owner-death/release check. Failed proof
-rolls back the original claim, cancellation journal, command and reservation together. No external
-shutdown, cleanup or spawn occurs before that transaction commits.
-
-The Day resource serves exactly `running`, `starting`, `idle`, `waiting`, `paused` and `failed`.
-Every card names its standing member revision. A live phase requires current owner custody;
-current-run joins require the active claim's exact membership and lease generation. Browser spans
-and parked historical runs cannot supply current activity. Actual acquisition, authentication and
-closure report `waiting`; failed closure remains unavailable until actual closure is proved.
-`workerAuthority` retains member references when evidence is unavailable. `workerOperations`
-retains exact native command outcomes, including retired members and confirmations preceding later
-work, without exposing native lock custody snapshots.
+Remove stops the selected member and settles its browser profiles before retiring the slot.
+Retry requires an absent or exited supervised member and starts the same standing slot.
+The Day resource serves worker cards with `running`, `starting`, `idle`, `waiting`, `paused`,
+or `failed` state. `workerAuthority` retains member references when evidence is unavailable.
 
 Dashboard composition borrows the held controller lifetime. Bootstrap retains it through HTTP,
 worker and account drains; unproved resource closure retains custody. Composition and crash
@@ -704,15 +598,12 @@ Production entrypoints use the configured singleton port; fixture-chosen ports d
 Workers receive the controller's listening handle, port and canonical workspace over IPC before
 authority admission. The controller retains each transferred child until its actual `close` event.
 Exclusive installation admission refuses while a transferred child remains unclosed; handle transfer
-refuses while an exclusive installation admission is held. Lease start
-records the admitted command as `startCommandId` for replacement and standing recovery. It retains
-exact member, lease-generation, control, settings and reservation fences. The actual supervisor's
-child exit event triggers interrupted-run recovery; heartbeat age does not authorize reassignment.
+refuses while an exclusive installation admission is held. The supervisor settles interrupted
+runs after the actual child exit.
 
-Profile quiescence authenticates current reservation and retirement lineage, exact member and lease
-state, and actual supervisor exit evidence. Runs, unfinished writes, browser observations, Duo leases,
-pending controls and pending artifacts all keep the profile busy. Cancellation awaits the owned-child
-drain and refuses incomplete resource closure. PID files and OS process census do not decide quiescence.
+Profile quiescence compares authority custody snapshots and checks live runs, unfinished writes,
+held Duo leases, pending artifacts, supervised children, and command activity.
+`composeProfileActivity` owns the drain. The browser root owner supplies physical closure proof.
 
 Dashboard preflight reports runtime/configuration, filesystem, authority and reserved-port readiness.
 Worker liveness comes from owned supervisor child events; preflight does not inspect PID records.
@@ -725,10 +616,10 @@ request after disconnect. Standalone execution composes its own service while ho
 root listener. Shutdown retains the controller until active geocode work drains; failed closure
 refuses release. There are no geocode election, endpoint or PID files.
 
-`storage/browser-roots.ts` owns the private `machine/browser-roots.json` registry outside person
+`src/backend/storage/browser-roots.ts` owns the private `machine/browser-roots.json` registry outside person
 SQLite. Reads and publications share the registry mutex, so readers inspect only settled publications.
 Its strict bounded document records actual worker, signup or command ownership and launch generations.
-Schema 2 assigns monotone, never-reused numeric handles. Signup roots use `browsers/onboarding/r<base36 handle>`;
+Schema 3 assigns monotone, never-reused numeric handles. Signup roots use `browsers/onboarding/r<base36 handle>`;
 their full operation, person, account and provider-generation binding stays in the registry. Reopening
 the same registered owner keeps its handle; cleanup retires it. Unregistered physical targets refuse.
 Each launch and native acquisition records intent before Chromium starts. A fresh full-Chromium
@@ -768,24 +659,6 @@ provider even if a draft drain failed or no draft remains tracked. Provider stop
 opens and awaits the existing attempt, extension pump, native browser and profile closure proofs.
 A failed drain or stop remains a shutdown failure; it never clears UNKNOWN enrollment evidence.
 
-Standalone browser verification holds the exclusive runtime listener throughout its admitted lifetime.
-Its reservation binds the installation/profile, lock port, fresh scratch profile, browser system and
-Duo credential. Startup retires an interrupted verification-only reservation before new admission,
-including reservations without a worker lease. One transaction checks exact reservation/member/pool
-revisions, refuses unexpected run or write ownership, closes bound browser observations, releases
-exact held Duo versions, and records retirement and durable cleanup notifications. It inspects no
-PID or Chromium marker and deletes no browser root.
-
-Native `worker-standing-recovery` reserves an existing idle or paused member after its exact stopped lifetime,
-browser, Duo, write and profile release. The lease retains its last observed healthy phase and pause
-intent through internal shutdown. A fresh replacement completes the original grant before any
-acquisition, authentication or claim, atomically recording browserless idle or paused and the audit.
-Starting, running and waiting hard losses do not automatically respawn; explicit Retry or eligible
-Stop remains available after definitive release. Failed members remain explicit, and retired or
-zero-size pools never recover. Pending grants and controls retain their original reservation after
-crash; durable authenticated effect milestones may finish settlement, while missing evidence never
-causes a second spawn or replays an uncertain write.
-
 `src/backend/runtime/workers/worker-pool.ts` sends browser controls over the owned child's IPC
 channel. `src/backend/runtime/workers/worker-browser-control.ts` executes refresh and reopen
 requests against that worker's session owner. Busy workers refuse with `worker-browser-busy`;
@@ -799,22 +672,9 @@ excludes run binding during controls and retains failed or uncertain health.
 
 ### 11.3 Capacity for a submitted start
 
-Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts` uses the
-workflow's live standing workers, including live paused members, and starts exactly one when none
-has verified live process custody. Only Sessions Add workers expands the pool. An overtarget pool
-stays intact.
-A proved-dead lifetime is durably stopped with its observed crash reason after run, write, Duo and
-browser release is verified. Missing or uncertain custody refuses recovery. Capacity reuses stopped
-members through native Spawn before adding a shortfall; replacement preserves pool membership and
-rechecks exact old-lifetime death and release immediately before launch.
-Preview and zero-item plans create no worker effects.
-
-Capacity adds members through the native journaled Plan and Spawn path. The retained Plan roster
-fixes the new member identities, and each Spawn retains its command identity, actor, timestamp,
-and CAS basis. Capacity replaces a proved-dead member in place; it never stops a live member or removes
-membership. Free workers share
-the workflow's unclaimed items, including workers that become free or are added in Sessions later.
-Created workers remain in the pool, idle after their work finishes.
+Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts` plans
+one member if the workflow has no standing slots. Otherwise the supervisor ensures the standing
+members are running. Preview plans and plans with no items request no capacity.
 
 Start replies once its enqueue commits; its capacity step runs after the reply, so the response
 never waits for preflight or a member's ready handshake. A startup that then fails leaves the
@@ -827,16 +687,13 @@ pending worker preflight and refusing any later member start, and waits for the 
 it returns.
 Resume, Retry and Recover, single or bulk, still wait for capacity. Their response remains `applied` or
 `already-applied` with the queued run targets when startup fails, and `workerStartup` carries
-`RUN_QUEUED_WORKER_UNAVAILABLE`, the retained child command when available, and a distinct `refused`
-or `unknown` startup state. The native control phase determines whether an admitted effect remains
-uncertain. Exact replay asks for capacity again; it reconciles retained children without repeating
-failed or uncertain effects or replacing a member that later crashed or was removed.
+`RUN_QUEUED_WORKER_UNAVAILABLE`, a detail message, and a distinct `refused`
+or `unknown` startup state. Replaying the command asks for capacity again through the current pool.
 `src/backend/runs/commands/command-service.ts` runs one capacity step at a time per workflow and
 admits one Start at a time per workflow, in separate lanes.
 
 ## Not built yet
 
-- Wiring-base work connects the approved dashboard controls and session views to served worker and browser authority through the shared client.
 - OnBase's concrete driver and login binding require live operator acceptance; fixture retrieval semantics do not establish live selector validity.
 - Unbound browser systems need their driver and verified login binding before a workflow can use them.
 - A workflow that declares `session:"fresh"` needs its node-ordering proof in addition to the manager's close-before-open tests.

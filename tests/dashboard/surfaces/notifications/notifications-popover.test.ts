@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { inboxProjection } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { NotificationsPopover } from "../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
-import type { NotificationItem, NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { useNotificationRailModel } from "../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
+import { withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -22,19 +23,39 @@ const ITEMS = [item("failed", { count: 3 }), item("read", { read: true }), item(
 async function draw(state: NotificationsState, show: "all" | "unread" = "all", current: (id: string) => boolean = () => true) {
   const calls: string[] = [];
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(NotificationsPopover, { state, open: true, onOpenChange() {}, show, onShow() {},
-    onReadAll: () => calls.push("read-all"), onClearAll: () => calls.push("clear-all"), onClear: id => calls.push(`clear:${id}`),
-    onOpen: opened => calls.push(`open:${opened.id}`), onControl: (id, control) => calls.push(`${control}:${id}`), canAct: current, canClear: current })))));
-  const groups = () => [...document.querySelectorAll("section.notice-group")].map(group => [group.getAttribute("aria-label"), [...group.querySelectorAll(".notice-title")].map(title => title.textContent).length]);
+  function MountedInbox({ state, canAct }: { state: NotificationsState; canAct: (id: string) => boolean }) {
+    const [tab, setTab] = useState(show);
+    const rail = useNotificationRailModel({
+      open: true, setOpen() {}, onRefused() {}, onOpenNotification() {},
+      served: {
+        state, notice: "", canAct, canClear: canAct,
+        onPublication: () => () => undefined,
+        async control(id, control) { calls.push(`${control}:${id}`); return true; },
+        async readAll() { calls.push("read-all"); },
+        async clear(id) { calls.push(`clear:${id}`); return true; },
+        async clearAll() { calls.push("clear-all"); },
+        open(opened) { calls.push(`open:${opened.id}`); },
+      },
+    });
+    return createElement(NotificationsPopover, {
+      state: rail.state, open: true, onOpenChange: rail.changeOpen, show: tab, onShow: setTab, onReadAll: rail.onReadAll,
+      onClearAll: () => rail.onClearAll(tab), onClear: rail.onClear, onOpen: rail.onOpenItem, onControl: rail.onControl,
+      canAct: rail.canAct, canClear: rail.canClear,
+    });
+  }
+  const rerender = (next: NotificationsState, acts = current) => act(async () => root?.render(createElement(TooltipProvider, null,
+    createElement(ToastProvider, null, createElement(MountedInbox, { state: next, canAct: acts })))));
+  await rerender(state);
+  const groups = () => [...document.querySelectorAll("section.notice-group")].map(group => [
+    group.getAttribute("aria-label"), [...group.querySelectorAll<HTMLElement>(".notice-row")].map(row => row.dataset.id),
+  ]);
   const row = (index: number) => { const found = document.querySelectorAll<HTMLElement>("li.notice-row")[index]; assert(found); return found; };
-  const rerender = (next: NotificationsState, acts: (id: string) => boolean = current) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(NotificationsPopover, { state: next, open: true, onOpenChange() {}, show, onShow() {},
-    onReadAll() {}, onClearAll() {}, onClear: id => calls.push(`clear:${id}`), onOpen() {}, onControl() {}, canAct: acts, canClear: acts })))));
   return { host, calls, groups, row, rerender };
 }
 
 it("lists unread failures and waits under Needs you and everything read under Earlier, with the unread count on the bell", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  assert.deepEqual(view.groups(), [["Needs you", 2], ["Earlier", 2]]);
+  assert.deepEqual(view.groups(), [["Needs you", ["failed", "storage"]], ["Earlier", ["read", "gone"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 2 unread"]'));
   assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "2");
   assert.equal(view.row(0).dataset.unread, "true");
@@ -45,7 +66,7 @@ it("lists unread failures and waits under Needs you and everything read under Ea
 it("keeps a standing notice under Needs you and archive rows out of Earlier, and clears an Earlier row by keyboard through the served command", async () => {
   const items = [item("storage", { kind: "storage", title: "Storage needs attention", tone: "warning", read: true, standing: true }), item("old", { read: true }), item("archive", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
-  assert.deepEqual(view.groups(), [["Needs you", 1], ["Earlier", 1], ["History", 1]]);
+  assert.deepEqual(view.groups(), [["Needs you", ["storage"]], ["Earlier", ["old"]], ["History", ["archive"]]]);
   assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') === null);
   const clear = view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
   assert(clear, "an Earlier row has Clear");
@@ -55,7 +76,64 @@ it("keeps a standing notice under Needs you and archive rows out of Earlier, and
   await act(async () => { clear.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); clear.click(); });
   assert.deepEqual(view.calls, ["clear:old"]);
   await view.rerender({ state: "ready", items: [items[0], items[2]], pinned: [] });
-  assert.deepEqual(view.groups(), [["Needs you", 1], ["History", 1]]);
+  assert.deepEqual(view.groups(), [["Needs you", ["storage"]], ["History", ["archive"]]]);
+});
+
+it("groups by priority and standing state, preserves bell count on Unread, and ignores retired pinned gaps", async () => {
+  const view = await draw({
+    state: "ready",
+    items: [
+      item("failed"),
+      item("waiting", { tone: "warning", read: true, standing: true }),
+      item("read-failure", { read: true }),
+      item("non-priority-failure", { priority: false }),
+      item("history", { read: true, readOnlyHistory: true }),
+    ],
+    pinned: [{ id: "sample-gap", title: "History gap", detail: "Some events could not be recovered." }],
+  });
+  assert.deepEqual(view.groups(), [["Needs you", ["failed", "waiting"]], ["Earlier", ["read-failure", "non-priority-failure"]], ["History", ["history"]]]);
+  const unreadTab = document.querySelector<HTMLInputElement>('.ds-segment input[value="unread"]');
+  assert(unreadTab);
+  await act(async () => unreadTab.click());
+  assert.deepEqual(view.groups(), [["Needs you", ["failed"]], ["Earlier", ["non-priority-failure"]]]);
+  assert(view.host.querySelector('button[aria-label="Notifications, 2 unread"]'));
+  assert.ok(!document.body.textContent?.includes("History gap"));
+});
+
+it.each([
+  { state: "loading" },
+  { state: "unavailable", reason: "offline" },
+] as const)("lists a local command notice while the served inbox is $state", async inbox => {
+  const recovery = item("command:k", {
+    kind: "command", title: "Result unconfirmed", subject: "", workflow: "", detail: "1 run", tone: "warning",
+    standing: true, action: "",
+  });
+  const view = await draw(withCommandNotices(inbox, [recovery]));
+  assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
+  assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Result unconfirmed");
+  assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "1 run");
+  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') === null);
+  const markRead = view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]');
+  assert(markRead);
+  await act(async () => markRead.click());
+  assert.deepEqual(view.calls, ["read:command:k"]);
+  await view.rerender(withCommandNotices(inbox, [{ ...recovery, read: true }]));
+  assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
+  assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
+});
+
+it("distinguishes a loading or unavailable inbox from an empty inbox", async () => {
+  const view = await draw({ state: "loading" });
+  assert(view.host.querySelector('button[aria-label="Notifications loading"]'));
+  assert.deepEqual(view.groups(), []);
+  await view.rerender({ state: "unavailable", reason: "offline" });
+  assert(view.host.querySelector('button[aria-label="Notifications unavailable"]'));
+  assert(document.body.textContent?.includes("Notifications unavailable. offline"));
+  assert.deepEqual(view.groups(), []);
+  await view.rerender({ state: "ready", items: [], pinned: [] });
+  assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
+  assert(document.body.textContent?.includes("No notifications"));
+  assert.deepEqual(view.groups(), []);
 });
 
 it("draws no dot and no number on the bell with nothing unread", async () => {
@@ -105,7 +183,7 @@ it("shows history without a toggle or bell count even when it matches a native n
     occurredAt: now, readOnlyHistory: true });
   const view = await draw(inboxProjection([archived, local], now).state);
   assert(view.host.querySelector('button[aria-label="Notifications, 1 unread"]'));
-  assert.deepEqual(view.groups(), [["Needs you", 1], ["History", 1]]);
+  assert.deepEqual(view.groups(), [["Needs you", [localId]], ["History", [archivedId]]]);
   assert.ok(view.row(1).querySelector(".notice-action") === null);
   await act(async () => view.row(1).querySelector<HTMLButtonElement>("button.notice-main")?.click());
   await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]')?.click());

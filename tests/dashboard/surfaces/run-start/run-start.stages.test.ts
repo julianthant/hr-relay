@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
+import type { RunStartStage } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { versionTag } from "../../../../src/dashboard/surfaces/shared/status/format.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
@@ -11,6 +13,50 @@ afterEach(h.cleanup);
 const PLAN_ID = "5a000000-0000-4000-8000-000000000001";
 const stageNames = (): string[] => [...document.body.querySelectorAll('ol[aria-label="Run configuration path"] li')]
   .map(item => (item.textContent ?? "").replace(/^\d+/u, "").trim());
+
+describe("Run dialog stage contents", () => {
+  function expectStage(
+    dialog: Awaited<ReturnType<typeof h.openDialog>>,
+    stage: RunStartStage,
+    sections: readonly string[],
+    primary: { label: string; disabled: boolean },
+  ): void {
+    assert.equal(dialog.stage(), stage);
+    const modal = document.querySelector('[role="dialog"]');
+    assert.ok(modal);
+    const namedRegion = ':is(section, [role="region"]):is([aria-label], [aria-labelledby])';
+    const visibleSections = [...modal.querySelectorAll(namedRegion)]
+      .filter(region => !region.parentElement?.closest(namedRegion))
+      .map(region => region.getAttribute("aria-label") ??
+        document.getElementById(region.getAttribute("aria-labelledby") ?? "")?.textContent);
+    assert.deepEqual(visibleSections, sections);
+    const buttons = modal.querySelectorAll<HTMLButtonElement>('footer button[data-variant="primary"]');
+    assert.deepEqual([...buttons].map(button => ({ label: h.buttonName(button), disabled: button.disabled })), [primary]);
+  }
+
+  it("shows inputs and disables Next until a subject is entered", async () => {
+    const dialog = await h.openDialog(h.stubClient({}));
+    expectStage(dialog, "Input", ["Input"], { label: "Next", disabled: true });
+    await dialog.type(h.TYPED);
+    assert.equal(dialog.disabled("Next"), false);
+  });
+
+  it("shows options and checks with Start run enabled after checks pass", async () => {
+    const dialog = await h.openDialog(h.stubClient({}));
+    await dialog.type(h.TYPED);
+    await act(async () => dialog.press("Next"));
+    expectStage(dialog, "Start", ["Options", "Checks"], { label: "Start run", disabled: false });
+  });
+
+  it("shows steps with Start run enabled on the customized path", async () => {
+    const dialog = await h.openDialog(h.stubClient({}));
+    await dialog.type(h.TYPED);
+    await act(async () => dialog.press("Next"));
+    await act(async () => dialog.press("Customize steps"));
+    await act(async () => dialog.press("Next"));
+    expectStage(dialog, "Steps", ["Steps"], { label: "Start run", disabled: false });
+  });
+});
 
 describe("the Run dialog has no Confirm stage", () => {
   it("walks Start from Input to Start and a clean plan starts at once", async () => {

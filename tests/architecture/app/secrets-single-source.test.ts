@@ -310,6 +310,29 @@ describe("secrets single source", () => {
     );
   });
 
+  it("reads helpers behind computed local imports in package-declared Vite configs", () => {
+    const files: Readonly<Record<string, string>> = {
+      "vite.dashboard.config.ts": [
+        'const prefix = "./vite-support/";',
+        'const specifier = prefix + "nested-config.js";',
+        "export default (await import(specifier)).default;",
+      ].join("\n"),
+      "vite-support/nested-config.ts": "export default {};",
+    };
+    const reads: string[] = [];
+    packageDeclaredExternalProductionSources(
+      { web: "vite --config vite.dashboard.config.ts" },
+      (path) => {
+        reads.push(path);
+        const content = files[path];
+        if (content === undefined) throw new Error("ENOENT");
+        return content;
+      },
+    );
+
+    assert.deepEqual(reads, ["vite.dashboard.config.ts", "vite-support/nested-config.ts"]);
+  });
+
   it("scans CommonJS and TypeScript import-equals requires from cts Vite configs", () => {
     const files: Readonly<Record<string, string>> = {
       "vite.dashboard.config.cts": [

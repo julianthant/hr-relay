@@ -32,7 +32,17 @@ it("builds a throwaway checkout whose shell copy finds its own private generatio
   assert.equal(publishedGeneration(join(checkout.root, "dist", "backend")), checkout.generation, "where the copied shell looks");
   assert.notEqual(dirname(checkout.generation), BACKEND_BUILD_DIR);
   for (const name of [...Object.keys(BACKEND_ENTRIES), "electron-binding-probe"]) assert.ok(existsSync(join(checkout.generation, `${name}.js`)), name);
-  assert.match(readFileSync(join(checkout.generation, "app", "relay-backend.js"), "utf8"), /electron-fixture-workspace-unproved/u, "the sidecar entry carries the binding");
+  const bundleFiles = new Set(["relay-backend.js"]);
+  let carriesBinding = false;
+  for (const file of bundleFiles) {
+    const source = readFileSync(join(checkout.generation, "app", file), "utf8");
+    if (source.includes("electron-fixture-workspace-unproved")) {
+      carriesBinding = true;
+      break;
+    }
+    for (const [, chunk] of source.matchAll(/\b(?:import|from) "\.\/(chunk-[\w-]+\.js)";$/gmu)) bundleFiles.add(chunk);
+  }
+  assert.ok(carriesBinding, "the sidecar entry carries the binding");
   assert.doesNotMatch(readFileSync(fileURLToPath(new URL("../../electron/main.ts", import.meta.url)), "utf8"), /tsx|relay-backend\.ts/u);
 });
 

@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it,vi } from "vitest";
 import { z } from "zod";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { prepareApplicationDataWorkspace, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -269,11 +269,11 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     machine = acquireEntrypointAdmission(target, "shared", lifetime);
     assert.equal(machine.readProfileRegistry().profiles.some(row => row.profileId === operation.profileId), false);
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });
-    await runtime.session.recoverOnboarding();
+    await runtime.storage.session.recoverOnboarding();
     assert.equal(existsSync(movedOperation), false); assert.equal(existsSync(stateRoot), false);
-    const resumed = runtime.session.signUp(withFixtureUcpath({ firstName: operation.firstName, lastName: operation.lastName, createdAt: operation.createdAt,
+    const resumed = runtime.storage.session.signUp(withFixtureUcpath({ firstName: operation.firstName, lastName: operation.lastName, createdAt: operation.createdAt,
       email: "fixture@ucsd.edu", password: "disposable-fixture-password" }));
     assert.equal(resumed.state, "onboarding");
     assert.notEqual("profileId" in resumed ? resumed.profileId : undefined, operation.profileId);
-  } finally { layout.mockRestore(); await runtime?.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
+  } finally { layout.mockRestore(); await runtime?.logout.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
 });

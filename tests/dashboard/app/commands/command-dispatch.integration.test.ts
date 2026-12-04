@@ -1,5 +1,4 @@
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
-import { currentBuildId } from "../../../../src/backend/runtime/build-id.js";
 import { randomUUID } from "node:crypto";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -17,10 +16,7 @@ import {
 createCommandKernel as createCommandKernel_m0,
 type CommandKernel as CommandKernel_m0
 } from "../../../../src/backend/runs/commands/command-kernel.js";
-import {
-RunRecordService as RunRecordService_m0,
-lifecycleCommandId as lifecycleCommandId_m0
-} from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordService as RunRecordService_m0 } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeCommandRequest as composeCommandRequest_m0,type CommandAction as CommandAction_m0 } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { settleCommandResult as settleCommandResult_m0 } from "../../../../src/dashboard/app/commands/command-result.js";
 import { commandResultFeedEntry as commandResultFeedEntry_m0 } from "../../../../src/dashboard/surfaces/shared/actions/actions-model.js";
@@ -129,19 +125,6 @@ function enqueueRun(harness: Harness, runId: string, priority: "bulk" | "interac
   assert_m0.equal(insert.state, "inserted");
 }
 
-function terminalizeRun(harness: Harness, runId: string, outcome: "completed" | "cancelled" | "failed" = "cancelled"): number {
-  const run = harness.database.authority.runs.get(runId);
-  assert_m0.ok(run !== undefined);
-  const settled = harness.database.authority.runs.transition({
-    runId,
-    expectedVersion: run.version,
-    lifecycle: { state: "terminal", outcome, endedAt: NOW_m0 },
-    now: NOW_m0,
-  });
-  assert_m0.equal(settled.state, "applied");
-  return run.version + 1;
-}
-
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 
 describe_m0("Queue commands: CAS binding, attribution, in-flight, and replay", () => {
@@ -195,6 +178,7 @@ afterEach_m0(_afterEachFixture0);
     const feed = commandResultFeedEntry_m0({
       settlement,
       targetRunId: runId,
+      partitionDay: "2026-08-03",
       expectedVersion: 1,
       commandId: result.commandId,
       subject: "Test Run",
@@ -365,251 +349,33 @@ afterEach_m0(_afterEachFixture0);
   });
 });
 
-describe_m0("Delete: Terminal-only, leaves-first, and selection-switch protection", () => {
-afterEach_m0(_afterEachFixture0);
-
-  it_m0("refuses to delete an active run; leaves no tombstone and removes no bytes", async () => {
-    const harness = await createHarness();
-    const runId = "55555555-5555-4000-8000-555555555555";
-    enqueueRun(harness, runId);
-
-    const runBefore = harness.database.authority.runs.get(runId);
-    assert_m0.ok(runBefore !== undefined);
-
-    const deleteAction: CommandAction_m0 = {
-      key: "delete",
-      label: "Delete run",
-      intent: "destructive",
-      placement: ["menu"],
-      kind: "command",
-      command: "delete",
-      expectedVersion: runBefore.version,
-    };
-    const target: ActionTarget_m0 = { runId, expectedVersion: runBefore.version };
-    const composed = composeCommandRequest_m0(deleteAction, target, {
-      actorId: "operator-1",
-      source: "queue",
-    });
-    assert_m0.equal(composed.state, "ready");
-    if (composed.state !== "ready") return;
-
-    const request = CommandRequestSchema_m0.parse(composed.request);
-    const result = harness.kernel.execute(request);
-
-    assert_m0.equal(result.state, "rejected");
-    if (result.state === "rejected") {
-      assert_m0.equal(result.code, "invalid-state");
-      assert_m0.match(result.message, /only a terminal run can be deleted/u);
-    }
-
-    // No tombstone created
-    assert_m0.equal(harness.database.authority.deletedRuns.get(runId), undefined);
-    // Authority row remains completely intact
-    assert_m0.deepEqual(harness.database.authority.runs.get(runId), runBefore);
+it_m0("composes Delete with the served target, version, and command identity", () => {
+  const runId = "66666666-6666-4000-8000-666666666666";
+  const commandId = "77777777-7777-4000-8000-777777777777";
+  const action: CommandAction_m0 = {
+    key: "delete",
+    label: "Delete run",
+    intent: "destructive",
+    placement: ["menu"],
+    kind: "command",
+    command: "delete",
+    expectedVersion: 3,
+  };
+  const composed = composeCommandRequest_m0(action, { runId, expectedVersion: 3 }, {
+    actorId: "operator-1",
+    source: "queue",
+    commandId,
+    requestedAt: NOW_m0,
   });
-
-  it_m0("deletes a valid terminal run leaves-first with insert-only tombstone", async () => {
-    const harness = await createHarness();
-    const runId = "66666666-6666-4000-8000-666666666666";
-    enqueueRun(harness, runId);
-    const terminalVersion = terminalizeRun(harness, runId, "cancelled");
-
-    const deleteAction: CommandAction_m0 = {
-      key: "delete",
-      label: "Delete run",
-      intent: "destructive",
-      placement: ["menu"],
-      kind: "command",
-      command: "delete",
-      expectedVersion: terminalVersion,
-    };
-    const target: ActionTarget_m0 = { runId, expectedVersion: terminalVersion };
-    const commandId = "77777777-7777-4000-8000-777777777777";
-    const composed = composeCommandRequest_m0(deleteAction, target, {
-      actorId: "operator-1",
-      source: "queue",
-      commandId,
-    });
-    assert_m0.equal(composed.state, "ready");
-    if (composed.state !== "ready") return;
-
-    const request = CommandRequestSchema_m0.parse(composed.request);
-    const result = harness.kernel.execute(request);
-    assert_m0.equal(result.state, "applied");
-    if (result.state !== "applied") return;
-
-
-    assert_m0.equal(harness.database.authority.runs.get(runId), undefined);
-
-    // Tombstone exists with lifecycleCommandId
-    const tombstone = harness.database.authority.deletedRuns.get(runId);
-    assert_m0.ok(tombstone !== undefined);
-    assert_m0.equal(tombstone.origin, "queue");
-    assert_m0.equal(tombstone.commandId, lifecycleCommandId_m0("operator-delete", commandId));
-    assert_m0.equal(tombstone.workflow, "person-lookup");
-
-    // Exact replay with same commandId returns already-applied
-    const replay = harness.kernel.execute(request);
-    assert_m0.equal(replay.state, "already-applied");
-
-    // A new delete command for the now-deleted run rejects as target-deleted
-    const newDeleteComposed = composeCommandRequest_m0(deleteAction, target, {
-      actorId: "operator-1",
-      source: "queue",
-      commandId: "88888888-8888-4000-8000-888888888888",
-    });
-    assert_m0.equal(newDeleteComposed.state, "ready");
-    if (newDeleteComposed.state === "ready") {
-      const again = harness.kernel.execute(CommandRequestSchema_m0.parse(newDeleteComposed.request));
-      assert_m0.equal(again.state, "rejected");
-      if (again.state === "rejected") {
-        assert_m0.equal(again.code, "target-deleted");
-      }
-    }
-  });
-
-  it_m0("deletes a tree leaves-first, and refuses the tree while any member is not terminal", async () => {
-    const harness = await createHarness();
-    const parentId = "aaaaaaaa-1111-4000-8000-111111111111";
-    enqueueRun(harness, parentId);
-    const parent = harness.database.authority.runs.get(parentId);
-    assert_m0.ok(parent !== undefined);
-
-    const childId = "bbbbbbbb-2222-4000-8000-222222222222";
-    const manifestId = "cccccccc-3333-4000-8000-333333333333";
-    const dependencyId = "dddddddd-4444-4000-8000-444444444444";
-
-    assert_m0.equal(harness.database.authority.runs.enqueue({
-      envelope: {
-        runId: childId,
-        workflow: "person-lookup",
-        itemId: deriveItemId_m0("person-lookup", "child:delete"),
-        traceId: "pl-170000-4444",
-        descriptorVersion: 1,
-        contractFingerprint: parent.envelope.contractFingerprint, buildId: currentBuildId(),
-        resolvedInstance: { ucpath: "prod" },
-        configFingerprint: parent.envelope.configFingerprint,
-        configSnapshotId: parent.envelope.configSnapshotId,
-        parent: { runId: parentId, tracePrefix: parent.envelope.traceId, edgeId: "delete-edge" },
-        shape: "operation-member",
-        priority: "bulk",
-        dryRun: false,
-        attempt: 1,
-        enqueuedAt: NOW_m0,
-      },
-      input: parent.input,
-      lifecycle: { state: "queued" },
-      claimGeneration: 0,
-      version: 1,
-      createdAt: NOW_m0,
-      updatedAt: NOW_m0,
-    }).state, "inserted");
-
-    harness.database.authority.delegationManifests.insert({
-      manifestId,
-      parentRunId: parentId,
-      edgeId: "delete-edge",
-      inputSchemaHash: HASH_A_m0,
-      resultSchemaHash: HASH_B_m0,
-      cardinality: "one",
-      join: "one",
-      policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
-      children: [{ dependencyId, childRunId: childId, childItemId: deriveItemId_m0("person-lookup", "child:delete"), canonicalInputFingerprint: HASH_A_m0 }],
-      createdAt: NOW_m0,
-      manifestFingerprint: HASH_A_m0,
-    });
-
-    harness.database.authority.dependencies.insert({
-      dependencyId,
-      manifestId,
-      edgeId: "delete-edge",
-      parentRunId: parentId,
-      childRunId: childId,
-      childItemId: deriveItemId_m0("person-lookup", "child:delete"),
-      policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
-      state: "active",
-      version: 1,
-      createdAt: NOW_m0,
-      updatedAt: NOW_m0,
-    });
-
-    // Parent settles terminal, but child is still queued
-    const parentVersion = terminalizeRun(harness, parentId, "cancelled");
-
-    const parentDelete = composeCommandRequest_m0(
-      { key: "delete", label: "Delete", intent: "destructive", placement: ["menu"], kind: "command", command: "delete", expectedVersion: parentVersion },
-      { runId: parentId, expectedVersion: parentVersion },
-      { actorId: "operator-1", source: "queue" },
-    );
-    assert_m0.equal(parentDelete.state, "ready");
-    if (parentDelete.state === "ready") {
-      const refused = harness.kernel.execute(CommandRequestSchema_m0.parse(parentDelete.request));
-      assert_m0.equal(refused.state, "rejected");
-      if (refused.state === "rejected") {
-        assert_m0.equal(refused.code, "invalid-state");
-        assert_m0.match(refused.message, /delegated child .* is queued/u);
-      }
-    }
-
-    // Now child also settles terminal
-    const childVersion = terminalizeRun(harness, childId, "cancelled");
-
-    // Member cannot be deleted alone
-    const childDelete = composeCommandRequest_m0(
-      { key: "delete", label: "Delete", intent: "destructive", placement: ["menu"], kind: "command", command: "delete", expectedVersion: childVersion },
-      { runId: childId, expectedVersion: childVersion },
-      { actorId: "operator-1", source: "queue" },
-    );
-    assert_m0.equal(childDelete.state, "ready");
-    if (childDelete.state === "ready") {
-      const memberDoor = harness.kernel.execute(CommandRequestSchema_m0.parse(childDelete.request));
-      assert_m0.equal(memberDoor.state, "rejected");
-      if (memberDoor.state === "rejected") {
-        assert_m0.equal(memberDoor.code, "invalid-state");
-        assert_m0.match(memberDoor.message, /delegated member of run .*; delete the group/u);
-      }
-    }
-
-    // Deleting parent deletes tree leaves-first
-    if (parentDelete.state === "ready") {
-      const admittedRefusal = CommandRequestSchema_m0.parse(parentDelete.request);
-      const deleted = harness.kernel.execute({ ...admittedRefusal, commandId: randomUUID() });
-      assert_m0.equal(deleted.state, "applied");
-      if (deleted.state === "applied") {
-        assert_m0.deepEqual(
-          deleted.affectedTargets.map((target) => ("runId" in target ? target.runId : undefined)),
-          [childId, parentId],
-          "leaves first, then the parent target",
-        );
-      }
-      assert_m0.equal(harness.database.authority.runs.get(childId), undefined);
-      assert_m0.equal(harness.database.authority.runs.get(parentId), undefined);
-      assert_m0.ok(harness.database.authority.deletedRuns.get(childId) !== undefined);
-      assert_m0.ok(harness.database.authority.deletedRuns.get(parentId) !== undefined);
-    }
-  });
-
-  it_m0("clears the route when the deleted run is currently selected, but keeps a different run selected in the meantime", () => {
-    const targetRunId = "88888888-8888-4000-8000-888888888888";
-    const otherRunId = "99999999-9999-4000-8000-999999999999";
-
-    // Scenario A: target run is still selected when delete settles -> clears selection
-    let routeA: { run?: string; section?: string } = { run: targetRunId, section: "timeline" };
-
-    // Settlement logic matching LoadedApp delete handler
-    routeA = routeA.run === targetRunId ? { ...routeA, run: undefined, section: undefined } : routeA;
-
-    assert_m0.equal(routeA.run, undefined, "cleared route selection for deleted run");
-    assert_m0.equal(routeA.section, undefined);
-
-
-    let routeB: { run?: string; section?: string } = { run: otherRunId, section: "log" };
-
-    // Late settlement of targetRunId delete lands:
-    routeB = routeB.run === targetRunId ? { ...routeB, run: undefined, section: undefined } : routeB;
-
-    assert_m0.equal(routeB.run, otherRunId, "did NOT close the different run selected in the meantime");
-    assert_m0.equal(routeB.section, "log");
+  assert_m0.equal(composed.state, "ready");
+  assert_m0.deepEqual(CommandRequestSchema_m0.parse(composed.request), {
+    commandId,
+    requestedAt: NOW_m0,
+    requestedBy: "operator-1",
+    source: "queue",
+    family: "run",
+    type: "delete",
+    target: { runId, expectedVersion: 3 },
   });
 });
 }

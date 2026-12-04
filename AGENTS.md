@@ -70,10 +70,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   - Staging PRs from `development` and staging-to-main releases run the portable Ubuntu suites plus
     static, privacy, perf and smoke, and pass only on the green full run of the head's exact
     content. The main-to-staging sync needs no full run.
-  - A red full run on `development` blocks tickets that change files under `src/` until the
-    failing task is reverted or fixed forward. During the hold, tickets with no changes under
-    `src/` may merge with green task CI and a PUSH verdict for the exact head, and fix-forward
-    repairs of the red run may merge with green fast CI and a PUSH verdict for the exact head.
+  - A red full run on `development` blocks no ticket merge. Land with green task CI and any required
+    PUSH verdict valid for the head. File a fix-forward ticket for each failure and link it to the run.
   - Hotfix and manual release checks run the selected suites, including native proofs and
     CodeQL on hotfixes; ready pull requests also build the web bundle for perf and smoke, while
     manual releases skip those jobs. Only the operator starts full-release CI; agents never dispatch or
@@ -98,7 +96,7 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 | Chore | `chore/<area>-<change>`: tooling, tests or docs with no product change; from `origin/development`, one PR into `development` |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
-| Worktree | `.worktrees/<feature>.<lane>` |
+| Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
 | PR title | `<Area>: <what the operator gets>` |
 | Spec | `.work/specs/<feature>.md` |
 | Evidence | `.work/evidence/<feature>/<lane>/`, deleted when the ticket merges |
@@ -107,9 +105,18 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   The production release tool checks out the verified release tag in the main checkout. Keep each
   ticket on one machine and move work between machines only as pushed branches. Commit to the
   ticket branch before handing it off.
+- Workers push their own `task/**` and `feasibility/**` branches without asking.
 - Fetch and merge `origin/development` immediately before the final Task push. Push your
   `task/**` branch and wait for green CI at its exact SHA before review. Open the Task PR after
   the reviewer clears that SHA. Remove the worktree and branch after the PR merges.
+- After merging `development`, use `git range-diff` on the reviewed and new ticket ranges against
+  their respective development bases. Check the resulting ticket diff, including merge resolution.
+  The PUSH verdict carries forward only if the diff is unchanged except for conflict resolution in
+  `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Post the range-diff
+  summary on the issue and land on green task CI at the new head. Other changes require a new review.
+- Update any `docs/reference/` page, folder `AGENTS.md`, `README.md` or `DESIGN.md` that describes
+  changed behavior in the same PR. Workers may edit that implicitly owned path without asking.
+  See Read by task for references. Stale documentation is a FIX finding.
 - Separate backend and UI lanes for one area; merge the backend first.
 - `main` is released production, `staging` is operator preview, and `development` integrates
   Tasks. Task, fix and chore branches reach `development` through a PR whose body says
@@ -120,6 +127,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   in [repository governance](docs/repository-governance.md).
 - Refer repairs requiring workflow/CI configuration edits, HR write-path changes, weakened guards
   or expanded scope to the operator.
+- File an audit addition that needs paths outside the ticket's ownership as a separate ticket
+  blocked by the original. The original lands as reviewed.
 - Deepening and move tickets may edit these implied owned paths without asking. List each implied
   path used in the PR body.
   - Register new files in guard enumerations such as `docs/guard-inventory.json`, the redaction
@@ -132,9 +141,13 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   - Add a folder guide if a guard requires it. Restate existing rules only.
   - If the move requires loosening a guard, raising a source-size ceiling, or exceeding the brief's
     interface cap, stop and close the ticket as not planned.
+- A ticket that shrinks a file may lower its source-size ceiling entry to the measured size without
+  asking. Any increase to a source-size ceiling requires asking the operator.
+- When a ticket changes a catch, it may re-pin that catch's fingerprint and explanation in
+  `reviewed-catch-defaults.ts` without asking. Preserve the guard, reason and occurrence count.
 - Open the milestone's `development` to `staging` PR when its Features are merged and the exact
   `development` head has a green full run. If the head changes, require a green full run for the
-  new SHA. File a blocking Bug for a red full run and link its repair.
+  new SHA.
 - Release only on the operator's explicit go. Use the [release command](scripts/release/README.md)
   to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - Update the isolated staging and development copies on the operator's request with
@@ -158,10 +171,10 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 - Port workflow behavior by copying production reference code and recording its commit and path
   in task evidence, then verify live. Prefix cross-repo paths `legacy:`. Never import, invoke,
   proxy or read production state, delete production files, or make committed gates depend on legacy.
-- Before changing authority or path resolution, read the operating reference and
+- Before changing authority or path resolution, read [Clock, configuration, and secrets](docs/reference/clock-config-secrets.md) and
   `config/runtime-isolation.json`. Preserve database/settings coupling, terminal tombstones,
   verified backups and boot/upgrade authority. Never discard one authority half to hide a mismatch.
-- Before configuration or live work, read the operating reference's Environment section.
+- Before configuration or live work, read [Environment and private test inputs](docs/reference/clock-config-secrets.md#environment-and-private-test-inputs).
   Preserve existing `.env` files. Never print credentials or log secret or canary values. Reject
   unavailable subjects before secret reads or browser launch; never substitute canaries or use
   settings/credentials as test-input fallbacks.
@@ -179,11 +192,9 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 | Workflow | `ref task-contract`, `ref workflow-model`, `ref stores`, [authoring guide](docs/guides/workflow-authoring.md) |
 | Backend, CLI composition | [Backend instructions](src/backend/AGENTS.md) |
 | Dashboard, client, CLI | [Dashboard instructions](src/dashboard/AGENTS.md) or the backend's, `ref frontend-backend-integration`, `ref dashboard-surfaces` |
-| Dashboard mock variants | [`ui-mock`](.agents/skills/ui-mock/SKILL.md) |
 | Settings, config, secrets | `ref clock-config-secrets` |
 | Worker, browser, external write | `ref execution-and-sessions`, `ref write-safety`, the system's `AGENTS.md` before its driver |
 | Intake, OCR, Edit Data | `ref data-intake-and-edit-data` |
 | Tests and guards | `ref guards-and-tests` |
-| Relay failure | [`hr-debug`](.agents/skills/hr-debug/SKILL.md) |
+| Operator workflow help or run troubleshooting | [Dashboard Assistant](README.md#the-assistant) |
 | Live dry run | [`/verify`](.agents/skills/verify/SKILL.md) and its [feature map](.agents/skills/verify/features/README.md) |
-| Environment, porting, conventions | [Operating reference](.agents/skills/hr-manage/references/operating-reference.md) |

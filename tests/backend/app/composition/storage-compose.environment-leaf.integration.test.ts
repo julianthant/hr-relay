@@ -1,7 +1,7 @@
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { fixtureAdmission, createBoundProfileFixture, boundProfileCredentials, releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../support/helpers/admission-fixture.js";
@@ -108,9 +108,9 @@ describe("composition-reads-no-environment-leaf", () => {
       const profile = composeProfileRuntime({ admission: f.machine, clock: profileClock, hostFacts: { primaryDisplay: null } });
       let context: ReturnType<typeof composeSelectedProfileStorage> | undefined;
       try {
-        const active = profile.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: profileClock.now().toISOString() });
+        const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: profileClock.now().toISOString() });
         if (active?.state !== "active") throw new Error("environment-profile-sign-in-required");
-        context = profile.selectedContext(active.token);
+        context = profile.storage.selectedContext(active.token);
         for (const name of ["package.json", "package-lock.json"]) writeFileSync(join(f.workspace, name), readFileSync(join(REPO_ROOT, name)));
         await prove({ f, profileClock, profile, active, context, noisy, role: "dashboard" });
       } finally { await f.close(); }

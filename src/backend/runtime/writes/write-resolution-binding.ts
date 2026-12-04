@@ -2,6 +2,7 @@ import { originalCheckpoint, readContinuationGate, readRunCheckpoint } from "../
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import { loadCheckpoint } from "../../../models/workflow/checkpoint.js";
 import { evaluateNodeCondition, nodeConditionDependency, type NodeCondition } from "../../../models/workflow/node-condition.js";
+import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { repeatOccurrenceKey } from "../../../models/run/rerun.js";
@@ -20,7 +21,8 @@ import {
   type WriteIntentRecord,
 } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
+import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
+import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { currentBuildId } from "../build-id.js";
 
@@ -237,6 +239,17 @@ function rebuildCommitInputWithoutFence(
       }, dependency.uses.output);
       if (!loaded.found) throw new WriteCommitInputRebuildError("schema-failure", `condition-checkpoint:${id}:${loaded.reason}`);
       return JsonValueSchema.parse(loaded.output);
+    }
+    if (dependency.kind === "transaction") {
+      if (orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, String(node.id), id)) return undefined;
+      const checkpoint = readRunCheckpoint(repositories, run.envelope, id, true);
+      if (checkpoint === undefined) throw new WriteCommitInputRebuildError("missing-evidence", `transaction-checkpoint:${id}`);
+      const loaded = loadCheckpoint(checkpoint, {
+        descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
+        implFingerprint: taskImplFingerprint(dependency.commit.uses), outputSchemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"),
+      }, TransactionOutcomeSchema);
+      if (!loaded.found) throw new WriteCommitInputRebuildError("schema-failure", `transaction-checkpoint:${id}:${loaded.reason}`);
+      return JsonValueSchema.parse(projectTransactionOutcome(dependency.commit.uses, loaded.output, "Write resolution", { checkpoint }));
     }
     if (dependency.kind === "gate") {
       const originalGraph = sameContractAndBuild(descriptor, run);

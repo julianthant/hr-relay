@@ -9,7 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { queryActivitySummaries } from "../../../src/backend/runs/queries/activity-summaries.js";
@@ -22,7 +22,8 @@ import { createTransactionHistory } from "../../../src/backend/storage/sqlite/tr
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
 import { RunStateChips } from "../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
-import { projectRunLogs, runPanelSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { runPanelSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NEEDS_DUO_LABEL, isNeedsDuo, isStarting, queueBatches } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
@@ -66,8 +67,8 @@ async function openSeededDashboard(workspace: string, clock: Clock) {
   cleanups.push(() => machine.release());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   const realFetch = globalThis.fetch, outbound: string[] = [];
   vi.stubGlobal("fetch", ((url, options) => {

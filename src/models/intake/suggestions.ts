@@ -144,8 +144,3 @@ export function unambiguousTopSuggestions(
   }
   return best;
 }
-
-export const SUGGESTION_THRESHOLDS = Object.freeze({
-  floor: SUGGESTION_FLOOR,
-  ambiguityEpsilon: AMBIGUITY_EPSILON,
-});

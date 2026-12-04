@@ -183,7 +183,7 @@ async function snapshotArtifact(
   try {
     source = await open(
       join(roots.artifactRoot, `${ref.sha256}.artifact`),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
   } catch (error: unknown) {
     if (isPhysicalObjectMissing(error)) throw new VerifiedArtifactSourceMissingError({ cause: error });

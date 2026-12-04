@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe,it } from "vitest";
@@ -13,7 +13,7 @@ describe("bounded native debug events", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
     try {
       const { records, repository } = fixture();
-      appendEmergencyFault({ stateRoot: root, build: "test", code: "DATABASE_UNAVAILABLE", error: new Error("token=CANARY"), now: AT,
+      appendEmergencyFault({ stateRoot: root, build: "test", code: "DATABASE_UNAVAILABLE", now: AT,
         area: "worker-startup", reason: "database-unavailable" });
       const get = repository.get.bind(repository); repository.get = () => undefined;
       assert.throws(() => importLocalDebugLog(root, repository), /verification-failed/u);
@@ -28,13 +28,16 @@ describe("bounded native debug events", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-emergency-"));
     try {
       const { repository } = fixture();
-      const unavailable = Object.assign(new Error("token=CANARY"), { code: "ERR_INVALID_STATE" });
+      const unavailable = Object.assign(new Error("synthetic failure opening /private-fixture/state.db; token=CANARY"), { code: "ERR_INVALID_STATE" });
+      unavailable.stack = `${unavailable.message}\n    at open (/private-stack-fixture/open.js:1:2)`;
       repository.append = () => { throw unavailable; };
       const writer = withEmergencyTimelineWriter(repository, { stateRoot: root, clock: manualClock(AT), build: "test" });
       assert.throws(() => writer.append({}), error => error === unavailable);
       assert.equal(existsSync(join(root, "logs/boot.jsonl")), true);
+      assert.doesNotMatch(readFileSync(join(root, "logs/boot.jsonl"), "utf8"), /private-fixture|private-stack-fixture|synthetic failure opening/u);
       const stored = fixture(); assert.equal(importLocalDebugLog(root, stored.repository), 1);
       assert.equal(JSON.stringify(stored.records).includes("CANARY"), false);
+      assert.equal(stored.records[0].payload.kind === "debug" ? stored.records[0].payload.event.code : undefined, "DATABASE_WRITER_UNAVAILABLE");
       assert.equal(stored.records[0].payload.kind === "debug" ? stored.records[0].payload.event.area : undefined, "timeline-writer");
       assert.equal(stored.records[0].payload.kind === "debug" ? stored.records[0].payload.event.reason : undefined, "database-unavailable");
       repository.append = () => { throw new Error("timeline-ordinary-cap-exceeded"); };

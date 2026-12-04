@@ -105,6 +105,8 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "i9-lookup/ambiguous", file: I9_LOOKUP_FILE },
   { scenarioId: "i9-lookup/read-failed", file: I9_LOOKUP_FILE },
   { scenarioId: "ucpath-check/job-row", file: "tests/workflows/ucpath-check/workflow.test.ts" },
+  { scenarioId: "ucpath-check/transaction", file: "tests/workflows/ucpath-check/workflow.test.ts" },
+  { scenarioId: "ucpath-check/emergency-contacts", file: "tests/workflows/ucpath-check/workflow.test.ts" },
 
   { scenarioId: "person-lookup/s1", file: "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts" },
   { scenarioId: "person-lookup/s2", file: "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts" },

@@ -21,7 +21,7 @@ import { workerProfileDirectory } from "../../../../src/backend/runtime/browser/
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
-import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeProfileClosureInventory, composeStoppedControlCredentialInventory, scanProfileCredentialCopy } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { appendEmergencyFault } from "../../../../src/backend/logs/emergency-faults.js";
 import { releaseStoppedMachineControlUpgrade } from "../../../../src/backend/storage/maintenance/upgrade.js";
@@ -311,8 +311,7 @@ for (const content of ["clean", "escaped-value", "escaped-key-material", "escape
   it(`inspects stopped predecessor boot JSONL with ${content} content`, async () => {
     const f = await stoppedFixture();
     try {
-      const error = new Error("synthetic boot failure"); error.stack = undefined;
-      appendEmergencyFault({ stateRoot: f.profileRoot, build: "synthetic", code: "DATABASE_WRITER_UNAVAILABLE", error, now: f.clock.now(),
+      appendEmergencyFault({ stateRoot: f.profileRoot, build: "synthetic", code: "DATABASE_WRITER_UNAVAILABLE", now: f.clock.now(),
         area: "worker-startup", reason: "database-unavailable" });
       const path = join(f.profileRoot, "logs", "boot.jsonl"), record = z.looseObject({ payload: z.looseObject({ event: z.looseObject({ message: z.string() }) }) }).parse(JSON.parse(readFileSync(path, "utf8")));
       const key = credentialKeyCustody.read(JSON.parse(readFileSync(f.keyPath, "utf8")));

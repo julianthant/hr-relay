@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, migrationTableNames } from '../../../../src/backend/storage/sqlite/migrations.js';
-import { createWorkbookLibraryRepository, validateWorkbookLibrary, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
 import { removeSchema36WorkbookSyncStatus, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
 

@@ -1,5 +1,5 @@
 import { cn } from "../../lib/utils.js";
-import { Card, CardBody, CardHeader, dsText } from "../../ds/ui.js";
+import { Panel, PanelBody, PanelHeader, dsText } from "../../ds/ui.js";
 import { Section } from "./section.js";
 
 /* ----------------------------------------------------------- Foundations */
@@ -37,11 +37,11 @@ export function FoundationsSection() {
       note="Seven type sizes, one 8px space rhythm, five surfaces, three elevations, one focus ring. If a value you need is missing, add a design token — do not write a literal."
     >
       <div className="grid grid-cols-2 gap-[var(--ds-space-loose)]">
-        <Card>
-          <CardHeader>
+        <Panel variant="card">
+          <PanelHeader variant="card">
             <span className={cn(dsText.title, "font-semibold")}>Type scale</span>
-          </CardHeader>
-          <CardBody className="flex flex-col gap-[var(--ds-space-base)]">
+          </PanelHeader>
+          <PanelBody variant="card" className="flex flex-col gap-[var(--ds-space-base)]">
             {TYPE_SPECIMENS.map((item) => (
               <div key={item.name} className="flex items-baseline gap-[var(--ds-space-cozy)]">
                 <span className={cn(item.cls, "min-w-0 flex-1 truncate")}>
@@ -52,15 +52,15 @@ export function FoundationsSection() {
                 </span>
               </div>
             ))}
-          </CardBody>
-        </Card>
+          </PanelBody>
+        </Panel>
 
         <div className="flex flex-col gap-[var(--ds-space-cozy)]">
-          <Card>
-            <CardHeader>
+          <Panel variant="card">
+            <PanelHeader variant="card">
               <span className={cn(dsText.title, "font-semibold")}>Surfaces</span>
-            </CardHeader>
-            <CardBody className="flex flex-col gap-[var(--ds-space-tight)]">
+            </PanelHeader>
+            <PanelBody variant="card" className="flex flex-col gap-[var(--ds-space-tight)]">
               {SURFACES.map((surface) => (
                 <div key={surface.cssVar} className="flex items-center gap-[var(--ds-space-base)]">
                   <span
@@ -77,16 +77,16 @@ export function FoundationsSection() {
                   </span>
                 </div>
               ))}
-            </CardBody>
-          </Card>
+            </PanelBody>
+          </Panel>
 
-          <Card>
-            <CardHeader>
+          <Panel variant="card">
+            <PanelHeader variant="card">
               <span className={cn(dsText.title, "font-semibold")}>Elevation</span>
-            </CardHeader>
+            </PanelHeader>
             {/* on the darkest surface — a black shadow is invisible on the
                 plane it is cast from */}
-            <CardBody className="m-[var(--ds-space-cozy)] mt-0 flex flex-row flex-wrap items-end gap-[var(--ds-space-cozy)] rounded-[var(--ds-radius-md)] bg-[var(--ds-surface-page)]">
+            <PanelBody variant="card" className="m-[var(--ds-space-cozy)] mt-0 flex flex-row flex-wrap items-end gap-[var(--ds-space-cozy)] rounded-[var(--ds-radius-md)] bg-[var(--ds-surface-page)]">
               {ELEVATIONS.map((item) => (
                 <span key={item.name} className="flex flex-col items-center gap-[var(--ds-space-snug)]">
                   <span
@@ -98,8 +98,8 @@ export function FoundationsSection() {
                   <span className={cn(dsText.micro, "text-[color:var(--ds-fg-muted)]")}>{item.name}</span>
                 </span>
               ))}
-            </CardBody>
-          </Card>
+            </PanelBody>
+          </Panel>
         </div>
       </div>
     </Section>

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AssistantCommandAttributionSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
+import { AssistantCommandAttributionSchema, SaveCheckEvidenceSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { CommandIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -42,13 +42,17 @@ const AdmittedDuplicateRunIdsSchema = z.array(RunIdSchema).refine(ids => new Set
 const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "completed", "waiting", "queued", "running"]) }))
   .refine(runs => new Set(runs.map(run => run.runId)).size === runs.length).optional();
 const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
+const RunActionFields = { kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
 export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema,
     attachmentId: z.uuid().optional(), ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
     reviewed: FingerprintSchema, ...DuplicateReviewFields }),
-  z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),
+  z.discriminatedUnion("action", [
+    z.strictObject({ ...RunActionFields, action: z.enum(["pause", "resume", "cancel"]) }),
+    z.strictObject({ ...RunActionFields, action: z.literal("recheck-write"), check: SaveCheckEvidenceSchema, reviewed: FingerprintSchema }),
+  ]),
 ]);
 const AssistantProposalRowSchema = AssistantPlannedRowSchema.safeExtend({ id: z.uuid(), ordinal: PositiveIntSchema, operation: AssistantProposalOperationSchema });
 export type AssistantProposalRow = z.infer<typeof AssistantProposalRowSchema>;

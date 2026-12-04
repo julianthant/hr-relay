@@ -1,5 +1,5 @@
 import { formatDuration } from "../../lib/date-format.js";
-import type { ActivityVolume } from "../../../models/dashboard/activity-volume.js";
+import type { ActivityVolume } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import type { AnalyticsData } from "./analytics-model.js";
 import type { ActivityRunRecord } from './activity-drilldown-model.js';

@@ -15,7 +15,7 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { registerActivityRoutes } from "../../../../src/backend/transports/http/routes/activity.js";
 import { type DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
-import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity-selection.js";
+import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";

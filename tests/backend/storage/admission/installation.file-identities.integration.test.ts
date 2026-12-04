@@ -12,6 +12,8 @@ import * as privateFiles from "../../../../src/backend/storage/configuration/cre
 import * as canonicalJson from "../../../../src/rules/validation/canonical-json.js";
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 
 for (const target of ["control", "credentials", "database"] as const) it.skipIf(process.platform !== "linux")(`converts installation ${target} with exact high-ID source witnesses`, async () => {
@@ -115,4 +117,43 @@ it("witnesses flat offline maintenance files with their exact bytes and an exact
     descriptorDelta = 1n;
     assert.throws(() => inspectFlatOfflineRunMaintenance(f.workspace), /worker-process-recovery-source-changed/u);
   } finally { vi.restoreAllMocks(); await f.close(); }
+});
+
+it("retains the flat maintenance descriptor and its observation error when close fails", async () => {
+  const f = await createHistoricalFlatProfileFixture();
+  const target = join(f.workspace, ".tracker", "control", "installation.json");
+  const before = fs.lstatSync(target, { bigint: true });
+  const observe = identities.descriptorStatus, close = fs.closeSync;
+  const observationFailure = new Error("fixture file observation failed");
+  const closeFailure = new Error("fixture descriptor close failed");
+  let heldDescriptor: number | undefined;
+  const observation = vi.spyOn(identities, "descriptorStatus").mockImplementation(descriptor => {
+    const actual = fs.fstatSync(descriptor, { bigint: true });
+    if (actual.dev !== before.dev || actual.ino !== before.ino) return observe(descriptor);
+    heldDescriptor = descriptor;
+    throw observationFailure;
+  });
+  const closure = vi.spyOn(fs, "closeSync").mockImplementation(descriptor => {
+    if (descriptor === heldDescriptor) throw closeFailure;
+    close(descriptor);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => inspectFlatOfflineRunMaintenance(f.workspace), (error: unknown) => {
+      assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
+      assert.deepEqual(error.errors, [observationFailure, closeFailure]);
+      assert.equal(error.cause, observationFailure);
+      return true;
+    });
+    assert.ok(heldDescriptor !== undefined);
+    const retained = fs.fstatSync(heldDescriptor, { bigint: true });
+    assert.equal(retained.dev, before.dev);
+    assert.equal(retained.ino, before.ino);
+  } finally {
+    observation.mockRestore();
+    closure.mockRestore();
+    syncBuiltinESMExports();
+    if (heldDescriptor !== undefined) close(heldDescriptor);
+    await f.close();
+  }
 });

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -75,8 +75,8 @@ function initializeCopyConfig(copy: Awaited<ReturnType<typeof openCurrentWorld>>
 async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock) {
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(copy.workspace, name));
   const runtime = composeProfileRuntime({ admission: copy.machine, clock: at, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: at.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: at.now().toISOString() });
   assert.ok(active.state === "active");
   const lock = copy.admission.lifetime;
   assert.ok(lock instanceof RuntimeLifetimeLock);
@@ -93,7 +93,7 @@ async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorl
   cleanups.push(() => dashboard.stop());
   const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
   return { client: createDashboardClient({ baseUrl }), baseUrl, outbound, spawn,
-    debugRecords: () => runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 1000 }) };
+    debugRecords: () => runtime.storage.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 1000 }) };
 }
 
 it("preserves the migration error when closing the private import copy fails", async () => {

@@ -7,7 +7,7 @@ import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../
 import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { createDashboardClient, createRowStore, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import type { RunPanel } from "../../../src/models/dashboard/subscription.js";
@@ -16,7 +16,8 @@ import { failureDecision } from "../../../src/backend/runs/queries/run-detail/re
 import { hireReviewDecision, parkedWriteDecision } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
-import { projectRunLogs, readRunLogs, useRunWiring, type RunWiringConfirm } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { CommandExecutor, type CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import type { PendingCommand } from "../../../src/dashboard/surfaces/shared/actions/actions.js";
@@ -34,7 +35,6 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { workbookReferenceChoice, workbookReferenceDetail } from "../../support/fixtures/workbook-reference-choice.js";
 import { workbookReferenceChoiceId } from "../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js";
-
 const RUN = "00000000-0000-4000-8000-000000000001";
 const GATE_NODE = "identity-approval";
 const NOTE = "00000000-0000-4000-8000-000000000003";
@@ -249,15 +249,29 @@ function servedGate(packet: typeof fixtures.ONE_CLICK) {
   const gate = fixtures.gateDetail(packet);
   return IdentityGateDetailWireSchema.parse({ ...gate, order: 50, actions: [{ ...identityApprovalAction("Approve this person"), confirm: CONFIRM }] });
 }
-
-let root: Root | undefined;
+const mountedHarnesses = new Set<() => void>();
+const rowSubscriptions = new Set<() => void>();
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.unstubAllGlobals(); });
-
-type Harness = { day?: DashboardCommandBinding["authority"]["dayState"]["day"]; state?: ReturnType<typeof useRunWiring>; outcomes: CommandOutcome[]; refreshed: number; rows: ReturnType<typeof createRowStore>; serve: () => Promise<void>; render: (selected: LogSelection, key?: number) => Promise<void> };
+afterEach(async () => {
+  await act(async () => { for (const unmount of mountedHarnesses) unmount(); });
+  document.body.replaceChildren(); vi.unstubAllGlobals();
+  const remaining = rowSubscriptions.size;
+  rowSubscriptions.clear();
+  assert.equal(remaining, 0, "row-store subscribers after harness teardown");
+});
+type Harness = { day?: DashboardCommandBinding["authority"]["dayState"]["day"]; state?: ReturnType<typeof useRunWiring>; outcomes: CommandOutcome[]; refreshed: number; rows: ReturnType<typeof createRowStore>; serve: () => Promise<void>; render: (selected: LogSelection, key?: number) => Promise<void>; unmount: () => void };
 async function harness(client: DashboardClient, confirm?: RunWiringConfirm, renderLogs = false, serveOnRender = true): Promise<Harness> {
   const rows = createRowStore();
-  const h: Harness = { outcomes: [], refreshed: 0, rows, serve: () => serveRunPanel(rows, client, RUN), render: async () => undefined };
+  const subscribe = rows.subscribe.bind(rows);
+  rows.subscribe = listener => {
+    const unsubscribe = subscribe(listener);
+    rowSubscriptions.add(unsubscribe);
+    return () => { unsubscribe(); rowSubscriptions.delete(unsubscribe); };
+  };
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const unmount = () => { root.unmount(); mountedHarnesses.delete(unmount); };
+  mountedHarnesses.add(unmount);
+  const h: Harness = { outcomes: [], refreshed: 0, rows, serve: () => serveRunPanel(rows, client, RUN), render: async () => undefined, unmount };
   const scope = Object.freeze({ actorId: ActorIdSchema.parse("local-operator"), client, authority: {}, dayRequest: {} });
   const dayState = { subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded" as const, value: FIXTURE_DAY_WIRE }, connection: { state: "live" as const }, rows, refresh: () => { h.refreshed++; } };
   const binding = { scope, executor: new CommandExecutor(() => scope), feedback: (outcome: CommandOutcome) => { h.outcomes.push(outcome); },
@@ -268,9 +282,8 @@ async function harness(client: DashboardClient, confirm?: RunWiringConfirm, rend
     return renderLogs ? createElement(TooltipProvider, { children: createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: currentBinding,
       children: createElement(LogSample, { selection: selected }) }) }) }) : null;
   }
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   let served = !serveOnRender;
-  h.render = async (selected, key = 0) => { if (!served) { served = true; await h.serve(); } await act(async () => { root?.render(createElement(Probe, { selected, key })); await new Promise(resolve => setTimeout(resolve, 0)); }); };
+  h.render = async (selected, key = 0) => { if (!served) { served = true; await h.serve(); } await act(async () => { root.render(createElement(Probe, { selected, key })); await new Promise(resolve => setTimeout(resolve, 0)); }); };
   return h;
 }
 function gateClient(gate: ReturnType<typeof servedGate>, selected: LogSelection, sent: DashboardCommandRequest[]): DashboardClient {
@@ -320,14 +333,16 @@ describe("served Logs decision authority", () => {
     const open = detailAt(selected, 3, { gate: { state: "open", gateId: NOTE, nodeId: "hire-review", label: "Review the hire", openedAt: AT, revision: 1, decision } });
     const [existing, newHire] = decision.options;
     assert.ok(existing && newHire);
+    let previous: Harness | undefined;
     async function answer(option: NonNullable<typeof existing>, picked: { candidate?: string }) {
-      await act(async () => root?.unmount()); root = undefined;
+      await act(async () => previous?.unmount());
       const sent: DashboardCommandRequest[] = [], requested: { pending: PendingCommand; onConfirmed: () => void }[] = [];
       const client = { runDetail: async () => open, artifactUrl: (id: string) => `/artifacts/${id}`, runSection: async () => logs(),
         executeCommand: async (raw: unknown) => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope);
           return CommandResultSchema.parse({ state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: RUN, gateId: "hire-review" }] }); },
       } as unknown as DashboardClient;
       const h = await harness(client, (pending, onConfirmed) => { requested.push({ pending, onConfirmed }); });
+      previous = h;
       await h.render(selected);
       await act(async () => h.state?.onDecision?.(NOTE, option, picked));
       assert.equal(sent.length, 0, "nothing is sent before the confirmation");
@@ -344,7 +359,6 @@ describe("served Logs decision authority", () => {
     assert.deepEqual(await answer(newHire, {}), { arm: "new-hire" });
     assert.deepEqual(await answer(existing, { candidate: "10000002" }), { arm: "existing-person", rowId: "10000002" });
   });
-
   it("carries the chosen candidate through confirmation", async () => {
     const gate = servedGate(fixtures.CHOOSE);
     const selected = selectionAt(3);
@@ -400,7 +414,6 @@ describe("served Logs decision authority", () => {
     assert.equal(sent[0].family, "start");
     assert.ok(sent.every(envelope => envelope.family !== "gate"));
   });
-
   it("sends nothing for a typed Employee ID when the gate serves no lookup", async () => {
     const gate = servedGate(fixtures.CHOOSE);
     const selected = selectionAt(3);
@@ -412,7 +425,6 @@ describe("served Logs decision authority", () => {
     await act(async () => { h.state?.onDecision?.(gate.gateRef, option, { typed: "10800002" }); await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.deepEqual([sent.length, requested.length], [0, 0]);
   });
-
   it("sends nothing when a newer row revision supersedes the confirmed gate", async () => {
     const gate = servedGate(fixtures.ONE_CLICK);
     const selected = selectionAt(3);
@@ -426,7 +438,6 @@ describe("served Logs decision authority", () => {
     assert.equal(sent.length, 0);
     assert.deepEqual(h.outcomes.map(outcome => [outcome.kind, outcome.kind === "refused" ? outcome.reason : undefined]), [["refused", "not-attempted"]]);
   });
-
   it("never dispatches a confirmation-bearing approval without a confirmation port", async () => {
     const gate = servedGate(fixtures.ONE_CLICK);
     const selected = selectionAt(3);
@@ -437,7 +448,6 @@ describe("served Logs decision authority", () => {
     await act(async () => h.state?.onDecision?.(gate.gateRef, gate.decision!.options[0], {}));
     assert.equal(sent.length, 0);
   });
-
   it("refuses a retained confirmation callback after its hook owner unmounts", async () => {
     const gate = servedGate(fixtures.ONE_CLICK);
     const selected = selectionAt(3);
@@ -447,19 +457,16 @@ describe("served Logs decision authority", () => {
     await h.render(selected);
     await act(async () => h.state?.onDecision?.(gate.gateRef, gate.decision!.options[0], {}));
     assert.equal(requested.length, 1);
-    await act(async () => root?.unmount());
-    root = undefined;
+    await act(async () => h.unmount());
     await act(async () => { requested[0](); await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.equal(sent.length, 0);
     assert.deepEqual(h.outcomes.map(outcome => [outcome.kind, outcome.kind === "refused" ? outcome.reason : undefined]), [["refused", "not-attempted"]]);
   });
-
   it("offers a name-mismatch gate as a pick and never a rejection", () => {
     const pick = servedGate(fixtures.NAME_MISMATCH).decision;
     assert.equal(pick?.type, "pick-person"); assert.equal(pick.options[0]?.input?.kind, "candidate");
     assert.deepEqual(pick.options.filter(option => option.id === "reject"), []);
   });
-
   it("shows a streamed panel ahead of the row without refreshing the day, and a newer streamed panel replaces it", async () => {
     let served = 3;
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(served), served), runSection: async () => logs() } as unknown as DashboardClient;
@@ -539,25 +546,21 @@ describe("served Logs decision authority", () => {
       await h.render(selectionAt(rowRevision));
       return h;
     }
-
     it("loads a panel that carries exactly its declared sections, each owned by the run", async () => {
       const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN)] });
       assert.equal(h.state?.state, "loaded");
     });
-
     it("fails a panel that omits a declared section", async () => {
       const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [] });
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.snapshot, undefined);
     });
-
     it("fails a panel that carries a section its detail does not declare, or one twice", async () => {
       const undeclared = await shown({ state: "available", detail: detailAt(selectionAt(3), 3), logs: page(), sections: [capturesOf(RUN)] });
       assert.equal(undeclared.state?.state, "failed");
-      await act(async () => root?.unmount());
+      await act(async () => undeclared.unmount());
       const twice = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN), capturesOf(RUN)] });
       assert.equal(twice.state?.state, "failed");
     });
-
     it("fails a panel whose captures section belongs to another run, though its count matches", async () => {
       const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(FOREIGN)] });
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.onDecision, undefined);
@@ -596,14 +599,12 @@ describe("served Logs decision authority", () => {
       assert.ok(document.body.textContent?.includes("Capture"), `the same mounted Logs shows the next valid panel: ${document.body.textContent ?? ""}`);
       assert.equal(document.body.textContent?.includes("These logs don't match this run."), false);
     });
-
     it("shows a validated older panel as loading once the row moves ahead", async () => {
       const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN)] });
       await h.render(selectionAt(4));
       assert.equal(h.state?.state, "loading"); assert.ok(h.state?.snapshot);
     });
   });
-
   it("offers no answer while the panel is ahead of the queue row, and offers it once they agree", async () => {
     const gate = servedGate(fixtures.ONE_CLICK);
     const selected = selectionAt(3);
@@ -982,7 +983,6 @@ describe("served parked-write Logs decisions", () => {
 });
 
 const FAILURE = "00000000-0000-4000-8000-000000000004";
-
 function failedAt(selected: LogSelection) {
   return withFailureDecision(FailureDetailWireSchema.parse({ runId: RUN, traceId: selected.row.traceId, attempt: 1, workflowId: "separations",
     failureId: FAILURE, nodeId: "job-summary", taskId: "ucpath/read-job-summary", fingerprint: "a".repeat(64), code: "EMPLOYEE_NOT_FOUND",

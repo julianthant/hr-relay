@@ -33,17 +33,19 @@ import type { RunRecordService } from "../../../runs/lifecycle/run-record-servic
 import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import { createOcrReviewAdapter } from "../../../processing/providers/ocr-review-adapter.js";
 import { createApprovedOcrRecordReader } from "../../../runs/lifecycle/approved-ocr-records.js";
-import { WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { registeredWorkerDescriptor } from "./execution-registry.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 
+export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
+
 export function createRunResourcesFactory(input:Readonly<{
  preflight?:RuntimePreflight;
  duo?:DuoSigningSource;
  nominatim:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["geocode.nominatim"]> & { stop():Promise<void> };
- ocr:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
+ ocr:WorkerOcrAdapter;
  authority:AuthorityRepositories;artifacts:ContentAddressedArtifactWriter;clock:Clock;ids:IdFactory;
  admission:RuntimeAdmission;database:AuthorityDatabase;
  runReader?:Pick<RunRecordService,"read">;
@@ -58,8 +60,7 @@ export function createRunResourcesFactory(input:Readonly<{
 }>) {
  if(input.sessionFactory!==undefined&&input.createSessionFactory!==undefined)throw new Error("browser-session-factory-owner-conflict");
  const profiles=createBrowserProfileAuthority(input);
- const descriptors=new Map([...WORKFLOW_MODULES,...CHILD_ONLY_WORKFLOW_MODULES].map(module=>[String(module.descriptor.id),module.descriptor]));
- const resolveDescriptor=input.resolveDescriptor??((workflowId:string)=>descriptors.get(workflowId));
+ const resolveDescriptor=input.resolveDescriptor??registeredWorkerDescriptor;
  const runWorkbooks=createRunWorkbookService({database:input.database,clock:input.clock,resolveDescriptor});
  const nominatim=input.nominatim;
  const compose=(config:Config)=>{
@@ -103,9 +104,9 @@ export function createRunResourcesFactory(input:Readonly<{
     ...(approvedOcr===undefined?{}:{"ocr.review":createOcrReviewAdapter({reader:approvedOcr,clock:input.clock})}),
     "workbooks.library":createWorkbookLibraryAdapter({runId:run.envelope.runId,repository:input.authority.workbooks,clock:input.clock,
      publicationSource:()=>{
-      const module=[...WORKFLOW_MODULES,...CHILD_ONLY_WORKFLOW_MODULES].find(module=>module.descriptor.id===run.envelope.workflow);
-      if(module===undefined)throw new WorkbookLibraryError("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE");
-      return {workflowId:module.descriptor.id,workflowLabel:module.descriptor.label,partitionDay:searchPartitionDay(new Date(run.envelope.enqueuedAt))};
+      const descriptor=registeredWorkerDescriptor(run.envelope.workflow);
+      if(descriptor===undefined)throw new WorkbookLibraryError("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE");
+      return {workflowId:descriptor.id,workflowLabel:descriptor.label,partitionDay:searchPartitionDay(new Date(run.envelope.enqueuedAt))};
      },
       references:{runId:run.envelope.runId,read:command=>runWorkbooks.read(run,command),readFields:command=>runWorkbooks.readReferenceFields(run,command),
         write:command=>runWorkbooks.write(run,command),writeCopies:command=>runWorkbooks.writeCopies(run,command)}}),

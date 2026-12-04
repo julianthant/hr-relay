@@ -58,18 +58,30 @@ jobs:
             const policy = (command, payload) => JSON.parse(execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
             ], { encoding: 'utf8' }));
-            const registered = await github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 });
+            const lookup = async (name, request) => {
+              try {
+                return await request();
+              } catch {
+                core.warning(`Could not look up ${name}; using committed file timings.`);
+                return null;
+              }
+            };
+            const registered = await lookup('registered workflows', () =>
+              github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 }));
+            if (registered === null) return;
             const workflows = policy('workflows', registered.map(({ id, path }) => ({ id, path })));
-            const histories = await Promise.all(workflows.map(async workflow_id => {
-              const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
+            const histories = await lookup('workflow history', () =>
+              Promise.all(workflows.map(workflow_id => github.rest.actions.listWorkflowRuns({
                 ...context.repo, workflow_id, status: 'success', per_page: 100,
-              });
-              return workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion }));
-            }));
-            for (const run_id of policy('history', { currentRunId: context.runId, runs: histories.flat() })) {
-              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              }))));
+            if (histories === null) return;
+            const runs = histories.flatMap(({ data: { workflow_runs } }) =>
+              workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion })));
+            for (const run_id of policy('history', { currentRunId: context.runId, runs })) {
+              const artifacts = await lookup('run artifacts', () => github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
                 ...context.repo, run_id, per_page: 100,
-              });
+              }));
+              if (artifacts === null) return;
               if (policy('artifact', artifacts.map(({ name, expired }) => ({ name, expired })))) {
                 core.setOutput('run', String(run_id));
                 core.info(`Balancing from successful CI run ${run_id}`);
@@ -217,20 +229,18 @@ jobs:
     timeout-minutes: 20
     env:
       COVERAGE_FLAGS: ${{ inputs.kind == 'full' && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
+      SIZE_CEILINGS_BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && '0' || '1' }}
+          filter: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && 'blob:none' || '' }}
       - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
-        env:
-          BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
-        run: |
-          git config --local relay.sizeCeilingsBase "$BASE"
-          if [ "$BASE" = development ]; then
-            git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
-          fi
+        run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version

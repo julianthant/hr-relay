@@ -89,6 +89,7 @@ describe("driver lease boundary", () => {
       "src/backend/runtime/workers/worker-sessions.ts",
       "src/backend/runtime/execution/run-execution-task.ts",
       "src/backend/runtime/writes/write-sequencer.ts",
+      "src/backend/runtime/writes/idempotency-probe.ts",
       "src/backend/runtime/writes/recovery-activity.ts",
     ]);
     const violations = sourceFiles()

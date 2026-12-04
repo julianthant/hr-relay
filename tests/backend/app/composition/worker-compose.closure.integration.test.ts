@@ -14,12 +14,13 @@ import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import type { WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
-import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as accounts from "../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as workerLoop from "../../../../src/backend/runtime/workers/worker-loop.js";
 import * as debugEvents from "../../../../src/backend/logs/debug-events.js";
+import { ProviderRequestEnvelopeSchema } from "../../../../src/models/providers/providers.js";
 import { WorkerSessionClosureUnprovedError, WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -226,7 +227,20 @@ it("retains database, child and process custody when its actual OCR account cann
     account = createAccount({ ...options, fetch: async () => { networkCalls++; throw new Error("no network in account closure proof"); } });
     return { ...account, close: async () => { throw failure; } };
   });
-  vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => { report = await run(input); return report; });
+  vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => {
+    assert.equal(account, undefined, "composing an idle worker creates no OCR account");
+    const adapter = input.providers?.adapters["ocr.extract"];
+    assert.ok(adapter);
+    const request = ProviderRequestEnvelopeSchema.parse({ capability: "ocr.extract", payload: { schemaHash: "a".repeat(64), value: null } });
+    const options = { signal: new AbortController().signal, requestId: randomUUID(), deadlineMonotonicMs: clock.monotonicMs() + 1_000 };
+    await assert.rejects(adapter.invoke(request, { ...options, signal: AbortSignal.abort() }));
+    assert.equal(account, undefined, "an aborted invocation creates no OCR account");
+    const result = await adapter.invoke(request, options);
+    assert.equal(result.response.state, "invalid-response");
+    assert.ok(account, "invoking the real adapter creates its account service");
+    report = await run(input);
+    return report;
+  });
   const launch = vi.spyOn(chromium, "launchPersistentContext").mockImplementation(async () => { throw new Error("no browser in account closure proof"); });
   try {
     await assert.rejects(composeWorkerRuntime({ lifetimeLock, admission: f.machine, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,

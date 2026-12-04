@@ -1,4 +1,5 @@
-import type { SurfaceLeaf, SurfaceLeafOrigin } from "./redaction-surface-audit.js";
+import type { SurfaceLeaf } from "./redaction-surface-audit/schema-leaves.js";
+import type { SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";
 
 /** Streamed panel values, committed notes and settings keep the origins of their route fields. */
 function streamedPanelLeafOrigins(routeLeafOrigins: readonly SurfaceLeafOrigin[], streamLeaves: readonly SurfaceLeaf[]) {

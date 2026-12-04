@@ -6,7 +6,8 @@ import { afterEach, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import type { DashboardApp } from '../../../../../src/backend/transports/http/routes/api-types.js';
 import { registerWorkbookRoutes } from '../../../../../src/backend/transports/http/routes/workbooks.js';
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, validateWorkbookLibrary, WORKBOOK_PAYLOAD_TABLE } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from '../../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { createWorkbookLibraryService, type WorkbookSyncDownload } from '../../../../../src/backend/workbooks/workbook-library-service.js';
 import { SharePointDownloadError } from '../../../../../src/backend/systems/sharepoint/driver/interpreter.js';
 import { WorkbookLibraryCatalogSchema } from '../../../../../src/models/dashboard/workbook-library.js';
@@ -27,9 +28,10 @@ afterEach(() => {
 
 function open(database: DatabaseSync, sync: WorkbookSyncDownload) {
   const transaction = <T>(work: () => T): T => {
-    database.exec('BEGIN IMMEDIATE');
-    try { const result = work(); database.exec('COMMIT'); return result; }
-    catch (error) { database.exec('ROLLBACK'); throw error; }
+    const nested = database.isTransaction;
+    database.exec(nested ? 'SAVEPOINT workbook_sync' : 'BEGIN IMMEDIATE');
+    try { const result = work(); database.exec(nested ? 'RELEASE workbook_sync' : 'COMMIT'); return result; }
+    catch (error) { database.exec(nested ? 'ROLLBACK TO workbook_sync; RELEASE workbook_sync' : 'ROLLBACK'); throw error; }
   };
   const repository = createWorkbookLibraryRepository({ database, read: transaction, mutate: work => transaction(() => work().result) });
   const clock = manualClock(new Date(at));

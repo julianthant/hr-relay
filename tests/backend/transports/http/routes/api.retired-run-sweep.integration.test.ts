@@ -140,14 +140,27 @@ function seedLaterRetiredRun(database: import("../../../../../src/backend/storag
   return later;
 }
 
-/** The type of every envelope the stream body carries. */
+/** Read envelopes through the last complete SSE frame in the accumulated stream. */
 function envelopesOf(text: string): readonly Readonly<{ type: string; text: string }>[] {
-  return [...text.matchAll(/^data: (.*)$/gmu)].map(([, data = ""]) => {
+  const lastBoundary = text.lastIndexOf("\n\n");
+  if (lastBoundary === -1) return [];
+  return [...text.slice(0, lastBoundary).matchAll(/^data: (.*)$/gmu)].map(([, data = ""]) => {
     const parsed: unknown = JSON.parse(data);
     assert.ok(typeof parsed === "object" && parsed !== null && "type" in parsed && typeof parsed.type === "string", "every stream event is an envelope");
     return { type: parsed.type, text: data };
   });
 }
+
+it("waits for the terminating blank line before parsing an SSE envelope", () => {
+  const hello = 'data: {"type":"hello"}\n\n';
+  const partial = `${hello}id: 1\ndata: {"type":"snap`;
+  const dataLine = `${partial}shot"}\n`;
+
+  assert.deepEqual(envelopesOf(hello.slice(0, -1)), []);
+  assert.deepEqual(envelopesOf(partial).map(({ type }) => type), ["hello"]);
+  assert.deepEqual(envelopesOf(dataLine).map(({ type }) => type), ["hello"]);
+  assert.deepEqual(envelopesOf(`${dataLine}\n`).map(({ type }) => type), ["hello", "snapshot"]);
+});
 
 /** Read the dashboard stream until `done` holds for what arrived, or the deadline passes. */
 async function readStream(url: string, done: (text: string) => boolean, afterOpen: () => Promise<void>): Promise<string> {
@@ -194,7 +207,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   assert.ok(app, "the runtime composes its dashboard app");
   assert.ok(inbox, "the runtime composes its notification inbox");
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.selectedContext(token);
+  const { database } = owner.storage.selectedContext(token);
   const config = database.authority.runtimeConfig.get();
   assert.ok(config);
   const { registered, retired, ended } = seedMixedRuns(database, clock, config);

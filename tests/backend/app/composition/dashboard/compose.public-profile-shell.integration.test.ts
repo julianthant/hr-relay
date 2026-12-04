@@ -11,12 +11,12 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import * as httpServer from "../../../../../src/backend/transports/http/http-server.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../../src/backend/storage/source-closure.js";
-import * as profileStorage from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as profileStorage from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as storageCompose from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", { spy: true });
-vi.mock("../../../../../src/backend/app/composition/storage-compose.js", { spy: true });
+vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
 import { composeDashboardApplication, composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -38,7 +38,7 @@ it("leaves the machine boot spool untouched when the profile spool is corrupt an
   const clock = manualClock(systemClock.now());
   const openProfile = () => {
     const runtime = profileStorage.composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     return { runtime, token: active.token };
   };
@@ -65,7 +65,7 @@ it("leaves the machine boot spool untouched when the profile spool is corrupt an
     writeFileSync(profilePath, profileBytes);
     const recovery = openProfile(), recovered = await start(recovery);
     try {
-      const rows = recovery.runtime.selectedContext(recovery.token).database.authority.timelineEvents.debugPage({});
+      const rows = recovery.runtime.storage.selectedContext(recovery.token).database.authority.timelineEvents.debugPage({});
       assert.deepEqual(rows.map(row => row.eventId).filter(id => id === profileId || id === machineId), [profileId, machineId]);
       assert.equal(existsSync(profilePath), false);
       assert.equal(existsSync(machinePath), false);
@@ -156,12 +156,13 @@ for (const scenario of [{ action: "complete", withCause: true, unknownFirst: tru
 for (const closeFails of [false, true]) it(`preserves startup recovery failure and ${closeFails ? "unproved" : "proved"} profile closure under the held controller`, async () => {
   const controllerLock=await runtimeLifetimeLock();
   const f = await fixture(controllerLock), primary = new Error("fixture recovery failed"), cleanup = new Error("fixture profile close failed");
-  const actual = await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js");
+  const actual = await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js");
   let profile: ReturnType<typeof profileStorage.composeProfileRuntime> | undefined;
   const spy = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const current = actual.composeProfileRuntime(input); profile = current;
-    return { ...current, session: { ...current.session, async recoverOnboarding() { throw primary; } },
-      async close() { if (closeFails) throw cleanup; await current.close(); } };
+    return { ...current,
+      storage: { ...current.storage, session: { ...current.storage.session, async recoverOnboarding() { throw primary; } } },
+      logout: { ...current.logout, async close() { if (closeFails) throw cleanup; await current.logout.close(); } } };
   });
   try {
     await assert.rejects(composeDashboardApplication({ lifetimeLock: controllerLock, admission: f.machine, isolation: rebuildRuntimeIsolation,
@@ -172,7 +173,7 @@ for (const closeFails of [false, true]) it(`preserves startup recovery failure a
     });
     await assertRuntimeLifetimeHeld(controllerLock);
   } finally {
-    spy.mockRestore(); await profile?.close();
+    spy.mockRestore(); await profile?.logout.close();
     f.machine.release(); rmSync(f.root, { recursive: true });
   }
 });
@@ -223,14 +224,14 @@ it("serves public profile state without minting a selected profile, actor or aut
 
 it("records unknown profile failure name, code and source frames without message values and stops cleanly", async () => {
   const f = await fixture();
-  const actual = await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js");
+  const actual = await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js");
   const sensitive = "disposable-private-value fixture@fixture-mail.example.org";
   const error = Object.assign(new TypeError(sensitive), { code: "SYNTHETIC_PROFILE_FAILURE" });
   error.stack = `TypeError: ${sensitive}\n    at login (/repo/src/backend/profiles/profile-session.ts:454:3)\n    at ${sensitive}\n    at private (/private/${sensitive}:1:2)`;
   error.cause = error;
   const spy = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const current = actual.composeProfileRuntime(input);
-    return { ...current, session: { ...current.session, signIn() { throw error; } } };
+    return { ...current, storage: { ...current.storage, session: { ...current.storage.session, signIn() { throw error; } } } };
   });
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -369,19 +370,20 @@ it("uses a real verifier and selected session credential, rejects foreign browse
 
 it("drains two subscribed tabs before revocation and refuses subscription reconnects during and after logout", async () => {
   const f = await fixture(undefined, "shared"), drained = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const composeProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
-  let context: ReturnType<ReturnType<typeof composeProfile>["selectedContext"]> | undefined;
+  const composeProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
+  let context: ReturnType<ReturnType<typeof composeProfile>["storage"]["selectedContext"]> | undefined;
   let committedSettlements: number | undefined;
   const profileFactory = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const profile = composeProfile(input);
-    return { ...profile, selectedContext(token) { context = profile.selectedContext(token); return context; },
-      session: { ...profile.session, logOut(token, request) {
+    return { ...profile, storage: { ...profile.storage,
+      selectedContext(token) { context = profile.storage.selectedContext(token); return context; },
+      session: { ...profile.storage.session, logOut(token, request) {
         assert.ok(context);
         committedSettlements = context.database.authority.timelineEvents.debugPage({}).filter(({ payload }) =>
           payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length;
-        return profile.session.logOut(token, request);
+        return profile.storage.session.logOut(token, request);
       } },
-    };
+    } };
   });
   const actualStart = (await vi.importActual<typeof httpServer>("../../../../../src/backend/transports/http/http-server.js")).startDashboardHttpServer;
   const createWriter = debugEvents.createDebugEventWriter;
@@ -541,7 +543,7 @@ for (const fault of ["prior-custody", "wrapped-source-custody", "profile-close"]
   const f = await fixture(controllerLock), primary = new Error("fixture custody failure");
   const entered = Promise.withResolvers<void>(), aborted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const actualStart = (await vi.importActual<typeof httpServer>("../../../../../src/backend/transports/http/http-server.js")).startDashboardHttpServer;
-  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
+  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   let profileForCleanup: ReturnType<typeof actualProfile> | undefined;
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let outcome: Promise<unknown> | undefined;
@@ -560,7 +562,7 @@ for (const fault of ["prior-custody", "wrapped-source-custody", "profile-close"]
   });
   const compose = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const profile = actualProfile(input); profileForCleanup = profile;
-    return fault === "profile-close" ? { ...profile, async close() { injectedCloseCalls++; throw primary; } } : profile;
+    return fault === "profile-close" ? { ...profile, logout: { ...profile.logout, async close() { injectedCloseCalls++; throw primary; } } } : profile;
   });
   try {
     runtime = await composeDashboardApplication({ lifetimeLock: controllerLock, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
@@ -611,7 +613,7 @@ for (const fault of ["prior-custody", "wrapped-source-custody", "profile-close"]
     await assert.rejects(runtime.stop(), error => error === observedFailure);
   } finally {
     release.resolve(); await outcome;
-    await profileForCleanup?.close();
+    await profileForCleanup?.logout.close();
     start.mockRestore(); compose.mockRestore();
     f.machine.release(); rmSync(f.root, { recursive: true, force: true });
   }
@@ -622,18 +624,20 @@ for (const fault of ["prior-custody", "transport-cancellation"] as const) it(`dr
   const f = await fixture(controllerLock), primary = new Error("fixture selected custody failure");
   const entered = Promise.withResolvers<void>(), aborted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const actualStart = (await vi.importActual<typeof httpServer>("../../../../../src/backend/transports/http/http-server.js")).startDashboardHttpServer;
-  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
+  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   let profile!: ReturnType<typeof actualProfile>;
-  let context: ReturnType<typeof profile.selectedContext> | undefined;
+  let context: ReturnType<typeof profile.storage.selectedContext> | undefined;
   let token: string | undefined, preparations = 0, finalCloses = 0;
   const timers = vi.spyOn(globalThis, "setInterval"), clears = vi.spyOn(globalThis, "clearInterval");
   const dashboardHubClose = vi.spyOn(DashboardStreamHub.prototype, "close");
   vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     profile = actualProfile(input);
     return { ...profile,
-      selectedContext(value) { token = value; context = profile.selectedContext(value); return context; },
-      async awaitClosurePreparation(id) { await profile.awaitClosurePreparation(id); preparations++; },
-      async close() { finalCloses++; await profile.close(); },
+      storage: { ...profile.storage, selectedContext(value) { token = value; context = profile.storage.selectedContext(value); return context; } },
+      logout: { ...profile.logout,
+        async awaitClosurePreparation(id) { await profile.logout.awaitClosurePreparation(id); preparations++; },
+        async close() { finalCloses++; await profile.logout.close(); },
+      },
     };
   });
   vi.spyOn(httpServer, "startDashboardHttpServer").mockImplementation(async input => {
@@ -655,7 +659,7 @@ for (const fault of ["prior-custody", "transport-cancellation"] as const) it(`dr
     const signup = await finishPublicSignUp(base);
     assert.equal(PublicProfileStateSchema.parse(await signup.json()).state, "active");
     assert.ok(context !== undefined && token !== undefined);
-    context.database.getMeta(); profile.assertCurrent(token);
+    context.database.getMeta(); profile.storage.assertCurrent(token);
     if (fault === "prior-custody") {
       const response = await fetch(`${base}/prior-selected-fault`); assert.equal(response.status, 500); await response.arrayBuffer();
     } else {
@@ -679,14 +683,14 @@ for (const fault of ["prior-custody", "transport-cancellation"] as const) it(`dr
     assert.ok(ownedTimers.every(timer => clears.mock.calls.some(call => call[0] === timer)));
     assert.equal(finalCloses, 0, "unproved transport or prior custody cannot close the profile database");
     context.database.getMeta();
-    assert.throws(() => profile.assertCurrent(token!), error => error instanceof ProfileSessionRefusedError && error.code === "PROFILE_SESSION_STALE");
+    assert.throws(() => profile.storage.assertCurrent(token!), error => error instanceof ProfileSessionRefusedError && error.code === "PROFILE_SESSION_STALE");
     f.machine.assertLive();
     await assertRuntimeLifetimeHeld(controllerLock);
     await assert.rejects(runtime.stop(), current => current === error);
     await assert.rejects(fetch(`${base}/api/v1/profile/state`));
   } finally {
     release.resolve(); await held;
-    if (profile !== undefined) await profile.close();
+    if (profile !== undefined) await profile.logout.close();
     vi.restoreAllMocks(); f.machine.release(); rmSync(f.root, { recursive: true, force: true });
   }
 });
@@ -695,13 +699,13 @@ for (const fault of ["prior-custody", "transport-cancellation"] as const) it(`dr
 it("revokes retained selected producers before a genuine in-flight public transport drains", async () => {
   const f = await fixture(), entered = Promise.withResolvers<void>(), aborted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const crossed = Promise.withResolvers<unknown>();
-  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
+  const actualProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   const actualStart = (await vi.importActual<typeof httpServer>("../../../../../src/backend/transports/http/http-server.js")).startDashboardHttpServer;
   let profile: ReturnType<typeof actualProfile> | undefined;
-  let context: ReturnType<ReturnType<typeof actualProfile>["selectedContext"]> | undefined, token: string | undefined;
+  let context: ReturnType<ReturnType<typeof actualProfile>["storage"]["selectedContext"]> | undefined, token: string | undefined;
   vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const actual = actualProfile(input); profile = actual;
-    return { ...actual, selectedContext(value) { token = value; context = actual.selectedContext(value); return context; } };
+    return { ...actual, storage: { ...actual.storage, selectedContext(value) { token = value; context = actual.storage.selectedContext(value); return context; } } };
   });
   vi.spyOn(httpServer, "startDashboardHttpServer").mockImplementation(async input => {
     input.app.get("/held-public-revocation", async c => {
@@ -722,12 +726,12 @@ it("revokes retained selected producers before a genuine in-flight public transp
     assert.equal(PublicProfileStateSchema.parse(await signup.json()).state, "active");
     assert.ok(profile !== undefined && context !== undefined && token !== undefined);
     const owner = profile, selected = context, capturedToken = token;
-    owner.assertCurrent(capturedToken); selected.settings.read(); selected.protectedSecrets.read();
+    owner.storage.assertCurrent(capturedToken); selected.settings.read(); selected.protectedSecrets.read();
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
     held = fetch(`${base}/held-public-revocation`).catch((error: unknown) => error); await entered.promise;
     stopping = runtime.stop(); assert.equal(runtime.stop(), stopping);
     await aborted.promise;
-    assert.throws(() => owner.assertCurrent(capturedToken), ProfileSessionRefusedError);
+    assert.throws(() => owner.storage.assertCurrent(capturedToken), ProfileSessionRefusedError);
     assert.throws(() => selected.settings.read(), ProfileSessionRefusedError);
     assert.throws(() => selected.protectedSecrets.read(), ProfileSessionRefusedError);
     await assert.rejects(selected.accountAuthority.readAuthority(), ProfileSessionRefusedError);
@@ -737,7 +741,7 @@ it("revokes retained selected producers before a genuine in-flight public transp
     assert.ok(await crossed.promise instanceof ProfileSessionRefusedError);
   } finally {
     release.resolve(); await stopping; await held;
-    if (profile !== undefined) await profile.close();
+    if (profile !== undefined) await profile.logout.close();
     vi.restoreAllMocks(); f.machine.release(); rmSync(f.root, { recursive: true, force: true });
   }
 });

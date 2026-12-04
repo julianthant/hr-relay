@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
 import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
@@ -27,13 +27,13 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 async function fixture(drain: () => Promise<void> = async () => undefined) {
   const profile = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date("2026-11-04T12:00:00Z"));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine fixture session required");
-  const context = runtime.selectedContext(active.token);
-  runtime.beginSupervisorConstruction(active.token); runtime.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => { await drain(); return []; } });
-  return { profile, clock, runtime, active, context, logout: () => runtime.session.logOut(active.token, { at: clock.now().toISOString() }),
+  const context = runtime.storage.selectedContext(active.token);
+  runtime.activity.beginSupervisorConstruction(active.token); runtime.activity.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => { await drain(); return []; } });
+  return { profile, clock, runtime, active, context, logout: () => runtime.storage.session.logOut(active.token, { at: clock.now().toISOString() }),
     async close(unproved = false) {
-      try { await runtime.close(); }
+      try { await runtime.logout.close(); }
       catch (error) { if (!unproved) throw error; assert.ok(error instanceof RuntimeCustodyUncertainError); }
       finally { await context.account.close(); context.database.close(); context.admission.release(); await profile.close(); }
     } };
@@ -48,7 +48,7 @@ it("refuses synchronous revocation without a completed controller drain", async 
   try {
     const before = f.profile.machine.readProfileRegistry();
     assert.throws(f.logout, blocked);
-    assert.deepEqual(f.profile.machine.readProfileRegistry(), before); assert.deepEqual(f.runtime.session.logoutOperations(), []);
+    assert.deepEqual(f.profile.machine.readProfileRegistry(), before); assert.deepEqual(f.runtime.storage.session.logoutOperations(), []);
     assert.equal(f.context.database.authority.runs.admission().state, "open");
   } finally { await f.close(); }
 });
@@ -62,37 +62,37 @@ it("refuses a log out that meets a held writer lock before its hold as a retryab
     return transaction(...args);
   });
   try {
-    await assert.rejects(f.runtime.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: undefined });
+    await assert.rejects(f.runtime.logout.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: undefined });
     assert.equal(f.context.database.authority.runs.admission().state, "open");
-    assert.equal(f.runtime.logoutHeld(f.active.profileId), false);
-    assert.equal(f.runtime.selectedContext(f.active.token), f.context);
+    assert.equal(f.runtime.logout.logoutHeld(f.active.profileId), false);
+    assert.equal(f.runtime.storage.selectedContext(f.active.token), f.context);
     locked = false;
-    await f.runtime.drainForLogout(f.active.token);
+    await f.runtime.logout.drainForLogout(f.active.token);
     const result = f.logout(); assert.equal(result.state, "cancelling");
     if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("completed drain must admit logout");
-    await f.runtime.awaitClosurePreparation(f.active.profileId);
-    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
+    await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.storage.session.resumeLogout(result.operationId).state, "signed-out");
   } finally { spy.mockRestore(); await f.close(); }
 });
 
 it("joins repeated drains and publishes exactly one revocation only after command and worker closure", async () => {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(); let stops = 0, cancellations = 0, busy = true;
   const f = await fixture(async () => { stops++; entered.resolve(); await release.promise; });
-  f.runtime.registerCommandActivity(f.active.token, { hasUnquiescedWork: () => busy,
+  f.runtime.activity.registerCommandActivity(f.active.token, { hasUnquiescedWork: () => busy,
     requestCancellation() { cancellations++; }, awaitCancellation: () => release.promise.then(() => { busy = false; }) });
   try {
-    const first = f.runtime.drainForLogout(f.active.token), second = f.runtime.drainForLogout(f.active.token); await entered.promise;
+    const first = f.runtime.logout.drainForLogout(f.active.token), second = f.runtime.logout.drainForLogout(f.active.token); await entered.promise;
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
     assert.throws(f.logout, { code: "PROFILE_LOGOUT_BLOCKED", busyCounts: { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 } });
-    assert.equal(f.runtime.session.logoutOperations().length, 0);
+    assert.equal(f.runtime.storage.session.logoutOperations().length, 0);
     assert.equal(f.context.database.authority.runs.admission().state, "draining");
-    release.resolve(); await Promise.all([first, second]); await f.runtime.drainForLogout(f.active.token);
+    release.resolve(); await Promise.all([first, second]); await f.runtime.logout.drainForLogout(f.active.token);
     const result = f.logout(); assert.equal(result.state, "cancelling");
     if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("completed drain must admit logout");
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch + 1);
-    await f.runtime.awaitClosurePreparation(f.active.profileId);
-    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
-    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
+    await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.storage.session.resumeLogout(result.operationId).state, "signed-out");
+    assert.equal(f.runtime.storage.session.resumeLogout(result.operationId).state, "signed-out");
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch + 1);
     assert.equal(stops, 1); assert.equal(cancellations, 1);
     assert.throws(() => f.context.admission.assertProfileRuntime());
@@ -102,12 +102,12 @@ it("joins repeated drains and publishes exactly one revocation only after comman
 it("rejects a changed native custody snapshot after the drain without publishing logout", async () => {
   const f = await fixture();
   try {
-    await f.runtime.drainForLogout(f.active.token);
+    await f.runtime.logout.drainForLogout(f.active.token);
     const at = f.clock.now().toISOString();
     f.context.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: "e".repeat(64), trigger: "failed", channel: "ping",
       status: "unread", snooze: { state: "not-snoozed" }, title: "Fixture notice", summary: "Changed after drain", links: [{ kind: "run", runId: randomUUID() }],
       count: 1, lastSeenAt: at, version: 1, createdAt: at, updatedAt: at });
-    assert.throws(f.logout, blocked); assert.deepEqual(f.runtime.session.logoutOperations(), []);
+    assert.throws(f.logout, blocked); assert.deepEqual(f.runtime.storage.session.logoutOperations(), []);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
     assert.equal(f.context.database.authority.runs.admission().state, "draining");
   } finally { await f.close(); }
@@ -118,12 +118,12 @@ it("retains the original failed worker closure and current epoch without repeati
   const f = await fixture(async () => { stops++; throw primary; });
   try {
     let failure: unknown;
-    await assert.rejects(f.runtime.drainForLogout(f.active.token), error => { failure = error; assert.ok(error instanceof RuntimeCustodyUncertainError); return true; });
-    await assert.rejects(f.runtime.drainForLogout(f.active.token), error => error === failure);
+    await assert.rejects(f.runtime.logout.drainForLogout(f.active.token), error => { failure = error; assert.ok(error instanceof RuntimeCustodyUncertainError); return true; });
+    await assert.rejects(f.runtime.logout.drainForLogout(f.active.token), error => error === failure);
     const contains = (error: unknown): boolean => error === primary || error instanceof AggregateError && error.errors.some(contains);
     assert.ok(contains(failure)); assert.equal(stops, 1); assert.throws(f.logout, blocked);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.deepEqual(f.runtime.session.logoutOperations(), []); f.context.admission.assertProfileRuntime(); f.profile.lifetime.assertHeld();
+    assert.deepEqual(f.runtime.storage.session.logoutOperations(), []); f.context.admission.assertProfileRuntime(); f.profile.lifetime.assertHeld();
   } finally { await f.close(true); }
 });
 
@@ -131,11 +131,11 @@ it("does not accept a changed session epoch while its drain is awaiting closure"
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const f = await fixture(async () => { entered.resolve(); await release.promise; });
   try {
-    const drain = f.runtime.drainForLogout(f.active.token); await entered.promise;
+    const drain = f.runtime.logout.drainForLogout(f.active.token); await entered.promise;
     createProfileRegistry(f.profile.machine).advanceSession(null); release.resolve();
     await assert.rejects(drain, RuntimeCustodyUncertainError);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch + 1);
-    assert.deepEqual(f.runtime.session.logoutOperations(), []);
+    assert.deepEqual(f.runtime.storage.session.logoutOperations(), []);
     assert.throws(() => f.context.admission.assertProfileRuntime(), /profile-storage-claim-generation-changed/u);
   } finally { release.resolve(); await f.close(true); }
 });
@@ -148,15 +148,15 @@ it("requires actual owned IPC child CLOSE after the supervisor acknowledgement",
   const observe = vi.spyOn(f.profile.lifetime, "awaitOwnedChildrenClosed").mockImplementation(() => { reachedClose.resolve(); return awaitClosed(); });
   try {
     await f.profile.lifetime.share(child); f.profile.lifetime.observeOwnedChildClosure(child); await ready;
-    const drain = f.runtime.drainForLogout(f.active.token); await reachedClose.promise;
+    const drain = f.runtime.logout.drainForLogout(f.active.token); await reachedClose.promise;
     assert.throws(f.logout, blocked); assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.deepEqual(f.runtime.session.logoutOperations(), []);
+    assert.deepEqual(f.runtime.storage.session.logoutOperations(), []);
     child.kill("SIGTERM"); await closed; await drain;
     f.profile.lifetime.assertOwnedChildClosed(child);
     const result = f.logout(); assert.equal(result.state, "cancelling");
     if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("genuine close should admit logout");
-    await f.runtime.awaitClosurePreparation(f.active.profileId);
-    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
+    await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.storage.session.resumeLogout(result.operationId).state, "signed-out");
   } finally { child.kill("SIGKILL"); await closed; observe.mockRestore(); await f.close(); }
 });
 
@@ -164,7 +164,7 @@ it("refuses a runtime-generation change that invalidates the owned new-run hold 
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const f = await fixture(async () => { entered.resolve(); await release.promise; });
   try {
-    const drain = f.runtime.drainForLogout(f.active.token); await entered.promise;
+    const drain = f.runtime.logout.drainForLogout(f.active.token); await entered.promise;
     const active = f.context.database.authority.runtimeConfig.get(); assert.ok(active);
     f.context.database.authority.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
       configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint, activatedAt: f.clock.now().toISOString() });
@@ -173,13 +173,13 @@ it("refuses a runtime-generation change that invalidates the owned new-run hold 
       || error instanceof AggregateError && error.errors.some(contains);
     await assert.rejects(drain, contains);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.deepEqual(f.runtime.session.logoutOperations(), []); assert.throws(f.logout, blocked);
+    assert.deepEqual(f.runtime.storage.session.logoutOperations(), []); assert.throws(f.logout, blocked);
   } finally { release.resolve(); await f.close(true); }
 });
 
 it("retains a genuine UNKNOWN submit and its exact attempt without revoking the profile or retrying", async () => {
   const world = createParkedWriteRoundTripTestWorld(), h = await world.roundTrip();
-  let runtime: ReturnType<typeof composeProfileRuntime> | undefined, context: ReturnType<ReturnType<typeof composeProfileRuntime>["selectedContext"]> | undefined;
+  let runtime: ReturnType<typeof composeProfileRuntime> | undefined, context: ReturnType<ReturnType<typeof composeProfileRuntime>["storage"]["selectedContext"]> | undefined;
   try {
     await h.park(); stopSyntheticDatabaseWorkers({ database: h.database, path: h.profile.path });
     const intent = world.parkedIntent(h.database); assert.equal(intent.status, "parked");
@@ -189,23 +189,23 @@ it("retains a genuine UNKNOWN submit and its exact attempt without revoking the 
     assert.equal(run?.lifecycle.state, "parked-write");
     h.database.close();
     runtime = composeProfileRuntime({ admission: h.profile.machine, clock: h.clock, hostFacts: { primaryDisplay: null } });
-    const active = runtime.session.resumeSignedInProfile({ at: h.clock.now().toISOString() });
+    const active = runtime.storage.session.resumeSignedInProfile({ at: h.clock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine retained profile required");
-    context = runtime.selectedContext(active.token);
-    runtime.beginSupervisorConstruction(active.token); runtime.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => [] });
+    context = runtime.storage.selectedContext(active.token);
+    runtime.activity.beginSupervisorConstruction(active.token); runtime.activity.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => [] });
     const contains = (error: unknown): boolean => error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED"
       && isDeepStrictEqual(error.busyCounts, { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 })
       || error instanceof AggregateError && error.errors.some(contains);
-    await assert.rejects(runtime.drainForLogout(active.token), contains);
+    await assert.rejects(runtime.logout.drainForLogout(active.token), contains);
     assert.equal(h.profile.machine.readProfileRegistry().sessionGeneration, active.epoch);
-    assert.deepEqual(runtime.session.logoutOperations(), []);
+    assert.deepEqual(runtime.storage.session.logoutOperations(), []);
     assert.deepEqual(world.parkedIntent(context.database), intent);
     assert.deepEqual(context.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
     assert.deepEqual(context.database.authority.runs.get(intent.runId), run);
     const held = runtime;
-    assert.throws(() => held.session.logOut(active.token, { at: h.clock.now().toISOString() }), blocked);
+    assert.throws(() => held.storage.session.logOut(active.token, { at: h.clock.now().toISOString() }), blocked);
   } finally {
-    if (runtime !== undefined) await assert.rejects(runtime.close(), RuntimeCustodyUncertainError);
+    if (runtime !== undefined) await assert.rejects(runtime.logout.close(), RuntimeCustodyUncertainError);
     if (context !== undefined) { await context.account.close(); context.database.close(); context.admission.release(); }
     await world.cleanup();
   }
@@ -217,14 +217,14 @@ it("signs out with a never-claimed run kept paused for the next sign-in", async 
     const runtime = f.context.database.authority.runtimeConfig.get(); assert.ok(runtime);
     f.context.database.authority.runs.enqueue(RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope,
       configSnapshotId: runtime.configSnapshotId, configFingerprint: runtime.configFingerprint } }));
-    await f.runtime.drainForLogout(f.active.token);
+    await f.runtime.logout.drainForLogout(f.active.token);
     const result = f.logout();
     if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("completed drain must admit logout");
-    await f.runtime.awaitClosurePreparation(f.active.profileId);
-    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
-    const again = f.runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: f.clock.now().toISOString() });
+    await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.storage.session.resumeLogout(result.operationId).state, "signed-out");
+    const again = f.runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: f.clock.now().toISOString() });
     if (again.state !== "active") throw new Error("signed-out profile must sign in again");
-    const run = f.runtime.selectedContext(again.token).database.authority.runs.get(QUEUED_RUN.envelope.runId);
+    const run = f.runtime.storage.selectedContext(again.token).database.authority.runs.get(QUEUED_RUN.envelope.runId);
     assert.deepEqual([run?.lifecycle.state, run?.pause?.state], ["queued", "paused"]);
   } finally { await f.close(); }
 });
@@ -240,45 +240,45 @@ it("forgets the signing-out person's ChatGPT account and leaves another person's
     session: { accessToken: "synthetic-access", refreshToken: null, idToken: "synthetic-id", expiresAt: IsoInstantSchema.parse("2026-11-04T13:00:00.000Z"), earliestRefreshAt: null,
       scopes: ["openid"], usePlan: false, usage: "available" } };
   const repositoryFor = (token: string) => {
-    const admission = runtime.selectedContext(token).admission;
+    const admission = runtime.storage.selectedContext(token).admission;
     return createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot });
   };
   const connect = (repository: ReturnType<typeof repositoryFor>) => repository.withLock(async transaction => { transaction.replace(connected, null); });
   const signUp = async (email: string) => {
-    const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
       password: "disposable-fixture-password", createdAt: clock.now().toISOString() })));
     if (active.state !== "active") throw new Error("actual signup required"); return active;
   };
   const logOut = async (token: string, profileId: string) => {
-    const pending = runtime.session.logOut(token, { at: clock.now().toISOString() });
+    const pending = runtime.storage.session.logOut(token, { at: clock.now().toISOString() });
     if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("actual logout required");
-    await runtime.awaitClosurePreparation(profileId);
-    assert.equal(runtime.session.resumeLogout(pending.operationId).state, "signed-out");
+    await runtime.logout.awaitClosurePreparation(profileId);
+    assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
   };
   try {
     const other = await signUp("other@ucsd.edu");
     // A connected account kept from before sign-out forgot it: written after this person's drain.
     const kept = repositoryFor(other.token);
-    await runtime.drainForLogout(other.token); await connect(kept); await logOut(other.token, other.profileId);
+    await runtime.logout.drainForLogout(other.token); await connect(kept); await logOut(other.token, other.profileId);
     const otherFile = join(machine.stateRoot, "profiles", other.profileId, "credentials", "chatgpt-account.json"), otherBytes = readFileSync(otherFile);
     const active = await signUp("fixture@ucsd.edu"), repository = repositoryFor(active.token); await connect(repository);
     let commandRunning = true;
-    runtime.registerCommandActivity(active.token, { hasUnquiescedWork: () => commandRunning,
+    runtime.activity.registerCommandActivity(active.token, { hasUnquiescedWork: () => commandRunning,
       requestCancellation() {}, awaitCancellation: async () => {} });
     const switchLogin = { email: "other@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() };
-    const blocked = runtime.session.signIn(switchLogin, active.token, true);
+    const blocked = runtime.storage.session.signIn(switchLogin, active.token, true);
     assert.equal(blocked.state, "refused");
     if (blocked.state !== "refused") throw new Error("busy account switch must refuse");
     assert.equal(blocked.code, "PROFILE_TRANSITION_BLOCKED");
     assert.deepEqual(blocked.busyCounts, { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 });
-    const unrelated = runtime.session.signIn(switchLogin, active.token);
+    const unrelated = runtime.storage.session.signIn(switchLogin, active.token);
     assert.equal(unrelated.state === "refused" && unrelated.busyCounts, undefined);
     commandRunning = false;
-    await runtime.drainForLogout(active.token);
+    await runtime.logout.drainForLogout(active.token);
     const forgotten = repository.read(); assert.ok(forgotten);
     assert.deepEqual({ ...forgotten, hostId: connected.hostId }, { ...connected, revision: 2, clientId: null, registration: null, session: null });
     assert.notEqual(forgotten.hostId, connected.hostId);
     await logOut(active.token, active.profileId);
     assert.equal(readFileSync(otherFile).equals(otherBytes), true);
-  } finally { await runtime.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }
+  } finally { await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }
 });

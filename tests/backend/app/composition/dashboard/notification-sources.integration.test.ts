@@ -378,7 +378,7 @@ it("publishes through the real app lane entry in built-bundle dashboard composit
     writeDashboardBuildIdentity({ repoRoot, distDir });
 
     const { profile } = f.dashboardInput;
-    const { database } = profile.runtime.selectedContext(profile.token);
+    const { database } = profile.runtime.storage.selectedContext(profile.token);
     if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const now = clock.now().toISOString();
     const workflow = personLookupDescriptor.id;

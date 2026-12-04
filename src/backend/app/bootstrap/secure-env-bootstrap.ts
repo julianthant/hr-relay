@@ -95,15 +95,16 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
  * Completes the recorded quit-time backup: the finisher passes `only` and lets errors propagate, a starting dashboard passes `warn` and keeps the record on failure.
  * Only people backed up here leave the record, so a delayed finisher never drops people a later quit recorded.
  */
-export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<void>;
+export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
   remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
   try {
     const record = deps.read();
     if (record === undefined) return;
     const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
     if (people.size === 0) return;
-    await deps.backup(people);
-    const remaining = [...record].filter(person => !people.has(person));
+    const verified = await deps.backup(people);
+    if (verified.size === 0) return;
+    const remaining = [...record].filter(person => !verified.has(person));
     if (remaining.length === 0) deps.remove(); else deps.write(remaining);
   } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
 }
@@ -202,7 +203,7 @@ async function runAdmittedEnvironmentBootstrap(
     const only = new Set(z.array(z.uuid()).min(1).parse(people));
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), only, remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
-      backup: done => backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, done) });
+      backup: people => backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people) });
     return;
   }
   if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
@@ -241,7 +242,7 @@ async function runAdmittedEnvironmentBootstrap(
     const admission = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, rootLifetime());
     let retainCustody = false;
     try {
-      const { composeStorageCommand } = await import("../composition/storage-compose.js");
+      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
       const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, workspace, admission);
       process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
       if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;

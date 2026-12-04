@@ -138,7 +138,6 @@
     }
   ],
   "sourcePaths": [
-    ".agents/skills/hr-scan/SKILL.md",
     "config/test-data.json",
     "src/backend/assistant/plugins/workflows/facts.json",
     "src/dashboard/assets/ocr/documents.json",
@@ -1393,7 +1392,7 @@
       "rule": "birth-date",
       "sha256": "21ec42ea6710aaea996d07dbaa9cb01151551b3e12efc6b67dedd3c3883f2056",
       "paths": [
-        "tests/architecture/logs/helpers/redaction-surface-audit.ts"
+        "tests/architecture/logs/helpers/redaction-surface-audit/redaction-canaries.ts"
       ]
     },
     {

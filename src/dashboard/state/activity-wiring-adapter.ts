@@ -3,7 +3,7 @@ import { useSettingsRead } from "./settings-read-model.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity-population.js";
+import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity.js";
 import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
@@ -14,7 +14,8 @@ import type { ActivityBrowse, ActivityDrilldownData, ActivityRunRecord } from ".
 import type { ActivitySummary, ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
-import { readRunLogs, projectRunLogs } from "./run-wiring-adapter.js";
+import { readRunLogs } from "./run-log-adapter.js";
+import { projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;

@@ -4,7 +4,8 @@ import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry, createAssistantPlugins
 import { createAssistantTypedProposals } from "../../../../src/backend/assistant/typed-proposals.js";
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.js";
-import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit.js";
+import { EGRESS_DECISION_LEAVES } from "../../../architecture/logs/helpers/assistant-tool-egress.js";
+import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit/schema-leaves.js";
 
 const unused = () => { throw new Error("registry test reads declarations only"); };
 const plugins = (edits = false) => createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused,
@@ -41,11 +42,17 @@ it("fits the full served tool set (23 tools) exactly at the cap", () => {
     /assistant-tool-registry-invalid/u, "a twenty-fourth tool refuses");
 });
 
-it("declares a privacy origin for exactly the free-text leaves of every tool output", () => {
+it("declares privacy origins for exactly the free-text, open JSON and approved leaves of every tool output", () => {
   for (const tool of assistantToolRegistry(plugins(true)).tools) {
     if (tool.kind === "proposal") continue;
-    const free = surfaceLeaves(tool.output).filter(leaf => leaf.kind === "free-text" || leaf.kind === "open-json").map(leaf => leaf.path).sort();
-    assert.deepEqual(tool.privacy.map(entry => entry.path).sort(), free, tool.name);
-    assert.ok(tool.privacy.every(entry => entry.origin === "repository-authored" || entry.origin === "declared-redacted"), tool.name);
+    const decision = (path: string) => EGRESS_DECISION_LEAVES.get(`egress/assistant-tool/${tool.name}|${path}`);
+    const paths = surfaceLeaves(tool.output).filter(leaf =>
+      leaf.kind === "free-text" || leaf.kind === "open-json" || decision(leaf.path) !== undefined).map(leaf => leaf.path).sort();
+    assert.deepEqual(tool.privacy.map(entry => entry.path).sort(), paths, tool.name);
+    for (const { path, origin } of tool.privacy) {
+      const approved = decision(path);
+      assert.ok(approved === undefined ? origin === "repository-authored" || origin === "declared-redacted" : origin === approved.origin,
+        `${tool.name} ${path}`);
+    }
   }
 });

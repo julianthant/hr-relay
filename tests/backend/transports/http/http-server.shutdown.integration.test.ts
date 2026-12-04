@@ -55,6 +55,42 @@ it.each([
   } finally { await assert.rejects(server.close(), error => contains(error, failure)); }
 });
 
+it.each([false, true])("reports listener cleanup on shutdown after a client disconnect (cancellation fails %s)", async fails => {
+  const failure = new Error("fixture listener stream cancellation failed");
+  const observed = Promise.withResolvers<Error>();
+  const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
+  app.get("/events", () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array([1])); },
+    cancel() { if (fails) throw failure; },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  const server = await startDashboardHttpServer({ app, port: 0, onTransferError: observed.resolve });
+  const received = Promise.withResolvers<void>();
+  const client = request(`http://127.0.0.1:${server.port}/events`, incoming => {
+    incoming.on("error", received.reject);
+    incoming.once("data", () => {
+      received.resolve();
+      incoming.destroy();
+    });
+  });
+  client.on("error", received.reject);
+  let closing = false;
+  try {
+    client.end();
+    await received.promise;
+    const diagnostic = await observed.promise;
+    closing = true;
+    if (fails) {
+      await assert.rejects(server.close(), error => error === diagnostic && contains(error, failure));
+    } else {
+      assert.match(diagnostic.message, /^dashboard response closed/u);
+      await server.close();
+    }
+  } finally {
+    client.destroy();
+    if (!closing) await server.close();
+  }
+});
+
 for (const observer of ["absent", "records", "throws"] as const) for (const fails of [false, true]) it(`settles a disconnect-first mounted tab (observer ${observer}, cancellation fails ${fails}) before deciding custody`, async () => {
   const cancelled = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), first = Promise.withResolvers<void>();
   const primary = new Error("fixture owned stream cancellation failed"), observerFailure = new Error("fixture transfer observer failed"), diagnostics: Error[] = [];

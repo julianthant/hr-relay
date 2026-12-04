@@ -242,7 +242,7 @@ describe("profile session", () => {
     busy = true;
     const blocked = session.logOut(alex.token, { at: "2026-09-06T12:06:00.000Z" });
     assert.equal(blocked.state, "cancelling");
-    if (blocked.state !== "cancelling" || blocked.operationId === undefined) return;
+    assert.ok(blocked.operationId, "Cancelling logout must return an operation ID");
     assert.equal(readFileSync(join(root, "machine", "operations", `${blocked.operationId}.json`), "utf8").includes("secret-one"), false);
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
     busy = false;
@@ -422,7 +422,7 @@ describe("profile session", () => {
     if (alex.state !== "active") return;
     const blocked = session.logOut(alex.token, { at: "2026-09-06T12:06:00.000Z" });
     assert.equal(blocked.state, "cancelling");
-    if (blocked.state !== "cancelling" || blocked.operationId === undefined) return;
+    assert.ok(blocked.operationId, "Cancelling logout must return an operation ID");
     const restarted = createProfileSession({ machineRoot: root, activity,   });
     assert.notEqual(restarted.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:07:00.000Z" }).state, "active");
     assert.equal(restarted.resumeLogout(alex.profileId).state, "refused");

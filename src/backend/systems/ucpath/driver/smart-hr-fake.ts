@@ -48,9 +48,10 @@ function refuse(half: string, operation: string): never {
 /** The Smart HR operations, refused — for a Person Org fixture to spread in. */
 export function refuseUnimplementedSmartHrHalf(half: string): Pick<
   UcpathStoreDriver,
-  "readTransactionFindings" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"
+  "readExactTransaction" | "readTransactionFindings" | "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep" | "commit"
 > {
   return {
+    readExactTransaction: () => refuse(half, "readExactTransaction"),
     readTransactionFindings: () => refuse(half, "readTransactionFindings"),
     scanTerminationTransactions: () => refuse(half, "scanTerminationTransactions"),
     stageTermination: () => refuse(half, "stageTermination"),
@@ -62,7 +63,7 @@ export function refuseUnimplementedSmartHrHalf(half: string): Pick<
 /** The Person Org operations, refused — for a Smart HR fixture to spread in. */
 function refuseUnimplementedPersonOrgHalf(half: string): Pick<
   UcpathStoreDriver,
-  "searchPersonOrg" | "searchPersonMatch" | "readJobSummary" | "readEmergencyContacts" | "stageEmergencyContact" | "saveEmergencyContact"
+  "searchPersonOrg" | "searchPersonMatch" | "readJobSummary" | "readEmergencyContacts" | "readContactsWithOtherPhones" | "stageEmergencyContact" | "saveEmergencyContact"
 > {
   return {
     ...deterministicContactOperations(),
@@ -101,6 +102,7 @@ export function createDeterministicUcpathSmartHrDriver(
     ...refusePayPathOperations(),
     ...refuseUnimplementedPersonOrgHalf(half),
     system: "ucpath",
+    readExactTransaction: () => refuse(half, "readExactTransaction"),
     async readTransactionFindings(input) {
       if (options.findings === undefined) refuse(half, "readTransactionFindings without explicit findings evidence");
       const result = UcpathTransactionFindingsSchema.parse(options.findings);
@@ -290,6 +292,7 @@ export function createDeterministicUcpathSmartHrWorldDriver(
     ...refusePayPathOperations(),
     ...refuseUnimplementedPersonOrgHalf(half),
     system: "ucpath",
+    readExactTransaction: () => refuse(half, "readExactTransaction"),
     async readTransactionFindings(input) {
       if (world.findings === undefined) refuse(half, "readTransactionFindings without explicit findings evidence");
       const result = UcpathTransactionFindingsSchema.parse(world.findings);

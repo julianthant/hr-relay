@@ -1,11 +1,10 @@
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { JsonObject, JsonValue } from "../../../rules/validation/canonical-json.js";
-import { localDatePart } from "../../../rules/time/clock.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { GateIdSchema, FingerprintSchema, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
-import { deriveGateResultCheckpointFingerprint, SourceGateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { deriveGateResultCheckpointFingerprint } from "../../../models/workflow/gates.js";
+import { deriveSchemaHash, SchemaBoundCanonicalValueSchema, type SchemaBoundCanonicalValue } from "../../../models/validation/schema-bound-value.js";
+import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -178,17 +177,14 @@ export function createGateSourceRuntime(input: Readonly<{
         }
       }
       const correlationKey = candidate.subscribes.correlationKey;
-      let correlationDigest: string;
-      let result: unknown;
-      let resultSchemaHash: string;
-      let boundResult: Readonly<{ schemaHash: string; value: unknown }>;
-      let checkpointFingerprint: string;
+      let correlationDigest: ReturnType<typeof digest>;
+      let boundResult: SchemaBoundCanonicalValue;
       try {
         correlationDigest = digest(correlationAt(parsedEvent.data, correlationKey));
-        result = candidate.result.parse(candidate.resolve(parsedEvent.data));
-        resultSchemaHash = deriveSchemaHash(candidate.result, "output");
-        boundResult = { schemaHash: resultSchemaHash, value: result };
-        checkpointFingerprint = deriveGateResultCheckpointFingerprint(boundResult);
+        boundResult = SchemaBoundCanonicalValueSchema.parse({
+          schemaHash: deriveSchemaHash(candidate.result, "output"),
+          value: candidate.result.parse(candidate.resolve(parsedEvent.data)),
+        });
       } catch (error) {
         return { state: "refused" as const, reason: error instanceof Error ? error.message : "source event could not be resolved" };
       }
@@ -203,78 +199,43 @@ export function createGateSourceRuntime(input: Readonly<{
           || existing.source.correlationKey !== correlationKey
           || existing.source.correlationDigest !== correlationDigest
           || existing.source.attempt !== envelope.attempt
-          || existing.checkpointFingerprint !== checkpointFingerprint
+          || existing.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(boundResult)
           || canonicalJsonStringify(existing.result) !== canonicalJsonStringify(boundResult)) {
           return { state: "refused" as const, reason: "gate already has a conflicting source result" };
         }
         return { state: "replayed" as const, result: existing.result };
       }
-      if (run.envelope.attempt !== envelope.attempt || run.lifecycle.state !== "parked-gate"
-        || run.lifecycle.gateId !== envelope.gateId || run.version !== envelope.expectedVersion
-        || run.lifecycle.sourceBinding === undefined) {
+      const park = checkGatePark(run, envelope);
+      if (park.state !== "parked" || park.run.envelope.attempt !== envelope.attempt
+        || park.lifecycle.sourceBinding === undefined) {
         return { state: "refused" as const, reason: "run is not parked at this source gate, attempt and version" };
       }
-      const binding = run.lifecycle.sourceBinding;
+      const binding = park.lifecycle.sourceBinding;
       if (binding.kind !== identity.kind || binding.sourceId !== identity.sourceId
         || binding.correlationKey !== correlationKey || binding.correlationDigest !== correlationDigest
         || binding.eventSchemaHash !== deriveSchemaHash(candidate.subscribes.event, "output")
-        || binding.resultSchemaHash !== resultSchemaHash || binding.attempt !== envelope.attempt
+        || binding.resultSchemaHash !== boundResult.schemaHash || binding.attempt !== envelope.attempt
         || binding.parkedVersion !== envelope.expectedVersion) {
         return { state: "refused" as const, reason: "source event differs from the exact retained park binding" };
       }
-      const now = input.clock.now().toISOString();
-      const record = SourceGateResultRecordSchema.parse({
-        nodeId: candidate.id,
-        runId: envelope.runId,
-        gateId: envelope.gateId,
-        expectedVersion: envelope.expectedVersion,
-        resolvedAt: now,
-        checkpointFingerprint,
-        source: {
-          kind: identity.kind,
-          sourceId: identity.sourceId,
+      settleGate(park, {
+        resolver: { source: {
+          ...identity,
           eventId: envelope.eventId,
           eventDigest,
           correlationKey,
           correlationDigest,
           attempt: envelope.attempt,
-        },
-        result: boundResult,
-      });
-      const inserted = repositories.gateResults.insert(record);
-      if (inserted.state !== "inserted") throw new Error(`source gate ${envelope.gateId} lost its result insert fence`);
-      const commandId = lifecycleCommandId("source-gate", {
-        sourceKind: identity.kind,
-        sourceId: identity.sourceId,
-        eventId: envelope.eventId,
-        runId: envelope.runId,
-        gateId: envelope.gateId,
-        expectedVersion: envelope.expectedVersion,
-      });
-      repositories.timelineEvents.append({
-        schemaVersion: 1,
-        eventId: lifecycleCommandId("timeline-gate-resolved", commandId),
-        workflow: run.envelope.workflow,
-        scope: { kind: "run", runId: run.envelope.runId },
-        occurredAt: now,
-        recordedAt: now,
-        retentionDate: localDatePart(new Date(now)),
-        source: { kind: "native" },
-        payload: { kind: "span", event: {
-          t: "gate.resolved", ts: now, pid: process.pid, workflow: run.envelope.workflow,
-          runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
-          spanPath: run.envelope.traceId, gate: envelope.gateId, resolutionKey: "resolved",
-          resultHash: sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(boundResult)}`),
         } },
+        result: boundResult,
+        now: input.clock.now().toISOString(),
+        pid: process.pid,
+      }, {
+        gateResults: repositories.gateResults,
+        timelineEvents: repositories.timelineEvents,
+        resume: (transition) => requireLifecycleApplied(input.lifecycle.transition(transition)),
       });
-      const resumed = input.lifecycle.transition({
-        commandId,
-        runId: envelope.runId,
-        expectedVersion: envelope.expectedVersion,
-        lifecycle: { state: "queued" },
-      });
-      requireLifecycleApplied(resumed);
-      return { state: "settled" as const, result: record.result };
+      return { state: "settled" as const, result: boundResult };
     });
   }
 

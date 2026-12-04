@@ -396,6 +396,7 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runs/commands/worker-pool-commands.ts",
       "src/backend/runs/commands/write-resolution-command.ts",
       "src/backend/runs/provenance/evidence-receipt.ts",
+      "src/backend/runs/provenance/receipt-persistence.ts",
       "src/backend/runs/lifecycle/failure-resolution.ts",
       "src/backend/processing/providers/provider-client.ts",
       "src/backend/runs/lifecycle/run-claim-admission.ts",
@@ -426,6 +427,16 @@ describe("reviewed architecture guard manifest", () => {
       "src/**/*recovery*.ts",
       "src/backend/runtime/writes/write-resolution-binding.ts",
       "src/backend/runtime/writes/write-sequencer.ts",
+      "src/backend/runtime/writes/bounded-task.ts",
+      "src/backend/runtime/writes/idempotency-probe.ts",
+      "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+      "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+      "src/backend/runtime/writes/write-sequencer/write-failure.ts",
+      "src/backend/storage/admission/installation/control-files.ts",
+      "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+      "src/backend/storage/admission/installation/lease-custody.ts",
+      "src/backend/storage/admission/installation/locator-records.ts",
+      "src/backend/storage/admission/installation/root-ownership.ts",
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);

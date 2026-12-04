@@ -17,7 +17,7 @@ import { type WorkerCliLaunchSpec,type WorkerProcessSpawner,type WorkerSpawnRequ
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
-import { composeProfileRuntime } from "../storage-compose.js";
+import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 
 export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
@@ -46,7 +46,11 @@ export interface DashboardComposeInput {
   readonly copySignin?: OnboardingDuoProviderOptions["copySignin"];
   readonly profileSettingsProcesses?: typeof createProfileSettingsProcesses;
   readonly admission?: RuntimeAdmission;
-  readonly profile?: Readonly<{ runtime: ReturnType<typeof composeProfileRuntime>; token: string }>;
+  readonly profile?: Readonly<{ token: string; runtime: Readonly<{
+    storage: Pick<ProfileRuntimeStorage, "assertMachineOwner" | "assertCurrent" | "selectedContext">;
+    activity: ProfileRuntimeActivity;
+    logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
+  }> }>;
   readonly isolation: RuntimeIsolation;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;

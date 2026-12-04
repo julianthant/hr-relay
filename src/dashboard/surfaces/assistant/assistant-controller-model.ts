@@ -74,7 +74,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   const withoutChainPreview = () => chainPreview === undefined ? state : { ...state, messages: state.messages.filter(message => message.id !== chainPreview) };
   function abort() {
     if (outstanding !== undefined) {
-      publish(assistantReducer(withoutChainPreview(), { type: 'uncertain', requestId: outstanding.requestId }));
+      publish(assistantReducer({ ...withoutChainPreview(), crossCheck: undefined }, { type: 'uncertain', requestId: outstanding.requestId }));
       chainPreview = undefined;
     }
     outstanding?.abort.abort(); outstanding = undefined;
@@ -110,14 +110,14 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     if (client.assistantConversation === undefined) return;
     try {
       const view = await client.assistantConversation(conversationId, signal);
-      if (signal.aborted || !current() || view.chain === undefined && chainPreview === undefined) return;
+      if (signal.aborted || !current() || view.chain === undefined && chainPreview === undefined && view.crossCheck === undefined && state.crossCheck === undefined) return;
       const next = withoutChainPreview();
       const chain = view.chain;
       chainPreview = chain === undefined ? undefined : `chain-${chain.id}`;
       const messages = chain === undefined ? next.messages : [...next.messages, {
         id: `chain-${chain.id}`, role: "assistant" as const, text: replyText(chain.parts), parts: chain.parts,
       }];
-      publish({ ...next, messages, sessions: view.sessions });
+      publish({ ...next, messages, sessions: view.sessions, crossCheck: view.crossCheck });
     } catch { /* progress remains at the last served snapshot */ }
   }
   async function refreshQueue(signal: AbortSignal, owner = binding): Promise<AssistantM1ConversationWire | undefined> {
@@ -126,7 +126,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     if (retired || signal.aborted || owner !== binding || view.turnQueue === undefined || !history.observe(view)) return undefined;
     if (outstanding !== undefined) return view;
     if (lastQueueView?.revision !== view.revision || lastQueueView.turnQueue?.revision !== view.turnQueue.revision
-      || JSON.stringify(lastQueueView.chain) !== JSON.stringify(view.chain) || JSON.stringify(lastQueueView.sessions) !== JSON.stringify(view.sessions)) {
+      || JSON.stringify([lastQueueView.chain, lastQueueView.sessions, lastQueueView.crossCheck]) !== JSON.stringify([view.chain, view.sessions, view.crossCheck])) {
       const restored = restoredState(view);
       if (restored !== undefined) {
         const chain = view.chain;
@@ -238,13 +238,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       try {
         const stored = await history?.outcome(messageId);
         if (stored !== undefined && current()) {
-          publish(assistantReducer(withoutChainPreview(), { type: 'settle', requestId, message: { ...stored, id: 'assistant-' + requestId } }));
+          publish(assistantReducer({ ...withoutChainPreview(), crossCheck: undefined }, { type: 'settle', requestId, message: { ...stored, id: 'assistant-' + requestId } }));
           notifyEdit(stored);
           if (stored.parts?.some(part => part.kind === 'session') === true) await refreshSessions();
           return;
         }
       } catch { /* the outcome stays unknown, as the fallback states */ }
-      if (current()) publish(assistantReducer(withoutChainPreview(), fallback));
+      if (current()) publish(assistantReducer({ ...withoutChainPreview(), crossCheck: undefined }, fallback));
     };
     /** Stores the local line first, so its revision is cached before anything (the automatic title) reacts to the published reply. */
     const complete = async (message: string) => {
@@ -278,13 +278,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         message: prompt, ...(binding.subjectRef === undefined ? {} : { subjectRef: binding.subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}) }, request.abort.signal);
       if (envelope.receipt !== undefined) history?.receipt(envelope.receipt);
       if (!current()) return;
-      if (envelope.kind === 'delivery') {
-        await readBack({ type: 'settle', requestId, message: { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY } });
-        return;
+      const message: AssistantMessage = envelope.kind === 'result' ? presentResult(envelope.result, requestId)
+        : { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY };
+      if (envelope.kind === 'delivery' || (envelope.result.state === 'no-reply' && envelope.result.reason === 'ASSISTANT_USAGE_LIMIT' && envelope.receipt !== undefined)) {
+        return await readBack({ type: 'settle', requestId, message });
       }
-      const message = presentResult(envelope.result, requestId);
       notifyEdit(message);
-      publish(assistantReducer(withoutChainPreview(), { type: "settle", requestId, message }));
+      publish(assistantReducer({ ...withoutChainPreview(), crossCheck: undefined }, { type: "settle", requestId, message }));
       if (envelope.result.state === 'answered' && envelope.result.reply.navigation !== undefined) {
         request.binding.onNavigation?.(envelope.result.reply.navigation, envelope.result.reply.acceptedTurn.conversationId);
       }

@@ -8,8 +8,6 @@ import { createPrivateDirectory, fsyncPath, privatePathRejects } from "../privat
 import { closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, readSync, unlinkSync, writeFileSync, readdirSync, type Stats, type BigIntStats } from "node:fs";
 import { join, parse, relative, resolve } from "node:path";
 import { z } from "zod";
-import { PositiveIntSchema } from "../../../rules/identity/ids.js";
-import { ProcessStartIdentitySchema } from "../admission/process-identity.js";
 
 export const CREDENTIAL_DIRECTORY_MODE = 0o700;
 const CREDENTIAL_FILE_MODE = 0o600;
@@ -448,57 +446,6 @@ export function withPrivateFileLock<T>(directory: string, name: string, body: (h
     if (outcome.kind === "error") throw outcome.error;
     return outcome.value;
   });
-}
-
-export const ChatGptCredentialLockSchema = z.strictObject({ id: z.uuid(), pid: z.number().int().positive(), identity: ProcessStartIdentitySchema });
-export const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
-
-export function companionCredentialEntries(directory: string, record: "protected" | "ChatGPT"): ReadonlySet<string> {
-  const names = readdirSync(directory), permitted = new Set<string>();
-  if (names.includes("duo-webauthn.json")) {
-    if (readPrivateFile(join(directory, "duo-webauthn.json"), { label: "Duo credential", maxBytes: 64_000 }) === undefined) throw new Error("directory-integrity: companion credential record disappeared");
-    permitted.add("duo-webauthn.json");
-  }
-  const chat = record === "protected";
-  const fileName = chat ? "chatgpt-account.json" : "protected.json";
-  if (names.includes(fileName)) {
-    if (readPrivateFile(join(directory, fileName), { label: chat ? "ChatGPT" : "protected.json", maxBytes: chat ? 64_000 : Math.ceil(16 * 1024 * 1024 / 3) * 4 + 4096 }) === undefined) throw new Error("directory-integrity: companion credential record disappeared");
-    permitted.add(fileName);
-  }
-  const locks = chat ? [".chatgpt-account.lock"] : [".protected.lock", ".protected.reaper", ".protected.reaper-claim"];
-  let writerId: string | undefined;
-  const reapers = new Map<string, { bytes: Buffer; identity: DirectoryIdentity }>();
-  for (const name of locks) {
-    if (!names.includes(name)) continue;
-    const file = readPrivateFile(join(directory, name), { label: "lock", maxBytes: 4_096, allowedLinkCounts: !chat && name !== ".protected.lock" ? [1, 2] : [1] });
-    if (file === undefined) throw new Error("directory-integrity: companion credential lock disappeared");
-    const decoded: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
-    if (chat) {
-      const owner = ChatGptCredentialLockSchema.safeParse(decoded);
-      if (!owner.success) throw new Error("directory-integrity: companion credential lock is malformed");
-      writerId = owner.data.id;
-    } else {
-      const parsed = CredentialLockRecordSchema.safeParse(decoded);
-      if (!parsed.success) throw new Error("directory-integrity: companion credential lock is malformed");
-      const owner = parsed.data;
-      if (owner.kind !== (name === ".protected.lock" ? "writer" : "reaper")) throw new Error("directory-integrity: companion credential lock kind is invalid");
-      if (owner.kind === "writer") writerId = owner.acquisitionId;
-      else reapers.set(name, file);
-    }
-    permitted.add(name);
-  }
-  const reaper = reapers.get(".protected.reaper"), claim = reapers.get(".protected.reaper-claim");
-  if (reaper !== undefined && claim !== undefined && (!sameDirectory(reaper.identity, claim.identity) || !reaper.bytes.equals(claim.bytes))) throw new Error("directory-integrity: companion credential reaper claim disagrees with its lock");
-  const stages = names.filter(name => name.startsWith(chat ? ".chatgpt-account." : ".protected.") && name.endsWith(".tmp"));
-  if (stages.length > 1) throw new Error("directory-integrity: companion credential stages are ambiguous");
-  for (const name of stages) {
-    const match = (chat ? /^\.chatgpt-account\.([^.]+)\.tmp$/u : /^\.protected\.([^.]+)\.([^.]+)\.tmp$/u).exec(name);
-    if (match === null || writerId === undefined || match[1] !== writerId || !z.uuid().safeParse(match[1]).success
-      || (!chat && !z.uuid().safeParse(match[2]).success)) throw new Error("directory-integrity: companion credential stage is not owned by its writer");
-    if (readPrivateFile(join(directory, name), { label: chat ? "ChatGPT" : "protected.json", maxBytes: chat ? 64_000 : Math.ceil(16 * 1024 * 1024 / 3) * 4 + 4096 }) === undefined) throw new Error("directory-integrity: companion credential stage disappeared");
-    permitted.add(name);
-  }
-  return permitted;
 }
 
 export function unpublishedDraftAbortMembership(root: string) {

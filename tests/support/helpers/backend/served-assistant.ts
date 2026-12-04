@@ -6,7 +6,7 @@ import { vi } from "vitest";
 import { z } from "zod";
 import configuredSources from "../../../../config/dashboard-workflow-sources.json";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../../src/backend/assistant/plugins/workflows/facts.js";
@@ -42,7 +42,7 @@ export const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.s
 
 export type ServedAssistantFixture = {
   profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
-  context: ReturnType<ReturnType<typeof composeProfileRuntime>['selectedContext']>;
+  context: ReturnType<ReturnType<typeof composeProfileRuntime>['storage']['selectedContext']>;
   transport: Awaited<ReturnType<typeof chatGptFixture>>;
   clock: Awaited<ReturnType<typeof chatGptFixture>>['clock'];
   originalFetch: typeof fetch;
@@ -94,9 +94,9 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     const target = join(f.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]))).bytes}\n`);
-    const active = runtime.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
+    const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
-    const context = runtime.selectedContext(active.token);
+    const context = runtime.storage.selectedContext(active.token);
     const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
     beforeDashboard?.(context, clock);
     const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
@@ -125,7 +125,7 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     assert.ok(owner.transport);
     assert.ok(owner.fetchProbe);
     assert.ok(owner.profile);
-    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.close();
+    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.logout.close();
     await owner.transport.cleanup();
     owner.fetchProbe.mockRestore();
     await owner.profile.close();

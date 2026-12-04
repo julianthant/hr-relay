@@ -25,8 +25,7 @@ export interface ReleaseOperations {
   stopIdleDashboard: Step;
   publish: Step;
   syncStaging: Step;
-  deploy: Step;
-  restartDashboard: Step;
+  deployAndRestartDashboard: Step;
 }
 
 export async function runRelease(dryRun: boolean, ops: ReleaseOperations): Promise<void> {
@@ -36,8 +35,7 @@ export async function runRelease(dryRun: boolean, ops: ReleaseOperations): Promi
   await ops.stopIdleDashboard();
   await ops.publish();
   await ops.syncStaging();
-  await ops.deploy();
-  await ops.restartDashboard();
+  await ops.deployAndRestartDashboard();
 }
 
 export async function waitForIdleDashboard<T extends { targets: readonly unknown[] }>(

@@ -12,7 +12,7 @@ import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library
 import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook, type WorkbookOperation, type WorkbookOperationReceipt, type WorkbookType } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { changeLogTriggers } from "./authority-change-log.js";
+import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
@@ -21,18 +21,6 @@ const WorkbookHoldRowsSchema = z.array(z.strictObject({
   library_id: z.string(), version_id: z.string().nullable(), revision: z.number().int().nullable(), whole_workbook: z.union([z.literal(0), z.literal(1)]),
 }));
 const workbookCacheCharacters = 32 * 1024 * 1024;
-/** Stores one workbook once, as canonical JSON addressed by its sha256; returns the digest. */
-function storeWorkbook(database: DatabaseSync, value: unknown): string {
-  // Absent optionals are dropped as the stored JSON has always dropped them.
-  const json = canonicalJsonStringify(JSON.parse(JSON.stringify(EditableWorkbookWireSchema.parse(value)))), digest = sha256Hex(json);
-  database.prepare('INSERT INTO workbook_payloads(digest,payload_json) VALUES(?,?) ON CONFLICT(digest) DO NOTHING').run(digest, json);
-  return digest;
-}
-/** A stored row's payload: the record it was written from, with its workbook stored once and named by digest. */
-function payloadJson(database: DatabaseSync, record: Readonly<{ workbook: unknown }>): string {
-  const { workbook, ...envelope } = record;
-  return JSON.stringify({ ...envelope, workbookDigest: storeWorkbook(database, workbook) });
-}
 /** Reads a stored row's payload back into the record it was written from; the caller parses it strictly. */
 function withWorkbook(database: DatabaseSync, json: string): Record<string, unknown> {
   const { workbookDigest, ...envelope } = WorkbookReferenceSchema.parse(JSON.parse(json));
@@ -234,199 +222,6 @@ function replayLiteralKeySync(input: Parameters<typeof applyMasterChange>[0], se
   return { workbook, ownership };
 }
 
-export const WORKBOOK_LIBRARY_MIGRATION = Object.freeze({
-  id: "workbook-library",
-  statements: Object.freeze([
-    `CREATE TABLE workbook_library (
-      id TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version>0),
-      created_at TEXT NOT NULL, saved_at TEXT NOT NULL,
-      payload_json TEXT NOT NULL CHECK(json_valid(payload_json))
-    ) STRICT`,
-    `CREATE TABLE workbook_library_history (
-      workbook_id TEXT NOT NULL REFERENCES workbook_library(id), version INTEGER NOT NULL CHECK(version>0),
-      created_at TEXT NOT NULL, saved_at TEXT NOT NULL,
-      payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), PRIMARY KEY(workbook_id,version)
-    ) STRICT`,
-    `CREATE TRIGGER workbook_library_history_immutable BEFORE UPDATE ON workbook_library_history BEGIN SELECT RAISE(ABORT,'workbook-history-immutable'); END`,
-    `CREATE TRIGGER workbook_library_history_retained BEFORE DELETE ON workbook_library_history BEGIN SELECT RAISE(ABORT,'workbook-history-retained'); END`,
-    `CREATE TRIGGER workbook_library_history_no_replace BEFORE INSERT ON workbook_library_history WHEN EXISTS(SELECT 1 FROM workbook_library_history WHERE workbook_id=NEW.workbook_id AND version=NEW.version) BEGIN SELECT RAISE(ABORT,'workbook-history-immutable'); END`,
-  ]),
-});
-
-export const INITIAL_WORKBOOK_TYPE = Object.freeze({ id: 'general', name: 'General workbook', keyFieldId: null, fields: Object.freeze([]), defaultWorkbookId: null });
-
-export function hasOnlyInitialWorkbookType(database: DatabaseSync): boolean {
-  const rows = database.prepare('SELECT id,payload_json FROM workbook_types').all();
-  if (rows.length !== 1) return false;
-  const row = z.strictObject({ id: z.string(), payload_json: z.string() }).parse(rows[0]);
-  const value = WorkbookTypeSchema.parse(JSON.parse(row.payload_json));
-  return row.id === INITIAL_WORKBOOK_TYPE.id && canonicalJsonStringify(value) === canonicalJsonStringify(INITIAL_WORKBOOK_TYPE);
-}
-
-export const WORKBOOK_MASTER_MIGRATION = Object.freeze({ version: 13, statements: [
-  `ALTER TABLE workbook_library ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{"typeId":"general","sharePoint":null}' CHECK(json_valid(metadata_json))`,
-  `ALTER TABLE workbook_library ADD COLUMN ownership_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(ownership_json))`,
-  `CREATE TABLE workbook_creations (id TEXT PRIMARY KEY REFERENCES workbook_library(id), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
-  `INSERT INTO workbook_creations SELECT workbook_id,payload_json FROM workbook_library_history WHERE version=1`,
-  `CREATE TABLE workbook_versions (workbook_id TEXT NOT NULL REFERENCES workbook_library(id), name TEXT NOT NULL, provenance TEXT NOT NULL CHECK(provenance IN ('operator','migration')), version INTEGER NOT NULL, created_at TEXT NOT NULL, saved_at TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), PRIMARY KEY(workbook_id,name)) STRICT`,
-  `INSERT INTO workbook_versions SELECT workbook_id,'Saved revision '||version,'migration',version,created_at,saved_at,payload_json FROM workbook_library_history`,
-  `DROP TRIGGER workbook_library_history_retained`, `DROP TABLE workbook_library_history`,
-  `ALTER TABLE workbook_versions RENAME TO workbook_library_history`,
-  `CREATE TABLE workbook_types (id TEXT PRIMARY KEY, payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
-  `INSERT INTO workbook_types(id,payload_json) VALUES('${INITIAL_WORKBOOK_TYPE.id}','${JSON.stringify(INITIAL_WORKBOOK_TYPE)}')`,
-  `CREATE TABLE workbook_operations (sequence INTEGER PRIMARY KEY AUTOINCREMENT, workbook_id TEXT NOT NULL REFERENCES workbook_library(id), operation_id TEXT NOT NULL, digest TEXT NOT NULL, request_json TEXT NOT NULL CHECK(json_valid(request_json)), receipt_json TEXT CHECK(receipt_json IS NULL OR json_valid(receipt_json)), UNIQUE(workbook_id,operation_id)) STRICT`,
-  ...['workbook_creations', 'workbook_library_history'].flatMap(table => [
-    `CREATE TRIGGER ${table}_immutable BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
-    `CREATE TRIGGER ${table}_retained BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT,'workbook-evidence-retained'); END`,
-  ]),
-  `CREATE TRIGGER workbook_library_history_no_replace BEFORE INSERT ON workbook_library_history WHEN EXISTS(SELECT 1 FROM workbook_library_history WHERE workbook_id=NEW.workbook_id AND name=NEW.name) BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
-  `CREATE TRIGGER workbook_creations_no_replace BEFORE INSERT ON workbook_creations WHEN EXISTS(SELECT 1 FROM workbook_creations WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
-  `CREATE TRIGGER workbook_operations_immutable BEFORE UPDATE ON workbook_operations WHEN OLD.receipt_json IS NOT NULL OR NEW.sequence IS NOT OLD.sequence OR NEW.workbook_id IS NOT OLD.workbook_id OR NEW.operation_id IS NOT OLD.operation_id OR NEW.digest IS NOT OLD.digest OR NEW.request_json IS NOT OLD.request_json BEGIN SELECT RAISE(ABORT,'workbook-operation-immutable'); END`,
-  `CREATE TRIGGER workbook_operations_retained BEFORE DELETE ON workbook_operations BEGIN SELECT RAISE(ABORT,'workbook-operation-retained'); END`,
-] });
-
-export const WORKBOOK_LIBRARY_CATALOG_MIGRATION = Object.freeze({ statements: [
-  `CREATE TABLE workbook_library_state (id TEXT PRIMARY KEY REFERENCES workbook_library(id), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
-  `CREATE TABLE workbook_library_actions (id TEXT PRIMARY KEY, workbook_id TEXT NOT NULL REFERENCES workbook_library(id), operation_id TEXT NOT NULL, digest TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), UNIQUE(workbook_id,operation_id)) STRICT`,
-  `CREATE TABLE workbook_library_snapshots (id TEXT PRIMARY KEY, workbook_id TEXT NOT NULL REFERENCES workbook_library(id), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
-  `INSERT INTO workbook_library_snapshots SELECT json_array(id,'current'),id,json_object('id',printf('%s',json_array(id,'current')),'libraryId',id,'workbook',json_extract(payload_json,'$.workbook')) FROM workbook_library`,
-  `INSERT INTO workbook_library_snapshots SELECT json_array(workbook_id,'retained:'||name),workbook_id,json_object('id',printf('%s',json_array(workbook_id,'retained:'||name)),'libraryId',workbook_id,'workbook',json_extract(payload_json,'$.workbook')) FROM workbook_library_history`,
-  `INSERT INTO workbook_library_state SELECT id,json_object('libraryId',id,'revision',1,'selectedVersionId','current','removed',json('false'),
-    'origin',json(CASE WHEN id LIKE 'workflow:%' THEN '{"kind":"unavailable","code":"WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE"}' ELSE '{"kind":"local"}' END),
-    'versions',json_array(json_object('id','current','snapshotId',printf('%s',json_array(id,'current')),'name','Saved revision '||version,'version',version,'savedAt',saved_at,'source','retained')))
-    FROM workbook_library`,
-  `UPDATE workbook_library_state SET payload_json=json_set(payload_json,'$.versions',json(
-    (SELECT json_group_array(json(value)) FROM (
-      SELECT value FROM json_each(workbook_library_state.payload_json,'$.versions')
-      UNION ALL SELECT json_object('id','retained:'||name,'snapshotId',printf('%s',json_array(workbook_id,'retained:'||name)),'name',name,'version',version,'savedAt',saved_at,'source','retained')
-        FROM workbook_library_history WHERE workbook_id=workbook_library_state.id
-    ))))`,
-  ...['UPDATE', 'DELETE'].map(operation => `CREATE TRIGGER workbook_library_actions_${operation.toLowerCase()} BEFORE ${operation} ON workbook_library_actions BEGIN SELECT RAISE(ABORT,'workbook-library-action-immutable'); END`),
-  ...['UPDATE', 'DELETE'].map(operation => `CREATE TRIGGER workbook_library_snapshots_${operation.toLowerCase()} BEFORE ${operation} ON workbook_library_snapshots BEGIN SELECT RAISE(ABORT,'workbook-library-snapshot-immutable'); END`),
-] });
-
-const ACTION_UPDATE_GUARD = `CREATE TRIGGER workbook_library_actions_update BEFORE UPDATE ON workbook_library_actions BEGIN SELECT RAISE(ABORT,'workbook-library-action-immutable'); END`;
-/** Schema 30: every library state and recorded action result starts unpinned with no manual tags; a stored pin or tag is not schema-29 data and refuses the upgrade. */
-export const WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION = Object.freeze({ version: 30, statements: Object.freeze([
-  `CREATE TABLE workbook_pin_tags_upgrade_guard (refused INTEGER CONSTRAINT workbook_pin_tags_already_stored CHECK(refused=0)) STRICT`,
-  `INSERT INTO workbook_pin_tags_upgrade_guard SELECT 1 FROM workbook_library_state
-    WHERE json_type(payload_json,'$.pinned') IS NOT NULL OR json_type(payload_json,'$.tags') IS NOT NULL LIMIT 1`,
-  `INSERT INTO workbook_pin_tags_upgrade_guard SELECT 1 FROM workbook_library_actions
-    WHERE json_type(payload_json,'$.result.pinned') IS NOT NULL OR json_type(payload_json,'$.result.tags') IS NOT NULL LIMIT 1`,
-  'DROP TABLE workbook_pin_tags_upgrade_guard',
-  `UPDATE workbook_library_state SET payload_json=json_set(payload_json,'$.pinned',json('false'),'$.tags',json('[]'))`,
-  'DROP TRIGGER workbook_library_actions_update',
-  `UPDATE workbook_library_actions SET payload_json=json_set(payload_json,'$.result.pinned',json('false'),'$.result.tags',json('[]'))`,
-  ACTION_UPDATE_GUARD,
-]) });
-
-/** Schema 36: each library state row keeps its last finished SharePoint sync; no earlier sync result was recorded, so every row starts empty. */
-export const WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION = Object.freeze({ version: 36, statements: Object.freeze([
-  `ALTER TABLE workbook_library_state ADD COLUMN sync_json TEXT CHECK(sync_json IS NULL OR json_valid(sync_json))`,
-]) });
-
-export const WORKBOOK_VERSION_NAMES_CONVERSION_ID = 'workbook-version-names:v1';
-export const WORKBOOK_VERSION_NAMES_MIGRATION = Object.freeze({ version: 48, statements: Object.freeze([
-  `SELECT '${WORKBOOK_VERSION_NAMES_CONVERSION_ID}'`,
-]) });
-
-function versionNames(versions: WorkbookLibraryState['versions']): Set<string> {
-  return new Set(versions.map(version => version.name.trim()));
-}
-
-function availableVersionName(name: string, names: ReadonlySet<string>): string {
-  const base = name.trim();
-  if (!names.has(base)) return name;
-  let suffix = 2;
-  while (names.has(`${base} (${suffix})`)) suffix++;
-  return `${base} (${suffix})`;
-}
-
-export function migrateWorkbookVersionNames(database: DatabaseSync): void {
-  const update = database.prepare('UPDATE workbook_library_state SET payload_json=? WHERE id=?');
-  const Row = z.strictObject({ id: z.string(), payload_json: z.string() });
-  for (const raw of database.prepare('SELECT id,payload_json FROM workbook_library_state ORDER BY id').all()) {
-    const row = Row.parse(raw), state = WorkbookLibraryStateSchema.parse(JSON.parse(row.payload_json));
-    const reserved = versionNames(state.versions);
-    if (reserved.size === state.versions.length) continue;
-    const seen = new Set<string>();
-    for (const version of state.versions) {
-      const name = version.name.trim();
-      if (seen.has(name)) {
-        version.name = availableVersionName(name, reserved);
-        reserved.add(version.name);
-      }
-      seen.add(name);
-    }
-    update.run(canonicalJsonStringify(state), row.id);
-  }
-}
-
-/**
- * Before schema 13 each library row has one history row for every version 1 to its own, and the latest is the live record.
- * Migration 13 builds the creation record and named versions from that history, so a gap or a differing latest record refuses the upgrade first.
- */
-export function assertPreMasterWorkbookHistory(database: DatabaseSync): void {
-  const saved = (value: unknown) => stored(() => {
-    const row = RowSchema.parse(value), record = decodeSavedWorkbook(SavedWorkbookWireSchema.parse(JSON.parse(row.payload_json)));
-    if (record.libraryId !== row.id || record.version !== row.version || record.createdAt !== row.created_at || record.savedAt !== row.saved_at) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return record;
-  });
-  const serialized = (record: SavedWorkbook) => JSON.stringify(encodeSavedWorkbook(record));
-  for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all()) {
-    const record = saved(raw);
-    const history = database.prepare('SELECT workbook_id AS id,version,created_at,saved_at,payload_json FROM workbook_library_history WHERE workbook_id=? ORDER BY version').all(record.libraryId).map(saved);
-    const latest = history.at(-1);
-    if (latest === undefined || history.length !== record.version || history.some((entry, index) => entry.version !== index + 1) || serialized(latest) !== serialized(record)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-  }
-}
-
-/** The tables whose payload names a stored workbook by digest, with the strict schema each stored before schema 38. */
-const PAYLOAD_TABLES = Object.freeze([
-  { table: 'workbook_library', schema: SavedWorkbookWireSchema },
-  { table: 'workbook_creations', schema: SavedWorkbookWireSchema },
-  { table: 'workbook_library_history', schema: SavedWorkbookWireSchema },
-  { table: 'workbook_library_snapshots', schema: WorkbookLibrarySnapshotSchema },
-] as const);
-/** The guards that refuse rewriting retained evidence; migration 38 drops them while it moves each workbook out and recreates them unchanged. */
-const RETAINED_UPDATE_GUARDS = ['workbook_creations_immutable', 'workbook_library_history_immutable', 'workbook_library_snapshots_update'].map(name => {
-  const statement = [...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements].find(candidate => candidate.startsWith(`CREATE TRIGGER ${name} `));
-  if (statement === undefined) throw new Error(`workbook-retained-guard-missing:${name}`);
-  return { name, statement };
-});
-export const WORKBOOK_PAYLOAD_CONVERSION_ID = 'workbook-payload-forward-conversion:v1';
-/**
- * Schema 38: each distinct workbook is stored once in workbook_payloads as canonical JSON addressed by its sha256. The library,
- * its creation record, its named versions and its snapshots keep their payload without the workbook and name it by `workbookDigest`.
- */
-/** The payload table with its guards: a payload is never rewritten, and never removed while a row still names it. */
-export const WORKBOOK_PAYLOAD_TABLE = deepFreeze({ statements: [
-  `CREATE TABLE workbook_payloads (digest TEXT PRIMARY KEY CHECK(length(digest)=64), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
-  `CREATE TRIGGER workbook_payloads_immutable BEFORE UPDATE ON workbook_payloads BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
-  `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads WHEN ${PAYLOAD_TABLES.map(({ table }) =>
-    `EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)`).join(' OR ')} BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
-] });
-export const WORKBOOK_PAYLOAD_MIGRATION = deepFreeze({ version: 38, statements: [
-  ...WORKBOOK_PAYLOAD_TABLE.statements,
-  ...changeLogTriggers('workbook_payloads'),
-  ...RETAINED_UPDATE_GUARDS.map(({ name }) => `DROP TRIGGER ${name}`),
-  `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`,
-  ...RETAINED_UPDATE_GUARDS.map(({ statement }) => statement),
-] });
-/** The forward conversion inside migration 38: every stored workbook row is parsed strictly, its workbook stored once, and its payload rewritten. */
-export function migrateWorkbookPayloads(database: DatabaseSync): void {
-  for (const { table, schema } of PAYLOAD_TABLES) {
-    for (const raw of database.prepare(`SELECT rowid AS row_id,payload_json FROM ${table} ORDER BY rowid`).all()) {
-      const row = z.strictObject({ row_id: z.number().int(), payload_json: z.string() }).parse(raw);
-      const record = schema.parse(JSON.parse(row.payload_json));
-      database.prepare(`UPDATE ${table} SET payload_json=? WHERE rowid=?`).run(payloadJson(database, record), row.row_id);
-    }
-  }
-}
-
-const RowSchema = z.object({ id: z.string(), version: z.number().int().positive(), created_at: z.string(), saved_at: z.string(), payload_json: z.string() });
 const SnapshotRowSchema = z.strictObject({ id: z.string(), workbook_id: z.string(), payload_json: z.string() });
 function selectionFromRow(value: unknown) {
   const row = z.object({ workflow_id: z.string(), revision: z.number(), accepted_command_id: z.string(), used_at: z.string(), payload_json: z.string() }).parse(value);
@@ -437,7 +232,7 @@ function selectionFromRow(value: unknown) {
 }
 function fromRow(read: SavedWorkbookReader, value: unknown): SavedWorkbook {
   try {
-    const row = RowSchema.parse(value), record = read(row.payload_json);
+    const row = parseWorkbookRow(value), record = read(row.payload_json);
     if (record.libraryId !== row.id || record.version !== row.version || record.createdAt !== row.created_at || record.savedAt !== row.saved_at) throw new Error('workbook-column-conflict');
     return record;
   } catch (cause) { throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause }); }
@@ -446,12 +241,6 @@ function storage<T>(work: () => T): T {
   try { return work(); } catch (cause) {
     if (cause instanceof WorkbookLibraryError) throw cause;
     throw new WorkbookLibraryError('WORKBOOK_STORAGE_FAILED', { cause });
-  }
-}
-function stored<T>(work: () => T): T {
-  try { return work(); } catch (cause) {
-    if (cause instanceof WorkbookLibraryError) throw cause;
-    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause });
   }
 }
 
@@ -533,7 +322,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     return { ...state, pinned: false, tags: [] };
   };
   const decodedCacheCharacters = deps.decodedCacheCharacters ?? workbookCacheCharacters;
-  const decodedRecords = storedSizeCache<{ row: z.infer<typeof RowSchema>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
+  const decodedRecords = storedSizeCache<{ row: ReturnType<typeof parseWorkbookRow>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
   const decodedSnapshots = storedSizeCache<{ row: z.infer<typeof SnapshotRowSchema>; snapshot: z.infer<typeof WorkbookLibrarySnapshotSchema>; characters: number }>(decodedCacheCharacters);
   let cache: {
     key: string;
@@ -550,7 +339,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     return cache;
   };
   const cachedFromRow = (value: unknown) => stored(() => {
-    const entry = readCache(), row = RowSchema.parse(value);
+    const entry = readCache(), row = parseWorkbookRow(value);
     const cached = entry?.records.get(row.id);
     if (cached !== undefined) return cached;
     const previous = decodedRecords.get(row.id);

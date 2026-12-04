@@ -44,14 +44,14 @@ describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**', 'feasibility/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
-    expect(jobNames(development)).toEqual(["checks", "development"]);
+    expect(jobNames(development)).toEqual(["checks", "package-paths", "mac-package", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
     expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
-    expect(gate).toContain("needs: checks");
+    expect(gate).toContain("needs: [checks, package-paths, mac-package]");
     expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
@@ -121,7 +121,7 @@ describe("development task push", () => {
         integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped,
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan,
-        { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } } },
+        { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } }, "package-paths": { result: "success", outputs: { changed: "false" } }, "mac-package": skipped },
         { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
       expect(run("success", positive)).toBe("success");
       for (const result of ["failure", "cancelled"]) {
@@ -204,7 +204,7 @@ describe("development pull requests", () => {
     expect(metadata).toMatch(/^ {4}name: PR metadata$/mu);
     expect(metadata).not.toMatch(/^\s*(?:if|needs):|npm ci|ci-plan\.ts/u);
     expect(metadata).toContain("group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}-metadata");
-    expect(metadata).toContain("cancel-in-progress: true");
+    expect(metadata).toContain("cancel-in-progress: false");
     expect(metadata).toContain("PR_BODY: ${{ github.event.pull_request.body }}");
     expect(metadata).toContain('git cat-file -e "$PR_BASE_SHA^{commit}"');
     expect(metadata).toContain('|| git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"');
@@ -385,20 +385,16 @@ function uploadGate(workflow: string, upload: string, succeeded: boolean): boole
   return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
 }
 
-function timingScript(workflow: string): string {
-  const source = job(workflow, "changes").match(/ {8}id: timings[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
+async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", warning = vi.fn()) {
+  const source = job(checks, "changes").match(/ {8}id: timings[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
   assert.ok(source);
-  return source.replace(/^ {12}/gmu, "");
-}
-
-async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "") {
   const queried: number[] = [];
   const artifacts: number[] = [];
   const output: Record<string, string> = {};
   const policies: Record<string, (input: unknown) => unknown> = {
     workflows: registeredTimingWorkflows, history: timingRunIds, artifact: hasTimingArtifact,
   };
-  await runInNewContext(`(async () => {${timingScript(checks)}\n})()`, {
+  await runInNewContext(`(async () => {${source.replace(/^ {12}/gmu, "")}\n})()`, {
     require: () => ({ execFileSync: (_node: string, args: string[]) => {
       const policy = policies[args[3] ?? ""];
       assert.ok(policy);
@@ -426,7 +422,7 @@ async function discoverTimings(workflows: { id: number; path: string }[], emptyH
               { id: 99, created_at: "2026-11-04T00:00:00Z", conclusion: "success" }] } };
         } } },
     },
-    core: { info: () => undefined, setOutput: (key: string, value: string) => { output[key] = value; } },
+    core: { info: () => undefined, warning, setOutput: (key: string, value: string) => { output[key] = value; } },
   });
   return { queried, artifacts, output };
 }
@@ -747,19 +743,23 @@ describe("separate event and admitted proof workflows", () => {
 });
 
 describe("shared timing discovery adapters", () => {
+  const stagingWorkflow = { id: 1, path: ".github/workflows/staging.yml" };
   it("uses one policy and handles an unregistered new release workflow without a 404 query", async () => {
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }])).toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }, { id: 2, path: ".github/workflows/production.yml" }]))
+    expect(await discoverTimings([stagingWorkflow])).toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
+    expect(await discoverTimings([stagingWorkflow, { id: 2, path: ".github/workflows/production.yml" }]))
       .toEqual({ queried: [1, 2], artifacts: [30, 20], output: { run: "20" } });
   });
 
-  it("uses the seed only for valid no-history/no-retained-report cases", async () => {
+  it("uses committed timings for absent reports and rejects invalid timing policy inputs", async () => {
     expect(await discoverTimings([])).toEqual({ queried: [], artifacts: [], output: {} });
-    expect(await discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }], true)).toEqual({ queried: [1], artifacts: [], output: {} });
+    expect(await discoverTimings([stagingWorkflow], true)).toEqual({ queried: [1], artifacts: [], output: {} });
+    await expect(discoverTimings([{ ...stagingWorkflow, id: 0 }])).rejects.toThrow(/too_small/u);
   });
 
-  it.each(["workflows", "runs", "artifacts"])("does not swallow unexpected API failures at %s", async failAt => {
-    await expect(discoverTimings([{ id: 1, path: ".github/workflows/staging.yml" }], false, failAt)).rejects.toThrow(/API/u);
+  it.each(["workflows", "runs", "artifacts"])("uses committed timings when the %s request fails", async failAt => {
+    const warning = vi.fn();
+    expect((await discoverTimings([stagingWorkflow], false, failAt, warning)).output).toEqual({});
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
   });
 });
 

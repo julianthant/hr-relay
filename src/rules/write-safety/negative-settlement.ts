@@ -16,7 +16,7 @@ import {
   probeVerdictSchema,
 } from "./write-safety-primitives.js";
 
-export const PresentProofReferenceSchema = z.strictObject({
+const PresentProofReferenceSchema = z.strictObject({
   proofSchemaHash: FingerprintSchema,
   proofFingerprint: FingerprintSchema,
   evidenceRef: EvidenceRefSchema,
@@ -173,7 +173,3 @@ export function evaluateNegativeSettlement(
     observationsNeeded: parsed.policy.consistentReads - selected.length,
   });
 }
-
-export type OperatorAbsenceResolution = z.infer<typeof OperatorAbsenceResolutionSchema>;
-export type WriteRetrySettlement = z.infer<typeof WriteRetrySettlementSchema>;
-export type NegativeSettlementDecision = z.infer<typeof NegativeSettlementDecisionSchema>;

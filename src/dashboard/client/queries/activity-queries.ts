@@ -1,7 +1,10 @@
-import { ActivityPopulationRangeSchema, ActivityPopulationSelectionSchema, ActivityPopulationBrowseSchema, ActivityPopulationSelectedReadSchema, type ActivityPopulationSelection, type ActivityPopulationBrowse, type ActivityPopulationSelectedRead } from "../../../models/dashboard/activity-population.js";
+import {
+  ActivityPopulationRangeSchema, ActivityPopulationSelectionSchema, ActivityPopulationBrowseSchema,
+  ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema, type ActivityPopulationSelection,
+  type ActivityPopulationBrowse, type ActivityPopulationSelectedRead, type ActivityReportSelection,
+} from "../../../models/dashboard/activity.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { ActivityReportSelectionSchema,type ActivityReportSelection } from "../../../models/dashboard/activity-selection.js";
 import { parseOrThrow } from "./query-parse.js";
 import { protocolError } from "../errors.js";
 import { verifySelectionDownload,type SelectionDownload } from "./selection-download.js";

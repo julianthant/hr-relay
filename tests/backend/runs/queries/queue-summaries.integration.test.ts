@@ -4,7 +4,7 @@ import { composeActivity } from "../../../../src/backend/app/composition/dashboa
 import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { registerActivityRoutes } from "../../../../src/backend/transports/http/routes/activity.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
-import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createSubjectTitleTestWorld } from "../../../support/helpers/backend/subject-title-world.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
