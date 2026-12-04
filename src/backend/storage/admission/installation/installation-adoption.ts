@@ -80,7 +80,7 @@ export function initializeMachineRegistry(control: string, locator: Installation
 }
 
 export function adoptInstallation(control: string, workspace: string, { defaultPair, verifyExisting: verifier,
-  initializeFresh, machine = false }: AdoptionOptions & { defaultPair: RuntimePair }): InstallationLocator {
+  initializeFresh, machine }: AdoptionOptions & { defaultPair: RuntimePair }): InstallationLocator {
   const pair = Object.freeze({ stateRoot: defaultPair.stateRoot, artifactRoot: defaultPair.artifactRoot });
   assertKnownDefaults(workspace, pair);
   preflightPair(pair);

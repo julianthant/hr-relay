@@ -72,9 +72,17 @@ export function observeColdLogoutLifetime(lifetime: RuntimeLifetimeLock | Worker
 
 type LogoutPublicationPaths = Readonly<{ control: string; locator: InstallationLocator; publicationPath: string }>;
 
-function readCompletionDocument({ control, locator, publicationPath, operationPath }: LogoutPublicationPaths & Readonly<{ operationPath: string }>,
+function replayCompletionPublication({ control, locator, publicationPath }: LogoutPublicationPaths, operationId: string, guard: () => void): void {
+  const pending = readStrict(publicationPath, ProfilePublicationSchema);
+  if (pending.kind !== "profile" || pending.operation !== undefined && (pending.operation.kind !== "delete" || pending.operation.operationId !== operationId)) fail("profile-logout-completion-publication-foreign");
+  const current = readProfilePublicationSource(control, locator);
+  guard(); prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...current, intent: pending })();
+}
+
+function readCompletionDocument(paths: LogoutPublicationPaths & Readonly<{ operationPath: string }>,
   readRegistry: LogoutPorts["readRegistry"], operation: LogoutOperation, guard: () => void): ProfileRegistryDocument | undefined {
-  let document = readRegistry(false);
+  const { operationPath, publicationPath } = paths;
+  const document = readRegistry(false);
   const row = document.profiles.find(profile => profile.profileId === operation.profileId);
   if (document.activeProfileId !== null || document.sessionGeneration !== operation.sessionGeneration + 1
     || row === undefined || row.lifecycle !== "ready" && row.lifecycle !== "cancelling" || operation.settlement?.phase !== "done") fail("profile-logout-completion-epoch-changed");
@@ -84,11 +92,8 @@ function readCompletionDocument({ control, locator, publicationPath, operationPa
   }
   if (canonicalJsonStringify(readProfileEvidence(operationPath, LogoutOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-logout-completion-operation-changed");
   if (lstatMaybe(publicationPath)) {
-    const pending = readStrict(publicationPath, ProfilePublicationSchema);
-    if (pending.kind !== "profile" || pending.operation !== undefined && (pending.operation.kind !== "delete" || pending.operation.operationId !== operation.operationId)) fail("profile-logout-completion-publication-foreign");
-    const current = readProfilePublicationSource(control, locator);
-    guard(); prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...current, intent: pending })();
-    document = readRegistry(false);
+    replayCompletionPublication(paths, operation.operationId, guard);
+    return readRegistry(false);
   }
   return document;
 }
@@ -110,6 +115,13 @@ function publishReadyProfile({ control, locator, publicationPath }: LogoutPublic
   return document;
 }
 
+function assertSettlementInputsUnchanged(before: NonNullable<LogoutOperation["settlement"]>, after: NonNullable<LogoutOperation["settlement"]>): void {
+  const { phase: _beforePhase, after: beforeAfter, ...beforeInputs } = before;
+  const { phase: _afterPhase, after: afterAfter, ...afterInputs } = after;
+  if (canonicalJsonStringify(beforeInputs) !== canonicalJsonStringify(afterInputs)
+    || beforeAfter !== undefined && beforeAfter !== afterAfter) fail("profile-logout-settlement-input-changed");
+}
+
 function assertSettlementTransition(path: string, expected: LogoutOperation, next: LogoutOperation): void {
   const { settlement: beforeSettlement, ...beforeIdentity } = expected, { settlement: afterSettlement, ...afterIdentity } = next;
   if (canonicalJsonStringify(readProfileEvidence(path, LogoutOperationSchema)) !== canonicalJsonStringify(expected)
@@ -118,9 +130,7 @@ function assertSettlementTransition(path: string, expected: LogoutOperation, nex
   if (!(beforePhase === undefined && afterPhase === "prepared" || beforePhase === "prepared" && afterPhase === "commit-intent"
     || beforePhase === "commit-intent" && afterPhase === "done")) fail("profile-logout-settlement-transition-refused");
   if (beforeSettlement !== undefined && afterSettlement !== undefined) {
-    const { phase: _beforePhase, after: beforeAfter, ...beforeInputs } = beforeSettlement;
-    const { phase: _afterPhase, after: afterAfter, ...afterInputs } = afterSettlement;
-    if (canonicalJsonStringify(beforeInputs) !== canonicalJsonStringify(afterInputs) || beforeAfter !== undefined && beforeAfter !== afterAfter) fail("profile-logout-settlement-input-changed");
+    assertSettlementInputsUnchanged(beforeSettlement, afterSettlement);
   }
 }
 

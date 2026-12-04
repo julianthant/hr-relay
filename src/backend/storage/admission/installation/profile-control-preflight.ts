@@ -144,13 +144,13 @@ export function preflightProfileFormats(control: string, workspace: string, stop
   }
   if (stoppedForward) { upgradeRestoreControl(control, locator); upgradeRegistryTimekeeperInitials(control, locator); upgradeSecurityKeyOnly(control, locator); }
   const marker = readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-  if (marker.schemaVersion === 10) assertBrowserFormats({ control, machine, locator }, stoppedForward, restoreOperationId);
-  reconcileProfileControl({ control, machine, locator }, marker.schemaVersion, stoppedForward);
+  if (marker.schemaVersion === 10) assertBrowserFormats({ control, machine, resolvedLocator: locator }, stoppedForward, restoreOperationId);
+  reconcileProfileControl({ control, machine, resolvedLocator: locator }, marker.schemaVersion, stoppedForward);
 }
 
-type ProfileControlPaths = Readonly<{ control: string; machine: string; locator: InstallationLocator }>;
+type ProfileControlPaths = Readonly<{ control: string; machine: string; resolvedLocator: InstallationLocator }>;
 
-function reconcileProfileControl({ control, machine, locator }: ProfileControlPaths, markerVersion: number, stoppedForward: boolean): void {
+function reconcileProfileControl({ control, machine, resolvedLocator: locator }: ProfileControlPaths, markerVersion: number, stoppedForward: boolean): void {
   const pending = join(control, "profile-control-upgrade.json");
   if (lstatMaybe(join(control, "device-recertification.json"))) fail("profile-control-upgrade-pending-conversion-unsupported");
   if (lstatMaybe(pending)) {

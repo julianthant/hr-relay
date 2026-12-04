@@ -94,7 +94,8 @@ export function assertProfileOperationFormats(machine: string): void {
   }
 }
 
-export function assertBrowserFormats({ control, machine, locator }: Readonly<{ control: string; machine: string; locator: InstallationLocator }>, stoppedForward: boolean, restoreOperationId?: string): void {
+export function assertBrowserFormats({ control, machine, resolvedLocator: locator }: Readonly<{ control: string; machine: string; resolvedLocator: InstallationLocator }>,
+  stoppedForward: boolean, restoreOperationId?: string): void {
   if (!stoppedForward && lstatMaybe(join(control, "browser-root-upgrade.json"))) fail("browser-root-upgrade-pending");
   const browsers = stoppedForward || restoreOperationId !== undefined ? parseStoppedBrowserRootUpgradeSource(readProfileEvidence(join(machine, "browser-roots.json"), z.unknown()))
     : readProfileEvidence(join(machine, "browser-roots.json"), BrowserRootsSchema);
