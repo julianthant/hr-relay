@@ -4,14 +4,13 @@ import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/ru
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
-import { workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
+import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertDelegationRetryUnwritten, currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
-import { parentRefreshAuthorization } from "../lifecycle/run-recovery.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
 import { RerunRefusedError } from "../start/rerun.js";
@@ -34,7 +33,8 @@ export function executeRetry(
   _now: string,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
-  if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID && finishedEmergencyContactFilingAncestors(repositories, current) !== undefined)
+  const filingAncestors = finishedEmergencyContactFilingAncestors(repositories, current);
+  if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID && filingAncestors !== undefined)
     reject(request, "policy-refused", "Emergency Contact filing Retry requires the local operator.");
   if (current.lifecycle.state === "parked-write") {
     reject(
@@ -72,9 +72,10 @@ export function executeRetry(
   let record: RunRecord;
   let children: readonly RunRecord[] = [];
   try {
-    if (current.envelope.parent !== undefined) {
+    if (current.envelope.parent !== undefined && filingAncestors === undefined) {
       const parent = repositories.runs.get(current.envelope.parent.runId);
-      const authorization = parentRefreshAuthorization({ resolveDescriptor: id => dependencies.descriptors.resolve(id) }, repositories, current);
+      const parentDescriptor = parent === undefined ? undefined : dependencies.descriptors.resolve(parent.envelope.workflow);
+      const authorization = parent === undefined || parentDescriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(parentDescriptor, parent);
       if (parent !== undefined && parent.lifecycle.state === "terminal" && authorization !== undefined
         && workflowDelegationAccounting(authorization, parent) !== undefined) {
         assertDelegationRetryUnwritten(repositories, current, descriptor);
@@ -272,13 +273,8 @@ function deleteTreeOrder(
         throw new Error(`run ${childRunId} appears twice in the dependency tree under ${root.envelope.runId}`);
       }
       visited.add(childRunId);
-      if (edges.length === 0) {
+      if (!edges.some(candidate => candidate.childRunId === childRunId)) {
         repositories.dependencies.lifecycleEdgeForChild(parent.envelope.runId, childRunId);
-      } else if (!edges.some((candidate) => candidate.childRunId === childRunId)) {
-        throw new Error(
-          `run ${childRunId} is a child of ${parent.envelope.runId} but has no dependency edge in authority; `
-          + "the tree is inconsistent, so nothing was deleted",
-        );
       }
       if (!isTerminalRunState(child.lifecycle)) {
         reject(

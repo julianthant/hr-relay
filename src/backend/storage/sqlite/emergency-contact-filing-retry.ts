@@ -127,7 +127,7 @@ function proveCitation(parent: Settlement, owner: Selected["group"]["invocation"
       && child.run.lifecycle.state === "terminal" && entry.lifecycle === child.run.lifecycle.outcome)) refuse("ancestor-citation-unproved");
 }
 
-function proveApprovalCommand(repositories: Repositories, approval: z.infer<typeof EmergencyContactMemberInputSchema>["approval"]) {
+function proveApprovalCommand(repositories: AuthorityRepositories, approval: z.infer<typeof EmergencyContactMemberInputSchema>["approval"]) {
   const gate = repositories.gateResults.get(`${approval.sourceRunId}:approve-records`);
   const command = repositories.commands.get(approval.snapshotId), audit = repositories.commandAudits.findByCommand(approval.snapshotId);
   if (command?.family !== "gate" || gate === undefined || !("commandId" in gate)
@@ -267,7 +267,7 @@ export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repos
   }
 }
 
-function appliedFilingRetryScope(repositories: Repositories, candidate: RunRecord, previous: RunRecord, dependencyId: string) {
+function appliedFilingRetryScope(repositories: AuthorityRepositories, candidate: RunRecord, previous: RunRecord, dependencyId: string) {
   const id = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: previous.envelope.runId });
   const audit = nativeAudit(repositories, id, "delegation-retry", candidate.envelope.runId);
   const retry = DelegationRetryRequestSchema.parse(audit.command.request);
