@@ -24,6 +24,7 @@ import { createDashboardReadHost, ReadLaneStartError } from "../../../../src/bac
 import { historyArchivePath } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { admitReadLane, openReadLane, prepareReadLaneStart, READ_LANE_OPEN_MODE } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
 import { LANE_READS_ENTRY, laneHistory, laneRunPage, laneSleep, laneSnapshotChanged, laneStuck, laneWrite } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -352,7 +353,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   const nativeRun = runRecordOf({ seed: 860, enqueuedAt: systemClock.now().toISOString() });
   database.authority.runs.enqueue(nativeRun);
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock }).emit(
-    runQueuedSpanEvent({ run: nativeRun, actorId: "local-operator", title: "Native after copy" }));
+    runQueuedSpanEvent({ run: nativeRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Native after copy" }));
 
   const history = database.dashboardHistory();
   const offset = history.timelineCursorOffset();
