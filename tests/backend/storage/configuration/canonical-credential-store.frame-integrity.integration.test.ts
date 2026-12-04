@@ -71,7 +71,8 @@ it("rechecks a replaced credential head before returning protected settings", as
     const replacement = Buffer.from(JSON.stringify({ ...head, mac }));
     writeFileSync(staged, replacement, { mode: 0o600, flag: "wx" });
 
-    const getPassword = FakeKeyringEntry.prototype.getPassword;
+    const { value: getPassword } = Object.getOwnPropertyDescriptors(FakeKeyringEntry.prototype).getPassword;
+    assert.ok(getPassword);
     const custody = vi.spyOn(FakeKeyringEntry.prototype, "getPassword").mockImplementationOnce(function (this: FakeKeyringEntry) {
       renameSync(staged, path);
       return getPassword.call(this);
