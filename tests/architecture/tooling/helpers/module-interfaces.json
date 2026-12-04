@@ -8,6 +8,59 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-files.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/root-ownership.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/fixed-layout-publication.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/lease-custody.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/locator-records.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/root-ownership.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-timeline-fold.ts"],
@@ -340,6 +393,7 @@
       "privateImporters": [
         "tests/architecture/logs/helpers/redaction-surface-audit.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/served-settings-audit.ts",
         "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",
         "tests/backend/assistant/plugins/registry.test.ts"
       ],
@@ -358,7 +412,7 @@
     {
       "folder": "tests/architecture/logs/helpers",
       "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
-      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/{!(surface-contract.ts|schema-leaves.ts|redacted-name-audit.ts),*/**}"],
       "privateImporters": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
       "frozenImports": []
     }
