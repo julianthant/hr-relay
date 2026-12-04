@@ -74,6 +74,7 @@ import {
 TransactionOutcomeSchema,
 WriteAttemptRecordSchema,
 WriteIntentRecordSchema,
+type TransactionOutcome,
 type WriteIntentRecord,
 } from "../../../rules/write-safety/write-safety.js";
 import {
@@ -111,37 +112,13 @@ function contractOf(node: RuntimeFlowNode): AnyTaskContract | undefined {
   return undefined;
 }
 
-// Transaction checkpoints wrap output and proof; resolve output paths inside that wrapper.
-interface TransactionOutcomeShape {
-  readonly disposition: "committed" | "already-present";
-  readonly proofSource: string;
-  readonly output: unknown;
-}
-
-function transactionOutcomeOf(record: RunCheckpointRecord): TransactionOutcomeShape {
-  const stored: unknown = record.output.value;
-  if (stored === null || typeof stored !== "object" || Array.isArray(stored)) {
-    throw new Error(`transaction checkpoint ${record.nodeId} does not store a transaction outcome object`);
-  }
-  const candidate = stored as Record<string, unknown>;
-  const { disposition, proofSource } = candidate;
-  if ((disposition !== "committed" && disposition !== "already-present") || typeof proofSource !== "string") {
-    throw new Error(
-      `transaction checkpoint ${record.nodeId} stores no closed disposition/proofSource pair; `
-      + "refusing to describe a write whose outcome is not recorded",
-    );
-  }
-  if (!("output" in candidate)) {
-    throw new Error(`transaction checkpoint ${record.nodeId} stores no commit-contract output`);
-  }
-  // Durable checkpoint values are schema-bound canonical data; graph scope holds parsed values.
-  const bound = SchemaBoundCanonicalValueSchema.parse(candidate.output);
-  return Object.freeze({ disposition, proofSource, output: bound.value });
+function transactionOutputValue(record: RunCheckpointRecord): unknown {
+  return SchemaBoundCanonicalValueSchema.parse(recordedTransactionOutcome(record).output).value;
 }
 
 function contractOutputOf(node: RuntimeFlowNode, record: RunCheckpointRecord): unknown {
   if (node.kind !== "transaction") return record.output.value;
-  return transactionOutcomeOf(record).output;
+  return transactionOutputValue(record);
 }
 
 function scopeOf(node: RuntimeFlowNode): EvidenceValueScope {
@@ -244,7 +221,7 @@ const NOT_RUN_SENTENCE: Record<TerminalNotRunReason, (id: string) => string> = {
   "operator-asserted": (id) => `node "${id}" did not run: the operator asserted its facts at start`,
 };
 
-function recordedTransactionOutcome(record: RunCheckpointRecord): z.infer<typeof TransactionOutcomeSchema> {
+function recordedTransactionOutcome(record: RunCheckpointRecord): TransactionOutcome {
   const parsed = TransactionOutcomeSchema.safeParse(record.output.value);
   if (!parsed.success) {
     throw new Error(
@@ -290,44 +267,66 @@ export function deriveActionWriteProof(input: Readonly<{
   return writeProofFromOutcome(commitContract.id, commitContract.writeSafety.completion.kind, outcome, intent);
 }
 
-function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"]): boolean {
+export class ReceiptWriteCompletionAuthorityUnavailableError extends Error {
+  constructor() {
+    super("receipt-write-completion-authority-unavailable");
+    this.name = "ReceiptWriteCompletionAuthorityUnavailableError";
+  }
+}
+
+function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"], outcome: TransactionOutcome): boolean {
   return intent.workflowId === envelope.workflow && intent.itemId === envelope.itemId
-    && (intent.status === "observed-present" || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
+    && (intent.status === "observed-present" || (intent.status === "committed" && outcome.proofSource === "durable-intent")
+      || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
 }
 
 function retainedWriteProof(input: {
   intent: WriteIntentRecord;
-  outcome: z.infer<typeof TransactionOutcomeSchema>;
+  outcome: TransactionOutcome;
   record: RunCheckpointRecord;
   envelope: RunRecord["envelope"];
   readConfirmedWrite: ReadConfirmedWrite | undefined;
   declaredCompletion?: ActionWriteProof["completion"];
 }): ActionWriteProof {
-  const { intent, outcome, record, envelope } = input;
-  if (!matchesReceiptWriteOwner(intent, envelope)) throw new Error("receipt-write-owner-conflict");
+  const { intent, outcome, record, envelope, declaredCompletion } = input;
+  if (!matchesReceiptWriteOwner(intent, envelope, outcome)) throw new Error("receipt-write-owner-conflict");
   if (intent.status === "observed-present" && outcome.disposition !== "already-present") throw new Error("receipt-write-proof-conflict");
   const durable = intent.status === "committed" ? intent.completionProof : intent.status === "observed-present" ? intent.observedProof : undefined;
   if (durable !== undefined && canonicalJsonStringify(durable) !== canonicalJsonStringify(outcome.proof)) {
     throw new Error("receipt-write-proof-conflict");
   }
-  let completion = input.declaredCompletion;
-  if (outcome.disposition === "committed") {
-    const publication = input.readConfirmedWrite?.(intent.writeIntentId);
-    if (publication === undefined) throw new Error("receipt-write-completion-authority-unavailable");
-    const { ledger } = publication;
-    if (intent.status !== "committed" || ledger.runId !== envelope.runId || ledger.traceId !== envelope.traceId
-      || ledger.writeIntentId !== intent.writeIntentId || ledger.intentGeneration !== intent.generation
-      || ledger.bindingProofDigest !== intent.bindingProofDigest || ledger.proofSource !== outcome.proofSource
-      || ledger.confirmedAt !== outcome.confirmedAt || canonicalJsonStringify(ledger.proof) !== canonicalJsonStringify(outcome.proof)
-      || canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(record)) throw new Error("receipt-write-publication-conflict");
-    completion = ledger.completionKind;
+  const publication = intent.status === "committed" && outcome.proofSource !== "live-probe"
+    ? input.readConfirmedWrite?.(intent.writeIntentId) : undefined;
+  if (publication === undefined) {
+    if (outcome.disposition === "committed" || declaredCompletion === undefined
+      || (intent.status === "committed" && (intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt))) {
+      throw new ReceiptWriteCompletionAuthorityUnavailableError();
+    }
+    return writeProofFromOutcome(intent.taskId, declaredCompletion, outcome, intent);
   }
-  if (completion === undefined) throw new Error("receipt-write-completion-authority-unavailable");
-  return writeProofFromOutcome(intent.taskId, completion, outcome, intent);
+  // A reused write's publication belongs to the intent that originally crossed the fence.
+  const { ledger, checkpoint } = publication;
+  const published = recordedTransactionOutcome(checkpoint);
+  if (intent.status !== "committed" || ledger.runId !== intent.runId || ledger.attempt !== intent.runAttempt
+    || ledger.workflowId !== intent.workflowId || ledger.itemId !== intent.itemId || ledger.system !== intent.system
+    || ledger.idempotencyKey !== intent.idempotencyKey || ledger.idempotencyKeyDigest !== intent.idempotencyKeyDigest
+    || ledger.writeIntentId !== intent.writeIntentId || ledger.intentGeneration !== intent.generation
+    || ledger.bindingProofDigest !== intent.bindingProofDigest || ledger.fencedAt !== intent.fencedAt
+    || ledger.confirmedAt !== intent.confirmedAt || (ledger.runId === envelope.runId && ledger.traceId !== envelope.traceId)) {
+    throw new Error("receipt-write-publication-conflict");
+  }
+  if (checkpoint.runId !== ledger.runId || checkpoint.attempt !== ledger.attempt || checkpoint.workflowId !== ledger.workflowId
+    || checkpoint.itemId !== ledger.itemId || checkpoint.writtenAt !== ledger.confirmedAt
+    || published.disposition !== "committed" || published.proofSource !== ledger.proofSource || published.confirmedAt !== ledger.confirmedAt
+    || canonicalJsonStringify(ledger.proof) !== canonicalJsonStringify(outcome.proof)
+    || canonicalJsonStringify(published.proof) !== canonicalJsonStringify(ledger.proof)
+    || (outcome.disposition === "committed" ? canonicalJsonStringify(checkpoint) !== canonicalJsonStringify(record)
+      : Date.parse(ledger.confirmedAt) > Date.parse(outcome.observedAt))) throw new Error("receipt-write-publication-conflict");
+  return writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
 }
 
 function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, actionId: string,
-  outcome: TransactionOutcomeShape, intent?: WriteIntentRecord): Decision[] {
+  outcome: TransactionOutcome, intent?: WriteIntentRecord): Decision[] {
   const evidence = [evidenceEntryRef(actionId)];
   const decisions: Decision[] = [{
     id: entryId("decision", `dedupe.${nodeId}`),
@@ -344,7 +343,7 @@ function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: str
 }
 
 function writeProofFromOutcome(taskId: WriteIntentRecord["taskId"], completion: ActionWriteProof["completion"],
-  outcome: z.infer<typeof TransactionOutcomeSchema>, intent: WriteIntentRecord): ActionWriteProof {
+  outcome: TransactionOutcome, intent: WriteIntentRecord): ActionWriteProof {
   const scope: EvidenceValueScope = { kind: "write-proof", taskId };
   return ActionWriteProofSchema.parse({
     system: intent.system,
@@ -782,17 +781,17 @@ function deriveReceipt(
         occurredAt,
       });
       const commitAction = commitActionOf({
-        id: entryId("action", `${id}.commit`),
-        taskId: contract.id,
-        occurredAt,
-        write,
+        id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, write,
       });
+      const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
       if (retained !== undefined && write !== undefined && (write.intent.status === "committed" || write.intent.status === "observed-present")) {
-        if (outcome.proof.schemaHash !== deriveSchemaHash(node.commit.uses.writeSafety.completion.proofSchema, "output")) {
-          assertRetainedReceiptDependencies(bindingInput, result);
-        }
+        const rule = node.commit.uses.writeSafety.completion;
+        const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
+        if (!sameRule) assertRetainedReceiptDependencies(bindingInput, result);
         commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
-          readConfirmedWrite: input.readConfirmedWrite, declaredCompletion: node.commit.uses.writeSafety.completion.kind });
+          readConfirmedWrite: input.readConfirmedWrite, ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
+      } else if (retained !== undefined && descriptorDrifted && outcome.disposition === "already-present") {
+        throw new ReceiptWriteCompletionAuthorityUnavailableError();
       } else {
         commitAction.proved = deriveActionWriteProof({
           ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
@@ -1261,7 +1260,7 @@ function checkHistoricalReceipt(input: {
       if (checked.warning !== undefined) expectedWarnings.push(checked.warning);
       remainingReuse.delete(reuse.id);
     }
-    const fields = evidenceLeaves(commit === undefined ? record.output.value : transactionOutcomeOf(record).output);
+    const fields = evidenceLeaves(commit === undefined ? record.output.value : transactionOutputValue(record));
     const asserted = record.assertion;
     const citations = fields.map(leaf => evidenceEntryRef(id("observation", `${nodeId}.${leaf.path}`)));
     if (marker.verdict !== (asserted === undefined ? "verified" : "present") || !same(marker.evidence, citations)) {
@@ -1322,11 +1321,12 @@ function checkHistoricalReceipt(input: {
       actions.delete(read.id);
     }
     if (commit !== undefined) {
-      const matching = writes.filter(({ intent }) => intent.taskId === commit.taskId && matchesReceiptWriteOwner(intent, envelope));
-      const write = matching[0], outcome = TransactionOutcomeSchema.parse(record.output.value);
-      const prepare = actions.get(id("action", `${nodeId}.prepare`)), proof = commit.proved;
+      const outcome = recordedTransactionOutcome(record);
+      const matching = writes.filter(({ intent }) => intent.taskId === commit.taskId && matchesReceiptWriteOwner(intent, envelope, outcome));
+      const write = matching[0], prepare = actions.get(id("action", `${nodeId}.prepare`));
+      if (write === undefined && outcome.disposition === "already-present") throw new ReceiptWriteCompletionAuthorityUnavailableError();
       if (matching.length !== 1 || write === undefined || prepare?.kind !== "prepare" || prepare.writeState !== "prepared"
-        || prepare.occurredAt !== record.writtenAt || proof === undefined) throw new Error("receipt-write-owner-conflict");
+        || prepare.occurredAt !== record.writtenAt || commit.proved === undefined) throw new Error("receipt-write-owner-conflict");
       const { intent } = write;
       const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, write });
       expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite: input.readConfirmedWrite });
