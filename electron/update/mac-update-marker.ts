@@ -57,7 +57,10 @@ export function macUpdateStartup(userData: string, readinessAddress?: string, ex
   if (marker === "missing") return readinessAddress === undefined ? "normal" : "blocked";
   if (marker === "invalid" || markerExpired(marker) || !helperIsAlive(marker.helperPid)) {
     rmSync(macUpdateMarkerPath(userData), { force: true });
-    if (marker !== "invalid") removeInterruptedStage(marker.update, executable);
+    if (marker !== "invalid") {
+      try { removeInterruptedStage(marker.update, executable); }
+      catch (error) { process.stderr.write(`Mac update stage cleanup failed: ${String(error)}\n`); }
+    }
     return "interrupted";
   }
   return readinessAddress?.split(":")[1] === marker.token ? "trial" : "blocked";

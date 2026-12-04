@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import fs from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { macBundleExecutable } from "../../../electron/update/mac-release.js";
 import { macUpdateMarkerPath, macUpdateStartup, MAC_UPDATE_INSTALL_WINDOW_MS } from "../../../electron/update/mac-update-marker.js";
 import { machineMonotonicMs, systemClock } from "../../../src/rules/time/clock.js";
@@ -82,6 +84,27 @@ it("preserves stages when an older marker has no recorded path", async () => {
 
   await expectRecovery();
   expect((await stat(directory)).isDirectory()).toBe(true);
+});
+
+it("continues startup and logs the error when removing the interrupted stage fails", async () => {
+  await mkdir(directory, { mode: 0o700 });
+  await mark({ startedAt: systemClock.nowMs() - MAC_UPDATE_INSTALL_WINDOW_MS });
+  const remove = fs.rmSync;
+  const removal = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+    if (path === directory) throw Object.assign(new Error("EBUSY: update stage is busy"), { code: "EBUSY" });
+    remove(path, options);
+  });
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  syncBuiltinESMExports();
+  try {
+    await expectRecovery();
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("EBUSY: update stage is busy"));
+    expect((await stat(directory)).isDirectory()).toBe(true);
+  } finally {
+    stderr.mockRestore();
+    removal.mockRestore();
+    syncBuiltinESMExports();
+  }
 });
 
 it("recovers across a reboot even when the helper PID has been reused", async () => {
