@@ -77,7 +77,7 @@ export const EXTRA_SQL = {
       run_references: 3, run_results: 8, run_search: 1, run_state_facts: 1, runs: 45, settings_snapshots: 4,
       write_attempts: 6, write_intents: 13,
     },
-    dynamic: "76b53a307b45c476e9fa3d000d097914b03931c5908d0c1766b524bed9e4f786",
+    dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
   },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
@@ -117,6 +117,7 @@ export const EXTRA_SQL = {
       command_audits: 6, commands: 8, deleted_runs: 2, run_checkpoints: 1, run_delegations: 1, run_failures: 1,
       run_results: 1, runs: 4, write_attempts: 3, write_intents: 3,
     },
+    dynamic: "0f92fa8f8566a93bbe93514d68010a2e5ffc128da6fe697748fdfa72b79c028b",
   },
   [`${SQLITE}authority-stopped-reads.ts`]: {
     reason: "Reads custody, settlement, and diagnostic evidence from isolated stopped snapshots.",
@@ -193,7 +194,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}log-database-reconcile.ts`]: {
     reason: "Replays owned state evidence, reconciles the archive, and prunes the two log sidecars.",
     tables: { debug_events: 2, deleted_runs: 2, expired_run_evidence: 4, log_position: 3, run_evidence: 1, runs: 1, timeline_events: 5 },
-    dynamic: "59b66cad875e34f77e580a754af58de7db76f9f1db573a11873b4c608c2f5889fd",
+    dynamic: "59b66cad875e34f77e580a754af58de7db76f9f1db573a11873b4c608c2f5889",
   },
   [`${SQLITE}migrations.ts`]: {
     reason: "Defines migration indexes from the reviewed index specifications.",
@@ -204,7 +205,7 @@ export const EXTRA_SQL = {
     tables: {
       command_audits: 1, commands: 2, deleted_runs: 2, diagnostic_snapshots: 1, run_checkpoints: 1, runs: 4,
     },
-    dynamic: "e34a264f55d10f2c6fddc5d91b27894e8db411b49a4703a8e986a8038de4141d",
+    dynamic: "3e5b5485646813fb810e95dada086a5bc249e097af56541cd8e5cc95fd47bb1b",
   },
   [`${SQLITE}notification-publications.ts`]: {
     reason: "Checks and settles retained notification publication state.",
@@ -222,7 +223,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}profile-local-databases.ts`]: {
     reason: "Reconciles log sidecars with authority and inspects login counts in the external Chromium database.",
     tables: { database_states: 4, logins: 1, runs: 1 },
-    dynamic: "adec3b98e6e781e57304629245269ff17a3b5ab442b86b02804a3f889987e225",
+    dynamic: "858a002db145f363a2586cbefc0b67c13aec5e0ef88a4a971d411ecd087c5210",
   },
   [`${SQLITE}restore-write-fences.ts`]: {
     reason: "Verifies that offline restore preserves required run, artifact, and write evidence.",
@@ -230,7 +231,7 @@ export const EXTRA_SQL = {
       artifacts: 1, deleted_runs: 1, exclusive_session_leases: 1, runs: 1, write_attempts: 1,
       write_intents: 1,
     },
-    dynamic: "b60a6b78942d227ff0de45845dc59df7faecb6e7aa5631351dc0a8b3af26ecd0",
+    dynamic: "ed3ea8514f24b2ceac112cb394e3fe7a06a53a936c8be5716808bd57e8cc78bc",
   },
   [`${SQLITE}run-record-row.ts`]: {
     reason: "Updates run rows with the existing optimistic version check.",
@@ -274,6 +275,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}timeline-repository.ts`]: {
     reason: "Reads committed timeline rows and verifies run and deletion custody.",
     tables: { authority_changes: 1, deleted_runs: 1, run_evidence: 3, timeline_events: 5 },
+    dynamic: "6459fc7ce3227376e938a93e09de8201379d02b1b4ef5c00f2a36d61cf5c2ebd",
   },
   [`${SQLITE}transaction-selection.ts`]: {
     reason: "Combines retained timeline and write-intent evidence for the selected transaction.",
