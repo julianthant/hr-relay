@@ -6,7 +6,7 @@ import { ExecutorSpanEventSchema, type ExecutorSpanEvent } from "../../../logs/s
 import { isOwnerLost, ownerLostRefusal, rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { BoundedTaskRecordBatch } from "../bounded-task.js";
-import type { WriteSequencerDependencies } from "../write-sequencer.js";
+import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import { aggregateSecondaryFailure } from "./write-failure.js";
 
 type StepPorts = Pick<WriteSequencerDependencies, "authority" | "clock" | "emitter" | "log">;

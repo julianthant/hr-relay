@@ -729,7 +729,20 @@ the bytes again before publication. Changed content, identity, permissions or an
 
 Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It refuses when current critical evidence or immutable identity cannot be inspected, or when a backup would weaken it; it never unions databases. Current runtime roots must match the admitted person.
 
-The one external control `journal.json` restore record (schema 3) binds source/stage/quarantine/manifest bytes, current canonical credential head, retained files and browser membership. Replacement advances the session epoch once, revokes old runtime authority and preserves the authenticated profile selection. Startup resumes only its exact interrupted prefix, verifies the original manifest and preserved evidence again, and retains an on-disk repair record with the backup time. Unknown prefixes remain held. No restore command or picker exists. Settled schema-6 control converts once under stopped exclusive custody to logical control 7 and marker 8, then to registry document 4 and marker 9; old physical completed-restore entries are checked during that conversion and removed from current control.
+The private `authority-restore-evidence.ts` validates the external control `journal.json` restore
+record (schema 3). The journal binds source, stage, quarantine and manifest bytes, the current
+canonical credential head, retained files and browser membership. `authority-restore-lease.ts`
+settles the exact held restore operation and retains an on-disk repair record with the backup time.
+Replacement advances the session epoch once, revokes old runtime authority and preserves the
+authenticated profile selection. Startup resumes only its exact interrupted prefix and verifies
+the original manifest and preserved evidence again. Unknown prefixes remain held. No restore
+command or picker exists.
+
+`profile-control-formats.ts` owns continuity formats and predecessor conversions.
+`profile-registry-evidence.ts` reads the logical registry and operation witnesses. Settled schema-6
+control converts once under stopped exclusive custody to logical control 7 and marker 8, then to
+registry document 4 and marker 9. The conversion checks old physical completed-restore entries and
+removes them from current control.
 
 ### Isolated library import
 

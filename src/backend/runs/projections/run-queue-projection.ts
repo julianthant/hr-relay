@@ -1,29 +1,18 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { buildActivityReport, failureStepOfTaskSpans, type ActivityReportRow } from "../queries/activity-analytics.js";
-import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
-import { workerPoolMember, type WorkerSlotRecord } from "../../../models/run/worker-slot.js";
+import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
+import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
-import { assertRunStateTimelineCompatible } from "../queries/run-timeline-compatibility.js";
 import { runStatePresentation } from "./run-state-presentation.js";
-import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { z } from "zod";
-import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
-import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
-  DashboardDayWireSchema,
-  WorkerCardUnavailableReasonSchema,
   QueueStatusSchema,
   type DashboardDayWire,
   type QueueSurfaceWire,
 } from "../../../models/dashboard/projection.js";
-import {
-  type ActivityLedgerBlock,
-  type ActivityReportWire,
-  type ActivityAssistantUsage,
-} from "../../../models/dashboard/activity.js";
+import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import { DashboardDayPatchSchema, QueueDayCountsSchema } from "../../../models/dashboard/subscription.js";
 import { RowRevisionSchema } from "../../../models/dashboard/primitives.js";
 import {
@@ -31,62 +20,34 @@ import {
   ProjectionCursorSchema,
   IsoInstantSchema,
   RunIdSchema,
-  WorkflowIdSchema,
   type Fingerprint,
   type BrowserSystemId,
   type IsoInstant,
   type RunId,
 } from "../../../rules/identity/ids.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
-import type { RunSummary } from "../../../models/run/summary.js";
 import type { SpanEventWire } from "../../../models/events/types.js";
-import { lastRunOf, workerCardOf, type WorkerCardWire } from "./worker-cards.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../storage/sqlite/dashboard-background-read-worker.js";
 import type { TimelineRepository } from "../../../models/events/timeline.js";
 import { readTimelineRecords, timelineSpanLocation } from "../../storage/events/timeline-reader.js";
-import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
+import { ProjectionDegradedError } from "../commands/refusals.js";
 import { RunTimelineFold, type ProjectedRunLogSnapshot, type RunFoldRecord } from "./run-timeline-fold.js";
-import { openQueueRowRead, servedWorkflowId, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
+import { readQueueActivity, type QueueActivityDeps } from "./run-queue-projection/projection-activity.js";
+import { buildQueueDay } from "./run-queue-projection/projection-day-builder.js";
+import { openQueueRowRead, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
 import { projectQueueRow } from "./run-queue-projection/projection-rows.js";
-import type { CheckQueueDaySources, QueueProjectionReadDeps, ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
+import type { CachedQueueDay, QueueDayPatch, RunQueueProjectionHealth } from "./run-queue-projection/projection-types.js";
 
 export type { ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
 export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
 
-type QueueDaySources = Exclude<Parameters<CheckQueueDaySources>[1], number | undefined>;
-
-interface CachedQueueDay {
-  wire: DashboardDayWire;
-  sources: QueueDaySources;
-  workerKey: string;
-  reusable: ReadonlySet<string>;
-  builtAt: number;
-  validUntil: number;
-  cursor: string;
-  refreshedRuns: Set<string>;
-}
-
-interface QueueDayPatch {
-  previous: CachedQueueDay;
-  affected: ReadonlySet<string>;
-  dayRunIds: readonly string[];
-  countDays: readonly string[];
-  sameWorkers: boolean;
-}
-
-export interface RunQueueProjectionDeps extends QueueProjectionReadDeps {
-  readonly assistantUsage?: (from: string, to: string, generatedAt: string) => ActivityAssistantUsage;
+export interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly timeline: TimelineRepository;
   readonly stateRoot: string;
-  readonly clock: Clock;
   readonly appVersion: string;
   /** One fingerprint over the registered descriptor set — ref workflow-model's skew tripwire. */
   readonly descriptorSetHash: Fingerprint;
-  // Activity write-ledger totals come from their separate durable authority, never inferred task spans.
-  readonly ledger: {
-    foldActivityRange(from: string, to: string): ActivityLedgerBlock;
-  };
   readonly scheduleRebuild?: (rebuild: () => void) => void;
   /** Builds the day on the navigation lane; without it the day is built here. */
   readonly dayLane?: DashboardDayLane;
@@ -200,11 +161,6 @@ export type RunQueueProjectionChange =
   | { readonly kind: "generation"; readonly cursor: ProjectionCursor }
   /** Runs whose timeline records an ingest folded, notes included, that no patch or snapshot of that ingest carried. */
   | { readonly kind: "runs"; readonly runIds: readonly RunId[]; readonly position: number };
-
-export interface RunQueueProjectionHealth {
-  readonly state: "live" | "degraded";
-  readonly lastError?: string;
-}
 
 interface CanonicalProjectionSnapshot {
   readonly runs: readonly RunRecord[];
@@ -641,48 +597,6 @@ export class RunQueueProjection {
     });
   }
 
-  #workerLastRun(claim: ReturnType<AuthorityRepositories["runStateFacts"]["lastClaim"]>,
-    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueRowRead): NonNullable<WorkerCardWire["lastRun"]> {
-    const read = claim === undefined ? undefined : readRun(claim.runId);
-    const run = read?.state === "present" && read.disposition === "live" ? read.run : undefined;
-    return lastRunOf({ claim: claim === undefined ? undefined : { runId: claim.runId, attempt: claim.attempt }, run,
-      steps: run === undefined ? [] : context.presentation(run).steps,
-      taskIdOf: (nodeId, spanPath) => run === undefined ? undefined : this.#taskIdOf(run, nodeId, spanPath) });
-  }
-
-  /** The task contract a span ran, read from the run's own descriptor version only. */
-  #taskIdOf(run: RunRecord, nodeId: string, spanPath: string): string | undefined {
-    const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion) return undefined;
-    const node = descriptorRuntimeNodes(descriptor).find(candidate => String(candidate.id) === nodeId);
-    if (node?.kind === "task") return String(node.uses.id);
-    if (node?.kind !== "transaction") return undefined;
-    const completion = node.commit.uses.writeSafety.completion;
-    const contract = { probe: node.commit.uses.writeSafety.idempotency.probe, prepare: node.prepare.uses, commit: node.commit.uses,
-      verify: completion.kind === "receipt" ? undefined : completion.verify }[spanPath.split("/")[2]?.split("#")[0] ?? ""];
-    return contract === undefined ? undefined : "id" in contract ? String(contract.id) : String(contract.taskId);
-  }
-
-  #workerTimeline(runId: string, surfaces: readonly QueueSurfaceWire[],
-    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueRowRead): NonNullable<WorkerCardWire["timeline"]> {
-    const read = readRun(runId);
-    if (read.state !== "present" || read.disposition !== "live") return { state: "unavailable", reason: "run-unavailable" };
-    const descriptor = this.#deps.descriptors.resolve(read.run.envelope.workflow);
-    if (descriptor !== undefined && (descriptor.version !== read.run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== read.run.envelope.contractFingerprint)) {
-      try {
-        assertRunStateTimelineCompatible(read.run, descriptor.timeline, this.#deps.authority,
-          context.presentation(read.run).steps);
-      } catch (error) {
-        if (error instanceof LogIdentityRefusedError) return { state: "unavailable", reason: "timeline-incompatible" };
-        throw error;
-      }
-    }
-    const surface = surfaces.find(candidate => candidate.runId === runId);
-    if (surface === undefined) return { state: "unavailable", reason: "run-not-in-day" };
-    return surface.pipeline.length === 0 ? { state: "unavailable", reason: "no-steps-recorded" } : { state: "present" };
-  }
-
   #canonicalSnapshot(): CanonicalProjectionSnapshot {
     const runs = listCanonicalRuns(this.#deps.reader, "live");
     return { runs, byId: new Map(runs.map((run) => [run.envelope.runId, run])), children: canonicalRunChildren(runs) };
@@ -839,15 +753,6 @@ export class RunQueueProjection {
     return fingerprint;
   }
 
-  /** Summary seeks and attempt history key on the stored workflow; served rows carry the neutral ID for retired workflows. */
-  #storedWorkflowId(context: QueueRowRead, surface: QueueSurfaceWire, patch: QueueDayPatch | undefined) {
-    if (surface.workflowUnavailable !== true) return surface.workflowId;
-    const stored = context.knownRun(surface.runId)?.envelope.workflow
-      ?? patch?.previous.sources.relationships.find(source => source.runId === surface.runId)?.workflowId;
-    if (stored === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
-    return WorkflowIdSchema.parse(stored);
-  }
-
   #surface(run: RunRecord, children: readonly RunRecord[], read: QueueRowRead): QueueSurfaceWire {
     return projectQueueRow({ run, children, read, deps: this.#deps }).surface;
   }
@@ -889,7 +794,9 @@ export class RunQueueProjection {
           patch = { previous, affected, dayRunIds: revision.dayRunIds, countDays: revision.countDays, sameWorkers };
         }
       }
-      const { wire, sources, reusable } = this.#buildDashboardDayWire(parsedDay, patch);
+      this.#dayBuilds += 1;
+      const { wire, sources, reusable } = buildQueueDay({ day: parsedDay, patch, deps: this.#deps,
+        stamp: () => ({ descriptorHash: this.#deps.descriptorSetHash, projectionGeneration: this.#generationValue, snapshotCursor: this.cursor() }) });
       if (revision === undefined || wire.workerAuthority.state === "unavailable" || wire.unavailableWorkerCards !== undefined) return { wire };
 
       const workerKey = this.#workerSurfaceKey(wire.workerAuthority.members);
@@ -1016,352 +923,8 @@ export class RunQueueProjection {
     }
   }
 
-  #selectedDaySurfaces(day: string, summaries: ServedSummaryQueries, context: QueueRowRead, patch?: QueueDayPatch): QueueSurfaceWire[] {
-    const surfaces: QueueSurfaceWire[] = [];
-    const readPage = (afterId: string | undefined, limit: number, workflow?: string) => {
-      const page = summaries.queue({ fromDay: day, toDay: day, topLevel: false, limit, workflow,
-        ...(afterId === undefined ? {} : { after: { localDay: day, runId: afterId } }) });
-      for (const summary of page.items) context.rememberParent(summary.runId, summary.parent);
-      for (const summary of page.items) {
-        if (summary.localDay !== day) throw new ProjectionDegradedError("queue-summary-day-mismatch");
-        const authority = context.readRun(summary.runId);
-        const children = summary.children.map(child => context.readRun(child.runId));
-        const surface = this.#surface(authority, children, context);
-        // A running run whose worker holds a Duo lease reads awaiting-approval; the stored summary cannot see the lease.
-        const duoWait = summary.status === "running" && surface.status === "awaiting-approval" && surface.operatorWait.state === "present";
-        if (surface.status !== summary.status && !duoWait) throw new ProjectionDegradedError("run-summary-status-stale");
-        surfaces.push(surface);
-      }
-      return page;
-    };
-
-    const fullDay = () => {
-      let afterId: string | undefined;
-      do { afterId = readPage(afterId, 500).next?.runId; } while (afterId !== undefined);
-      return surfaces;
-    };
-    if (patch === undefined || !patch.sameWorkers) return fullDay();
-
-    const selected = patch.dayRunIds.map(runId => ({
-      runId, workflowId: context.readRun(runId).envelope.workflow,
-    }));
-    const reusable = new Map<string, QueueSurfaceWire>();
-    for (const surface of patch.previous.wire.queueSurfaces) {
-      if (patch.affected.has(surface.runId) || searchPartitionDay(new Date(surface.startedAt)) !== day) continue;
-      selected.push({ runId: surface.runId, workflowId: this.#storedWorkflowId(context, surface, patch) });
-      if (patch.previous.reusable.has(surface.runId)) reusable.set(surface.runId, surface);
-    }
-    // The summary merger uses locale order and SQLite seeks in binary order.
-    selected.sort((a, b) => a.runId.localeCompare(b.runId));
-    if (selected.some((row, index) => index > 0 && selected[index - 1].runId > row.runId)) return fullDay();
-    for (const [workflow, rows] of Map.groupBy(selected, row => row.workflowId)) {
-      for (let start = 0; start < rows.length;) {
-        const cached = reusable.get(rows[start].runId);
-        if (cached !== undefined) {
-          surfaces.push(cached);
-          start += 1;
-          continue;
-        }
-        let end = start + 1;
-        while (end < rows.length && end - start < 500 && !reusable.has(rows[end].runId)) end += 1;
-        const page = readPage(rows[start - 1]?.runId, end - start, workflow);
-        if (page.items.length !== end - start || page.items.some((row, index) => row.runId !== rows[start + index].runId)) {
-          throw new ProjectionDegradedError("queue-summary-membership-mismatch");
-        }
-        start = end;
-      }
-    }
-    return surfaces.sort((a, b) => a.runId.localeCompare(b.runId));
-  }
-
-  #buildDashboardDayWire(parsedDay: string, patch?: QueueDayPatch): {
-    wire: DashboardDayWire; sources: Omit<QueueDaySources, "through" | "retryConfigFingerprint">; reusable: ReadonlySet<string>;
-  } {
-    this.#dayBuilds += 1;
-    const surfaces: QueueSurfaceWire[] = [];
-    let fixtureRuns: readonly RunRecord[] | undefined;
-    const monthPrefix = parsedDay.slice(0, 7);
-    const monthFrom = `${monthPrefix}-01`;
-    const monthEnd = new Date(`${monthFrom}T00:00:00.000Z`);
-    monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
-    const monthTo = monthEnd.toISOString().slice(0, 10);
-    const monthCounts = new Map<string, number>();
-    const summaries = this.#deps.reader.summaries;
-    let context: QueueRowRead;
-    if (summaries !== undefined) {
-      context = openQueueRowRead(this.#deps, { cacheReview: true });
-      for (const surface of this.#selectedDaySurfaces(parsedDay, summaries, context, patch)) surfaces.push(surface);
-      if (patch === undefined) {
-        for (const [day, count] of summaries.dayCounts(monthFrom, monthTo)) monthCounts.set(day, count);
-      } else {
-        for (const { day, count } of patch.previous.wire.monthCounts) monthCounts.set(day, count);
-        for (const day of patch.countDays) {
-          if (day < monthFrom || day > monthTo) continue;
-          const count = day === parsedDay ? surfaces.filter(isQueueTopLevel).length : summaries.dayCounts(day, day).get(day);
-          if (count === undefined || count === 0) monthCounts.delete(day);
-          else monthCounts.set(day, count);
-        }
-      }
-    } else {
-      // Explicit fixture-only compatibility. Production composition always supplies summaries.
-      const runs = listCanonicalRuns(this.#deps.reader, "live");
-      context = openQueueRowRead(this.#deps, { runs });
-      fixtureRuns = runs;
-      const children = canonicalRunChildren(runs);
-      for (const authority of runs) {
-        const rowDay = searchPartitionDay(new Date(authority.envelope.enqueuedAt));
-        if (rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: context.parentFact(authority) })) {
-          monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
-        }
-        if (rowDay !== parsedDay) continue;
-        surfaces.push(this.#surface(authority, children.get(authority.envelope.runId) ?? [], context));
-      }
-    }
-    const selectedDayIds = new Set(surfaces.map(surface => surface.runId));
-    const related = new Map<string, RunRecord>();
-    for (;;) {
-      const included = new Set(surfaces.map(surface => surface.runId));
-      const missing = [...new Set(surfaces.flatMap(surface => surface.surfaceKind === "operation" ? surface.memberRunIds : []))]
-        .filter(runId => !included.has(runId));
-      if (missing.length === 0) break;
-      this.#deps.reader.withRunTreeSnapshot(missing, runs => {
-        const children = canonicalRunChildren(runs);
-        for (const run of runs) context.rememberRun(run);
-        for (const runId of missing) {
-          const run = context.readRun(runId);
-          related.set(runId, run);
-          surfaces.push(this.#surface(run, children.get(runId) ?? [], context));
-        }
-      });
-    }
-    const itemKey = (workflowId: string, itemId: string) => JSON.stringify([workflowId, itemId]);
-    const visibleItems = new Map(surfaces.map(surface => [itemKey(this.#storedWorkflowId(context, surface, patch), surface.itemId),
-      { workflowId: this.#storedWorkflowId(context, surface, patch), itemId: surface.itemId }]));
-    const attempts = visibleItems.size === 0 ? [] : summaries === undefined ? fixtureRuns?.filter(candidate =>
-      searchPartitionDay(new Date(candidate.envelope.enqueuedAt)) === parsedDay)
-      : summaries.itemAttempts(parsedDay, [...visibleItems.values()]);
-    if (attempts === undefined) throw new ProjectionDegradedError("queue-attempt-history-unavailable");
-    const surfaceByRunId = new Map(surfaces.map(surface => [surface.runId, surface]));
-    const attemptHistory = [...attempts, ...related.values()].map(candidate => {
-      const envelope = candidate.envelope;
-      const surface = surfaceByRunId.get(envelope.runId);
-      const parent = surface?.parent === null || surface?.parent === undefined ? undefined : surfaceByRunId.get(surface.parent.runId);
-      const relatedMember = related.has(envelope.runId) && surface !== undefined && isQueueMember(surface)
-        && parent?.surfaceKind === "operation" && parent.memberRunIds.includes(envelope.runId);
-      if (surface === undefined || (!selectedDayIds.has(envelope.runId) && !relatedMember)
-        || (!relatedMember && searchPartitionDay(new Date(envelope.enqueuedAt)) !== parsedDay)
-        || surface.workflowId !== servedWorkflowId(this.#deps.descriptors, envelope.workflow) || surface.itemId !== envelope.itemId
-        || surface.attempt !== envelope.attempt || Number(surface.rowRevision) !== Number(candidate.version)) {
-        throw new ProjectionDegradedError("queue-attempt-history-membership-mismatch");
-      }
-      return { runId: surface.runId, startedAt: surface.startedAt, endedAt: surface.endedAt };
-    });
-    const priorityOrder = (priority: "interactive" | "bulk"): number => (priority === "interactive" ? 0 : 1);
-    surfaces.sort((a, b) => priorityOrder(a.priority) - priorityOrder(b.priority) || a.startedAt.localeCompare(b.startedAt) || a.runId.localeCompare(b.runId));
-
-
-    const countable = surfaces.filter(isQueueTopLevel);
-    const workflowCounts = new Map<string, number>();
-    const statusCounts = new Map<string, number>();
-
-    const workflowStatusCounts = new Map<string, Map<string, number>>();
-    for (const surface of countable) {
-      workflowCounts.set(surface.workflowId, (workflowCounts.get(surface.workflowId) ?? 0) + 1);
-      statusCounts.set(surface.status, (statusCounts.get(surface.status) ?? 0) + 1);
-      let byStatus = workflowStatusCounts.get(surface.workflowId);
-      if (byStatus === undefined) {
-        byStatus = new Map<string, number>();
-        workflowStatusCounts.set(surface.workflowId, byStatus);
-      }
-      byStatus.set(surface.status, (byStatus.get(surface.status) ?? 0) + 1);
-    }
-
-
-    let members: readonly WorkerSlotRecord[] | undefined;
-    const sharedRuns = new Set<string>();
-    const observedWorkers = new Set<string>();
-    const readSharedRun: RunQueueProjectionDeps["reader"]["read"] = runId => {
-      sharedRuns.add(runId);
-      return this.#deps.reader.read(runId);
-    };
-    let workerAuthority: DashboardDayWire["workerAuthority"];
-    const workerCards: DashboardDayWire["workerCards"] = [];
-    const unavailableWorkerCards: NonNullable<DashboardDayWire["unavailableWorkerCards"]> = [];
-    try {
-      // A retired workflow's standing slots and pools are stored authority this build cannot describe.
-      members = this.#deps.authority.listWorkerSlots?.().filter(member => member.retiredAt === null && this.#deps.descriptors.resolve(member.workflow) !== undefined);
-      const views = this.#deps.authority.workerMembers?.();
-      workerAuthority = members !== undefined && views !== undefined ? { state: "present", members: [...members] }
-        : { state: "unavailable", members: [...(members ?? [])], reason: "Worker membership is unavailable." };
-      const samples = new Set(this.#deps.authority.listSampleWorkerSlots?.() ?? []);
-      for (const member of [...members ?? [], ...samples]) {
-        if (views === undefined) continue;
-        // A card that cannot be built is served as unavailable; its siblings still render.
-        try {
-          const view = views.find(candidate => candidate.member.workerId === member.workerId);
-          const runId = view?.activity?.runId;
-          const showLastRun = runId === undefined && (view === undefined || view.state === "exited"
-            || view.state === "running" && (view.activity === undefined || view.activity.state === "idle"));
-          const claim = showLastRun ? this.#deps.authority.runStateFacts.lastClaim(member.workerId) : undefined;
-          if (showLastRun) observedWorkers.add(member.workerId);
-          const lastRun = showLastRun ? this.#workerLastRun(claim, readSharedRun, context) : undefined;
-          const timelineRunId = runId ?? (lastRun?.state === "present" ? lastRun.runId : undefined);
-          const workerRun = timelineRunId === undefined ? undefined : readSharedRun(timelineRunId);
-          const foldRevision = workerRun?.state === "present" ? context.presentation(workerRun.run).revision : 0;
-          workerCards.push(workerCardOf({ slot: member, view, foldRevision,
-            startupPending: !samples.has(member) && this.#deps.authority.workerStartupPending?.(member.workflow) === true,
-            ...(samples.has(member) ? { sample: true } : {}),
-            duoSystems: this.#deps.authority.heldDuoLeases?.(member.workerId).map(lease => lease.system),
-            writeInFlight: runId => this.#deps.authority.writeInFlight?.(runId) === true,
-            ...(lastRun === undefined ? {} : { lastRun }),
-            ...(timelineRunId !== undefined ? { timeline: this.#workerTimeline(timelineRunId, surfaces, readSharedRun, context) }
-              : lastRun?.state === "unavailable" && lastRun.reason === "run-unavailable" ? { timeline: { state: "unavailable", reason: "run-unavailable" } } : {}),
-            resolveRun: runId => {
-              const read = readSharedRun(runId);
-              return read.state === "present" && read.disposition === "live" ? read.run : undefined;
-            } }));
-        } catch (error) {
-          // A sample card is seeded data; one that cannot be built is a seed bug, never an unavailable member.
-          if (samples.has(member)) throw error;
-          const reason = WorkerCardUnavailableReasonSchema.safeParse(error instanceof Error ? error.message : undefined);
-          unavailableWorkerCards.push({ member: workerPoolMember(member), workerId: member.workerId,
-            availability: { state: "unavailable", reason: reason.success ? reason.data : "worker-card-unavailable" } });
-        }
-      }
-    } catch (error) {
-      workerAuthority = { state: "unavailable", members: [...(members ?? [])],
-        reason: error instanceof Error ? error.message : "Worker authority could not be verified." };
-    }
-
-    const wire = DashboardDayWireSchema.parse({
-      day: parsedDay,
-      descriptorHash: this.#deps.descriptorSetHash,
-      projectionGeneration: this.#generationValue,
-      snapshotCursor: this.cursor(),
-      monthCounts: [...monthCounts.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([value, count]) => ({ day: value, count })),
-      workflowCounts: [...workflowCounts.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([workflowId, count]) => ({
-          workflowId,
-          count,
-          statusCounts: [...(workflowStatusCounts.get(workflowId) ?? new Map<string, number>()).entries()]
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([statusKey, statusTotal]) => ({ status: statusKey, count: statusTotal })),
-        })),
-      statusCounts: [...statusCounts.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([statusKey, count]) => ({ status: statusKey, count })),
-      queueSurfaces: surfaces,
-      attemptHistory,
-      workerCards,
-      ...(unavailableWorkerCards.length === 0 ? {} : { unavailableWorkerCards }),
-      workerAuthority,
-
-      workerPools: this.#deps.authority.listWorkerPools().filter(pool => this.#deps.descriptors.resolve(pool.workflow) !== undefined).map((pool) => ({
-        workflowId: pool.workflow,
-        desiredWorkers: pool.desiredWorkers,
-        version: pool.version,
-        plannedBy: pool.plannedBy,
-        plannedAt: pool.plannedAt,
-      })),
-    });
-    const relationships = new Map<string, QueueDaySources["relationships"][number]>();
-    if (patch !== undefined) {
-      for (const source of patch.previous.sources.relationships) {
-        if (!patch.affected.has(source.runId)) relationships.set(source.runId, source);
-      }
-    }
-    for (const { envelope } of context.runs()) {
-      relationships.set(envelope.runId, { runId: envelope.runId, parentId: envelope.parent?.runId ?? null,
-        workflowId: envelope.workflow, itemId: envelope.itemId, day: searchPartitionDay(new Date(envelope.enqueuedAt)) });
-    }
-    const runIds = new Set([...relationships.keys(), ...sharedRuns]);
-    const reusable = new Set<string>();
-    for (const surface of surfaces) {
-      const run = context.knownRun(surface.runId);
-      if (run === undefined) {
-        if (patch?.previous.reusable.has(surface.runId)) reusable.add(surface.runId);
-      } else {
-        // Review and continuation rows can read retained evidence outside their run tree.
-        const review = this.#deps.descriptors.resolve(surface.workflowId)?.capabilities?.review === true
-          || run.envelope.continuation !== undefined || surface.surfaceKind === "operation" && surface.recordMembers !== undefined;
-        if (!review) reusable.add(surface.runId);
-      }
-      if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) continue;
-      for (const runId of surface.recordMembers.runIds) runIds.add(runId);
-      for (const member of surface.recordMembers.members) {
-        runIds.add(member.kind === "record" ? member.record.runId : member.ownerRunId);
-      }
-    }
-    return { wire, reusable, sources: { relationships: [...relationships.values()], runIds: [...runIds], workerIds: [...observedWorkers],
-      month: { from: monthFrom, to: monthTo, counts: wire.monthCounts } } };
-  }
-
-
   buildActivityReportWire(from: string, to: string): ActivityReportWire {
-    if (this.#deps.reader.summaries !== undefined) return this.#deps.reader.summaries.activity(from, to);
-    if (this.#health.state === "degraded") {
-      throw new ProjectionDegradedError(
-        `the run/queue projection is degraded and refuses to serve activity aggregates: ${this.#health.lastError ?? "unknown"}`,
-      );
-    }
-    const start = z.iso.date().parse(from);
-    const end = z.iso.date().parse(to);
-    if (start > end) throw new Error(`activity range ${start}..${end} ends before it starts`);
-
-    const activityRows: ActivityReportRow[] = [];
-    const people: RunSummary["person"][] = [];
-    const runs = listCanonicalRuns(this.#deps.reader, "live");
-    const context = openQueueRowRead(this.#deps, { runs });
-    const children = canonicalRunChildren(runs);
-    for (const authority of runs) {
-      const { envelope, lifecycle } = authority;
-      const { runId, workflow, enqueuedAt } = envelope;
-      const day = searchPartitionDay(new Date(enqueuedAt));
-      if (day < start || day > end) continue;
-
-      if (envelope.shape !== "operation" && workflow === "separations") {
-        people.push(this.#deps.authority.canonicalPerson?.(runId)
-          ?? { state: "unavailable", reason: "canonical-result-reader-unavailable" });
-      }
-      if (!isQueueTopLevel({ parent: context.parentFact(authority) })) continue;
-      const { surface, warningVerdict } = projectQueueRow({ run: authority, children: children.get(runId) ?? [], read: context, deps: this.#deps });
-      const durationMs = lifecycle.state === "terminal" && surface.endedAt.state === "present"
-        ? Math.max(0, Date.parse(surface.endedAt.value) - Date.parse(surface.startedAt))
-        : null;
-      const failureStep = surface.status === "failed"
-        ? failureStepOfTaskSpans(context.presentation(authority).steps, this.#deps.descriptors.resolve(workflow)?.timeline)
-        : undefined;
-      let terminal: ActivityReportRow["terminal"];
-      if (lifecycle.state === "terminal") {
-        terminal = { outcome: lifecycle.outcome };
-        if (lifecycle.failureId !== undefined) {
-          const failure = this.#deps.authority.getFailure(lifecycle.failureId);
-          if (failure === undefined) {
-            throw new Error(`run ${runId} settled failed against failure ${lifecycle.failureId}, which authority does not hold; `
-              + "refusing to report a failure breakdown with a hole in it");
-          }
-          terminal.failure = failure;
-        }
-      }
-      const completion = warningVerdict.kind === "present" ? "warnings"
-        : warningVerdict.kind === "none" ? "readBack" : "warningsUnknown";
-      activityRows.push({ day, enqueuedAt, workflowId: servedWorkflowId(this.#deps.descriptors, workflow), runId, parentRunId: envelope.parent?.runId ?? null,
-        status: surface.status, lifecycleState: lifecycle.state, durationMs, completion,
-        ...(terminal === undefined ? {} : { terminal }), ...(failureStep === undefined ? {} : { failureStep }) });
-    }
-
-    const generatedAt = this.#deps.clock.now().toISOString();
-    return buildActivityReport({
-      from: start, to: end, generatedAt, rows: activityRows, people, descriptors: this.#deps.descriptors,
-      assistantUsage: () => {
-        if (this.#deps.assistantUsage === undefined) throw new Error("assistant-usage-source-unavailable");
-        return this.#deps.assistantUsage(start, end, generatedAt);
-      },
-      ledger: () => this.#deps.ledger.foldActivityRange(start, end),
-    });
+    return readQueueActivity({ from, to, health: this.#health, deps: this.#deps });
   }
 }
 

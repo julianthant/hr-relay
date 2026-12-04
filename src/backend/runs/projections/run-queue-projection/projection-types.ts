@@ -1,5 +1,5 @@
 import type { ActivityReportWire } from "../../../../models/dashboard/activity.js";
-import type { QueueRecordMembers, QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import type { DashboardDayWire, QueueRecordMembers, QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunSessionRecord } from "../../../../models/run/session.js";
@@ -29,7 +29,7 @@ export interface ServedSummaryQueries {
   activity(from: string, to: string): ActivityReportWire;
 }
 
-export type CheckQueueDaySources = AuthorityDatabase["checkQueueDaySources"];
+type CheckQueueDaySources = AuthorityDatabase["checkQueueDaySources"];
 
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries };
@@ -83,4 +83,30 @@ export interface QueueProjectionReadDeps {
     groupedBatchLayout?: boolean;
   }> | undefined;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
+}
+
+export type QueueDaySources = Exclude<Parameters<CheckQueueDaySources>[1], number | undefined>;
+
+export interface RunQueueProjectionHealth {
+  readonly state: "live" | "degraded";
+  readonly lastError?: string;
+}
+
+export interface CachedQueueDay {
+  wire: DashboardDayWire;
+  sources: QueueDaySources;
+  workerKey: string;
+  reusable: ReadonlySet<string>;
+  builtAt: number;
+  validUntil: number;
+  cursor: string;
+  refreshedRuns: Set<string>;
+}
+
+export interface QueueDayPatch {
+  previous: CachedQueueDay;
+  affected: ReadonlySet<string>;
+  dayRunIds: readonly string[];
+  countDays: readonly string[];
+  sameWorkers: boolean;
 }
