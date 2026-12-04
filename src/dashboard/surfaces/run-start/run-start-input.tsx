@@ -64,7 +64,7 @@ export function RunStartInput({
       const draft = referenceDrafts[typeId];
       const sheetOptions = worksheetSources;
       const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
-      const sheets = library.catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, updatedAt: entry.updatedAt,
+      const sheets = library.catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned,
         worksheets: referenceSources.filter(source => source.libraryId === entry.libraryId).map(source => source.sheetName) }));
       return <RunSpreadsheets key={typeId} check={check !== undefined && checkSheets.length > 0 ? check : undefined} busy={library.catalogRefreshing || library.compatibility === undefined} locked={referencesLocked} catalogError={library.catalogError}
         onRefresh={() => void library.adapter.refreshCatalog()} inspectWorksheets={referencesOnly}
