@@ -226,6 +226,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/write-safety/` | `negative-settlement.ts` evaluates recovery probe evidence and owns the settlement schemas. `write-safety.ts` owns binding proofs, digests, and intent and attempt records. |
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
+| `src/workflow-kit/workflow-review-validation.ts` | Private review checks against the compiled descriptor and authored steps. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
 | `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/workflow-delegation.ts` | Private delegation target binding, child start-row checks, and delegation refresh authorization for workflow descriptors. |
