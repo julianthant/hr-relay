@@ -4,9 +4,7 @@ import type { EvidenceSchemaReader } from "../../../models/storage/evidence-sche
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { containsDryRunSample, DryRunSampleSchema } from "../../../models/workflow/dry-run.js";
 import { isFreshParkedWriteAbsence } from "../../../rules/write-safety/parked-resolution.js";
-import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
-import { valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
 import { transactionCheckpointProvenance } from "../../runs/provenance/task-provenance.js";
 import { decideDurableIntent } from "../policies/durable-intent.js";
@@ -40,14 +38,12 @@ import {
   WriteIntentIdSchema,
 } from "../../../rules/identity/ids.js";
 import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
-import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { RunRecordSchema } from "../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
-import { RecordedDataPointSchema } from "../../../rules/workflow/task-provenance.js";
-import type { RecordedDataPoint } from "../../../rules/workflow/task-provenance.js";
 import { assertMintedMutationCapability, mintMutationCapability } from "../../../workflow-kit/mutation-capability.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { currentBuildId } from "../build-id.js";
@@ -58,7 +54,6 @@ import {
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import {
   deriveIdempotencyKeyDigest,
-  deriveWriteAuthorityReason,
   deriveWriteBindingProofDigest,
   IdempotencyKeySchema,
   probeVerdictSchema,
@@ -81,7 +76,6 @@ import type { SessionNeed } from "../../../models/sessions/session.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import type { ExecutorSpanEvent, SpanEmitter } from "../../logs/span-emitter.js";
 import { ExecutorSpanEventSchema } from "../../logs/span-emitter.js";
-import { redactObservedDataPoints } from "../../logs/observed-data.js";
 import { requestedParkedWriteRecheck, WriteParkedError } from "../execution/run-execution-write.js";
 import type { WriteSequencer, WriteSequencerContext } from "../execution/run-execution-write.js";
 import {
@@ -92,7 +86,6 @@ import {
   taskCtx,
   taskIndexOf,
   type BoundedTaskInvocation,
-  type BoundedTaskRecordBatch,
 } from "./bounded-task.js";
 import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./idempotency-probe.js";
 import {
@@ -101,6 +94,15 @@ import {
   TRANSACTION_OUTCOME_SCHEMA_HASH,
   type CommitSettlementIdentity,
 } from "./write-sequencer/write-commit.js";
+import { createTransactionTaskSteps, type ProbeRole } from "./write-sequencer/transaction-task-steps.js";
+import {
+  aggregateSecondaryFailure,
+  authorityExceptionDetail,
+  authorityReason,
+  containsSchemaFailure,
+  failureMessage,
+  PostFenceWriteFailure,
+} from "./write-sequencer/write-failure.js";
 
 /* ── the mutation capability — this module is the SOLE minting point ──────── */
 
@@ -111,45 +113,6 @@ export { assertMintedMutationCapability as assertSequencerMintedMutationCapabili
 
 
 export { WriteParkedError };
-
-function authorityExceptionDetail(error: unknown): string {
-  const lines: string[] = [];
-  const append = (value: unknown, role: string, depth: number): void => {
-    if (depth > 8) {
-      lines.push(`${role}:depth-limit`);
-      return;
-    }
-    if (value instanceof AggregateError) {
-      lines.push(`${role}:${value.name}:${value.message}`);
-      value.errors.forEach((entry, index) => append(entry, `${role}.errors[${String(index)}]`, depth + 1));
-      if (value.cause !== undefined) append(value.cause, `${role}.cause`, depth + 1);
-      return;
-    }
-    if (value instanceof Error) {
-      lines.push(`${role}:${value.name}:${value.message}`);
-      if (value.cause !== undefined) append(value.cause, `${role}.cause`, depth + 1);
-      return;
-    }
-    lines.push(`${role}:non-error:${String(value)}`);
-  };
-  append(error, "primary", 0);
-  return lines.join("\n");
-}
-
-function authorityReason(
-  run: RunRecord,
-  code: WriteAuthorityReasonCode,
-  kind: WriteAuthorityReason["evidence"]["kind"],
-  evidence: unknown,
-): WriteAuthorityReason {
-  const detail = kind === "exception"
-    ? authorityExceptionDetail(evidence)
-    : canonicalJsonStringify(evidence);
-  const bindings = retainedRunProtectedBindings(run);
-  const safeDetail = bindings.length === 0 ? detail : canonicalJsonStringify({ protectedBindings: bindings,
-    evidence: kind === "exception" || kind === "session" ? "protected detail withheld" : valueFreeProtectedData(evidence, bindings) });
-  return deriveWriteAuthorityReason(code, kind, safeDetail);
-}
 
 /** The probe→fence budget elapsed: the staged page is discarded, nothing clicked. */
 export class StagedPageDiscardedError extends Error {
@@ -167,36 +130,6 @@ class FenceLostRaceError extends Error {
     super(`write fence lost the permanent-key race to intent ${existing.writeIntentId}`);
     this.name = "FenceLostRaceError";
     this.existing = existing;
-  }
-}
-
-/** Internal: a post-fence failure that must durably park before resurfacing. */
-class PostFenceWriteFailure extends Error {
-  readonly writeIntentId: string;
-  readonly generation: number;
-  readonly intentVersion: number;
-  readonly parkCode: WriteIntentParkCode;
-  readonly authorityReason: WriteAuthorityReason;
-  readonly operatorMessage: string;
-
-  constructor(input: Readonly<{
-    writeIntentId: string;
-    generation: number;
-    intentVersion: number;
-    parkCode: WriteIntentParkCode;
-    authorityReason: WriteAuthorityReason;
-    message: string;
-    operatorMessage?: string;
-    cause?: unknown;
-  }>) {
-    super(input.message, input.cause === undefined ? undefined : { cause: input.cause });
-    this.name = "PostFenceWriteFailure";
-    this.writeIntentId = input.writeIntentId;
-    this.generation = input.generation;
-    this.intentVersion = input.intentVersion;
-    this.parkCode = input.parkCode;
-    this.authorityReason = input.authorityReason;
-    this.operatorMessage = input.operatorMessage ?? input.message;
   }
 }
 
@@ -245,7 +178,7 @@ export interface WriteSequencerHooks {
   afterSequencedStep?(step: SequencedWriteCommitStep): void;
 }
 
-import { isOwnerLost, lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 
 export interface WriteSequencerDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
@@ -340,76 +273,19 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
   z.number().int().positive().parse(deps.taskDeadlineMs);
   const taskIndex = taskIndexOf(deps.stores);
   const instant = () => IsoInstantSchema.parse(deps.clock.now().toISOString());
+  const {
+    bufferCommitDiagnostics,
+    bufferTaskStep,
+    preserveTaskFailure,
+    reportDiagnosticFailure,
+    startTaskStep,
+    transactionTaskSpanPath,
+  } = createTransactionTaskSteps(deps);
 
   function requireTask(taskId: string, role: string): AnyTask {
     const task = taskIndex.get(taskId);
     if (task === undefined) throw new Error(`no store implements ${role} task ${taskId}`);
     return task;
-  }
-
-  type ProbeRole = "probe" | "reuse-probe";
-  type TransactionTaskRole = ProbeRole | "prepare" | "commit" | "verify";
-  type StepOutcome = "done" | "failed" | "cancelled";
-  type BufferedTaskLog = Readonly<{ level: keyof TaskLogger; message: string; fields?: Readonly<Record<string, string | number | boolean>> }>;
-
-  function reportDiagnosticFailure(context: WriteSequencerContext): void {
-    try {
-      if (context.onDiagnosticDeliveryFailure !== undefined) context.onDiagnosticDeliveryFailure();
-      else deps.log.warn("Transaction diagnostic delivery failed.", { nodeId: String(context.node.id) });
-    } catch { /* diagnostic health is non-authoritative */ }
-  }
-
-  const bufferTaskLog = (record: (entry: BufferedTaskLog) => void): TaskLogger => ({
-    debug(message, fields) { record({ level: "debug", message, ...(fields === undefined ? {} : { fields }) }); },
-    info(message, fields) { record({ level: "info", message, ...(fields === undefined ? {} : { fields }) }); },
-    warn(message, fields) { record({ level: "warn", message, ...(fields === undefined ? {} : { fields }) }); },
-  });
-
-  function transactionTaskSpanPath(context: WriteSequencerContext, role: TransactionTaskRole): string {
-    const base = `${TraceIdSchema.parse(context.run.envelope.traceId)}/${String(context.node.id)}`;
-    const generation = context.claim.claimGeneration;
-    if (context.node.commit.uses.id === "ucpath/save-emergency-contact" && (role === "probe" || role === "reuse-probe")) {
-      // Reserve two probe spans per claim: the initial read and the read of the winning Save.
-      const ordinal = BigInt(generation) * 2n - (role === "probe" ? 1n : 0n);
-      return `${base}/probe#${String(ordinal)}`;
-    }
-    return `${base}/${role}#${String(generation)}`;
-  }
-
-  function observedBatchEvent(
-    context: WriteSequencerContext,
-    role: TransactionTaskRole,
-    taskId: TaskId,
-    batch: BoundedTaskRecordBatch,
-  ): ExecutorSpanEvent {
-    const envelope = context.run.envelope;
-    const trace = TraceIdSchema.parse(envelope.traceId);
-    const execution = {
-      runId: envelope.runId,
-      traceId: trace,
-      attempt: envelope.attempt,
-      workflowId: context.descriptor.id,
-      nodeId: String(context.node.id),
-      taskId,
-    } as const;
-    const points: readonly RecordedDataPoint[] = Object.freeze(batch.points.map((point) =>
-      RecordedDataPointSchema.parse({ ...point, execution, recordedAt: batch.recordedAt })));
-    const spanPath = transactionTaskSpanPath(context, role);
-    const redacted = redactObservedDataPoints(taskId, points, { runInput: context.run.input, spanPath });
-    return ExecutorSpanEventSchema.parse({
-      t: "data.observed",
-      ts: batch.recordedAt,
-      workflow: context.descriptor.id,
-      runId: envelope.runId,
-      attempt: envelope.attempt,
-      traceId: trace,
-      spanPath,
-      parentSpanPath: trace,
-      nodeId: String(context.node.id),
-      taskId,
-      observedAt: batch.recordedAt,
-      points: redacted,
-    });
   }
 
   function resolvedInstanceFor(context: WriteSequencerContext, system: string): string {
@@ -531,116 +407,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       );
     }
     return PageStateIdSchema.parse(Reflect.get(prepareOutput, "stagedPageState"));
-  }
-
-  function recordTaskSpan(
-    context: WriteSequencerContext,
-    role: TransactionTaskRole,
-    outcome?: StepOutcome,
-  ): ExecutorSpanEvent {
-    const envelope = context.run.envelope;
-    const trace = TraceIdSchema.parse(envelope.traceId);
-    const spanPath = transactionTaskSpanPath(context, role);
-    const at = instant();
-    const identity = { attempt: envelope.attempt, execution: spanPath, at };
-    try {
-      deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
-        ? { kind: "step-started", ...identity, name: role }
-        : { kind: "step-finished", ...identity, outcome, notRunReason: null });
-    } catch (error) { throw ownerLostRefusal(error); }
-    return ExecutorSpanEventSchema.parse({
-      t: outcome === undefined ? "span.started" : "span.ended",
-      kind: "task",
-      ts: at,
-      workflow: context.descriptor.id,
-      runId: envelope.runId,
-      attempt: envelope.attempt,
-      traceId: trace,
-      spanPath,
-      parentSpanPath: trace,
-      ...(outcome === undefined ? { name: role } : { outcome }),
-    });
-  }
-
-  function startTaskStep(context: WriteSequencerContext, role: TransactionTaskRole) {
-    const start = recordTaskSpan(context, role);
-    let reportStartDeliveryFailure: (() => void) | undefined;
-    try { deps.emitter.emit(start); }
-    catch { reportStartDeliveryFailure = () => reportDiagnosticFailure(context); }
-    return (outcome: StepOutcome) => {
-      const end = recordTaskSpan(context, role, outcome);
-      reportStartDeliveryFailure?.();
-      return end;
-    };
-  }
-
-  function bufferTaskStep(context: WriteSequencerContext, role: TransactionTaskRole) {
-    const recordFinish = startTaskStep(context, role);
-    const deliveries: (() => void)[] = [];
-    const log = bufferTaskLog(entry => deliveries.push(() => deps.log[entry.level](entry.message, entry.fields)));
-    const observe = (taskId: TaskId, batch: BoundedTaskRecordBatch) => {
-      const event = observedBatchEvent(context, role, taskId, batch);
-      deliveries.push(() => deps.emitter.emit(event));
-    };
-    const finish = (outcome: StepOutcome) => {
-      const end = recordFinish(outcome);
-      for (const deliver of deliveries) {
-        try { deliver(); } catch { reportDiagnosticFailure(context); }
-      }
-      try { deps.emitter.emit(end); }
-      catch { reportDiagnosticFailure(context); }
-    };
-    return { log, observe, finish };
-  }
-
-  function failureMessage(error: unknown): string {
-    return error instanceof Error || error instanceof z.ZodError ? sanitizeDebugText(error.message) : "non-Error thrown";
-  }
-
-  function containsSchemaFailure(error: unknown): boolean {
-    if (error instanceof z.ZodError) return true;
-    if (error instanceof AggregateError) {
-      return error.errors.some((entry) => containsSchemaFailure(entry))
-        || (error.cause !== undefined && containsSchemaFailure(error.cause));
-    }
-    return error instanceof Error && error.cause !== undefined && containsSchemaFailure(error.cause);
-  }
-
-  function aggregateSecondaryFailure(
-    primary: unknown,
-    secondary: unknown,
-    label: string,
-  ): AggregateError {
-    return new AggregateError(
-      [primary, secondary],
-      `${label}: ${failureMessage(primary)}; secondary failure: ${failureMessage(secondary)}`,
-      { cause: primary },
-    );
-  }
-
-  /** Emit the failed (or, before the fence under a pending pause or stop, cancelled) terminal beat without replacing the task's primary failure. */
-  function preserveTaskFailure(
-    context: WriteSequencerContext,
-    role: TransactionTaskRole,
-    taskFailure: unknown,
-    finish: (outcome: StepOutcome) => void,
-  ): unknown {
-    rethrowIfOwnerLost(taskFailure);
-    try {
-      const current = role === "verify" ? undefined : deps.authority.authority.runs.get(context.run.envelope.runId);
-      const interrupted = current !== undefined
-        && (context.signal.aborted || current.pause?.state === "requested" || current.cancelRequested === true);
-      finish(interrupted ? "cancelled" : "failed");
-      return taskFailure;
-    } catch (spanFailure) {
-      // The closing fact's owner check saw the claim lost: that refusal passes on unchanged.
-      if (isOwnerLost(spanFailure)) return spanFailure;
-      return aggregateSecondaryFailure(
-        taskFailure,
-        spanFailure,
-        `${role} task and failed-span emission both failed`,
-      );
-    }
   }
 
   /** Beat ① live probe on a separate read lease. */
@@ -1770,9 +1536,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         retainedIntent = fenced;
 
         /* beat ⑤ — the external commit under the minted capability */
-        const bufferedCommitObservations: BoundedTaskRecordBatch[] = [];
-        const bufferedCommitLogs: BufferedTaskLog[] = [];
-        const commitLog = bufferTaskLog(entry => bufferedCommitLogs.push(entry));
+        const commitDiagnostics = bufferCommitDiagnostics(context, commitContract.id);
         let commitSettlement:
           | Readonly<{ state: "done"; raw: unknown }>
           | Readonly<{ state: "failed"; error: unknown }>;
@@ -1789,10 +1553,10 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
               assertProbeFresh();
               return runImpl({
                 input: commitInput,
-                ctx: { ...taskCtx(commitContract.id, innerSignal, recordData, commitLog), driver, mutation: capability },
+                ctx: { ...taskCtx(commitContract.id, innerSignal, recordData, commitDiagnostics.log), driver, mutation: capability },
               });
             },
-            (batch) => bufferedCommitObservations.push(batch),
+            commitDiagnostics.observe,
           );
         } catch (error) {
           commitEnd = recordCommitFinish("failed");
@@ -1822,11 +1586,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         let emissionFailure: Readonly<{ error: unknown }> | undefined;
         try {
           // Flush fallible observations only after commit callback settlement so recording cannot strand a fenced-but-unclicked write.
-          for (const entry of bufferedCommitLogs) deps.log[entry.level](entry.message, entry.fields);
-          deps.emitter.emit(deferredFenceEvent);
-          for (const batch of bufferedCommitObservations) {
-            deps.emitter.emit(observedBatchEvent(context, "commit", commitContract.id, batch));
-          }
+          commitDiagnostics.deliver(deferredFenceEvent);
         } catch (error) {
           emissionFailure = { error };
         }
