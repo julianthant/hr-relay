@@ -678,7 +678,7 @@
     "src/backend/runs/lifecycle/run-fan-out.ts": 1,
     "src/backend/runs/lifecycle/run-record-service.ts": 4,
     "src/backend/runs/notifications/observation.ts": 1,
-    "src/backend/runs/projections/run-queue-projection.ts": 4,
+    "src/backend/runs/projections/run-queue-projection.ts": 3,
     "src/backend/runs/projections/run-state-presentation.ts": 1,
     "src/backend/runs/provenance/evidence-receipt.ts": 8,
     "src/backend/runs/provenance/task-provenance.ts": 1,
