@@ -16,6 +16,12 @@ describe("scoped check plan", () => {
     expect([...audit.routes].filter(([, route]) => route === "whole").map(([code]) => code).sort()).toEqual(WHOLE_ROUTE);
   });
 
+  it("reports the run evidence schema probe as a bounded scan", () => {
+    expect(audit.scans).toContainEqual(expect.objectContaining({
+      table: "sqlite_schema", growth: "bounded", sql: expect.stringContaining("run_evidence"),
+    }));
+  });
+
   it("scans no growing table for any change kind it checks scoped", () => {
     const scoped = new Set([...audit.routes].filter(([, route]) => route === "scoped").map(([code]) => code));
     const growing = audit.scans.filter(scan => scan.growth === "GROWING" && scan.kinds.some(kind => scoped.has(kind)))
