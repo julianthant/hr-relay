@@ -19,7 +19,7 @@ import {
 } from "./native-browser.js";
 import { fitNativeWindow } from "./native-viewport.js";
 import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
-import { provisionWorkflowDuo } from "./workflow-duo-provider.js";
+import { provisionWorkflowDuo, workflowExtensionTabId } from "./workflow-duo-provider.js";
 
 type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
 interface Options {
@@ -75,11 +75,12 @@ class WorkflowChromium {
 
   async startDuo(page: Page, assertScope: () => void) {
     const native = this.#tabs.get(page);
-    if (native === undefined || !this.#options.config.features.duoWebAuthn) throw new DuoProvisioningError();
+    if (native?.tabId === undefined || !this.#options.config.features.duoWebAuthn) throw new DuoProvisioningError();
     return await provisionWorkflowDuo({
       config: this.#options.config, context: native.context, source: this.#options.duo,
       accountName: requireSecret("ucpathUserId", this.#options.secrets),
       assertOwner: assertScope, assertSigningScope: assertScope,
+      tabId: native.tabId,
     });
   }
 
@@ -111,7 +112,7 @@ export function workflowChromium(options: Options) {
   return new WorkflowChromium(options);
 }
 
-type NativeTab = Readonly<{ context: BrowserContext; pipe: CdpPipe; revision: number }>;
+type NativeTab = Readonly<{ context: BrowserContext; pipe: CdpPipe; revision: number; tabId?: number }>;
 interface LaunchState {
   readonly custody: BrowserRootLaunch;
   readonly mode: BrowserPresentationMode;
@@ -120,7 +121,7 @@ interface LaunchState {
 }
 
 async function openChromium(options: Options, state: LaunchState) {
-  const { custody, mode, profileDirectory, tabs } = state, { config } = options;
+  const { custody, mode, profileDirectory } = state, { config } = options;
   const extensionDirectory = join(profileDirectory, "relay-extension");
   let process: OwnedBrowserProcess | undefined, pipe: CdpPipe | undefined;
   let context: BrowserContext;
@@ -162,7 +163,7 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
       const page = await context.newPage();
       if (mode === "headed") await fitNativeWindow(page);
       else await page.setViewportSize({ width: config.display.screenWidth, height: config.display.screenHeight });
-      tabs.set(page, native);
+      tabs.set(page, config.features.duoWebAuthn ? { ...native, tabId: await workflowExtensionTabId(context, page, config) } : native);
       return page;
     },
     onDisconnect(callback: () => void) { context.on("close", callback); },

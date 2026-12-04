@@ -145,7 +145,8 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     const pipe = await browser.newBrowserCDPSession();
     await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
     await pipe.detach();
-    await installNativeSsoGuard(context);
+    // Shared-host workers install their own guard; its keys stay in the worker that submits credentials.
+    if (scoped === undefined) await installNativeSsoGuard(context);
     return context;
   })();
   const timedOut = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("DUO_SETUP_OPEN_FAILED")), timeoutMs); });

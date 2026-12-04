@@ -4,6 +4,7 @@ import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { BrowserSystemId, Fingerprint } from "../../../rules/identity/ids.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
+import { installNativeSsoGuard } from "../../systems/browser-shared/ucsd-sso-guard.js";
 import type { IpcRouter } from "../workers/worker-ipc-router.js";
 import { workerCdpCommand } from "./shared-cdp-pipe.js";
 import { BrowserHostResponse, WORKFLOW_BROWSER_PREFIX, type BrowserHostOperation, type BrowserHostRequest } from "./workflow-browser-messages.js";
@@ -42,7 +43,10 @@ class WorkflowBrowserConnection {
     return new Promise<Receipt>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
       try { this.#send({ kind: "workflow-browser-request", id, operation }); }
-      catch (error) { this.#pending.delete(id); reject(error); }
+      catch (error) {
+        this.#pending.delete(id);
+        reject(error instanceof Error ? error : new Error("Shared browser worker IPC send failed", { cause: error }));
+      }
       signal?.addEventListener("abort", abort, { once: true });
     }).finally(() => signal?.removeEventListener("abort", abort));
   }
@@ -113,6 +117,7 @@ async function attachBrowser(input: Readonly<{
     if (context === undefined || page === undefined || browser.contexts().length !== 1 || context.pages().length !== 1) {
       throw new Error("Shared browser attachment does not identify one tab");
     }
+    await installNativeSsoGuard(context);
     return Object.freeze({
       page, revision: receipt.revision,
       async close(closeTab: boolean) {

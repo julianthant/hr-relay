@@ -34,6 +34,8 @@ interface Scope {
   readonly disconnected: () => void;
   readonly cookieHost: () => string;
   readonly sessions: Map<string, string>;
+  /** Browser sessions the worker opened for page CDP sessions; filtered like the root. */
+  readonly browserSessions: Set<string>;
   readonly pending: Set<Promise<void>>;
   revoke?: Promise<void>;
 }
@@ -44,33 +46,43 @@ interface RoutedCommand {
   readonly params?: Command["params"];
 }
 
-function rootCommand(scope: Scope, command: Command): RoutedCommand {
-  const sessionId = scope.root;
-  const target = command.params?.targetId;
-  const ownsTarget = target === scope.targetId || [...scope.sessions.values()].includes(String(target));
-  switch (command.method) {
-    case "Target.setAutoAttach":
-      if (command.params?.autoAttach !== true) break;
-      return { sessionId, method: "Target.autoAttachRelated",
-        params: { targetId: scope.targetId, waitForDebuggerOnStart: command.params.waitForDebuggerOnStart === true } };
-    case "Target.getTargetInfo":
-      if (target !== undefined && !ownsTarget) break;
-      return { sessionId, method: command.method, params: { targetId: target ?? scope.targetId } };
-    case "Target.attachToTarget":
-    case "Browser.getWindowForTarget":
-      if (ownsTarget) return { ...command, sessionId };
-      break;
-    case "Target.detachFromTarget":
-      if (typeof command.params?.sessionId === "string" && scope.sessions.has(command.params.sessionId)) return { ...command, sessionId };
-      break;
-    case "Browser.getVersion":
-    case "Storage.getCookies": return { sessionId, method: command.method };
-  }
-  throw new Error("Shared browser refused an unscoped CDP command");
+const MAX_BROWSER_SESSIONS = 4;
+const Cookies = z.array(z.record(z.string(), JsonValueSchema));
+
+function ownsTarget(scope: Scope, target: unknown): boolean {
+  return typeof target === "string" && (target === scope.targetId || [...scope.sessions.values()].includes(target));
+}
+
+type RootRule = (scope: Scope, command: Command, via: string) => RoutedCommand | undefined;
+const owned: RootRule = (scope, command, via) => ownsTarget(scope, command.params?.targetId) ? { ...command, sessionId: via } : undefined;
+const plain: RootRule = (_scope, command, via) => ({ sessionId: via, method: command.method });
+const ROOT_RULES: Readonly<Record<string, RootRule>> = {
+  "Target.setAutoAttach": (scope, command, via) => via !== scope.root || command.params?.autoAttach !== true ? undefined
+    : { sessionId: via, method: "Target.autoAttachRelated",
+      params: { targetId: scope.targetId, waitForDebuggerOnStart: command.params.waitForDebuggerOnStart === true } },
+  "Target.getTargetInfo": (scope, command, via) => {
+    const target = command.params?.targetId;
+    return target === undefined || ownsTarget(scope, target) ? { sessionId: via, method: command.method, params: { targetId: target ?? scope.targetId } } : undefined;
+  },
+  "Target.attachToTarget": owned,
+  "Browser.getWindowForTarget": owned,
+  "Target.detachFromTarget": (scope, command, via) => {
+    const session = command.params?.sessionId;
+    return typeof session === "string" && scope.sessions.has(session) ? { ...command, sessionId: via } : undefined;
+  },
+  "Browser.getVersion": plain,
+  "Storage.getCookies": plain,
+};
+
+function rootCommand(scope: Scope, command: Command, via: string): RoutedCommand {
+  const routed = Object.hasOwn(ROOT_RULES, command.method) ? ROOT_RULES[command.method]?.(scope, command, via) : undefined;
+  if (routed === undefined) throw new Error("Shared browser refused an unscoped CDP command");
+  return routed;
 }
 
 function scopedCommand(scope: Scope, command: Command): RoutedCommand {
-  if (command.sessionId === undefined) return rootCommand(scope, command);
+  if (command.sessionId === undefined) return rootCommand(scope, command, scope.root);
+  if (scope.browserSessions.has(command.sessionId)) return rootCommand(scope, command, command.sessionId);
   if (!scope.sessions.has(command.sessionId)) throw new Error("Shared browser CDP session is unavailable");
   if (command.method === "Target.setAutoAttach") return command;
   if (command.method === "Target.detachFromTarget" && typeof command.params?.sessionId === "string"
@@ -79,6 +91,14 @@ function scopedCommand(scope: Scope, command: Command): RoutedCommand {
     throw new Error("Shared browser refused a browser-wide CDP command");
   }
   return command;
+}
+
+function visibleCookies(cookieHost: string, cookies: unknown) {
+  return Cookies.parse(cookies).filter(cookie => {
+    if (typeof cookie.domain !== "string") return false;
+    const domain = cookie.domain.replace(/^\./u, "");
+    return cookieHost === domain || cookieHost.endsWith("." + domain);
+  });
 }
 
 class SharedCdpPipe {
@@ -113,7 +133,10 @@ class SharedCdpPipe {
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
       try { this.#upstream.send({ ...command, id }); }
-      catch (error) { this.#pending.delete(id); reject(error); }
+      catch (error) {
+        this.#pending.delete(id);
+        reject(error instanceof Error ? error : new Error("Shared browser CDP send failed", { cause: error }));
+      }
     });
   }
 
@@ -147,7 +170,8 @@ class SharedCdpPipe {
 
   #observeAttach(scope: Scope, message: Message): void {
     const attached = Attached.parse(message.params), target = attached.targetInfo;
-    if (message.sessionId === scope.root && target.targetId !== scope.targetId
+    const viaBrowser = message.sessionId === scope.root || scope.browserSessions.has(message.sessionId ?? "");
+    if (viaBrowser && target.targetId !== scope.targetId
       && (target.openerId === undefined || ![...scope.sessions.values()].includes(target.openerId))) {
       void this.#refuseAttach(scope, attached).catch(() => scope.disconnected());
       return;
@@ -169,18 +193,21 @@ class SharedCdpPipe {
     scope.sessions.delete(sessionId);
   }
 
+  async #openBrowserSession(scope: Scope): Promise<Message> {
+    if (scope.browserSessions.size >= MAX_BROWSER_SESSIONS) throw new Error("Shared browser CDP session limit reached");
+    const { sessionId } = Session.parse((await this.#request({ method: "Target.attachToBrowserTarget" })).result);
+    scope.browserSessions.add(sessionId);
+    this.#ownedSessions.set(sessionId, scope);
+    return { result: { sessionId } };
+  }
+
   async #dispatch(scope: Scope, command: Command): Promise<void> {
     const address = command.sessionId === undefined ? { id: command.id } : { id: command.id, sessionId: command.sessionId };
     try {
-      const response = await this.#request(scopedCommand(scope, command));
+      const response = command.sessionId === undefined && command.method === "Target.attachToBrowserTarget"
+        ? await this.#openBrowserSession(scope) : await this.#request(scopedCommand(scope, command));
       if (command.method === "Storage.getCookies" && response.result !== undefined) {
-        const cookieHost = scope.cookieHost(), cookies = response.result.cookies;
-        if (!Array.isArray(cookies)) throw new Error("Shared browser returned invalid cookie data");
-        response.result = { cookies: cookies.filter(cookie => {
-          if (cookie === null || typeof cookie !== "object" || Array.isArray(cookie) || typeof cookie.domain !== "string") return false;
-          const domain = cookie.domain.replace(/^\./u, "");
-          return cookieHost === domain || cookieHost.endsWith("." + domain);
-        }) };
+        response.result = { cookies: visibleCookies(scope.cookieHost(), response.result.cookies) };
       }
       const { sessionId: _nativeSession, ...reply } = response;
       this.#deliver(scope, { ...reply, ...address });
@@ -193,18 +220,19 @@ class SharedCdpPipe {
   async #revoke(scope: Scope): Promise<void> {
     await Promise.all(scope.pending);
     if (!this.#closed) {
-      const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId: scope.root } });
-      if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
+      for (const sessionId of [...scope.browserSessions, scope.root]) {
+        const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
+        if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
+      }
     }
     this.#scopes.delete(scope.root);
-    this.#ownedSessions.delete(scope.root);
-    for (const session of scope.sessions.keys()) this.#ownedSessions.delete(session);
+    for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
   }
 
   async attach(input: Readonly<{ targetId: string; cookieHost(): string; deliver(message: object): void; disconnected(): void }>) {
     const response = await this.#request({ method: "Target.attachToBrowserTarget" });
     const { sessionId: root } = Session.parse(response.result);
-    const scope: Scope = { ...input, root, sessions: new Map(), pending: new Set() };
+    const scope: Scope = { ...input, root, sessions: new Map(), browserSessions: new Set(), pending: new Set() };
     this.#scopes.set(root, scope);
     this.#ownedSessions.set(root, scope);
     return Object.freeze({

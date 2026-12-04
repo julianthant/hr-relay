@@ -357,7 +357,11 @@ transaction check is separate from authentication and browser reuse.
 The dashboard starts bundled Chromium on demand in a persistent workflow profile. A worker attaches
 over its parent IPC channel and receives CDP access to its system's tab. A second UCPath attachment
 waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
-broker checks the durable ceremony lease against the attached worker, system and generation.
+broker checks the durable ceremony lease against the attached worker, system and generation, and
+accepts Duo requests only from the native tab the host identified when it opened that tab. Each
+worker installs the UCSD sign-in form guard on its own attachment, so the guard keys stay in the
+worker that submits credentials. A worker's page CDP sessions use browser sessions filtered to its
+tab; the shared Chromium exposes no browser-wide endpoint.
 
 Run settlement detaches the worker after its browser operations settle. For a healthy tab the
 host preserves its authenticated state. An OnBase release also proves page closure before releasing
