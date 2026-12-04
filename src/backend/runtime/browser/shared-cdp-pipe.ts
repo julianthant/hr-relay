@@ -222,11 +222,9 @@ class SharedCdpPipe {
   async #revoke(scope: Scope): Promise<void> {
     await Promise.all(scope.pending);
     try {
-      if (!this.#closed) {
-        for (const sessionId of [...scope.browserSessions, scope.root]) {
-          const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
-          if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
-        }
+      for (const sessionId of this.#closed ? [] : [...scope.browserSessions, scope.root]) {
+        const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
+        if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
       }
     } finally {
       this.#scopes.delete(scope.root);

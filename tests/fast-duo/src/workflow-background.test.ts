@@ -123,7 +123,7 @@ describe("credential-free workflow broker", () => {
     const second = await w.worker.next(); assert.ok(second);
     assert.notEqual(first.id, second.id);
     assert.equal(second.request.requestId, next.request.requestId);
-    await w.worker.reply(second.id, { ok: true, value: { signature: "new" } });
+    await w.worker.reply(second.id, { ok: true, value: { ok: true, signature: "new" } });
     assert.deepEqual(await result, { ok: true, signature: "new" });
     w.worker.stop();
   });

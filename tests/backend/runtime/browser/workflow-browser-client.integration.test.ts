@@ -10,9 +10,10 @@ import { createSharedCdpPipe, workerCdpCommand } from "../../../../src/backend/r
 import { BrowserHostRequest, BrowserHostResponse } from "../../../../src/backend/runtime/browser/workflow-browser-messages.js";
 import { installNativeSsoGuard } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { submitPinnedUcsdSsoCredentials } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
+import { LISTED_SSO } from "../../../support/fixtures/sign-in-refusal-probes.js";
 import { scaledMs } from "../../../support/time-scale.js";
 
-const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
+const SSO = LISTED_SSO;
 const PASSWORD = `synthetic-password-${randomUUID()}`;
 const FORM = `<form action="${SSO}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;
 
@@ -56,7 +57,7 @@ it("submits the guarded login through worker IPC without the password reaching l
         const response = BrowserHostResponse.parse(frame({ kind: "workflow-browser-message", attachment, message }));
         if (response.kind !== "workflow-browser-message") return;
         const error = response.message["error"];
-        if (typeof error === "object" && error !== null && "message" in error) refusals.push(String(error.message));
+        if (error !== undefined) refusals.push(JSON.stringify(error));
         transport.onmessage?.(response.message);
       },
       disconnected: () => transport.onclose?.() });
