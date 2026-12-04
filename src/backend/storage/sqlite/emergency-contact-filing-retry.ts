@@ -262,9 +262,11 @@ export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repos
 }
 
 export function authenticateFinishedEmergencyContactFilingRetry(repositories: AuthorityRepositories, candidate: RunRecord): Scope | undefined {
+  if (candidate.envelope.retryOf === undefined || candidate.envelope.continuation !== undefined) return;
   const ancestors = finishedEmergencyContactFilingAncestors(repositories, candidate);
-  if (ancestors?.member.lifecycle.state !== "terminal" || ancestors.root.lifecycle.state !== "terminal"
-    || candidate.envelope.retryOf === undefined || !live(repositories, candidate)) return;
+  if (ancestors === undefined) return;
+  if (ancestors.member.lifecycle.state !== "terminal" || ancestors.root.lifecycle.state !== "terminal"
+    || !live(repositories, candidate)) refuse("candidate-ancestry-unproved");
   const { manifest, invocation, member } = selection(repositories, ancestors.member, candidate, "onbase-filing");
   if (member.child.envelope.runId !== candidate.envelope.runId) refuse("slot-changed");
   const previous = repositories.runs.get(candidate.envelope.retryOf);

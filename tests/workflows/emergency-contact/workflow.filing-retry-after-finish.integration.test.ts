@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
@@ -36,6 +37,18 @@ function ancestorEvidence(runs: readonly RunRecord[]) {
     authority.runs.get(runId) ?? null, authority.runResults.getInitialSettlement(runId) ?? null,
     authority.evidenceReceipts.findByRun(runId) ?? null,
   ]));
+}
+
+function removeSaveCheckpoint(path: string, member: RunRecord) {
+  using raw = new DatabaseSync(path);
+  const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'run_checkpoints_owner_delete'").get()?.sql;
+  assert.equal(typeof trigger, "string");
+  raw.exec("BEGIN; DROP TRIGGER run_checkpoints_owner_delete");
+  const removed = raw.prepare("DELETE FROM run_checkpoints WHERE run_id = ? AND node_id = 'contact-preview'")
+    .run(member.envelope.runId);
+  assert.equal(Number(removed.changes), 1);
+  raw.exec(String(trigger));
+  raw.exec("COMMIT");
 }
 
 describe("Stop while a joined filing is held", () => {
@@ -83,6 +96,47 @@ describe("Stop while a joined filing is held", () => {
     }, descriptor), /delegation-retry-source-unavailable/u);
     assert.deepEqual(f.database.authority.runs.listChildren(member.envelope.runId).map(run => run.envelope.runId), [filing.envelope.runId]);
     assert.equal(available(filing), true);
+  });
+
+  it("refuses a settled filing whose member no longer has its verified Save checkpoint", () => {
+    const { member, filing } = stoppedAncestors();
+    removeSaveCheckpoint(f.path, member);
+    assert.equal(available(filing), false);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
+    assert.equal(f.database.authority.runs.listChildren(member.envelope.runId).length, 1);
+    assert.equal(f.filing.imports(), 0);
+  });
+
+  it("leaves a queued filing visible when its retained Save proof disappears before cold claim", async () => {
+    const { member, filing } = stoppedAncestors();
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    const successor = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(successor);
+    const snapshot = await f.snapshot();
+    await world.cleanup();
+    f = await world.reopenTemplate(snapshot, options);
+    removeSaveCheckpoint(f.path, member);
+    await assert.rejects(f.raw.step(f.parentRun, signal()),
+      (error: unknown) => error instanceof Error && error.cause instanceof Error
+        && /finished-emergency-contact-filing-save-unproved|delegation-scope-checkpoint/u.test(error.cause.message));
+    assert.equal(f.current(successor.envelope.runId).lifecycle.state, "queued");
+    assert.equal(f.filing.imports(), 0);
+  });
+
+  it("holds an UNKNOWN Import on the scoped attempt and refuses a second Retry or Stop", async () => {
+    const { root, member, filing } = stoppedAncestors();
+    const before = ancestorEvidence([root, member]);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    f.filing.next.page.lostClick = true;
+    const stepped = await f.raw.step(f.parentRun, signal());
+    const current = f.current(stepped.run.envelope.runId);
+    assert.equal(current.lifecycle.state, "parked-write");
+    assert.equal(current.envelope.retryOf, filing.envelope.runId);
+    assert.equal(available(current), false);
+    assert.equal(f.canonical.kernel.execute(command(current)).state, "rejected");
+    assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "rejected");
+    assert.equal(f.filing.imports(), 1);
+    assert.equal(ancestorEvidence([root, member]), before);
   });
 
   it.each([false, true])("stops the current filing at its own Import boundary (fenced: %s)", async fenced => {
