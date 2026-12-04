@@ -899,7 +899,7 @@ function resolveDelegationRetry(repositories: AuthorityRepositories, manifest: D
       || next === undefined || next.envelope.runId === child.envelope.runId || history.includes(next.envelope.runId)
       || next.envelope.attempt !== retry.replacementAttempt || lifecycleRequest.appVersion !== next.appVersion
       || lifecycleRequest.runtimeConfig.configFingerprint !== next.envelope.configFingerprint) throw new Error("delegation-retry-binding-mismatch");
-    if ((retry.scope === undefined) !== (next.envelope.continuation !== undefined)) throw new Error("delegation-retry-scope-continuation-mismatch");
+    if (retry.scope !== undefined && next.envelope.continuation !== undefined) throw new Error("delegation-retry-scope-continuation-mismatch");
     assertDelegationReplacement(repositories, original, child, next);
     child = next; history.push(next.envelope.runId);
   }

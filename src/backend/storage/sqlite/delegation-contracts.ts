@@ -68,7 +68,8 @@ export const FinishedEmergencyContactFilingScopeSchema = z.strictObject({
   kind: z.literal("finishedEmergencyContactFiling"),
   root: FilingSettlementAnchorSchema, member: FilingSettlementAnchorSchema,
   originalFailure: FilingSettlementAnchorSchema, source: FilingSettlementAnchorSchema,
-  save: z.strictObject({ checkpointDigest: FingerprintSchema, claimGeneration: PositiveIntSchema,
+  save: z.strictObject({ checkpoint: z.strictObject({ runId: RunIdSchema, workflowId: WorkflowIdSchema,
+    itemId: ItemIdSchema, nodeId: NodeIdSchema, attempt: PositiveIntSchema, claimGeneration: PositiveIntSchema, digest: FingerprintSchema }),
     intentId: WriteIntentIdSchema, attemptId: WriteAttemptIdSchema, bindingDigest: FingerprintSchema }),
 });
 

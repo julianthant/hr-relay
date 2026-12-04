@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
+import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 
 const world = createEmergencyContactRetryWorld();
@@ -10,14 +14,6 @@ const options = { failures: 0, filingFailures: 1 };
 type Fixture = Awaited<ReturnType<typeof world.reopenTemplate>>;
 let template: Awaited<ReturnType<typeof world.prepareTemplate>>;
 let f: Fixture;
-beforeAll(async () => {
-  template = await world.prepareTemplate(options);
-  await world.cleanup();
-});
-beforeEach(async () => { f = await world.reopenTemplate(template, options); });
-afterEach(world.cleanup);
-afterAll(world.releaseSources);
-
 const signal = () => new AbortController().signal;
 const command = (run: RunRecord) => f.runCommand("retry", f.current(run.envelope.runId));
 const available = (run: RunRecord) => aggregateMemberRetryAvailable(f.database.authority, f.canonical.lifecycle,
@@ -42,21 +38,119 @@ function ancestorEvidence(runs: readonly RunRecord[]) {
   ]));
 }
 
-it("retries an authentic pre-Import failure after Stop without changing either ancestor", async () => {
-  const { root, member, filing } = stoppedAncestors();
-  for (const run of [root, member]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
-  const before = ancestorEvidence([root, member]);
-  assert.equal(available(filing), true);
-  const retry = command(filing);
-  assert.equal(f.canonical.kernel.execute(retry).state, "applied");
-  assert.equal(f.canonical.kernel.execute(retry).state, "already-applied");
-  assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
-  assert.equal(available(filing), false);
+describe("Stop while a joined filing is held", () => {
+  beforeAll(async () => {
+    template = await world.prepareTemplate(options);
+    await world.cleanup();
+  });
+  beforeEach(async () => { f = await world.reopenTemplate(template, options); });
+  afterEach(world.cleanup);
 
-  const stepped = await f.raw.step(f.parentRun, signal());
-  assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
-  assert.equal(stepped.outcome.state, "done");
-  assert.equal(f.filing.imports(), 1);
-  assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
-  assert.equal(ancestorEvidence([root, member]), before);
+  it("retries an authentic pre-Import failure after Stop without changing either ancestor", async () => {
+    const { root, member, filing } = stoppedAncestors();
+    for (const run of [root, member]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
+    const before = ancestorEvidence([root, member]);
+    assert.equal(available(filing), true);
+    const retry = command(filing);
+    assert.equal(f.canonical.kernel.execute(retry).state, "applied");
+    assert.equal(f.canonical.kernel.execute(retry).state, "already-applied");
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
+    assert.equal(available(filing), false);
+
+    const snapshot = await f.snapshot();
+    await world.cleanup();
+    f = await world.reopenTemplate(snapshot, options);
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
+    assert.equal(stepped.outcome.state, "done");
+    assert.equal(f.filing.imports(), 1);
+    assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+    assert.equal(ancestorEvidence([root, member]), before);
+  });
+
+  it("refuses an old version and a direct lifecycle request with no operator authorization", () => {
+    const { member, filing } = stoppedAncestors();
+    const stale = command(filing), request = command(filing);
+    const runtime = f.database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    assert.equal(f.canonical.kernel.execute({ ...stale, target: { ...stale.target, expectedVersion: filing.version - 1 } }).state, "conflict");
+    const descriptor = f.resolve("onbase");
+    assert.ok(descriptor);
+    assert.throws(() => f.canonical.lifecycle.retry({
+      commandId: lifecycleCommandId("operator-retry", request.commandId), runId: filing.envelope.runId, expectedVersion: filing.version,
+      runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint,
+        configFingerprint: runtime.configFingerprint }, sourceCommandId: request.commandId,
+    }, descriptor), /delegation-retry-source-unavailable/u);
+    assert.deepEqual(f.database.authority.runs.listChildren(member.envelope.runId).map(run => run.envelope.runId), [filing.envelope.runId]);
+    assert.equal(available(filing), true);
+  });
+
+  it.each([false, true])("stops the current filing at its own Import boundary (fenced: %s)", async fenced => {
+    const { root, member, filing } = stoppedAncestors();
+    const before = ancestorEvidence([root, member]);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    const replacement = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(replacement);
+    const stop = () => assert.equal(f.canonical.kernel.execute({ ...command(replacement), type: "cancel" }).state, "applied");
+    if (fenced) f.filing.next.page = { get lostClick() { stop(); return false; } };
+    else f.filing.next.onOpen = stop;
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.deepEqual(stepped.outcome, { state: "abandoned", runId: replacement.envelope.runId, reason: "cancelled" });
+    assert.equal(f.filing.imports(), Number(fenced));
+    assert.equal(available(replacement), !fenced);
+    assert.equal(f.canonical.kernel.execute(command(replacement)).state, fenced ? "rejected" : "applied");
+    assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+    assert.equal(ancestorEvidence([root, member]), before);
+  });
 });
+
+// Model the next shipped member graph in this fixture; the workflow definitions belong to the accounting ticket.
+const accountingMember = compileWorkflow({ ...emergencyContactMemberWorkflow, version: 2, steps: author =>
+  emergencyContactMemberWorkflow.steps(new Proxy(author, {
+    get(target, key, receiver) {
+      if (key !== "delegate") return Reflect.get(target, key, receiver);
+      return (spec: { id: string; policy: object }, ...args: unknown[]) => Reflect.apply(Reflect.get(target, key), target,
+        [spec.id !== "onbase-filing" ? spec : { ...spec, join: "all-settled",
+          policy: { ...spec.policy, onChildFailed: "allow-partial" } }, ...args]);
+    },
+  })),
+});
+
+describe("all-settled filing edge", () => {
+  const settledOptions = { ...options, memberDefinition: accountingMember };
+  beforeAll(async () => {
+    template = await world.prepareTemplate(settledOptions);
+    await world.cleanup();
+  });
+  beforeEach(async () => { f = await world.reopenTemplate(template, settledOptions); });
+  afterEach(world.cleanup);
+
+  it("requires the whole batch to settle and preserves the finished settlements and receipts", async () => {
+    const [member] = f.children();
+    assert.ok(member?.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
+    const [filing] = f.database.authority.runs.listChildren(member.envelope.runId);
+    assert.ok(filing);
+    assert.notEqual(f.current().lifecycle.state, "terminal");
+    assert.equal(available(filing), false);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
+
+    const rootStep = await f.raw.step(f.parentRun, signal());
+    assert.equal(rootStep.outcome.state, "done");
+    const root = f.current();
+    const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle,
+      descriptors: [f.root.descriptor, accountingMember.descriptor] });
+    const issued = [root, member].map(run => receipts.ensureReceipt(run.envelope.runId));
+    const before = ancestorEvidence([root, member]);
+    assert.equal(available(filing), true);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
+    assert.equal(stepped.outcome.state, "done");
+    assert.equal(f.filing.imports(), 1);
+    assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+    assert.deepEqual([root, member].map(run => receipts.ensureReceipt(run.envelope.runId)), issued);
+    assert.equal(ancestorEvidence([root, member]), before);
+  });
+});
+
+afterAll(() => world.releaseSources());

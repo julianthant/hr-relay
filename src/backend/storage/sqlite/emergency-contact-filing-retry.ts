@@ -83,7 +83,7 @@ function nativeAudit(repositories: Repositories, id: string, operation: string, 
   return { command, appliedVersion: audit.result.appliedVersion };
 }
 
-function stopReference(repositories: Repositories, run: RunRecord, allowedTargets: readonly RunRecord[]) {
+function stopReference(repositories: AuthorityRepositories, run: RunRecord, allowedTargets: readonly RunRecord[]) {
   const runId = run.envelope.runId, native = repositories.lifecycleJournal.findCancellation(runId);
   const source = z.object({ runId: z.string(), expectedVersion: z.number(), cancellationSource: CancellationSourceSchema }).safeParse(native?.request);
   if (native === undefined || !source.success) refuse("stop-source-unproved");
@@ -96,7 +96,8 @@ function stopReference(repositories: Repositories, run: RunRecord, allowedTarget
     || command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || audit?.result.state !== "applied" || !same(audit.request, command)
     || !audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === runId && change.before === expectedVersion && change.after === appliedVersion)
     || !audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === rootRunId
-      && change.before === command.target.expectedVersion && change.after === command.target.expectedVersion + 1)) refuse("stop-binding-mismatch");
+      && Number(change.before) === Number(command.target.expectedVersion) && change.after === command.target.expectedVersion + 1))
+    throw new RunContinuationRefusedError("finished-emergency-contact-filing-stop-binding-mismatch");
   return commandId;
 }
 
@@ -126,7 +127,7 @@ function proveCitation(parent: Settlement, owner: Selected["group"]["invocation"
       && child.run.lifecycle.state === "terminal" && entry.lifecycle === child.run.lifecycle.outcome)) refuse("ancestor-citation-unproved");
 }
 
-function proveApprovedInput(repositories: Repositories, root: RunRecord, member: RunRecord, source: RunRecord) {
+function proveApprovedInput(repositories: AuthorityRepositories, root: RunRecord, member: RunRecord, source: RunRecord) {
   const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
   const onbase = OnbaseWorkflowCanonicalInputSchema.parse(source.input.parsed.value);
   const { approval, record } = input, ocr = repositories.runs.get(approval.sourceRunId);
@@ -144,7 +145,7 @@ function proveApprovedInput(repositories: Repositories, root: RunRecord, member:
   if (command?.family !== "gate" || gate === undefined || !("commandId" in gate)
     || !same([command.target.runId, command.requestedBy, command.target.gateId, command.type, audit?.result.state ?? null, audit?.request ?? null,
       gate.commandId, gate.result.value], [approval.sourceRunId, LOCAL_OPERATOR_ACTOR_ID, "approve-records", "resolve-gate", "applied",
-      command, approval.snapshotId, approval])) refuse("approval-command-mismatch");
+      command, approval.snapshotId, approval])) throw new RunContinuationRefusedError("finished-emergency-contact-filing-approval-command-mismatch");
   if (!snapshot.selectedRecordIds.includes(record.recordId) || !same(snapshot.records.find(row => row.recordId === record.recordId), record)
     || input.onbaseFiling !== "file" || !same(onbase, { ucpathId: contact.emplId, referenceName: contact.expectedName,
       sourcePage: input.sourcePage, document: input.document }) || !same(repositories.ocrReviews.source(input.document.id)?.artifact, input.document))
@@ -171,7 +172,8 @@ function proveSave(repositories: Repositories, { run, result }: Settlement, cont
     refuse("save-binding-mismatch");
   if (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
     && !same(EmergencyContactMemberResultSchema.parse(result.result.value), { disposition: "committed", proof })) refuse("save-result-mismatch");
-  return { checkpointDigest: continuationEvidenceDigest(checkpoint), claimGeneration: checkpoint.claimGeneration,
+  return { checkpoint: { runId, workflowId: workflow, itemId, nodeId: checkpoint.nodeId, attempt,
+    claimGeneration: checkpoint.claimGeneration, digest: continuationEvidenceDigest(checkpoint) },
     intentId: intent.writeIntentId, attemptId: completed.writeAttemptId, bindingDigest: intent.bindingProofDigest };
 }
 
@@ -259,7 +261,7 @@ export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repos
   }
 }
 
-export function authenticateFinishedEmergencyContactFilingRetry(repositories: Repositories, candidate: RunRecord): Scope | undefined {
+export function authenticateFinishedEmergencyContactFilingRetry(repositories: AuthorityRepositories, candidate: RunRecord): Scope | undefined {
   const ancestors = finishedEmergencyContactFilingAncestors(repositories, candidate);
   if (ancestors?.member.lifecycle.state !== "terminal" || ancestors.root.lifecycle.state !== "terminal"
     || candidate.envelope.retryOf === undefined || !live(repositories, candidate)) return;
@@ -268,12 +270,16 @@ export function authenticateFinishedEmergencyContactFilingRetry(repositories: Re
   const previous = repositories.runs.get(candidate.envelope.retryOf);
   const dependencyId = member.dependency.dependencyId;
   const id = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: candidate.envelope.retryOf });
-  const retry = DelegationRetryRequestSchema.parse(nativeAudit(repositories, id, "delegation-retry", candidate.envelope.runId).command.request);
-  const sourceAudit = repositories.commandAudits.findByCommand(retry.sourceCommandId);
-  if (previous === undefined || retry.scope === undefined || retry.continuationOwner !== undefined
-    || sourceAudit?.request.family !== "run" || sourceAudit.request.type !== "retry"
+  const audit = nativeAudit(repositories, id, "delegation-retry", candidate.envelope.runId);
+  const retry = DelegationRetryRequestSchema.parse(audit.command.request);
+  const source = repositories.commands.get(retry.sourceCommandId), sourceAudit = repositories.commandAudits.findByCommand(retry.sourceCommandId);
+  if (previous === undefined || retry.scope === undefined || retry.continuationOwner !== undefined || audit.appliedVersion !== 1
+    || retry.parentVersion !== retry.scope.member.version
+    || sourceAudit?.request.family !== "run" || sourceAudit.request.type !== "retry" || !same(sourceAudit.request, source)
+    || sourceAudit.request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || sourceAudit.request.target.runId !== previous.envelope.runId
     || previous.version !== sourceAudit.request.target.expectedVersion || sourceAudit.result.state !== "applied"
-    || !sourceAudit.result.affectedTargets.some(target => target.family === "run" && target.runId === candidate.envelope.runId)) refuse("retry-scope-unproved");
+    || !sourceAudit.result.affectedTargets.some(target => target.family === "run" && target.runId === candidate.envelope.runId))
+    throw new RunContinuationRefusedError("finished-emergency-contact-filing-retry-scope-unproved");
   const proved = proveScope(repositories, previous, { manifest, invocation, dependencyId, history: member.history.slice(0, -1) });
   if (!same(proved, retry.scope)) refuse("retry-scope-drifted");
   return proved;

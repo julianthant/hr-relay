@@ -8,13 +8,11 @@ import { COMMAND_FAMILY_REGISTRY, CommandRequestSchema } from "../../../src/rule
 import { COMMAND_FIXTURES,HASH_B,NOW,UUID_2,UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import tsconfig from "../../../tsconfig.json" with { type: "json" };
 import { REPO_ROOT,repoRelative,walkFiles } from "../support/helpers/guard-files.js";
-
 const KERNEL_PATH = "src/backend/runs/commands/command-kernel.ts";
 const WORKER_COMMANDS_PATH = "src/backend/runs/commands/worker-pool-commands.ts";
 const SETTINGS_COMMAND_PATH = "src/backend/runs/commands/settings-command.ts";
 const REPLAY_PATH = "src/backend/runs/commands/command-replay.ts";
 const RUN_LIFECYCLE_COMMANDS_PATH = "src/backend/runs/commands/run-lifecycle-commands.ts";
-
 const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   [REPLAY_PATH, ["replay"]],
   [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePresentation"]],
@@ -26,11 +24,9 @@ const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   ["src/backend/runs/commands/notification-commands.ts", ["executeNotification"]],
   ["src/backend/runs/commands/write-resolution-command.ts", ["executeWriteResolution"]],
 ]);
-
 const { options: moduleOptions, errors: moduleOptionErrors } = ts.convertCompilerOptionsFromJson(tsconfig.compilerOptions, REPO_ROOT);
 assert.deepEqual(moduleOptionErrors, []);
 const moduleCache = ts.createModuleResolutionCache(REPO_ROOT, path => path, moduleOptions);
-
 function scanCommandExecutorImports(path: string, raw: string): string[] {
   const file = join(REPO_ROOT, path);
   const source = ts.createSourceFile(file, raw, ts.ScriptTarget.Latest);
@@ -90,21 +86,18 @@ function scanCommandExecutorImports(path: string, raw: string): string[] {
   }
   return imports;
 }
-
 function assertCommandExecutorImports(imports: readonly string[]): void {
   const expected = [...COMMAND_EXECUTOR_EXPORTS].flatMap(([target, names]) => names.map(name => `${KERNEL_PATH} -> ${target}: ${name}`));
   expected.push(`${WORKER_COMMANDS_PATH} -> ${RUN_LIFECYCLE_COMMANDS_PATH}: executeCancel`,
     `${WORKER_COMMANDS_PATH} -> ${REPLAY_PATH}: replay`, `${SETTINGS_COMMAND_PATH} -> ${REPLAY_PATH}: replay`);
   assert.deepEqual([...imports].sort(), expected.sort());
 }
-
 function readCommandScopeSources() {
   return {
     kernel: readFileSync(join(REPO_ROOT, KERNEL_PATH), "utf8"),
     worker: readFileSync(join(REPO_ROOT, WORKER_COMMANDS_PATH), "utf8"),
   };
 }
-
 /** Read-only command receipt queries: each may reach exactly one commandAudits.findByCommand(id) inside an authority read snapshot. */
 const RECEIPT_QUERIES: readonly string[] = ["src/backend/runs/queries/intake-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
 function withoutIntakeCommandReceiptRead(content: string): string {
@@ -132,7 +125,6 @@ function withoutIntakeCommandReceiptRead(content: string): string {
   const start = admitted.name.getStart(source);
   return content.slice(0, start) + "receiptReads" + content.slice(admitted.name.end);
 }
-
 type DelegationAuditRead = Readonly<{ owner: string; id: string; guards: readonly string[]; calls?: readonly string[]; bindings?: Readonly<Record<string, string>> }>;
 const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRead[]>> = {
   "src/backend/storage/sqlite/command-record-row.ts": [
@@ -187,6 +179,21 @@ const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRe
     { owner: "resolveDelegationRetry", id: "retry.sourceCommandId", guards: ['sourceAudit!==undefined&&(sourceAudit.result.state!=="applied"||canonicalJsonStringify(sourceAudit.request)!==canonicalJsonStringify(source))', "canonicalJsonStringify(sourceAudit.request)!==canonicalJsonStringify(source)", "lifecycleRequest.sourceCommandId!==source.commandId"], calls: ["authenticateOperatorSource(repositories,source,sourceAudit)", "assertDelegationReplacement(repositories,original,child,next)", "authenticateContinuationRetryOwner(repositories,child,retry.continuationOwner,retry.sourceCommandId)"] },
     { owner: "delegationCancellationAvailability", id: "source.commandId", guards: ['run?.lifecycle.state!=="terminal"', "repositories.commandAudits.findByCommand(source.commandId)===undefined"], calls: ["readDelegationCancellation(repositories,runId)"] },
     { owner: "readDelegationCancellation", id: "source.commandId", guards: ['authored?.result.state!=="applied"', "canonicalJsonStringify(authored.request)!==canonicalJsonStringify(source)", "canonicalJsonStringify(audit.request)!==canonicalJsonStringify(retained)"], calls: ["authenticateCancellationSource(repositories,run,request.cancellationSource)"] },
+  ],
+  "src/backend/storage/sqlite/emergency-contact-filing-retry.ts": [
+    { owner: "stopReference", id: "commandId", bindings: { command: "repositories.commands.get(commandId)", audit: "repositories.commandAudits.findByCommand(commandId)" },
+      guards: ['requestedRunId!==runId', 'native.commandId!==lifecycleCommandId("operator-cancel",{commandId,runId})', '!allowedTargets.some(target=>target.envelope.runId===rootRunId)',
+        'command?.family!=="run"', 'command.type!=="cancel"', 'command.target.runId!==rootRunId', 'command.requestedBy!==LOCAL_OPERATOR_ACTOR_ID',
+        'audit?.result.state!=="applied"', '!same(audit.request,command)', '!audit.versionChanges.some(change=>change.target.family==="run"&&change.target.runId===runId&&change.before===expectedVersion&&change.after===appliedVersion)'] },
+    { owner: "proveApprovedInput", id: "approval.snapshotId", bindings: { command: "repositories.commands.get(approval.snapshotId)", audit: "repositories.commandAudits.findByCommand(approval.snapshotId)" },
+      guards: ['command?.family!=="gate"', 'gate===undefined', '!("commandId"ingate)',
+        '!same([command.target.runId,command.requestedBy,command.target.gateId,command.type,audit?.result.state??null,audit?.request??null,gate.commandId,gate.result.value],[approval.sourceRunId,LOCAL_OPERATOR_ACTOR_ID,"approve-records","resolve-gate","applied",command,approval.snapshotId,approval])'] },
+    { owner: "authenticateFinishedEmergencyContactFilingRetry", id: "retry.sourceCommandId",
+      bindings: { source: "repositories.commands.get(retry.sourceCommandId)", sourceAudit: "repositories.commandAudits.findByCommand(retry.sourceCommandId)" },
+      guards: ['retry.scope===undefined', 'sourceAudit?.request.family!=="run"', 'sourceAudit.request.type!=="retry"', '!same(sourceAudit.request,source)',
+        'sourceAudit.request.requestedBy!==LOCAL_OPERATOR_ACTOR_ID', 'sourceAudit.request.target.runId!==previous.envelope.runId',
+        'sourceAudit.result.state!=="applied"', 'previous.version!==sourceAudit.request.target.expectedVersion',
+        '!sourceAudit.result.affectedTargets.some(target=>target.family==="run"&&target.runId===candidate.envelope.runId)'] },
   ],
   "src/backend/runs/workbooks.ts": [
     { owner: "authenticateBatchReferenceChoice", id: "gate.commandId", guards: [
@@ -296,9 +303,7 @@ const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRe
     ], calls: ['readOcrReviewAuthority(repositories,reader,runId)', 'CommandIdSchema.parse(commandId)'] },
   ],
 };
-
 const STOP_CANCELS = 'constcancels=[...(run===undefined?[]:[journaledResetCancel(repositories,run,false)]),...workerPauseHeldRuns(repositories,member.workerId,"paused").map(held=>journaledResetCancel(repositories,held,true))];';
-
 /** Stop ends the current run (fenced write finish) and every paused-held run (no finish) through journaledResetCancel, inside the stop-worker admission transaction. */
 function stopCancelsDeclaration(kernel: ts.SourceFile): ts.VariableStatement | undefined {
   const found: ts.VariableStatement[] = [];
@@ -315,7 +320,6 @@ function stopCancelsDeclaration(kernel: ts.SourceFile): ts.VariableStatement | u
   find(kernel);
   return found.length === 1 ? found[0] : undefined;
 }
-
 function isStopHeldCancelAdmission(kernel: ts.SourceFile): boolean {
   const compact = (node: ts.Node): string => node.getText(kernel).replace(/\s+/gu, "");
   const declaration = stopCancelsDeclaration(kernel);
@@ -341,7 +345,6 @@ function isStopHeldCancelAdmission(kernel: ts.SourceFile): boolean {
   return journaled.length === 2 && scopedOrBare.length === 2 && owner !== undefined
     && scopedOrBare.every(call => { let node: ts.Node | undefined = call; while (node !== undefined && node !== owner) node = node.parent; return node === owner; });
 }
-
 function withoutDelegationAuditReads(content: string, path: string, commandSources: ReturnType<typeof readCommandScopeSources>): string {
   const specs = DELEGATION_AUDIT_READS[path];
   if (specs === undefined) return content;
@@ -558,7 +561,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
   }
   return content;
 }
-
 /** Stop held-cancel negative controls: held cancels outside the admission transaction, the wrong pause state, a missing or unjournaled held cancel, and swapped finish flags. */
 function stopHeldCancelMutants(kernel: string): readonly string[] {
   const parsed = ts.createSourceFile("kernel.ts", kernel, ts.ScriptTarget.Latest, true);
@@ -579,7 +581,6 @@ function stopHeldCancelMutants(kernel: string): readonly string[] {
     kernel.replace(statement, statement.replace("held, true", "held, false")),
   ];
 }
-
 describe("finite native delegation audit read ownership", () => {
   for (const [path, specs] of Object.entries(DELEGATION_AUDIT_READS)) {
     it(`retains exact proof-bound reads and refuses altered authority in ${path}`, () => {
@@ -756,7 +757,6 @@ describe("finite native delegation audit read ownership", () => {
     });
   }
 });
-
 const ASSISTANT_PREFERENCE_PROFILE = "11111111-1111-4111-8111-111111111111";
 
 const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
