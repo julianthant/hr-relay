@@ -770,7 +770,7 @@ function deriveReceipt(
         occurredAt,
       });
       const commitAction = commitActionOf({
-        id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, write,
+        id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, intent: write?.intent,
       });
       const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
       if (write !== undefined && (reused !== undefined || retained !== undefined)
@@ -1322,7 +1322,7 @@ function checkHistoricalReceipt(input: {
       if (matching.length !== 1 || write === undefined || prepare?.kind !== "prepare" || prepare.writeState !== "prepared"
         || prepare.occurredAt !== record.writtenAt || commit.proved === undefined) throw new Error("receipt-write-owner-conflict");
       const { intent } = write;
-      const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, write });
+      const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, intent });
       expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite: input.readConfirmedWrite,
         reusedPublication: reused?.publication });
       if (!same(commit, protectReceiptAction(expected, protect))) throw new Error("receipt-write-proof-conflict");
@@ -1724,9 +1724,9 @@ function commitActionOf(input: Readonly<{
   id: EvidenceEntryId;
   taskId: string;
   occurredAt: string;
-  write?: ReceiptWriteEvidence;
+  intent?: WriteIntentRecord;
 }>): Action {
-  const intent = input.write?.intent;
+  const { intent } = input;
   if (intent === undefined) {
     // A checkpoint without supplied durable intent supports committed, never an invented filed proof.
     return {

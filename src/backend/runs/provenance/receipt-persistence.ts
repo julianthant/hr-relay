@@ -17,7 +17,7 @@ export interface ReceiptWriteEvidence {
 }
 
 export type ReadConfirmedWrite = (writeIntentId: string) => Pick<ConfirmationPublication, "checkpoint" | "ledger"> | undefined;
-type ReusedReceiptWrite = ReceiptWriteEvidence & Readonly<{ publication: ConfirmationPublication }>;
+type ReusedReceiptWrite = Readonly<{ intent: WriteIntentRecord; publication: ConfirmationPublication }>;
 type ReadReusedWrite = (writeIntentId: string) => ReusedReceiptWrite | undefined;
 
 export interface ReceiptBuildInput {

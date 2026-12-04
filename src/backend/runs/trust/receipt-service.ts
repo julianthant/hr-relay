@@ -151,7 +151,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         if (intent?.status !== "committed") return undefined;
         const publication = repositories.writeIntents.getPublication(intentId);
         if (publication === undefined) return undefined;
-        return { intent, publication, attempts: repositories.writeAttempts.listByIntent(intentId) };
+        return { intent, publication };
       },
       listGateResultsByRun: id => {
         if (id !== runId) throw new Error("TRUST_RECEIPT_GATE_OWNER_MISMATCH");
