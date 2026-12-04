@@ -15,6 +15,45 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/**"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-rows.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": [
+        "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts"
+      ],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection/projection-rows.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-row-reads.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-rows.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-rows.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [

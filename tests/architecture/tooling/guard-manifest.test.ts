@@ -432,6 +432,11 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
       "src/backend/runtime/writes/write-sequencer/write-commit.ts",
       "src/backend/runtime/writes/write-sequencer/write-failure.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-types.ts",
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);
