@@ -50,10 +50,8 @@ function declaredValueNames(statement: ts.Statement): string[] {
   if (ts.isVariableStatement(statement)) {
     return statement.declarationList.declarations.flatMap(({ name }) => bindingNames(name));
   }
-  if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
-    || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement)
-    || ts.isImportEqualsDeclaration(statement)) {
-    return statement.name ? [statement.name.text] : [];
+  if (ts.isDeclarationStatement(statement) && statement.name) {
+    return [statement.name.text];
   }
   return [];
 }
