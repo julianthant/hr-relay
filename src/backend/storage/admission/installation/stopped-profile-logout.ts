@@ -70,9 +70,9 @@ export function observeColdLogoutLifetime(lifetime: RuntimeLifetimeLock | Worker
   };
 }
 
-type LogoutPublicationPaths = Readonly<{ control: string; locator: InstallationLocator; publicationPath: string }>;
+type LogoutPublicationPaths = Readonly<{ control: string; resolvedLocator: InstallationLocator; publicationPath: string }>;
 
-function replayCompletionPublication({ control, locator, publicationPath }: LogoutPublicationPaths, operationId: string, guard: () => void): void {
+function replayCompletionPublication({ control, resolvedLocator: locator, publicationPath }: LogoutPublicationPaths, operationId: string, guard: () => void): void {
   const pending = readStrict(publicationPath, ProfilePublicationSchema);
   if (pending.kind !== "profile" || pending.operation !== undefined && (pending.operation.kind !== "delete" || pending.operation.operationId !== operationId)) fail("profile-logout-completion-publication-foreign");
   const current = readProfilePublicationSource(control, locator);
@@ -98,7 +98,7 @@ function readCompletionDocument(paths: LogoutPublicationPaths & Readonly<{ opera
   return document;
 }
 
-function publishReadyProfile({ control, locator, publicationPath }: LogoutPublicationPaths,
+function publishReadyProfile({ control, resolvedLocator: locator, publicationPath }: LogoutPublicationPaths,
   document: ProfileRegistryDocument, operation: LogoutOperation, guard: () => void): ProfileRegistryDocument {
   if (document.profiles.find(profile => profile.profileId === operation.profileId)?.lifecycle !== "ready") {
     const next = advanceProfileRegistryDocument(document, { profiles: document.profiles.map(profile => profile.profileId === operation.profileId ? { ...profile, lifecycle: "ready" } : profile) });
@@ -151,9 +151,9 @@ class StoppedProfileLogout {
         if (removed ? lstatMaybe(operationPath) !== undefined : canonicalJsonStringify(readProfileEvidence(operationPath, LogoutOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-logout-completion-operation-changed");
       };
       guard();
-      const document = readCompletionDocument({ control, locator, operationPath, publicationPath }, readRegistry, operation, guard);
+      const document = readCompletionDocument({ control, resolvedLocator: locator, operationPath, publicationPath }, readRegistry, operation, guard);
       if (document === undefined) return;
-      const completed = publishReadyProfile({ control, locator, publicationPath }, document, operation, guard);
+      const completed = publishReadyProfile({ control, resolvedLocator: locator, publicationPath }, document, operation, guard);
       const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
       const intent = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior, document: completed,
         operation: { kind: "delete", operationId: operation.operationId } });
