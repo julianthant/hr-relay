@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { z } from "zod";
 import { buildRunResult } from "../../../../src/backend/runs/lifecycle/run-result.js";
 import {
   deriveRunEvidenceReceipt,
   ensureRunEvidenceReceipt,
+  ReceiptWriteCompletionAuthorityUnavailableError,
   type EvidenceReceiptStore,
 } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { transactionCheckpointProvenance } from "../../../../src/backend/runs/provenance/task-provenance.js";
@@ -16,6 +18,8 @@ import { LedgerEntryPayloadSchema } from "../../../../src/rules/runs/ledger.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { registration as separations } from "../../../../src/workflows/separations/index.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
@@ -140,7 +144,7 @@ function reusedWriteReceipt() {
   const wiring = createCapabilityWiringTestWorld();
   const revised = wiring.fixtureDescriptor(descriptor.id, descriptor.code, wiring.providersOnlyContract);
   assert.notEqual(revised.contractFingerprint, issued.descriptorFingerprint);
-  return { store, runId, issued, revised };
+  return { store, runId, issued, revised, publication };
 }
 
 it("reopens an already-present receipt after descriptor drift using the earlier confirmation", () => {
@@ -152,4 +156,45 @@ it("reopens an already-present receipt after descriptor drift using the earlier 
   const reopened = ensureRunEvidenceReceipt(store, revised, runId);
   assert.equal(reopened.state, "existing");
   assert.equal(canonicalJsonStringify(reopened.receipt), canonicalJsonStringify(issued));
+});
+
+it("refuses an already-present receipt without authenticated completion authority", () => {
+  const { store, runId, revised } = reusedWriteReceipt();
+  const refuseInsert = () => assert.fail("a refused receipt cannot reach the immutable insert");
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, readConfirmedWrite: () => undefined, insertReceipt: refuseInsert,
+  }, revised, runId), ReceiptWriteCompletionAuthorityUnavailableError);
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, listWritesByRun: () => [], insertReceipt: refuseInsert,
+  }, revised, runId), ReceiptWriteCompletionAuthorityUnavailableError);
+});
+
+it("requires retained completion authority even when the drifted descriptor keeps the transaction", () => {
+  const { store, runId, issued } = reusedWriteReceipt();
+  const { definition } = separations.proofs[4];
+  const revised = compileWorkflow({ ...definition, input: definition.input.extend({ referenceNote: z.string().optional() }) }).descriptor;
+  assert.notEqual(revised.contractFingerprint, issued.descriptorFingerprint);
+  assert.deepEqual(ensureRunEvidenceReceipt(store, revised, runId), { state: "existing", receipt: issued });
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, readConfirmedWrite: () => undefined,
+    insertReceipt: () => assert.fail("a refused receipt cannot reach the immutable insert"),
+  }, revised, runId), ReceiptWriteCompletionAuthorityUnavailableError);
+});
+
+it("refuses a publication from a different write generation and an altered receipt kind", () => {
+  const { store, runId, revised, publication, issued } = reusedWriteReceipt();
+  const refuseInsert = () => assert.fail("a refused receipt cannot reach the immutable insert");
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, insertReceipt: refuseInsert,
+    readConfirmedWrite: () => ({
+      ...publication, ledger: { ...publication.ledger, intentGeneration: publication.ledger.intentGeneration + 1 },
+    }),
+  }, revised, runId), /receipt-write-publication-conflict/u);
+  const altered = RunEvidenceReceiptSchema.parse({
+    ...issued, actions: issued.actions.map(action => action.proved === undefined ? action
+      : { ...action, proved: { ...action.proved, completion: "receipt" } }),
+  });
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, findReceiptByRun: () => altered, insertReceipt: refuseInsert,
+  }, revised, runId), /receipt-write-proof-conflict/u);
 });
