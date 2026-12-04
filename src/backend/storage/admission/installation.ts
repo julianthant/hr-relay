@@ -43,7 +43,7 @@ import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { BrowserRootsSchema,StoppedBrowserRootsV1Schema,parseStoppedBrowserRootUpgradeSource,type BrowserRootsDocument,type StoppedBrowserRootsDocument } from "../browser-root-contract.js";
 import type { BrowserProfileProbeFactory } from "../browser-roots.js";
-import { readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
+import { readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,type StoppedCredentialKeyWitnessSchema as CredentialKeyWitnessSchema,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
 import { captureCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 
