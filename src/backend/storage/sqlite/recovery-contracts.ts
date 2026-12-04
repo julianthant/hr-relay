@@ -27,6 +27,7 @@ import {
   StorageRecoveryInspectionSchema,
 } from "../../../models/storage/storage-status.js";
 import { WORKER_CUSTODY_DROPPED_TABLES } from "./migrations.js";
+import { RETIRED_WORKBOOK_TABLES } from "./authority-change-log.js";
 import { RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 
 const NonNegativeIntSchema = z.number().int().nonnegative();
@@ -61,7 +62,7 @@ export const BackupCopyInspectionSchema = AuthorityCopyInspectionSchema.extend({
   installationId: z.uuid().optional(),
   profileId: z.uuid().optional(),
   tables: z.array(z.union([AuthorityCopyInspectionSchema.shape.tables.element,
-    z.strictObject({ name: z.enum(["explorer_overrides", RETIRED_ASSISTANT_GRANT_TABLE, ...WORKER_CUSTODY_DROPPED_TABLES]), classification: z.literal("authority") })])),
+    z.strictObject({ name: z.enum(["explorer_overrides", RETIRED_ASSISTANT_GRANT_TABLE, ...WORKER_CUSTODY_DROPPED_TABLES, ...RETIRED_WORKBOOK_TABLES]), classification: z.literal("authority") })])),
   invariantViolations: z.array(z.never()).max(0),
   exactTableRegistry: z.literal(true),
 });

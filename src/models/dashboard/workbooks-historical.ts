@@ -142,10 +142,6 @@ export function historicalWorkbookSelection(bound: SchemaBoundCanonicalValue) {
   const { snapshot } = historicalReference(bound);
   return "versionId" in snapshot && typeof snapshot.versionId === "string" ? snapshot.versionId : undefined;
 }
-export const HistoricalWorkbookSnapshotRequestSchema = z.union([WorkbookReferenceRequestSchema, WorkbookAllRowsRequestSchema,
-  WorkbookNamedReferenceRequestSchema, WorkbookNamedAllRowsRequestSchema, WorkbookSelectedRowReferenceRequestSchema]);
-export const HistoricalWorkbookNamedSnapshotSchema = WorkbookNamedReferenceSnapshotSchema;
-
 export function historicalWorkbookWriteMatches(bound: SchemaBoundCanonicalValue, authority: z.output<typeof HistoricalWorkbookWriteAuthoritySchema>) {
   return historicalWorkbookSelection(bound) === authority.versionId;
 }

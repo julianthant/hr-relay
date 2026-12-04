@@ -76,7 +76,7 @@ const sequence = (database: DatabaseSync, table: string) => z.object({ seq: z.nu
 describe("debug event migration 39", () => {
   it("is below the current schema 58 and adds only the debug table", () => {
     assert.equal(DEBUG_EVENTS_MIGRATION.version, 39);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 58);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
     assert.deepEqual(migrationTableNames(39).filter(table => !migrationTableNames(38).includes(table)), ["debug_events"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

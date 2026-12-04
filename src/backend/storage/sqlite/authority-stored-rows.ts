@@ -22,8 +22,9 @@ import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
 import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
+import { PredecessorAssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { validateWorkbookLibrary } from "./workbook-library-repository.js";
-import { WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION } from "./workbook-migrations.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -276,7 +277,7 @@ function commandGroupLinkViolations(database: DatabaseSync, scope?: Readonly<{ c
 
 export function nativeTableKey(table: MigrationTableName, database: DatabaseSync): string {
   if (table === "run_results" && readIntPragma(database, "user_version") < 20) return "run_id";
-  if (table === "workbook_library_history" && readIntPragma(database, "user_version") < 13) return "workbook_id,version,payload_json";
+  if (table === "workbook_library_history") return readIntPragma(database, "user_version") < 13 ? "workbook_id,version,payload_json" : currentRowKey(table).join(",");
   if (table === "worker_controls") return "command_id";
   if (table === "timeline_events" || table === "debug_events") return "cursor";
   const current = AuthorityTableNameSchema.safeParse(table);
@@ -347,14 +348,12 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
   });
 }
 
-/** The library, the assistant preference and settings are each validated as one family; returns the library rows validated. */
 /** `payloadDigests` limits the workbook payload check to those rows; omitted, every payload is checked. */
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
   payloadDigests?: ReadonlySet<string>): number {
   const { database, expectedSchemaVersion, convertPreferences } = context;
   let validated = 0;
-  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, expectedSchemaVersion >= 13, expectedSchemaVersion >= 18,
-    expectedSchemaVersion >= WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION.version, expectedSchemaVersion >= WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version, expectedSchemaVersion >= WORKBOOK_PAYLOAD_MIGRATION.version, payloadDigests);
+  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, payloadDigests });
   // Below schema 27 the stored effort is converted only by the upgrade; the upgraded copy is inspected again at the current version.
   if (families.has("assistant-preference") && expectedSchemaVersion >= ASSISTANT_EFFORT_SCALE_VERSION) createAssistantModelPreferenceRepository({ database, read: work => work(), mutate: () => { throw new Error("assistant-preference-readonly"); } }).get();
   if (families.has("settings")) try{readAppSettings(database, convertPreferences);}catch(error){throw new Error(`authority table settings failed native record validation: ${errorMessage(error)}`,{cause:error});}
@@ -408,7 +407,8 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         }
         else if (table === "assistant_proposal_rows") AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
         else if (table === "assistant_applied_edits") {
-          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
+          const schema = expectedSchemaVersion >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION ? AUTHORITY_RECORD_SCHEMA_REGISTRY[table] : PredecessorAssistantAppliedEditRowSchema;
+          const row = schema.parse(raw);
           if (row.payload_json.turn.profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-edit-profile-mismatch");
         }
         else if (table === "assistant_session_claims") {

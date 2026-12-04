@@ -56,8 +56,7 @@ const entry = (libraryId: string, name: string, selected: string, versions: read
   libraryId, version: Math.max(...versions.map(version => version[1])), name, updatedAt: versions.find(version => version[0] === selected)![2], rowCount: 1,
   worksheets: [{ id: "people", name: "People" }], metadata: { typeId: "roster-type", sharePoint: null },
   type: { id: "roster-type", name: "Roster", keyFieldId: "email", fields: ["email"], defaultWorkbookId: libraryId },
-  state: { libraryId, revision: 1, selectedVersionId: selected, removed: false, pinned: false, tags: [], origin: { kind: "local" },
-    versions: versions.map(([id, version, savedAt]) => ({ id, name: id, snapshotId: id, version, savedAt, source: "operator" })) } });
+  state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
 it("tells a rejected library read apart from an empty library", async () => {
   let reject = true;
   const next = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), workbookCatalog: async () => [],

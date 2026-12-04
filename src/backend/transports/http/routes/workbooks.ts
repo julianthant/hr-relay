@@ -108,8 +108,4 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     return withWorkbookBody(c, WorkbookCopyMappingRequestSchema, request =>
       c.json(encodeSavedWorkbook(service().library.copyMapping(libraryId, request.expectedVersion, request.worksheetId))));
   });
-  app.get("/api/v1/workbooks/:libraryId/history", c => {
-    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
-    return c.json(service().library.history(libraryId).map(encodeSavedWorkbook));
-  });
 }

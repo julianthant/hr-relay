@@ -12,7 +12,7 @@ import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { NOT_MAPPED, spreadsheetEditorField, type RegisteredSpreadsheet } from '../surfaces/spreadsheets/spreadsheet-fields-model.js';
 
-type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping' | 'workbookHistory'
+type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
   | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
 export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
 type Snapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; error: string;
@@ -244,11 +244,6 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
         readReady = true;
         if (!drafts.has(key)) { move(key, { type: 'opened', opened }); publish({ openError: '', opening: undefined }); }
       } catch { if (request === opening) publish({ openError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, opening: undefined }); }
-    },
-    async history(id: string) {
-      const draft = drafts.get(keyFor(id));
-      const libraryId = draft?.opened?.libraryId ?? id;
-      return client.workbookHistory(libraryId);
     },
     async readVersion(libraryId: string, version: number) { const saved = await client.workbookOpen(libraryId); if (saved.version !== version) throw new Error('SPREADSHEET_CHANGED_SINCE_SAVED'); return saved; },
     markRegistered(id: string, version: number, status: "Attached" | "Generated" | "Updated") {

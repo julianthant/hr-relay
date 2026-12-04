@@ -587,11 +587,7 @@ save, reopen and XLSX export, while malformed table XML refuses import. The shar
 Editing a cell clears its old rich text and hyperlink metadata. Formulas import their stored results
 and retain a presence flag. Master edits, keyed writes and Sync refuse formula-bearing workbooks
 or metadata the editable model cannot preserve, including table structures and non-cell styles.
-Save as new version (values only) confirms the loss of merged cells, formulas, formatting, colors,
-rich text and links before retaining the edited cell values as a named library snapshot. Formula
-cells retain imported results. The original snapshot stays selected and downloadable, and the open
-draft stays available. This action uses catalog/workbook revision checks, immutable action receipts
-and exact snapshot readback; an uncertain result is checked without repeating the write.
+Saving replaces the spreadsheet content at its current revision.
 `spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs.
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
@@ -713,7 +709,7 @@ To answer a waiting UCPath save decision, Relay requires a unique prior operator
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
 dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
-command. A Separations tracker cross-check reads up to 200 rows from the saved workbook version and starts up to 20
+command. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
 lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook

@@ -9,8 +9,7 @@ import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js'
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 3, name: 'Roster.xlsx', updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 'roster-type', sharePoint: null },
   type: { id: 'roster-type', name: 'Roster', keyFieldId: 'email', fields: ['email', 'fullName'], defaultWorkbookId: 'roster' },
-  state: { libraryId: 'roster', revision: 4, selectedVersionId: 'current', removed: false, pinned: false, tags: [], origin: { kind: 'local' },
-    versions: ['earlier', 'current'].map((id, index) => ({ id, name: id, snapshotId: id, version: index + 1, savedAt: '2026-11-01T00:00:00Z', source: 'operator' })) } });
+  state: { libraryId: 'roster', revision: 4, removed: false, pinned: false, tags: [], origin: { kind: 'local' } } });
 const selections = { 'roster-type': { libraryId: 'roster', sheetIds: ['people'] } };
 const sources = [{ libraryId: 'roster', version: 3, sheetId: 'people' }];
 it('sends the exact content revision and selection identity for each parsed input', () => {

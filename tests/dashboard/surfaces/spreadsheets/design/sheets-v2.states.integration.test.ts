@@ -17,7 +17,7 @@ const version = (id: string, n: number) => ({ id, name: `v${n}`, snapshotId: id,
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: options.linked ? { url: LINK, verifiedAt: '2026-11-01T00:00:00Z' } : null },
   type: { id: 't', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
-  state: { libraryId, revision: 1, selectedVersionId: 'v2', removed: false, origin: { kind: 'local' }, pinned: options.pinned ?? false, tags: [], versions: [version('v1', 1), version('v2', 2)] } });
+  state: { libraryId, revision: 1, removed: false, origin: { kind: 'local' }, pinned: options.pinned ?? false, tags: [] } });
 vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js')>();
   return { useSpreadsheetWiringAdapter: (...args: Parameters<typeof actual.useSpreadsheetWiringAdapter>) => wiring.live

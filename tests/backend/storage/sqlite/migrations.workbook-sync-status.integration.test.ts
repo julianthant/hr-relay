@@ -4,6 +4,7 @@ import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/s
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, migrationTableNames } from '../../../../src/backend/storage/sqlite/migrations.js';
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
 import { removeSchema36WorkbookSyncStatus, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
 
@@ -30,20 +31,23 @@ const upgrade = (database: DatabaseSync) => applyAuthorityMigrationsAfter(databa
 
 it('is schema version 36, under the current schema 56, and adds no table', () => {
   expect(WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version).toBe(36);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(58);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
   expect(migrationTableNames(36)).toEqual(migrationTableNames(35));
 });
 
 it('validates a schema-35 library as a predecessor and refuses it as current', () => {
   const database = schema35Store();
-  expect(validateWorkbookLibrary(database, true, true, true, false, false)).toBeGreaterThan(0);
+  expect(validateWorkbookLibrary(database, { version: 35 })).toBeGreaterThan(0);
   expect(() => validateWorkbookLibrary(database)).toThrow();
 });
 
 it('upgrades every library state to no recorded sync, keeping its state and serving the linked entry as idle', () => {
   const database = schema35Store(), before = rows(database);
   upgrade(database);
-  expect(rows(database)).toEqual(before.map(row => ({ ...row, sync_json: null })));
+  expect(rows(database)).toEqual(before.map(row => {
+    const { selectedVersionId: _selected, versions: _versions, ...state } = JSON.parse(String(row.payload_json));
+    return { ...row, payload_json: canonicalJsonStringify(state), sync_json: null };
+  }));
   expect(validateWorkbookLibrary(database)).toBeGreaterThan(0);
   const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
   expect(repository.catalog()[0].sync).toEqual({ state: 'idle' });
@@ -68,5 +72,5 @@ it('steps an upgraded store back to schema 35 with the rewind helper', () => {
   removeSchema36WorkbookSyncStatus(database);
   expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(35);
   expect(rows(database)).toEqual(before);
-  expect(validateWorkbookLibrary(database, true, true, true, false, false)).toBeGreaterThan(0);
+  expect(validateWorkbookLibrary(database, { version: 35 })).toBeGreaterThan(0);
 });

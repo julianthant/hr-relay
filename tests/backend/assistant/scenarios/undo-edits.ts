@@ -6,6 +6,5 @@ export const undoEditScenarios = [
 export const undoWorkbookScenarios = [
   { name: "restore the spreadsheet contents after an attachment replaces them", kind: "attachment", changed: false, largestRequest: 4_900, total: 19_600 },
   { name: "refuse to restore spreadsheet contents after a later edit", kind: "attachment", changed: true, largestRequest: 4_900, total: 19_600 },
-  { name: "undo a historical attachment save with a provable previous selection", kind: "historical", provable: true, largestRequest: 4_900, total: 9_800 },
-  { name: "keep a historical attachment save with an unproved previous selection", kind: "historical", provable: false, largestRequest: 4_900, total: 9_800 },
+  { name: "refuse undo of an older attachment save without retained prior content", kind: "historical", largestRequest: 4_900, total: 9_800 },
 ] as const;

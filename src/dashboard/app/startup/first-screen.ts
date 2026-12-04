@@ -11,7 +11,7 @@ export { STARTUP_READ_DEADLINE_MS };
 const FIRST_SCREEN_READS = new Set(["activityPopulation", "activityReport", "applicationLifecycle", "assistantActivity", "assistantConversation", "assistantHistory",
   "assistantModelPreference", "assistantModels", "calendar", "chatGptAccount", "checkChatGptAccount", "editableSettings", "intakeSession", "itemAttemptHistory", "notificationCollection",
   "notificationSnapshot", "preflightScopes", "readActivityPopulation", "readPreflight", "readProfileDuoKeys", "readiness", "runDetail", "runSection",
-  "workbookCatalog", "workbookCompatibility", "workbookHistory", "workbookList", "workbookTypes", "workflowExplorer"]);
+  "workbookCatalog", "workbookCompatibility", "workbookList", "workbookTypes", "workflowExplorer"]);
 const STILL_LOADING = '[data-slot="skeleton"], [data-loading-layout], [aria-busy="true"]:not(button)';
 
 /** False while the first screen is still hidden under the startup loader; surfaces that open on their own wait for it. */

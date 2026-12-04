@@ -1,8 +1,8 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { createWorkflowWorkbookService } from "../../../src/backend/workbooks/workflow-workbook-service.js";
 import { WorkbookLibraryError } from "../../../src/backend/workbooks/workbook-library-error.js";
 import { WorkflowWorkbookCommandSchema, type WorkflowWorkbookCommand } from "../../../src/models/processing/workbooks/read-result.js";
@@ -28,7 +28,7 @@ const table = i9CheckWorkbookTable([i9RetentionRow({ input: i9CheckInput, initia
 const command = (): WorkflowWorkbookCommand => WorkflowWorkbookCommandSchema.parse({ name: "I-9 results", table });
 function fixture() {
   const database = new DatabaseSync(":memory:"); databases.push(database);
-  for (const statement of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(statement);
+  installCurrentWorkbookTables(database);
   const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => {
     database.exec("BEGIN");
     try { const result = work(); database.exec("COMMIT"); return result.result; }
@@ -52,7 +52,6 @@ it("workbooks/publish — creates one library workbook per run and replays the s
   expect(f.repository.list()).toHaveLength(2);
   expect(f.repository.libraryState(first.libraryId).origin).toEqual({ kind: 'workflow', runId, workflowId: 'i9-check',
     workflowLabel: 'I-9 Check', partitionDay: '2026-10-31', rowCount: table.rows.length, rowSubject: 'person' });
-  expect(f.repository.history(first.libraryId)).toHaveLength(0);
   const workbook = f.repository.read(first.libraryId)?.workbook;
   expect(workbook?.sheets[0].rows[1].cells[1]).toEqual({ value: "000012345", numFmt: "@" });
   expect(JSON.stringify(workbook)).not.toContain("ssn");
@@ -65,7 +64,6 @@ it("recovers the original receipt after operator edits without changing the save
   expect(await f.service.publish(runId, command(), signal)).toEqual(first);
   expect(f.repository.read(first.libraryId)).toEqual(edited);
   await expect(f.service.publish(runId, { ...command(), name: "Changed replay" }, signal)).rejects.toMatchObject({ code: "WORKBOOK_VERSION_CONFLICT" });
-  expect(f.repository.history(first.libraryId)).toHaveLength(0);
 });
 it("refuses linked targets, imports and malformed rows before any library mutation", async () => {
   const f = fixture();

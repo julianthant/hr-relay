@@ -42,7 +42,6 @@ it('upgrades a contiguous schema-12 history whose latest record is the live revi
   const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('read-only proof'); } });
   expect(repository.read('library')).toEqual(revision(2, 'Saved.xlsx'));
   expect(repository.creation('library')).toEqual(revision(1, 'Before.xlsx'));
-  expect(repository.revision('library', 1)).toEqual(revision(1, 'Before.xlsx'));
 });
 
 it.each([

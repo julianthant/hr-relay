@@ -9,6 +9,8 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
  */
 export const CHANGE_LOG_SCHEMA_VERSION = 31;
 
+export const RETIRED_WORKBOOK_TABLES = ["workbook_library_history", "workbook_library_snapshots"] as const;
+
 /**
  * A key a stored row image emits. `run`, `worker`, `snapshot` and `intent` scope the invariants and search coverage;
  * `item` reaches every run of one work item, whose replays read each other's checkpoints; `source` names the row a run
@@ -51,7 +53,7 @@ export function singletonChangeKeys(before: SingletonImage, after: SingletonImag
 }
 
 /** The columns of each table's primary key at the current schema, in the order a change entry's `row_key` lists them. */
-export function currentRowKey(table: AuthorityTableName | "timeline_events" | "debug_events"): readonly string[] {
+export function currentRowKey(table: AuthorityTableName | "timeline_events" | "debug_events" | typeof RETIRED_WORKBOOK_TABLES[number]): readonly string[] {
   switch (table) {
     case "deleted_runs": case "run_search": return ["run_id"];
     case "worker_pools": return ["workflow"];
@@ -85,7 +87,7 @@ const all = (...parts: readonly ((image: Image) => string[])[]) => (image: Image
 const none = (): string[] => [];
 
 /** The singleton is compared with the last validated image directly. */
-export type CapturedTable = Exclude<AuthorityTableName, "database_states"> | "timeline_events";
+export type CapturedTable = Exclude<AuthorityTableName, "database_states"> | "timeline_events" | typeof RETIRED_WORKBOOK_TABLES[number];
 
 /**
  * The keys each table's images emit, as SQL over `OLD` or `NEW`. Runs named inside JSON are not listed here: they reach
@@ -277,7 +279,9 @@ export const CHANGE_LOG_MIGRATION = deepFreeze({ version: CHANGE_LOG_SCHEMA_VERS
   "CREATE INDEX commands_request_family_idx ON commands(json_extract(request_json,'$.family'))",
   "CREATE INDEX run_search_build_idx ON run_search(json_extract(metadata_json,'$.buildGeneration'),run_id)",
   ...AuthorityTableNameSchema.options.flatMap(table => table === "database_states" || TABLES_AFTER_CHANGE_LOG.has(table)
-    ? [] : [...changeLogTriggers(table), ...(table === "artifacts" ? changeLogTriggers("timeline_events") : [])]),
+    ? [] : [...changeLogTriggers(table), ...(table === "artifacts" ? changeLogTriggers("timeline_events") : []),
+      ...(table === "workbook_library" ? changeLogTriggers(RETIRED_WORKBOOK_TABLES[0]) : []),
+      ...(table === "workbook_library_actions" ? changeLogTriggers(RETIRED_WORKBOOK_TABLES[1]) : [])]),
   ...runReferenceCaptureTriggers(),
   ...SOURCES.flatMap(runReferenceTriggers),
 ] });

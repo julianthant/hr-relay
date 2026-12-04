@@ -286,10 +286,9 @@ schema and send parsed output. The raw-draft fingerprint invalidates plans even 
 edits; each async settlement retains its dispatch fingerprint. Confirmed cancellation creates no
 new run. Rerun creates a new attempt with explicit lineage, never overwrites the original.
 
-The workbook catalogue uses the existing client facade for named version create/use/rename/delete,
-source/type changes and removal. Its catalogue revision and editable workbook revision both bind a
-mutation. The immutable action record supports a read-only result check after a lost response;
-a refresh never resubmits a change. Removing catalogue membership keeps retained snapshot evidence.
+The workbook catalogue serves rename, pin, tags, source and type changes, Sync, and removal.
+Catalogue actions check both the catalogue and content revisions. The immutable action record
+supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
 planning. Start confirmation and live row choices check that revision. Old run reference envelopes
 keep their original bytes for historical evidence.

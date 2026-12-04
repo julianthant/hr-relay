@@ -65,7 +65,7 @@ async function schema34Store() {
 
 it("converts settings records in migration 35", () => {
   assert.ok(SQLITE_MIGRATIONS.find(migration => migration.version === 35)?.statements.includes(SEND_SHORTCUT_CONVERSION_MARKER));
-  assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 58);
+  assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
   assert.deepEqual(migrationTableNames(35), migrationTableNames(34));
 });
 

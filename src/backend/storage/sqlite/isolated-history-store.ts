@@ -399,7 +399,6 @@ function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
     if (after.payload_json !== before.payload_json) update.run(after.payload_json, before.id);
   }
 }
-
 /** Each step lifts an archive written at its key's schema to the next one; the archive keeps every row it imported. */
 export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
   39: archive => archive.exec(`ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id;
@@ -439,6 +438,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
   57: () => undefined, // Reused write checkpoint links add no archive tables.
+  58: () => undefined, // Workbook snapshots and history lived in the person database.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 

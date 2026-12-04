@@ -30,9 +30,6 @@ it('initializes the empty named catalogue without changing a numeric workbook re
     apply(database);
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('read-only proof'); } });
     expect(repository.read('library')).toEqual(record);
-    expect(repository.libraryVersion('library').workbook).toEqual(record.workbook);
-    expect(repository.libraryState('library').versions).toHaveLength(1);
-    expect(() => database.exec("UPDATE workbook_library_snapshots SET payload_json='{}'")).toThrow(/workbook-library-snapshot-immutable/u);
   } finally { database.close(); }
 });
 

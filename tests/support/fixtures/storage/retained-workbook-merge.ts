@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { WorkbookLibraryActionRecordSchema, WorkbookLibrarySnapshotSchema, WorkbookLibraryStateSchema } from '../../../../src/models/dashboard/workbook-library.js';
+import { WorkbookLibraryActionRecordSchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { EditableWorkbookWireSchema, SavedWorkbookWireSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema } from '../../../../src/models/dashboard/workbooks.js';
 import { canonicalJsonStringify } from '../../../../src/rules/validation/canonical-json.js';
 import { sha256Hex } from '../../../../src/rules/validation/sha256.js';
@@ -23,10 +23,10 @@ const merged = SavedWorkbookWireSchema.parse({ ...target, version: 2,
 const version = (libraryId: string, id: string, name: string, revision: number, origin: 'import' | 'operator' | 'retained') => ({
   id, name, version: revision, snapshotId: JSON.stringify([libraryId, id]), savedAt: at, source: origin,
 });
-const targetState = WorkbookLibraryStateSchema.parse({ libraryId: targetId, revision: 2, selectedVersionId: 'revision:2',
+const targetState = PredecessorWorkbookStateSchema.parse({ libraryId: targetId, revision: 2, selectedVersionId: 'revision:2',
   origin: { kind: 'local' }, removed: false, pinned: false, tags: [], versions: [version(targetId, 'original', 'Original version', 1, 'import'),
     version(targetId, 'revision:2', 'Saved revision 2', 2, 'operator'), version(targetId, `merge:${sourceId}`, 'From Source.xlsx', 1, 'retained')] });
-const sourceState = WorkbookLibraryStateSchema.parse({ libraryId: sourceId, revision: 2, selectedVersionId: 'original',
+const sourceState = PredecessorWorkbookStateSchema.parse({ libraryId: sourceId, revision: 2, selectedVersionId: 'original',
   origin: { kind: 'local' }, removed: true, pinned: false, tags: [], versions: [version(sourceId, 'original', 'Original version', 1, 'import')] });
 const record = WorkbookLibraryActionRecordSchema.parse({ libraryId: targetId, at,
   action: { operationId: 'merge', expectedRevision: 1, expectedVersion: 1,
@@ -53,16 +53,18 @@ function rowPayload(database: DatabaseSync, record: Readonly<{ workbook: unknown
 }
 
 export function installRetainedMergeFixture(database: DatabaseSync) {
+  const predecessor = database.prepare("SELECT 1 FROM sqlite_schema WHERE name='workbook_library_snapshots'").get() !== undefined;
   for (const [creation, current, state] of [[target, { ...merged, version: 3 }, targetState], [source, source, sourceState]] as const) {
     database.prepare('INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json,ownership_json) VALUES(?,?,?,?,?,?)')
       .run(current.libraryId, current.version, at, at, rowPayload(database, SavedWorkbookWireSchema.parse(current)),
         canonicalJsonStringify(current.libraryId === targetId ? { '["people","header","column:0"]': { owner: 'operator' }, '["people","person","column:0"]': { owner: 'operator' } } : {}));
     database.prepare('INSERT INTO workbook_creations(id,payload_json) VALUES(?,?)').run(creation.libraryId, rowPayload(database, creation));
-    database.prepare('INSERT INTO workbook_library_state(id,payload_json) VALUES(?,?)').run(state.libraryId, canonicalJsonStringify(state));
+    const { selectedVersionId: _selected, versions: _versions, ...currentState } = state;
+    database.prepare('INSERT INTO workbook_library_state(id,payload_json) VALUES(?,?)').run(state.libraryId, canonicalJsonStringify(predecessor ? state : currentState));
   }
-  for (const [libraryId, id, workbook] of [[targetId, 'original', target.workbook], [sourceId, 'original', source.workbook],
+  if (predecessor) for (const [libraryId, id, workbook] of [[targetId, 'original', target.workbook], [sourceId, 'original', source.workbook],
     [targetId, 'revision:2', merged.workbook], [targetId, `merge:${sourceId}`, { ...source.workbook, libraryId: targetId }]] as const) {
-    const snapshot = WorkbookLibrarySnapshotSchema.parse({ id: JSON.stringify([libraryId, id]), libraryId, workbook });
+    const snapshot = PredecessorWorkbookSnapshotSchema.parse({ id: JSON.stringify([libraryId, id]), libraryId, workbook });
     database.prepare('INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json) VALUES(?,?,?)').run(snapshot.id, libraryId, rowPayload(database, snapshot));
   }
   for (const [operation, changes, revision] of [[save, saveChanges, 2], [metadata, [], 3]] as const) {

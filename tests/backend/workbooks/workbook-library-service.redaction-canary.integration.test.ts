@@ -31,7 +31,7 @@ describe("redaction surface scan — the declaration audit", () => {
     const created = service.create(workbook);
     assert.notEqual(created.libraryId, canary);
     const saved = service.save(created.libraryId, 1, created.workbook);
-    for (const record of [service.read(created.libraryId), ...service.list(), ...service.history(created.libraryId)]) {
+    for (const record of [service.read(created.libraryId), ...service.list()]) {
       const served = decodeSavedWorkbook(encodeSavedWorkbook(record));
       assert.deepEqual(served.workbook.sheets, workbook.sheets);
       assert.equal(served.libraryId, created.libraryId);

@@ -86,7 +86,7 @@ native run input. The confirmed Start rechecks the captured source before accept
 [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns explicit saved-row selection and public entry coverage.
 
 The I-9 PDF parent captures Action History with no keys until OCR review supplies the approved EIDs.
-Its run-bound read checks the captured revision before resolving those keys. It retains the spreadsheet
+Its run-bound read checks the captured revision against current spreadsheet content before resolving those keys. It retains the spreadsheet
 name and worksheet and row coordinates. Confirm lists every PDF and one
 results workbook with one row per person after review.
 

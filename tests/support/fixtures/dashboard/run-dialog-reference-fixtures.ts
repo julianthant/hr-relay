@@ -12,9 +12,7 @@ export function runDialogReferenceReads(names: readonly string[] = ["First"], ty
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId: "roster", name: libraryName, version: earlierVersion ? 2 : 1, updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
     worksheets: names.map((name, index) => ({ id: index === 0 ? "first" : `sheet-${index}`, name })), metadata: { typeId, sharePoint: null },
     type: { id: typeId, name: "Roster", keyFieldId: shape.keyFieldId, fields: [...shape.fields], defaultWorkbookId: "roster" },
-    state: { libraryId: "roster", revision: 1, selectedVersionId: "version", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-      versions: [...earlierVersion ? [{ id: "earlier", name: "Before audit", snapshotId: "earlier-snapshot", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" }] : [],
-        { id: "version", name: "Reviewed", snapshotId: "snapshot", version: earlierVersion ? 2 : 1, savedAt: "2026-11-01T00:00:00Z", source: "operator" }] } });
+    state: { libraryId: "roster", revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
   const current = SavedWorkbookSchema.parse({ libraryId: "roster", version: entry.version,
     createdAt: entry.updatedAt, savedAt: entry.updatedAt, workbook: {
     name: "Roster", libraryId: "roster", themes: [], hasFormulas: false,

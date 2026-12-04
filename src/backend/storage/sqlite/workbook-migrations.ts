@@ -1,12 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { WorkbookLibrarySnapshotSchema, WorkbookLibraryStateSchema } from "../../../models/dashboard/workbook-library.js";
+import { PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema } from "../../../models/dashboard/workbook-library.js";
 import { decodeSavedWorkbook, encodeSavedWorkbook, SavedWorkbookWireSchema, WorkbookTypeSchema, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
-import { changeLogTriggers } from "./authority-change-log.js";
-import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
+import { CHANGE_LOG_TABLE } from "../../../models/config/authority.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "./assistant-applied-edits.js";
+import { changeLogTriggers, RETIRED_WORKBOOK_TABLES } from "./authority-change-log.js";
+import { availableVersionName, parseWorkbookRow, payloadJson, stored, UNREFERENCED_WORKBOOK_PAYLOAD, versionNames } from "./workbook-storage-shared.js";
 
 export const WORKBOOK_LIBRARY_MIGRATION = Object.freeze({
   id: "workbook-library",
@@ -108,7 +111,7 @@ export function migrateWorkbookVersionNames(database: DatabaseSync): void {
   const update = database.prepare('UPDATE workbook_library_state SET payload_json=? WHERE id=?');
   const Row = z.strictObject({ id: z.string(), payload_json: z.string() });
   for (const raw of database.prepare('SELECT id,payload_json FROM workbook_library_state ORDER BY id').all()) {
-    const row = Row.parse(raw), state = WorkbookLibraryStateSchema.parse(JSON.parse(row.payload_json));
+    const row = Row.parse(raw), state = PredecessorWorkbookStateSchema.parse(JSON.parse(row.payload_json));
     const reserved = versionNames(state.versions);
     if (reserved.size === state.versions.length) continue;
     const seen = new Set<string>();
@@ -150,7 +153,7 @@ const PAYLOAD_TABLES = Object.freeze([
   { table: 'workbook_library', schema: SavedWorkbookWireSchema },
   { table: 'workbook_creations', schema: SavedWorkbookWireSchema },
   { table: 'workbook_library_history', schema: SavedWorkbookWireSchema },
-  { table: 'workbook_library_snapshots', schema: WorkbookLibrarySnapshotSchema },
+  { table: 'workbook_library_snapshots', schema: PredecessorWorkbookSnapshotSchema },
 ] as const);
 /** The guards that refuse rewriting retained evidence; migration 38 drops them while it moves each workbook out and recreates them unchanged. */
 const RETAINED_UPDATE_GUARDS = ['workbook_creations_immutable', 'workbook_library_history_immutable', 'workbook_library_snapshots_update'].map(name => {
@@ -187,3 +190,23 @@ export function migrateWorkbookPayloads(database: DatabaseSync): void {
     }
   }
 }
+
+
+export const WORKBOOK_NO_VERSIONS_CONVERSION_ID = 'workbook-current-content:v1';
+export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, statements: [
+  `ALTER TABLE workbook_library ADD COLUMN sync_context_json TEXT NOT NULL DEFAULT '{"witnesses":[],"captured":false}' CHECK(json_valid(sync_context_json))`,
+  'DROP TRIGGER assistant_applied_edits_immutable',
+  `SELECT '${WORKBOOK_NO_VERSIONS_CONVERSION_ID}'`,
+  ...ASSISTANT_APPLIED_EDITS_STATEMENTS.filter(statement => statement.startsWith('CREATE TRIGGER ')),
+  'DROP TRIGGER workbook_library_actions_update',
+  `UPDATE workbook_library_actions SET payload_json=json_remove(payload_json,'$.result.selectedVersionId','$.result.versions')`,
+  ACTION_UPDATE_GUARD,
+  'DROP TRIGGER workbook_payloads_retained',
+  ...RETIRED_WORKBOOK_TABLES.map(table => `DROP TABLE ${table}`),
+  `DELETE FROM ${CHANGE_LOG_TABLE} WHERE table_name IN (${RETIRED_WORKBOOK_TABLES.map(table => `'${table}'`).join(',')})`,
+  `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
+    WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+      OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+    BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
+  `DELETE FROM workbook_payloads WHERE ${UNREFERENCED_WORKBOOK_PAYLOAD}`,
+] });

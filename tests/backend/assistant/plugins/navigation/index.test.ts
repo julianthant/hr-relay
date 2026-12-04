@@ -72,8 +72,7 @@ function workbookEntry(libraryId: string, name: string) {
   return WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: "2026-11-08T12:00:00Z", rowCount: 1,
     metadata: { typeId: "tracker", sharePoint: null }, type: { id: "tracker", name: "Tracker", keyFieldId: "email", fields: ["email"], defaultWorkbookId: libraryId },
     worksheets: [{ id: "tracker", name: "Tracker" }],
-    state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-      versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: "2026-11-08T12:00:00Z", source: "operator" }] } });
+    state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
 }
 
 it("opens exactly one available workbook matching a name supplied by the operator", async () => {

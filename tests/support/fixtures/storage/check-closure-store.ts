@@ -61,8 +61,6 @@ export const CHECK_CLOSURE_TABLES = [
   "workbook_creations",
   "workbook_library",
   "workbook_library_actions",
-  "workbook_library_history",
-  "workbook_library_snapshots",
   "workbook_library_state",
   "workbook_operations",
   "workbook_payloads",
@@ -298,7 +296,7 @@ function seedWorkbooks(database: AuthorityDatabase, world: World): void {
   const current = database.authority.workbooks.read(saved.libraryId);
   assert.ok(current);
   database.authority.workbooks.libraryAction(saved.libraryId, { operationId: "closure-rename", expectedVersion: current.version,
-    expectedRevision: state.revision, change: { kind: "rename-version", versionId: state.selectedVersionId, name: "Reviewed original" } }, CLOCK.now().toISOString());
+    expectedRevision: state.revision, change: { kind: "rename", name: "Reviewed.xlsx" } }, CLOCK.now().toISOString());
   database.authority.workbooks.putType({ id: "closure", name: "Closure type", keyFieldId: null, fields: ["roster.closure"], defaultWorkbookId: null });
   database.authority.workbooks.rememberLastUsed({ workflowId: "onboarding", acceptedCommandId: fixtureUuid("closure-last-used"), usedAt: at(),
     sources: [{ libraryId: saved.libraryId, sheetId: "sheet" }] });

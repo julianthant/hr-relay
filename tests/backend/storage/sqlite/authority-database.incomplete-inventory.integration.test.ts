@@ -223,7 +223,6 @@ for (const activity of ["business", "deleted-history", "artifact-reference", "wo
           const first = service.create({ name: "Fixture.xlsx", themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "Fixture", width: 1, hidden: [], rows: [{ id: "row", cells: [{ value: "fixture" }] }] }] });
           const saved = service.save(first.libraryId, first.version, { ...first.workbook, name: "Saved.xlsx" });
           service.operatorOperation(saved.libraryId, 'reviewed', { kind: 'version', expectedVersion: saved.version, name: 'Reviewed' });
-          assert.equal(service.versions(saved.libraryId).length, 1);
         }
         inspectNativeAuthority(database);
       } finally { database.close(); }

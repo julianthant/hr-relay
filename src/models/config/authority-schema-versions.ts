@@ -5,10 +5,11 @@
  */
 export const AUTHORITY_APPLICATION_ID = 1_217_249_861;
 export const LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION = 57;
-export const CURRENT_AUTHORITY_SCHEMA_VERSION = 58;
+export const WORKBOOK_NO_VERSIONS_SCHEMA_VERSION = 59;
+export const CURRENT_AUTHORITY_SCHEMA_VERSION = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION;
 
 /** Stopped versions a database may be upgraded from. */
-export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57] as const;
+export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58] as const;
 /** Stopped schemas: those too old to upgrade (1 through 7) and every upgradeable schema. */
 export const SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, ...UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS] as const;
 /** Versions startup, restore and admission open: every upgradeable version plus the current one. */

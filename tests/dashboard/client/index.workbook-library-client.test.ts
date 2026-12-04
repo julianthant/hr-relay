@@ -43,7 +43,7 @@ it('binds catalogue changes and result lookups to the exact library and action',
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId: record.libraryId, version: 1, name: record.workbook.name, updatedAt: NOW,
     rowCount: 0, worksheets: [{ id: 'sheet', name: 'Dates' }], metadata: { typeId: 'general', sharePoint: null },
     type: { id: 'general', name: 'General workbook', keyFieldId: null, fields: [], defaultWorkbookId: null },
-    state: { libraryId: record.libraryId, revision: 1, selectedVersionId: 'original', removed: false, pinned: false, tags: [], origin: { kind: 'local' }, versions: [version] } });
+    state: { libraryId: record.libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: 'local' } } });
   assert.deepEqual(await harness([entry]).client.workbookCatalog(), [entry]);
   await assert.rejects(harness([entry, entry]).client.workbookCatalog(), schemaFailure);
   const action = WorkbookLibraryActionSchema.parse({ operationId: 'rename /one', expectedRevision: 1, expectedVersion: 1,
@@ -128,23 +128,11 @@ it("preserves typed conflicts and performs no retry", async () => {
   assert.equal(h.calls.length, 1);
 });
 
-it("requires named snapshot history to retain owner and nondecreasing master revisions", async () => {
-  const history = [saved(1), saved(2)];
-  const h = harness(history.map(encodeSavedWorkbook));
-  assert.deepEqual(await h.client.workbookHistory("library /one"), history);
-  assert.equal(h.calls[0].url, "http://workbooks.test/api/v1/workbooks/library%20%2Fone/history");
-  for (const records of [[], [saved(2)], [saved(1), saved(1)]]) assert.deepEqual(await harness(records.map(encodeSavedWorkbook)).client.workbookHistory("library /one"), records);
-  for (const records of [[saved(2), saved(1)], [saved(1), saved(2, "foreign")], [saved(1), { ...saved(2), createdAt: "2025-12-31T00:00:00.000Z" }]]) {
-    await assert.rejects(harness(records.map(encodeSavedWorkbook)).client.workbookHistory("library /one"), schemaFailure);
-  }
-});
-
 it('rejects merge requests before transport and refuses historical merge records on active result/status wires', async () => {
   const action = { operationId: 'retired-merge', expectedRevision: 1, expectedVersion: 1,
     change: { kind: 'merge', name: 'Merged.xlsx', duplicates: 'keep-both', sources: [{ libraryId: 'source', expectedVersion: 1, expectedRevision: 1 }] } };
   const result = WorkbookLibraryActionRecordSchema.parse({ libraryId: 'target', action, at: NOW,
-    result: { libraryId: 'target', revision: 2, selectedVersionId: 'original', origin: { kind: 'local' }, removed: false, pinned: false, tags: [],
-      versions: [{ id: 'original', snapshotId: '["target","original"]', name: 'Original', version: 1, savedAt: NOW, source: 'import' }] } });
+    result: { libraryId: 'target', revision: 2, origin: { kind: 'local' }, removed: false, pinned: false, tags: [] } });
   assert.equal(WorkbookLibraryActionSchema.safeParse(action).success, false);
   assert.equal(WorkbookLibraryActionResultSchema.safeParse(result).success, false);
   assert.equal(WorkbookLibraryActionStatusSchema.safeParse({ state: 'recorded', record: result }).success, false);

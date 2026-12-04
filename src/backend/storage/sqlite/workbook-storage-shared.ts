@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { WorkbookLibraryState } from "../../../models/dashboard/workbook-library.js";
 import { EditableWorkbookWireSchema } from "../../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -19,7 +18,7 @@ export function payloadJson(database: DatabaseSync, record: Readonly<{ workbook:
   return JSON.stringify({ ...envelope, workbookDigest: storeWorkbook(database, workbook) });
 }
 
-export function versionNames(versions: WorkbookLibraryState['versions']): Set<string> {
+export function versionNames(versions: readonly { name: string }[]): Set<string> {
   return new Set(versions.map(version => version.name.trim()));
 }
 
@@ -42,4 +41,12 @@ export function stored<T>(work: () => T): T {
     if (cause instanceof WorkbookLibraryError) throw cause;
     throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause });
   }
+}
+
+
+export const UNREFERENCED_WORKBOOK_PAYLOAD = ['workbook_library', 'workbook_creations'].map(table =>
+  `NOT EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)`).join(' AND ');
+
+export function removeUnreferencedWorkbookPayloads(database: DatabaseSync, digest: string): number {
+  return Number(database.prepare(`DELETE FROM workbook_payloads WHERE digest=? AND ${UNREFERENCED_WORKBOOK_PAYLOAD}`).run(digest).changes);
 }

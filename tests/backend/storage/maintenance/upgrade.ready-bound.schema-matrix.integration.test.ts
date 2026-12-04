@@ -74,8 +74,7 @@ it.each([11, 12] as const)('upgrades populated schema %s workbooks without repla
       try {
         assert.deepEqual(database.authority.workbooks.read(first.libraryId), second);
         assert.deepEqual(database.authority.workbooks.creation(first.libraryId), first);
-        assert.deepEqual(database.authority.workbooks.versions(first.libraryId).map(({ name, provenance }) => ({ name, provenance })), [
-          { name: 'Saved revision 1', provenance: 'migration' }, { name: 'Saved revision 2', provenance: 'migration' }]);
+
         assert.equal(database.authority.workbooks.metadata(first.libraryId).typeId, 'general');
         assert.equal(inspectAuthorityBackupReadOnly(admission, f.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       } finally { database.close(); }

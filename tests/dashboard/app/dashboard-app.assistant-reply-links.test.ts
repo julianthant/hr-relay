@@ -99,8 +99,7 @@ async function mount(navigation?: Navigation | ((message: string) => Navigation)
     if (get && path === "/api/v1/search") return json(search);
     if (get && path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
       rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
-      state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-        versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } })));
+      state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
     if (get && path === "/api/v1/workbooks/compatibility") return json(compatibility);
     if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
     if (get && path === "/api/v1/workbooks/list") return json([]);
