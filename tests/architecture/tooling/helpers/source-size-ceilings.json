@@ -7,7 +7,7 @@
     "src/backend/assistant/typed-proposals.ts": 852,
     "src/backend/profiles/profile-session.ts": 1430,
     "src/backend/runs/lifecycle/run-record-service.ts": 1228,
-    "src/backend/runs/projections/run-queue-projection.ts": 2122,
+    "src/backend/runs/projections/run-queue-projection.ts": 1370,
     "src/backend/runs/provenance/evidence-receipt.ts": 1906,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1026,
     "src/backend/runs/workbooks.ts": 940,
@@ -168,7 +168,7 @@
   },
   "classes": {
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
-    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 82,
+    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 53,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
     "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 195
   }
