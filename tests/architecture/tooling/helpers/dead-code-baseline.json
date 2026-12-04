@@ -467,7 +467,6 @@
     "src/backend/profiles/onboarding-duo.ts": 3,
     "src/backend/runs/commands/start-plan-service.ts": 1,
     "src/backend/runs/decisions/decision-catalog.ts": 1,
-    "src/backend/runs/projections/run-queue-projection.ts": 1,
     "src/backend/runs/queries/run-detail-types.ts": 2,
     "src/backend/runs/queries/run-detail.ts": 4,
     "src/backend/runtime/browser/browser-session-factory.ts": 1,
