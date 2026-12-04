@@ -81,7 +81,7 @@ export class ReceiptWriteCompletionAuthorityUnavailableError extends Error {
 }
 
 export function readReusedReceiptWrite(read: ReadReusedWrite | undefined, record: RunCheckpointRecord, taskId: string): ReusedReceiptWrite | undefined {
-  const link = record.reusedWrite;
+  const link = record.output.reusedWrite;
   if (link === undefined) return undefined;
   const write = read?.(link.writeIntentId);
   if (write?.intent.status !== "committed" || write.intent.taskId !== taskId || write.intent.writeIntentId !== link.writeIntentId

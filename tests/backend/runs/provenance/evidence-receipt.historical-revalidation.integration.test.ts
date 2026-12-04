@@ -13,6 +13,7 @@ import { transactionCheckpointProvenance } from "../../../../src/backend/runs/pr
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
@@ -81,13 +82,18 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     const [intent] = authority.writeIntents.listByRun(original.envelope.runId);
     assert.ok(intent?.status === "committed");
     const laterCheckpoints = authority.runCheckpoints.listByItem(descriptor.id, later.envelope.itemId);
-    const write = { intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId) };
+    const publication = authority.writeIntents.getPublication(intent.writeIntentId);
+    assert.ok(publication);
+    const write = { intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId), publication };
+    const result = authority.runResults.get(later.envelope.runId);
+    assert.ok(result);
     const settledEvidence = {
-      descriptor, run: settled.run, result: authority.runResults.get(later.envelope.runId),
+      descriptor, run: settled.run, result,
     };
-    // Issue the fixture receipt without the new lookup so the baseline reaches the reopen step.
-    const earlierCheckpoints = laterCheckpoints.map(({ reusedWrite: _link, ...checkpoint }) => checkpoint);
-    const laterReceipt = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: earlierCheckpoints, writes: [write] }).receipt;
+    // Seed the issued bytes independently of the public store's lookup so the baseline reaches the reopen step.
+    const laterReceipt = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: laterCheckpoints, writes: [write],
+      readReusedWrite: () => write,
+    }).receipt;
     assert.equal(authority.evidenceReceipts.insert(laterReceipt).state, "inserted");
     const revised = compileWorkflow({ ...definition, version: 2 }).descriptor;
     assert.notEqual(revised.contractFingerprint, descriptor.contractFingerprint);
@@ -107,13 +113,17 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.proofSource, "durable-intent");
     assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.completion, "save-verify");
 
-    const publication = authority.writeIntents.getPublication(intent.writeIntentId);
-    assert.ok(publication);
     const wrongPublication = laterCheckpoints.map(record => ({ ...record,
-      reusedWrite: { writeIntentId: intent.writeIntentId, publicationEventId: randomUUID() },
+      output: { ...record.output, reusedWrite: { writeIntentId: intent.writeIntentId, publicationEventId: randomUUID() } },
     }));
+    const [dependency] = result.dependencies;
+    const [linked] = laterCheckpoints;
+    const [altered] = wrongPublication;
+    assert.ok(dependency?.state === "resolved" && linked && altered);
+    assert.equal(dependency.outputDigest, deriveCheckpointOutputDigest(linked.output));
+    assert.notEqual(dependency.outputDigest, deriveCheckpointOutputDigest(altered.output));
     assert.throws(() => deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: wrongPublication,
-      readReusedWrite: () => ({ ...write, publication }),
+      readReusedWrite: () => write,
     }), ReceiptWriteCompletionAuthorityUnavailableError);
   } finally {
     await world.cleanup();

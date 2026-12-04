@@ -43,7 +43,9 @@ export const RunCheckpointRecordSchema = z.strictObject({
   claimGeneration: PositiveIntSchema,
   runId: RunIdSchema,
   /** The schema-parsed node output, bound to the hash of the schema that parsed it. */
-  output: SchemaBoundCanonicalValueSchema,
+  output: SchemaBoundCanonicalValueSchema.extend({
+    reusedWrite: z.strictObject({ writeIntentId: WriteIntentIdSchema, publicationEventId: z.uuid() }).optional(),
+  }),
   descriptorVersion: PositiveIntSchema,
   contractFingerprint: FingerprintSchema,
   implFingerprint: FingerprintSchema,
@@ -51,17 +53,16 @@ export const RunCheckpointRecordSchema = z.strictObject({
   writtenAt: IsoInstantSchema,
   operationSources: z.array(z.strictObject({ path: ContractFieldPathSchema, identity: DeclaredActionIdentitySchema })).optional(),
   observationOrigins: DataObservationOriginsSchema.optional(),
-  reusedWrite: z.strictObject({ writeIntentId: WriteIntentIdSchema, publicationEventId: z.uuid() }).optional(),
     // Operator assertions replay only under the same omission; they never substitute for live observations.
   assertion: z.strictObject({
     step: z.string().min(1),
     assertedAt: IsoInstantSchema,
   }).optional(),
 }).superRefine((record, context) => {
-  if (record.reusedWrite !== undefined) {
+  if (record.output.reusedWrite !== undefined) {
     const outcome = TransactionOutcomeSchema.safeParse(record.output.value);
     if (!outcome.success || outcome.data.disposition !== "already-present" || outcome.data.proofSource !== "durable-intent"
-      || record.assertion !== undefined) context.addIssue({ code: "custom", path: ["reusedWrite"], message: "a reused write link requires an already-present durable intent outcome" });
+      || record.assertion !== undefined) context.addIssue({ code: "custom", path: ["output", "reusedWrite"], message: "a reused write link requires an already-present durable intent outcome" });
   }
   if (record.observationOrigins !== undefined) {
     const expected = new Set(observationLeafPaths(record.output.value).map(path => JSON.stringify(path)));

@@ -777,7 +777,7 @@ function deriveReceipt(
         && (write.intent.status === "committed" || write.intent.status === "observed-present")) {
         const rule = node.commit.uses.writeSafety.completion;
         const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
-        if (!sameRule) assertRetainedReceiptDependencies(bindingInput, result);
+        if (!sameRule || reused !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
         commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
           readConfirmedWrite: input.readConfirmedWrite, reusedPublication: reused?.publication,
           ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
