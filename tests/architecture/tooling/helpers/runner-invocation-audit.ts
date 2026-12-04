@@ -118,16 +118,14 @@ function localSourceCandidates(importer: string, specifier: string): readonly st
 
 function staticLocalSpecifiers(source: RunnerSource): readonly string[] {
   const parsed = sourceFile(source);
+  const staticSpecifier = staticSpecifierResolver(parsed);
   const specifiers = new Set<string>();
-  const add = (moduleSpecifier: ts.Expression): void => {
-    if (!ts.isStringLiteralLike(moduleSpecifier)) return;
-    const specifier = moduleSpecifier.text;
-    if (specifier.startsWith(".") || specifier.startsWith("/")) specifiers.add(specifier);
+  const add = (specifier: string | undefined): void => {
+    if (specifier !== undefined && (specifier.startsWith(".") || specifier.startsWith("/"))) specifiers.add(specifier);
   };
   for (const statement of parsed.statements) {
-    if (ts.isImportDeclaration(statement)) {
-      if (statement.importClause?.isTypeOnly) continue;
-      add(statement.moduleSpecifier);
+    if (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) {
+      if (ts.isStringLiteralLike(statement.moduleSpecifier)) add(statement.moduleSpecifier.text);
       continue;
     }
     if (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined) {
@@ -135,7 +133,7 @@ function staticLocalSpecifiers(source: RunnerSource): readonly string[] {
         && (statement.exportClause === undefined
           || ts.isNamespaceExport(statement.exportClause)
           || statement.exportClause.elements.some((element) => !element.isTypeOnly));
-      if (hasRuntimeExport) add(statement.moduleSpecifier);
+      if (hasRuntimeExport && ts.isStringLiteralLike(statement.moduleSpecifier)) add(statement.moduleSpecifier.text);
       continue;
     }
     if (ts.isImportEqualsDeclaration(statement) && !statement.isTypeOnly
@@ -144,14 +142,14 @@ function staticLocalSpecifiers(source: RunnerSource): readonly string[] {
       if (specifier === undefined || !ts.isStringLiteralLike(specifier)) {
         throw new Error(`${source.path} has an unresolved import-equals require; executable closure must be static`);
       }
-      add(specifier);
+      add(specifier.text);
     }
   }
 
   const visitDynamicImports = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const [specifier] = node.arguments;
-      if (specifier !== undefined) add(specifier);
+      if (specifier !== undefined) add(staticSpecifier(specifier));
     }
     if ((source.path.endsWith(".cts") || source.path.endsWith(".cjs"))
       && ts.isCallExpression(node) && ts.isIdentifier(node.expression)
@@ -161,14 +159,13 @@ function staticLocalSpecifiers(source: RunnerSource): readonly string[] {
         || !ts.isStringLiteralLike(specifier)) {
         throw new Error(`${source.path} has an unresolved CommonJS require; executable closure must be static`);
       }
-      add(specifier);
+      add(specifier.text);
     }
     ts.forEachChild(node, visitDynamicImports);
   };
   visitDynamicImports(parsed);
   return [...specifiers];
 }
-
 
 export function packageDeclaredExternalProductionSources(
   scripts: PackageScripts,
@@ -280,6 +277,52 @@ function unwrapped(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
+function staticSpecifierResolver(source: ts.SourceFile): (expression: ts.Expression) => string | undefined {
+  const specifiers = new Map<string, ReadonlySet<string>>();
+  const staticSpecifier = (raw: ts.Expression): string | undefined => {
+    const expression = unwrapped(raw);
+    if (ts.isStringLiteralLike(expression)) return expression.text;
+    if (ts.isIdentifier(expression)) {
+      const values = specifiers.get(expression.text);
+      return values?.size === 1 ? [...values][0] : undefined;
+    }
+    if (ts.isBinaryExpression(expression)
+      && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const left = staticSpecifier(expression.left);
+      const right = staticSpecifier(expression.right);
+      return left === undefined || right === undefined ? undefined : `${left}${right}`;
+    }
+    return undefined;
+  };
+
+  let changedSpecifiers = true;
+  while (changedSpecifiers) {
+    changedSpecifiers = false;
+    const visitSpecifiers = (node: ts.Node): void => {
+      const addSpecifier = (name: ts.Identifier, expression: ts.Expression): void => {
+        const value = staticSpecifier(expression);
+        if (value !== undefined) {
+          const values = new Set(specifiers.get(name.text) ?? []);
+          const size = values.size;
+          values.add(value);
+          if (values.size !== size) {
+            specifiers.set(name.text, values);
+            changedSpecifiers = true;
+          }
+        }
+      };
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+        && node.initializer !== undefined) addSpecifier(node.name, node.initializer);
+      if (ts.isBinaryExpression(node)
+        && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        && ts.isIdentifier(node.left)) addSpecifier(node.left, node.right);
+      ts.forEachChild(node, visitSpecifiers);
+    };
+    visitSpecifiers(source);
+  }
+  return staticSpecifier;
+}
+
 function propertyText(
   expression: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   staticText?: (expression: ts.Expression) => string | undefined,
@@ -300,7 +343,6 @@ function lineOf(source: ts.SourceFile, node: ts.Node): number {
   return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
 }
 
-
 export function auditSoleRunnerInvocation(
   sources: readonly RunnerSource[],
 ): readonly string[] {
@@ -310,7 +352,7 @@ export function auditSoleRunnerInvocation(
     const path = normalized(sourceInput.path);
     const source = sourceFile({ ...sourceInput, path });
     const origins = new Map<string, ReadonlySet<Origin>>();
-    const specifiers = new Map<string, ReadonlySet<string>>();
+    const staticSpecifier = staticSpecifierResolver(source);
     const runnerImports: ts.Node[] = [];
     const reexports: ts.Node[] = [];
 
@@ -324,48 +366,6 @@ export function auditSoleRunnerInvocation(
 
     for (const runner of RUNNERS) {
       if (path === runner.module) addOrigins(runner.exportName, [`runner:${runner.exportName}`]);
-    }
-
-    const staticSpecifier = (raw: ts.Expression): string | undefined => {
-      const expression = unwrapped(raw);
-      if (ts.isStringLiteralLike(expression)) return expression.text;
-      if (ts.isIdentifier(expression)) {
-        const values = specifiers.get(expression.text);
-        return values?.size === 1 ? [...values][0] : undefined;
-      }
-      if (ts.isBinaryExpression(expression)
-        && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-        const left = staticSpecifier(expression.left);
-        const right = staticSpecifier(expression.right);
-        return left === undefined || right === undefined ? undefined : `${left}${right}`;
-      }
-      return undefined;
-    };
-
-    let changedSpecifiers = true;
-    while (changedSpecifiers) {
-      changedSpecifiers = false;
-      const visitSpecifiers = (node: ts.Node): void => {
-        const addSpecifier = (name: ts.Identifier, expression: ts.Expression): void => {
-          const value = staticSpecifier(expression);
-          if (value !== undefined) {
-            const values = new Set(specifiers.get(name.text) ?? []);
-            const size = values.size;
-            values.add(value);
-            if (values.size !== size) {
-              specifiers.set(name.text, values);
-              changedSpecifiers = true;
-            }
-          }
-        };
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
-          && node.initializer !== undefined) addSpecifier(node.name, node.initializer);
-        if (ts.isBinaryExpression(node)
-          && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-          && ts.isIdentifier(node.left)) addSpecifier(node.left, node.right);
-        ts.forEachChild(node, visitSpecifiers);
-      };
-      visitSpecifiers(source);
     }
 
     for (const statement of source.statements) {
