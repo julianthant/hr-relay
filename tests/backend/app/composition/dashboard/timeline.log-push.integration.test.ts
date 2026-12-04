@@ -51,24 +51,9 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     await Promise.all([logs.ready, lanes.ready]);
 
     let drop = false, dropped = 0, panelReads = 0;
-    const trace: string[] = [];
-    const tracingSince = systemClock.monotonicMs();
-    const record = (event: string) => { trace.push(`${Math.round(systemClock.monotonicMs() - tracingSince)}ms ${event}`); };
-    void logs.waitForPending().then(() => record("seed logs committed"), () => record("seed log wait failed"));
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: {
-        async read(id, signal) {
-          const index = ++panelReads;
-          record(`panel ${index} starts at log revision ${logs.committedRevision()} via ${new Error().stack?.split("\n").slice(2, 9).join(" | ")}`);
-          try {
-            const panel = await readRunPanel(detail, id, signal);
-            record(`panel ${index} succeeds`);
-            return panel;
-          } catch (error) {
-            record(`panel ${index} rejects: ${error instanceof Error ? error.message : String(error)}`);
-            throw error;
-          }
-        },
+        read(id, signal) { panelReads++; return readRunPanel(detail, id, signal); },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {
             if (drop) { dropped += notes.length; return; }
@@ -94,7 +79,6 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         assert.equal(path.searchParams.get("topics"), `dashboard-day:${day},run:${runId}`);
         const cursor = request.headers.get("last-event-id");
         resumeCursors.push(cursor);
-        record(`stream connects (${resumeCursors.length})`);
         const next = await hub.connect({ day, run: runId,
           ...(cursor === null ? {} : { lastEventId: cursor, lastProjectionGeneration: Number(request.headers.get("dashboard-projection-generation")) }),
         }, request.signal);
@@ -115,14 +99,13 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     let began: number | undefined, receivedMs: number | undefined;
     const unsubscribe = rows.subscribe(() => {
       const panel = rows.runPanel(runId);
-      if (panel?.state === "refused") record(`panel refusal: ${panel.error.code}`);
       if (began !== undefined && receivedMs === undefined && panel?.state === "available" && panel.logs.notes.length === 1) {
         receivedMs = systemClock.monotonicMs() - began;
       }
     });
     try {
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes, []), { timeout: 5_000 });
-      assert.equal(panelReads, 1, trace.join("\n"));
+      assert.equal(panelReads, 1);
       began = systemClock.monotonicMs();
       emit("A committed step note");
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes.map(note => note.message), ["A committed step note"]), { timeout: 500 });
