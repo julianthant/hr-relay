@@ -1,23 +1,32 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
+import type { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import * as notificationInbox from "../../../../../src/backend/runs/notifications/inbox.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
+import { readRunCaptureSection } from "../../../../../src/backend/runs/queries/run-captures.js";
 import { SectionNameSchema } from "../../../../../src/backend/runs/queries/run-read.js";
 import * as api from "../../../../../src/backend/transports/http/routes/api.js";
+import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
+import { NotificationTargetSchema } from "../../../../../src/models/notifications/notification-target.js";
 import { RunRecordSchema, type RunRecord } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
+import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../../../src/models/trust/diagnostic.js";
 import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/diagnostic-capture.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
+import { deriveBulkChildCommand } from "../../../../../src/rules/commands/command-groups.js";
+import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
+import { redactDiagnosticFields } from "../../../../../src/rules/redaction/redaction.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
-import { HASH_A, NOW, UUID_5 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
+import { HASH_A, HASH_B, NOW, UUID_5 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
@@ -40,6 +49,10 @@ const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
 const REGISTERED_GATE = "registered-fixture-gate";
 const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
+const BULK_COMMAND = uuidOf(943);
+const RETIRED_OPERATION_BUNDLE = uuidOf(946), CAPTURE_SESSION = uuidOf(947);
+const SCREENSHOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIJ0AAAAASUVORK5CYII=", "base64");
+const CONSOLE = '{"summary":"synthetic capture"}';
 // Control envelopes carry no stored value; every other envelope type the stream contract declares is driven below.
 const CONTROL_ENVELOPES = new Set(["hello", "reset-required", "health"]);
 const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => option.shape.type.value).filter(type => !CONTROL_ENVELOPES.has(type));
@@ -49,7 +62,6 @@ const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
   "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
   "/api/v1/runs/:runId/rerun-values": "a rerun needs a finished run; the registered fixture run is queued",
-  "/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId": "the fixture bundles hold no attachment",
 };
 
 function workerCommand(commandId: string, workflowId: string) {
@@ -60,6 +72,52 @@ function workerCommand(commandId: string, workflowId: string) {
 function gateCommand(commandId: string, runId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
     target: { runId, gateId: GATE, expectedVersion: 1 }, payload: { result: { schemaHash: HASH_A, value: GATE_VALUE } } };
+}
+
+function seedMixedBulkNotice(database: import("../../../../../src/backend/storage/sqlite/authority-database.js").AuthorityDatabase, registered: RunRecord, retired: RunRecord) {
+  const request = BulkRunCommandRequestSchema.parse({ commandId: BULK_COMMAND, bulkCommandId: BULK_COMMAND,
+    requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry", mode: "best-effort",
+    targets: [registered, retired].map(run => ({ runId: run.envelope.runId, expectedVersion: run.version })) });
+  database.withAuthorityTransaction(repositories => {
+    assert.equal(repositories.commands.acceptBulk({ bulkCommandId: BULK_COMMAND, request, requestFingerprint: deriveBulkRunCommandFingerprint(request) }).state, "inserted");
+    for (const target of request.targets) {
+      const child = deriveBulkChildCommand(request, target);
+      const isRetired = target.runId === retired.envelope.runId;
+      repositories.commands.insert(child, BULK_COMMAND);
+      repositories.commandAudits.insert({ auditId: uuidOf(isRetired ? 945 : 944), request: child, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "rejected", commandId: child.commandId, code: isRetired ? "target-not-found" : "invalid-state",
+          message: isRetired ? `workflow ${RETIRED_WORKFLOW} is not registered in this build` : "The registered run cannot be retried yet" } });
+    }
+  });
+}
+
+function captureBundle(run: RunRecord, bundleId: string, attachments: z.input<typeof DiagnosticBundleSchema>["attachments"],
+  options: Readonly<Partial<Pick<z.input<typeof DiagnosticBundleSchema>, "operation" | "redaction" | "retention">>> = {}) {
+  const { operation, redaction = { fields: [], warnings: [] }, retention = { kind: "pinned", reason: "fix" } } = options;
+  const content = { runId: run.envelope.runId, origin: { kind: "operator-request", requestedBy: "local-operator" },
+    configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint,
+    redaction, attachments, ...(operation === undefined ? {} : { operation }) };
+  return DiagnosticBundleSchema.parse({ ...content, bundleId, createdAt: NOW, retention,
+    contentDigest: deriveDiagnosticContentDigest({ ...content, capturedAt: NOW }) });
+}
+
+async function seedCaptureBundles(database: import("../../../../../src/backend/storage/sqlite/authority-database.js").AuthorityDatabase,
+  writer: ReturnType<typeof createContentAddressedArtifactWriter>, registered: RunRecord, retired: RunRecord) {
+  const shared = await writer.put(SCREENSHOT, { mediaType: "image/png" });
+  const retiredOnly = await writer.put(Buffer.from(CONSOLE), { mediaType: "application/json" });
+  const screenshot = { kind: "screenshot", artifactId: shared.id, mediaType: "image/png", byteLength: shared.bytes, digest: shared.sha256,
+    width: 1, height: 1, sensitivity: "restricted" } as const;
+  const taskPoint = (nodeId: string) => redactDiagnosticFields(Object.entries({ captureStage: "task-point",
+    nodeId, runAttempt: 1, browserSessionId: CAPTURE_SESSION }).map(([key, value]) => ({ key, value, classification: "safe-diagnostic", transform: "allow" })));
+  database.authority.diagnosticBundles.insert(captureBundle(registered, REGISTERED_BUNDLE, [screenshot], { redaction: taskPoint("searching") }));
+  database.authority.diagnosticBundles.insert(captureBundle(retired, RETIRED_BUNDLE, [screenshot], { redaction: taskPoint("sweepsentinel-node") }));
+  database.authority.diagnosticBundles.insert(captureBundle(retired, RETIRED_OPERATION_BUNDLE, [{ kind: "console-summary", artifactId: retiredOnly.id,
+    mediaType: "application/json", byteLength: retiredOnly.bytes, digest: retiredOnly.sha256, sensitivity: "redacted" }], {
+    operation: { runId: retired.envelope.runId, definitionFingerprint: retired.envelope.contractFingerprint, nodeId: "sweepsentinel-operation",
+      taskId: "ucpath/search-person-org", attempt: 1, claimGeneration: 1, taskAttempt: 1,
+      invocationId: "search", occurrencePath: ["search"], logicalActionId: "search", occurrence: 1, logicalSessionId: "ucpath" },
+  }));
+  return { sharedArtifactId: shared.id, retiredArtifactId: retiredOnly.id };
 }
 
 /** One registered run and one run of a workflow this build lacks, its subject, admission, start plan, gate and worker pool planted. */
@@ -115,13 +173,6 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   database.authority.evidenceReceipts.insert({ ...receiptWithWarningsOf({ seed: 923, workflow: RETIRED_WORKFLOW, summaries: [`Sweepsentinel sample: emplId = ${INPUT_ID}`] }),
     runId: ended.envelope.runId, traceId: ended.envelope.traceId, attempt: ended.envelope.attempt, descriptorFingerprint: ended.envelope.contractFingerprint,
     configFingerprint: ended.envelope.configFingerprint, result: "cancelled" });
-  for (const [bundleId, run] of [[REGISTERED_BUNDLE, registered], [RETIRED_BUNDLE, retired]] as const) {
-    const bundle = { runId: run.envelope.runId, origin: { kind: "operator-request", requestedBy: "local-operator" }, capturedAt: NOW,
-      configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint, redaction: { fields: [], warnings: [] }, attachments: [] };
-    const { capturedAt, ...stored } = bundle;
-    database.authority.diagnosticBundles.insert({ ...stored, bundleId, createdAt: capturedAt, contentDigest: deriveDiagnosticContentDigest(bundle),
-      retention: { kind: "pinned", reason: "fix" } });
-  }
   return { registered, retired, ended };
 }
 
@@ -190,6 +241,63 @@ async function readStream(url: string, done: (text: string) => boolean, afterOpe
   }
 }
 
+function assertBulkNotice(streamBody: string, served: ReadonlyMap<string, { status: number; body: string }>, registeredRunId: string, retiredRunId: string) {
+  const bulkFrame = envelopesOf(streamBody).find(frame => frame.type === "notification-publication" && frame.text.includes(BULK_COMMAND));
+  assert.ok(bulkFrame, "the mixed bulk notice is published");
+  const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(bulkFrame.text));
+  assert.equal(envelope.type, "notification-publication");
+  assert.equal(envelope.target.kind, "bulk-result");
+  const bulkRead = served.get(`GET /api/v1/notifications/${envelope.publication.notification.notificationId}/target`);
+  assert.ok(bulkRead?.status === 200);
+  assert.deepEqual(NotificationTargetSchema.parse(JSON.parse(bulkRead.body)), envelope.target, "GET and SSE agree on the bulk outcomes");
+  assert.equal(envelope.target.requestedCount, 2);
+  assert.deepEqual(envelope.target.results.map(({ runId, outcome, detail }) => ({ runId, outcome, detail })), [
+    { runId: registeredRunId, outcome: "refused", detail: "The registered run cannot be retried yet" },
+    { runId: retiredRunId, outcome: "refused", detail: "Unavailable workflow" },
+  ]);
+}
+
+it.each(["retention marker", "missing row", "mismatched marker"] as const)("rechecks a verified capture after a later bundle verifies (%s)", async removal => {
+  const run = runRecordOf({ seed: 951, workflow: RETIRED_WORKFLOW }), { runId } = run.envelope;
+  const attachment = { kind: "console-summary", mediaType: "application/json", byteLength: 1, sensitivity: "redacted" } as const;
+  const shared = { ...attachment, artifactId: uuidOf(952), digest: HASH_A };
+  const earlier = captureBundle(run, uuidOf(953), [shared, { ...attachment, artifactId: uuidOf(954), digest: "c".repeat(64) }],
+    { retention: { kind: "ordinary", purgeAfter: NOW } });
+  const laterArtifactId = uuidOf(956);
+  const later = captureBundle(run, uuidOf(955), [shared, { ...attachment, artifactId: laterArtifactId, digest: HASH_B }]);
+  const current = new Map<string, DiagnosticBundle>([[earlier.bundleId, earlier], [later.bundleId, later]]);
+  const deps: Parameters<typeof readRunCaptureSection>[0] = {
+    runReader: { read: () => ({ state: "present", disposition: "live", run }),
+      list: () => assert.fail("captures read one run"), withRunTreeSnapshot: () => assert.fail("captures read one run") },
+    descriptors: { resolve: () => undefined },
+    captures: {
+      authority: { listByRun: () => [earlier, later], get: id => current.get(id),
+        listAttachments: id => {
+          const bundle = current.get(id);
+          return bundle?.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) ?? [];
+        } },
+      artifactReader: {
+        async verify(ref) {
+          if (ref.id !== laterArtifactId) return;
+          if (removal === "missing row") current.delete(earlier.bundleId);
+          else current.set(earlier.bundleId, DiagnosticBundleSchema.parse({ ...earlier,
+            contentDigest: removal === "mismatched marker" ? HASH_B : earlier.contentDigest,
+            availability: { state: "purged", at: NOW, reason: "retention" } }));
+        },
+        prepare: async () => assert.fail("a capture section only verifies bytes"),
+      },
+    },
+  };
+  if (removal !== "retention marker") {
+    await assert.rejects(readRunCaptureSection(deps, runId), { name: "DiagnosticBundleCorruptError" });
+    return;
+  }
+  const section = await readRunCaptureSection(deps, runId);
+  assert.equal(section.section, "captures");
+  assert.deepEqual(Object.fromEntries(section.payload.artifacts.map(({ artifact, origins }) => [artifact.artifactId, origins.map(origin => origin.bundleId)])),
+    { [shared.artifactId]: [later.bundleId], [laterArtifactId]: [later.bundleId] });
+});
+
 it("serves no stored value, gate internal or workflow ID of a retired run on any GET route or stream channel", async () => {
   let app: ReturnType<typeof api.createDashboardApp> | undefined;
   const createApp = api.createDashboardApp;
@@ -207,10 +315,14 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   assert.ok(app, "the runtime composes its dashboard app");
   assert.ok(inbox, "the runtime composes its notification inbox");
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.storage.selectedContext(token);
+  const { database, admission } = owner.storage.selectedContext(token);
   const config = database.authority.runtimeConfig.get();
   assert.ok(config);
   const { registered, retired, ended } = seedMixedRuns(database, clock, config);
+  seedMixedBulkNotice(database, registered, retired);
+  const artifactWriter = createContentAddressedArtifactWriter({ admission });
+  await artifactWriter.ready;
+  const { sharedArtifactId, retiredArtifactId } = await seedCaptureBundles(database, artifactWriter, registered, retired);
   const retiredRunId = retired.envelope.runId;
   const origin = `http://127.0.0.1:${String(runtime.port)}`;
   const leaks: string[] = [];
@@ -228,6 +340,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     { kind: "command-refused", commandId: RETIRED_WORKER, outcome: "rejected" },
     { kind: "command-refused", commandId: REGISTERED_WORKER, outcome: "rejected" },
     { kind: "gate-opened", runId: registered.envelope.runId, workflowId: registered.envelope.workflow, gateId: REGISTERED_GATE },
+    { kind: "bulk-incomplete", bulkCommandId: BULK_COMMAND },
   ];
   let later: RunRecord | undefined;
   let owed: number | undefined;
@@ -270,7 +383,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     notificationId: notificationIds,
     commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
-    bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE], artifactId: [UUID_5], operationId: [UUID_5], sourcePage: ["1"],
+    bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE, RETIRED_OPERATION_BUNDLE], artifactId: [UUID_5, sharedArtifactId, retiredArtifactId], operationId: [UUID_5], sourcePage: ["1"],
   };
   const range = `from=${DAY}&to=${DAY}`;
   const queries: Readonly<Record<string, readonly string[]>> = {
@@ -332,7 +445,39 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   }
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
+  const attachment = "/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId";
+  assert.deepEqual(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/attachments/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
+  reached.add(attachment);
+  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/attachments/${sharedArtifactId}`)?.status, 404);
+  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_OPERATION_BUNDLE}/attachments/${retiredArtifactId}`)?.status, 404);
+  assert.deepEqual(served.get(`GET /artifacts/v1/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
+  assert.equal(served.get(`GET /artifacts/v1/${retiredArtifactId}`)?.status, 404);
 
+  const capturesFor = (runId: string) => {
+    const response = served.get(`GET /api/v1/runs/${runId}/captures`);
+    assert.ok(response?.status === 200);
+    const section = RunDetailSectionResponseSchema.parse(JSON.parse(response.body));
+    assert.equal(section.section, "captures");
+    return section;
+  };
+  const retiredCaptures = capturesFor(retiredRunId);
+  assert.deepEqual(Object.fromEntries(retiredCaptures.payload.artifacts.map(({ artifact, origins }) => [artifact.artifactId, origins])), {
+    [sharedArtifactId]: [{ bundleId: RETIRED_BUNDLE, originKind: "operator-request" }],
+    [retiredArtifactId]: [{ bundleId: RETIRED_OPERATION_BUNDLE, originKind: "operator-request" }],
+  });
+  assert.deepEqual(capturesFor(registered.envelope.runId).payload.artifacts[0]?.origins, [{ bundleId: REGISTERED_BUNDLE, originKind: "operator-request",
+    capturedAt: NOW, browserCapture: { nodeId: "searching", attempt: 1, sessionId: CAPTURE_SESSION } }]);
+  const retiredStreamCaptures = envelopesOf(streamBody).flatMap(frame => {
+    if (frame.type !== "snapshot" && frame.type !== "change") return [];
+    const message = DashboardStreamEnvelopeSchema.parse(JSON.parse(frame.text));
+    assert.ok(message.type === "snapshot" || message.type === "change");
+    return message.rows.flatMap(row => row.model === "run-panel" && row.key === retiredRunId && row.value.state === "available"
+      ? row.value.sections.filter(section => section.section === "captures") : []);
+  });
+  assert.ok(retiredStreamCaptures.length > 0, "SSE serves the retired run's capture section");
+  for (const section of retiredStreamCaptures) assert.deepEqual(section, retiredCaptures);
+
+  assertBulkNotice(streamBody, served, registered.envelope.runId, retiredRunId);
   assert.deepEqual(leaks, [], "a retired run's stored values never reach a served body");
   const unreached = paths.filter(path => /:(?:runId|commandId|notificationId|bundleId)\b/u.test(path) && !reached.has(path));
   assert.deepEqual(unreached.toSorted((a, b) => a.localeCompare(b)), Object.keys(UNREACHED_BY_FIXTURE).filter(path => paths.includes(path)).toSorted((a, b) => a.localeCompare(b)),
