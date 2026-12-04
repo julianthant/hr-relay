@@ -322,12 +322,12 @@ function retainedWriteProof(input: {
   const publication = intent.status === "committed" && outcome.proofSource !== "live-probe"
     ? input.readConfirmedWrite?.(intent.writeIntentId) : undefined;
   if (publication === undefined) {
-    if (outcome.disposition === "committed" || declaredCompletion === undefined) {
+    if (outcome.disposition === "committed" || declaredCompletion === undefined
+      || (intent.status === "committed" && (intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt))) {
       throw new ReceiptWriteCompletionAuthorityUnavailableError();
     }
     return writeProofFromOutcome(intent.taskId, declaredCompletion, outcome, intent);
   }
-
   // A reused write's publication belongs to the intent that originally crossed the fence.
   const { ledger, checkpoint } = publication;
   const published = recordedTransactionOutcome(checkpoint);

@@ -181,6 +181,16 @@ it("requires retained completion authority even when the drifted descriptor keep
   }, revised, runId), ReceiptWriteCompletionAuthorityUnavailableError);
 });
 
+it("requires the earlier publication for a reused intent under the producing descriptor", () => {
+  const { store, runId, issued } = reusedWriteReceipt();
+  const descriptor = separationsKualiFinalizationDescriptor;
+  assert.deepEqual(ensureRunEvidenceReceipt(store, descriptor, runId), { state: "existing", receipt: issued });
+  assert.throws(() => ensureRunEvidenceReceipt({
+    ...store, readConfirmedWrite: () => undefined,
+    insertReceipt: () => assert.fail("a refused receipt cannot reach the immutable insert"),
+  }, descriptor, runId), ReceiptWriteCompletionAuthorityUnavailableError);
+});
+
 it("refuses a publication from a different write generation and an altered receipt kind", () => {
   const { store, runId, revised, publication, issued } = reusedWriteReceipt();
   const refuseInsert = () => assert.fail("a refused receipt cannot reach the immutable insert");
