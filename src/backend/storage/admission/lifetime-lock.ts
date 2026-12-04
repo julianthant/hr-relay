@@ -294,11 +294,12 @@ export class RuntimeLifetimeLock {
   }
 
   /**
-   * Abnormal shutdown only: closes this root's listener copy without waiting on children still alive.
+   * Abnormal shutdown only: closes this root's listener copy when children still hold custody.
    * Each survivor keeps its own copy until its real exit, so no new boot can start beside it.
    */
   async abandonUnexitedChildren(cause: unknown): Promise<readonly (number | undefined)[]> {
     const survivors = [...this.#children].map(child => child.pid);
+    if (survivors.length === 0) return survivors;
     this.#sourceFailures.add(cause);
     this.#closing ??= closeListener(this.#server);
     await this.#closing;

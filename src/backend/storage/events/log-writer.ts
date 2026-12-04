@@ -190,7 +190,7 @@ export function startLogWriter(input: LogWriterOptions) {
     watchReplies("startup");
     stop = observeWriterThread(worker, {
       onFault() { post = undefined; },
-      onReconcile() { clearTimeout(replyDeadline); },
+      onReconcile() { if (epoch === 1) clearTimeout(replyDeadline); },
       onReady(send) {
         post = send;
         watchReplies("commit");

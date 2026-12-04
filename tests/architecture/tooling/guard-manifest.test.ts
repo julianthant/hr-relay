@@ -427,9 +427,9 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/writes/write-sequencer.ts",
       "src/backend/runtime/writes/bounded-task.ts",
       "src/backend/runtime/writes/idempotency-probe.ts",
-      "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
-      "src/backend/runtime/writes/write-sequencer/write-commit.ts",
-      "src/backend/runtime/writes/write-sequencer/write-failure.ts",
+      ...["transaction-probe", "transaction-task-steps", "write-commit",
+        "write-failure", "write-sequencer-ports", "write-staging"]
+        .map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
       ...[
         "projection-activity.ts", "projection-day-builder.ts", "projection-row-evidence.ts",
         "projection-row-pipeline.ts", "projection-row-reads.ts", "projection-rows.ts",

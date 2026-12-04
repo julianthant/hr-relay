@@ -59,6 +59,24 @@ it.each(["WORKER_EXIT_UNOBSERVED", "WORKER_EXIT_SETTLEMENT_FAILED"] as const)("e
   } finally { stderr.mockRestore(); }
 });
 
+it("retains the root lock and admission on failed exit settlement when no child survives", async () => {
+  const failure = new RuntimeCustodyUncertainError([new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED")]);
+  const released = vi.fn();
+  const closed = vi.fn(async () => undefined);
+  const lock = { assertHeld: () => undefined, close: closed,
+    abandonUnexitedChildren: async () => [] } as unknown as RuntimeLifetimeLock;
+
+  await assert.rejects(runSecureEnvironmentBootstrap(["cli", "worker-pool-fixture"], {
+    acquireLifetimeLock: async () => lock,
+    acquireAdmission: () => ({ release: released }) as unknown as RuntimeAdmission,
+    assertEnvironment: () => undefined,
+    runCli: async () => { throw failure; },
+    exit: () => assert.fail("no child holds the root listener"),
+  }), error => error === failure);
+  assert.equal(released.mock.calls.length, 0);
+  assert.equal(closed.mock.calls.length, 0);
+});
+
 it("prints a failed worker exit as the codes and class names of its nested causes only", async () => {
   const exits: number[] = [];
   const failure = new RuntimeCustodyUncertainError([new Error("nested-cause-message-text"), new WorkerPoolError("WORKER_EXITED")]);
