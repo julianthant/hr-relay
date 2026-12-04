@@ -19,7 +19,8 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
   const target = { runId: row.runId, expectedVersion: row.rowRevision };
   const pause = filing ? undefined : row.actions.find(action => action.kind === "command" && action.command === "pause");
   const stop = row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  const canStop = filing ? filingAttempts?.currentRunId === row.runId && filingAttempts.stopAllowed : true;
+  const canStop = !filing || filingAttempts?.stopAllowed === true && filingAttempts.currentRunId === row.runId
+    && filingAttempts.attempts.at(-1)?.version === row.rowRevision;
   const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
   return <>
     {pause !== undefined && <LogHeaderButton label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}

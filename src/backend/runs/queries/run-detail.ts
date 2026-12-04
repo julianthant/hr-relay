@@ -470,7 +470,7 @@ export function buildRunDetail(
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
     ...(review === undefined || review.invalidatedCorrections.length === 0 ? {} : { ocrReviewChanges: review.invalidatedCorrections }),
-    childRetry, filingAttempts,
+    ...(childRetry === undefined ? {} : { childRetry }), ...(filingAttempts === undefined ? {} : { filingAttempts }),
     ...runDetailDecisions(deps, authority, workflowAvailable, decision),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
     ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}

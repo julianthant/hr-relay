@@ -24,8 +24,11 @@ function filingSlot(repositories: Repositories, member: RunRecord) {
   const children = groups[0]?.group.children ?? [];
   if (groups.length > 1 || children.length > 1) throw new Error("emergency-contact-filing-slot-ambiguous");
   const slot = children[0];
-  return slot !== undefined && finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId === member.envelope.runId
-    ? slot : undefined;
+  if (slot === undefined) return undefined;
+  if (finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId !== member.envelope.runId) {
+    throw new Error("emergency-contact-filing-slot-owner-mismatch");
+  }
+  return slot;
 }
 
 function attemptLink(run: RunRecord) {
@@ -102,7 +105,7 @@ function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDeta
 }
 
 export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run: RunRecord) {
-  if (canonical === undefined || run.envelope.parent === undefined) return { retryAvailable: false };
+  if (canonical === undefined || run.envelope.parent === undefined) return { filingAttempts: undefined, retryAvailable: false };
   return canonical.database.withAuthorityReadSnapshot(() => {
     const repositories = canonical.database.authority, resolve = (id: string) => canonical.descriptors.resolve(id);
     const filingAttempts = readFilingAttempts(repositories, run);
