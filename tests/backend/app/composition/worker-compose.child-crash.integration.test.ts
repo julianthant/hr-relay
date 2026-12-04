@@ -2,7 +2,6 @@ import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtur
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
-import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -41,6 +40,9 @@ import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.j
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
+import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerChildMessageSchema, type WorkerLogAck } from "../../../../src/backend/runtime/workers/worker-messages.js";
 
 const Message = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("preview-prepare"), workerId: WorkerIdSchema, runId: RunIdSchema,
@@ -73,10 +75,20 @@ async function prepare(arm: "read" | "write" | "preview" = "read") {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));
-  const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 500,
+  const openAuthority = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 500,
     migrationOwner: "child-crash-test" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
-  const database = open();
+  const database = openAuthority();
+  let logFault: Error | undefined;
+  const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => { logFault ??= error; } });
+  const closeLogs = async () => { await logs.close(); if (logFault !== undefined) throw logFault; };
+  const open = () => {
+    const opened = openAuthority();
+    opened.bindLogPublisher(logs.publish);
+    return opened;
+  };
   try {
+    await logs.ready;
+    database.bindLogPublisher(logs.publish);
     const settings = readSettings(database.authority);
     const resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), systemClock,
       { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
@@ -103,30 +115,68 @@ async function prepare(arm: "read" | "write" | "preview" = "read") {
     const rootRunId = singleAppliedRunId(kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
       requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: systemClock.now().toISOString(), target: { workflowId: root.descriptor.id,
         startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
-    database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, root.descriptor.id, 1, systemClock.now().toISOString()));
+    const slot = database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, root.descriptor.id, 1, systemClock.now().toISOString()));
+    const profileId = profile.admission.profileBinding.profileId;
     database.close();
-    return { profile, open, rootRunId, descriptors };
+    return { profile, open, rootRunId, descriptors, slot, profileId, logs, closeLogs };
   } catch (error) {
     const failures: unknown[] = [error];
     let closed = false;
     try { database.close(); closed = true; } catch (closeError) { failures.push(closeError); }
+    try { await closeLogs(); } catch (closeError) { failures.push(closeError); }
     if (closed) { try { await profile.close(); } catch (closeError) { failures.push(closeError); } }
     if (failures.length > 1) throw new AggregateError(failures, "child-crash-prepare-cleanup-unproved", { cause: error });
     throw error;
   }
 }
 
-async function launch(workspace: string, mode: "checkpoint" | "resume" | "attempting" | "preview-prepare" | "preview-resume", lock: RuntimeLifetimeLock) {
+function workerMessageKind(message: unknown): string | undefined {
+  const kind = typeof message === "object" && message !== null && "kind" in message ? message.kind : undefined;
+  return typeof kind === "string" && kind.startsWith(WORKER_MESSAGE_PREFIX) ? kind : undefined;
+}
+
+async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "checkpoint" | "resume" | "attempting" | "preview-prepare" | "preview-resume") {
+  const { profile, slot, profileId, logs } = fixture;
+  const { lifetime } = profile;
+  const { sessionGeneration } = profile.machine.readProfileRegistry();
   const child = spawn(process.execPath, ["--import", testProcessImport(),
-    fileURLToPath(new URL("../../../support/processes/child-execution-crash-worker.ts", import.meta.url)), workspace, mode, String(lock.port)],
-  { env: credentialKeychainTestEnvironment({}), stdio: ["ignore", "pipe", "pipe", "ipc"] });
-  await lock.share(child);
+    fileURLToPath(new URL("../../../support/processes/child-execution-crash-worker.ts", import.meta.url)), profile.workspace, mode, String(lifetime.port),
+    "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
+    "--profile-id", profileId, "--session-generation", String(sessionGeneration)],
+    { env: credentialKeychainTestEnvironment({}), stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  let ipcFault: { error: unknown } | undefined;
+  const failLog = (error: unknown) => {
+    ipcFault ??= { error };
+    if (child.connected) child.disconnect();
+  };
+  const sendLog = (message: WorkerLogAck | { kind: "worker-log-enabled" }) => {
+    if (child.connected) child.send(message, error => { if (error !== null && !isWorkerIpcChannelClosed(error)) failLog(error); });
+  };
+  const receiver = createWorkerLogReceiver(logs, sendLog, failLog);
+  child.on("message", (message: unknown) => {
+    const kind = workerMessageKind(message);
+    if (kind === undefined) return;
+    try {
+      if (kind.startsWith(WORKER_LOG_PREFIX)) receiver.receive(message);
+      else {
+        const report = WorkerChildMessageSchema.parse(message);
+        if (report.kind === "worker-ready") {
+          assert.equal(report.workerId, slot.workerId);
+          assert.equal(report.profileId, profileId);
+          assert.equal(report.sessionGeneration, sessionGeneration);
+          sendLog({ kind: "worker-log-enabled" });
+        }
+      }
+    } catch (error) { failLog(error); }
+  });
+  await lifetime.share(child);
   assert.ok(child.stdout && child.stderr);
   child.stdout.resume();
   const stderrHash = createHash("sha256"); let stderrBytes = 0, closed = false;
   child.once("close", () => { closed = true; });
   child.stderr.on("data", (chunk: Buffer) => { stderrHash.update(chunk); stderrBytes += chunk.byteLength; });
-  return { child, closed: () => closed, stderr: () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed }) };
+  return { child, reconcile: logs.reconcile, ipcFault: () => ipcFault, closed: () => closed,
+    stderr: () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed }) };
 
 }
 
@@ -139,11 +189,12 @@ async function next(owned: Awaited<ReturnType<typeof launch>>): Promise<z.output
   }));
   if (child.exitCode !== null || child.signalCode !== null) {
     if (!owned.closed()) await once(child, "close");
-    throw exited(child.exitCode, child.signalCode);
+    throw owned.ipcFault()?.error ?? exited(child.exitCode, child.signalCode);
   }
   return new Promise<z.output<typeof Message>>((resolve, reject) => {
     const clear = () => { child.off("message", onMessage); child.off("exit", onExit); child.off("error", onError); };
     const onMessage = (value: unknown) => {
+      if (workerMessageKind(value) !== undefined) return;
       clear();
       try {
         const parsed = Message.parse(value);
@@ -152,7 +203,7 @@ async function next(owned: Awaited<ReturnType<typeof launch>>): Promise<z.output
       } catch (error) { reject(new AggregateError([error], "CHILD_IPC_MESSAGE_INVALID", { cause: error })); }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clear(); child.once("close", () => reject(exited(code, signal)));
+      clear(); child.once("close", () => reject(owned.ipcFault()?.error ?? exited(code, signal)));
     };
     const onError = (error: Error) => { clear(); reject(new AggregateError([error], "owned-child-process-error", { cause: error })); };
     child.once("message", onMessage); child.once("exit", onExit); child.once("error", onError);
@@ -170,6 +221,7 @@ async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<voi
   const values: unknown = await exited;
   const [, signal] = z.tuple([z.number().nullable(), z.string().nullable()]).parse(values);
   assert.equal(signal, "SIGKILL");
+  await owned.reconcile();
 }
 
 it("recovers an actual process killed during delegated preview preparation without a write or Saved result", async () => {
@@ -177,7 +229,7 @@ it("recovers an actual process killed during delegated preview preparation witho
   let closureProved = false;
   let primary: { error: unknown } | undefined;
   try {
-    const child = await launch(f.profile.workspace, "preview-prepare", f.profile.lifetime); children.push(child);
+    const child = await launch(f, "preview-prepare"); children.push(child);
     const message = await next(child);
     assert.ok(message.kind === "preview-prepare");
     assert.equal(message.pid, child.child.pid);
@@ -213,7 +265,7 @@ it("recovers an actual process killed during delegated preview preparation witho
       assert.equal(database.getMeta().authorityGeneration, generation);
       assert.deepEqual(database.authority.runResults.get(message.runId), result);
     } finally { database.close(); }
-    const resumed = await launch(f.profile.workspace, "preview-resume", f.profile.lifetime); children.push(resumed);
+    const resumed = await launch(f, "preview-resume"); children.push(resumed);
     const terminal = await next(resumed);
     assert.ok(terminal.kind === "terminal");
     assert.equal(terminal.done, 0);
@@ -239,6 +291,7 @@ it("recovers an actual process killed during delegated preview preparation witho
   } catch (error) { primary = { error }; }
   const failures: unknown[] = primary === undefined ? [] : [primary.error];
   for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
+  try { await f.closeLogs(); } catch (error) { failures.push(error); }
   if (closureProved && failures.length === 0) {
     try { await f.profile.close(); } catch (error) { failures.push(error); }
   } else failures.push(new Error("child-preview-crash-fixture-custody-retained"));
@@ -251,7 +304,7 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
   let primary: { error: unknown } | undefined;
   try {
     const lifetimeLock = f.profile.lifetime;
-    const child = await launch(f.profile.workspace, "checkpoint", lifetimeLock); children.push(child);
+    const child = await launch(f, "checkpoint"); children.push(child);
     const message = await next(child);
     assert.equal(message.kind, "checkpoint"); assert.ok(message.kind === "checkpoint");
     assert.equal(message.pid, child.child.pid);
@@ -286,7 +339,7 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
       assert.equal(lifecycle.recoverCrash(request, lock).state, "applied-already");
       database.settleInterruptedWorker(lock, message.workerId, systemClock.now().toISOString());
     } finally { database.close(); }
-    const resumed = await launch(f.profile.workspace, "resume", lifetimeLock); children.push(resumed);
+    const resumed = await launch(f, "resume"); children.push(resumed);
     const terminal = await next(resumed);
     assert.equal(terminal.kind, "terminal"); assert.ok(terminal.kind === "terminal");
     assert.equal(terminal.closure, "proved");
@@ -307,6 +360,7 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
   {
     const failures: unknown[] = primary === undefined ? [] : [primary.error];
     for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
+    try { await f.closeLogs(); } catch (error) { failures.push(error); }
     if (closureProved && failures.length === 0) {
       try { await f.profile.close(); } catch (error) { failures.push(error); }
     }
@@ -321,7 +375,7 @@ it("parks a real attempting child after its owned OS process dies without retry 
   let primary: { error: unknown } | undefined;
   try {
     const lifetimeLock = f.profile.lifetime;
-    const child = await launch(f.profile.workspace, "attempting", lifetimeLock); children.push(child);
+    const child = await launch(f, "attempting"); children.push(child);
     const message = await next(child);
     assert.equal(message.kind, "attempting"); assert.ok(message.kind === "attempting");
     assert.equal(message.pid, child.child.pid); assert.equal(message.clicks, 1);
@@ -396,6 +450,7 @@ it("parks a real attempting child after its owned OS process dies without retry 
   {
     const failures: unknown[] = primary === undefined ? [] : [primary.error];
     for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
+    try { await f.closeLogs(); } catch (error) { failures.push(error); }
     if (retainedUnknownProved && failures.length === 0) {
       try {
         unregisterBoundProfile(f.profile.admission);

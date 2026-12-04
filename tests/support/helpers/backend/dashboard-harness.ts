@@ -193,6 +193,7 @@ function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): Authority
 export interface DashboardWorld {
   readonly database: AuthorityDatabase;
   readonly timeline: TimelineRepository;
+  readonly publishLog: ReturnType<typeof bindFixtureLogFiles>["publish"];
   readonly stateRoot: string;
   readonly clock: TestClock;
   readonly authority: AuthorityFake;
@@ -338,6 +339,7 @@ export async function makeWorld(input?: Readonly<{
   return {
     database,
     timeline,
+    publishLog: logs.publish,
     stateRoot,
     clock,
     authority,

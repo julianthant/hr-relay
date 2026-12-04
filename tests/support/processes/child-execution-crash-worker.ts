@@ -13,13 +13,12 @@ import { childExecutionModules, childExecutionRoot, childExecutionStores } from 
 import { childCrashWriteModules, childCrashWriteRoot } from "../fixtures/child-execution-write-workflow.js";
 import { absentProbeEvidence, createWriteFixtureWorld, writeFixtureSessions } from "../fixtures/write-sequencer-fixtures.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
-import { bindFixtureLogQueue } from "../helpers/storage/captured-logs.js";
 
 import { createWorkflowRegistry } from "../../../src/backend/app/registries/workflow-registry.js";
 
 let stage: "arguments" | "machine" | "profile" | "graph" | "compose" | "terminal" = "arguments";
 try {
-const [repoRoot, mode, port] = z.tuple([z.string().min(1), z.enum(["checkpoint", "resume", "attempting", "preview-prepare", "preview-resume"]), z.coerce.number().int().positive()]).parse(process.argv.slice(2));
+const [repoRoot, mode, port] = z.tuple([z.string().min(1), z.enum(["checkpoint", "resume", "attempting", "preview-prepare", "preview-resume"]), z.coerce.number().int().positive()]).parse(process.argv.slice(2, 5));
 const controller = new AbortController();
 const lifetimeLock = await receiveRuntimeLifetimeLock(port, () => controller.abort(new Error("fixture-parent-disconnected")));
 stage = "machine";
@@ -76,7 +75,7 @@ if (mode === "attempting") {
 
 stage = "compose";
   const report = await composeWorkerRuntime({ lifetimeLock, stopSignal: controller.signal, admission: machine, isolation: rebuildRuntimeIsolation, repoRoot,
-    args: [root.descriptor.id, "--pool-index", "1", "--drain"], env: {},
+    args: [root.descriptor.id, "--pool-index", "1", "--drain", ...process.argv.slice(5)], env: {},
     ...(writeMode ? { sessionFactory: writeFixtureSessions(driver).factory } : {}),
     executionRegistry: { resolve: id => executionRegistry.publicRegistry[id], resolveChild: executionRegistry.childModuleOf, stores },
     openDatabase: (options, clock) => {
@@ -99,7 +98,6 @@ stage = "compose";
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
         },
       }, undefined, credentials);
-      bindFixtureLogQueue(database);
       return database;
     }, write: () => undefined,
   });
