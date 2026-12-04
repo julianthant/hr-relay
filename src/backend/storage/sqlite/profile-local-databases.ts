@@ -544,10 +544,10 @@ export function openDashboardLogReader(root: string, binding: ProfileDatabaseBin
   return reader;
 }
 
-export function assertExistingLogPair(root: string, binding: ProfileDatabaseBinding): void {
+export function assertExistingLogPair(root: string, binding: ProfileDatabaseBinding, mode: "live" | "stopped" = "live"): void {
   for (const spec of [timeline, dashboard]) {
-    const reader = openLogReader(root, binding, spec, 5000);
-    reader.close();
+    if (mode === "stopped") withReadonlyAuthoritySnapshot(join(root, spec.file), image => openLogReader(root, binding, spec, 5000, image).close(), 5000);
+    else openLogReader(root, binding, spec, 5000).close();
   }
 }
 
