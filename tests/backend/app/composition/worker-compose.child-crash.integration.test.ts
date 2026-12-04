@@ -144,9 +144,9 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
     "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
     "--profile-id", profileId, "--session-generation", String(sessionGeneration)],
     { env: credentialKeychainTestEnvironment({}), stdio: ["ignore", "pipe", "pipe", "ipc"] });
-  let ipcFault: { error: unknown } | undefined;
+  let ipcFault: Error | undefined;
   const failLog = (error: unknown) => {
-    ipcFault ??= { error };
+    ipcFault ??= new Error("child-crash-log-channel-failed", { cause: error });
     if (child.connected) child.disconnect();
   };
   const sendLog = (message: WorkerLogAck | { kind: "worker-log-enabled" }) => {
@@ -189,7 +189,7 @@ async function next(owned: Awaited<ReturnType<typeof launch>>): Promise<z.output
   }));
   if (child.exitCode !== null || child.signalCode !== null) {
     if (!owned.closed()) await once(child, "close");
-    throw owned.ipcFault()?.error ?? exited(child.exitCode, child.signalCode);
+    throw owned.ipcFault() ?? exited(child.exitCode, child.signalCode);
   }
   return new Promise<z.output<typeof Message>>((resolve, reject) => {
     const clear = () => { child.off("message", onMessage); child.off("exit", onExit); child.off("error", onError); };
@@ -203,7 +203,7 @@ async function next(owned: Awaited<ReturnType<typeof launch>>): Promise<z.output
       } catch (error) { reject(new AggregateError([error], "CHILD_IPC_MESSAGE_INVALID", { cause: error })); }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clear(); child.once("close", () => reject(owned.ipcFault()?.error ?? exited(code, signal)));
+      clear(); child.once("close", () => reject(owned.ipcFault() ?? exited(code, signal)));
     };
     const onError = (error: Error) => { clear(); reject(new AggregateError([error], "owned-child-process-error", { cause: error })); };
     child.once("message", onMessage); child.once("exit", onExit); child.once("error", onError);
