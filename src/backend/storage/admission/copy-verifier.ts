@@ -7,6 +7,8 @@ import { descriptorStatus, fileChanged, fileModified, fileStatus } from "../file
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 
+type FileVersion = Stats | BigIntStats;
+
 export function prepareVerifiedReadOnlyCopy(
   checked: string,
   expectedSha256: string | undefined,
@@ -28,25 +30,13 @@ export function prepareVerifiedReadOnlyCopy(
     if (info.isSymbolicLink()) throw new Error("runtime-admission: inspected copy contains symlink");
   }
   let digest = expectedSha256;
-  const unsafeShape = (status: Stats | BigIntStats) => !status.isFile() || status.isSymbolicLink()
+  const unsafeShape = (status: FileVersion) => !status.isFile() || status.isSymbolicLink()
     || (status.nlink !== 1 && status.nlink !== 1n) || privatePathRejects(canonical, status, "group-write");
-  const sameMetadata = (a: Stats | BigIntStats, b: Stats | BigIntStats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size
+  const sameMetadata = (a: FileVersion, b: FileVersion) => a.dev === b.dev && a.ino === b.ino && a.size === b.size
     && a.mode === b.mode && a.uid === b.uid && a.nlink === b.nlink;
-  const sameVersion = (a: Stats | BigIntStats, b: Stats | BigIntStats) =>
+  const sameVersion = (a: FileVersion, b: FileVersion) =>
     sameMetadata(a, b) && fileModified(a) === fileModified(b) && fileChanged(a) === fileChanged(b);
-  const observe = () => {
-    assertReadable(); assertSnapshotUnchanged?.();
-    const file = fileStatus(canonical);
-    if (unsafeShape(file)) {
-      throw new Error("runtime-admission: inspected copy has unsafe shape");
-    }
-    return file;
-  };
-  const openFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  const checkOpened = (opened: Stats | BigIntStats, file: Stats | BigIntStats) => {
-    if (!sameMetadata(opened, file) || unsafeShape(opened)) throw new Error("runtime-admission: inspected copy changed during open");
-  };
-  const checkDigest = (descriptor: number, opened: Stats | BigIntStats, content: { bytes: number; digest: string } | undefined) => {
+  const checkDigest = (descriptor: number, opened: FileVersion, content: { bytes: number; digest: string } | undefined) => {
     const final = descriptorStatus(descriptor), live = fileStatus(canonical);
     if (!sameVersion(final, opened) || !sameVersion(live, final) || unsafeShape(live)
       || content !== undefined && (BigInt(content.bytes) !== BigInt(opened.size) || digest !== undefined && content.digest !== digest)) {
@@ -55,55 +45,62 @@ export function prepareVerifiedReadOnlyCopy(
     digest ??= content?.digest;
     return final;
   };
-  const close = (descriptor: number, identity: Stats | BigIntStats, primary: { error: unknown } | undefined) => {
-    try { closeSync(descriptor); }
-    catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
-      { descriptor: { descriptor, identity } }); }
-    if (primary !== undefined) throw primary.error;
-    assertReadable(); assertSnapshotUnchanged?.();
-  };
-  const verifyBytes = (witness?: Stats | BigIntStats) => {
-    const file = observe();
-    const descriptor = openSync(canonical, openFlags);
-    let primary: { error: unknown } | undefined;
-    let descriptorIdentity = file;
-    try {
-      const opened = descriptorStatus(descriptor); descriptorIdentity = opened;
-      checkOpened(opened, file);
-      if (witness !== undefined) {
-        if (!sameVersion(opened, witness)) throw new Error("runtime-admission: inspected copy digest changed");
-        checkDigest(descriptor, opened, undefined);
-      } else {
-        const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
-        let count: number, bytes = 0;
-        while ((count = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
-          hash.update(buffer.subarray(0, count)); bytes += count;
-        }
-        checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
+
+  function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => Promise<T>): Promise<T>;
+  function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => T): T;
+  function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => T | Promise<T>): T | Promise<T> {
+    assertReadable();
+    assertSnapshotUnchanged?.();
+    const file = fileStatus(canonical);
+    if (unsafeShape(file)) throw new Error("runtime-admission: inspected copy has unsafe shape");
+    const descriptor = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let opened = file;
+    const finish = <R>(outcome: { value: R } | { error: unknown }): R => {
+      try { closeSync(descriptor); }
+      catch (error) {
+        throw retainAuthoritySourceClosure("error" in outcome ? [outcome.error, error] : [error],
+          { descriptor: { descriptor, identity: opened } });
       }
-    } catch (error) { primary = { error }; }
-    close(descriptor, descriptorIdentity, primary);
-  };
-  const verifyAsync = async () => {
-    const file = observe();
-    const descriptor = openSync(canonical, openFlags);
-    let descriptorIdentity = file, witness: Stats | BigIntStats | undefined;
-    let primary: { error: unknown } | undefined;
+      if ("error" in outcome) throw outcome.error;
+      assertReadable();
+      assertSnapshotUnchanged?.();
+      return outcome.value;
+    };
+    let result: T | Promise<T>;
     try {
-      const opened = descriptorStatus(descriptor); descriptorIdentity = opened;
-      checkOpened(opened, file);
-      const readChunk = promisify(read), hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
-      let bytes = 0;
-      for (;;) {
-        const { bytesRead } = await readChunk(descriptor, buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        hash.update(buffer.subarray(0, bytesRead)); bytes += bytesRead;
+      opened = descriptorStatus(descriptor);
+      if (!sameMetadata(opened, file) || unsafeShape(opened)) throw new Error("runtime-admission: inspected copy changed during open");
+      result = inspect(descriptor, opened);
+    } catch (error) { return finish<T>({ error }); }
+    if (result instanceof Promise) {
+      return result.then(value => finish({ value }), (error: unknown) => finish<never>({ error }));
+    }
+    return finish({ value: result });
+  }
+
+  const verifyBytes = (witness?: FileVersion) => withCheckedDescriptor((descriptor, opened) => {
+    if (witness !== undefined) {
+      if (!sameVersion(opened, witness)) throw new Error("runtime-admission: inspected copy digest changed");
+      checkDigest(descriptor, opened, undefined);
+    } else {
+      const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
+      let count: number, bytes = 0;
+      while ((count = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
+        hash.update(buffer.subarray(0, count)); bytes += count;
       }
-      witness = checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
-    } catch (error) { primary = { error }; }
-    close(descriptor, descriptorIdentity, primary);
-    if (witness === undefined) throw new Error("runtime-admission: inspected copy digest unproved");
+      checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
+    }
+  });
+  const verifyAsync = async () => withCheckedDescriptor(async (descriptor, opened) => {
+    const readChunk = promisify(read), hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
+    let bytes = 0;
+    for (;;) {
+      const { bytesRead } = await readChunk(descriptor, buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      hash.update(buffer.subarray(0, bytesRead)); bytes += bytesRead;
+    }
+    const witness = checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
     return () => verifyBytes(witness);
-  };
+  });
   return { verifySync: () => verifyBytes(), verifyAsync };
 }
