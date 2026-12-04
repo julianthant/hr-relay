@@ -1,0 +1,5 @@
+{
+  "vitest/no-identical-title": {
+    "tests/backend/storage/sqlite/backup-service.test.ts": 1
+  }
+}
