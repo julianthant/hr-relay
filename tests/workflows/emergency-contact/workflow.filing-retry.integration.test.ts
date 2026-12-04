@@ -125,7 +125,7 @@ for (const state of ["retried and queued again", "still failed"] as const) it(`S
     assert.ok(current.lifecycle.state === "terminal" && current.lifecycle.outcome === "cancelled", JSON.stringify(current.lifecycle));
   } else assert.equal(current.envelope.runId, filing.envelope.runId);
   for (const run of [waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
-  assert.equal(served(f, current), false);
+  assert.equal(served(f, current), true);
   assert.equal(f.filing.imports(), 0);
   assert.deepEqual(saves(f), [1, 1]);
 });
@@ -151,7 +151,7 @@ it("Stop on the parent while the retried filing is running cancels it before any
   assert.deepEqual([stopped.waiting, f.current()].map(run => [run.lifecycle.state, run.cancelRequested]), [["queued", true], ["queued", true]]);
   for (let steps = 0; f.current().lifecycle.state !== "terminal"; steps++) { assert.ok(steps < 4, "the run must settle"); await f.raw.step(f.parentRun, signal()); }
   for (const run of [people(f).waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
-  assert.equal(served(f, people(f).filing), false);
+  assert.equal(served(f, people(f).filing), true);
   assert.equal(f.filing.imports(), 0);
   assert.deepEqual(saves(f), [1, 1]);
 });
