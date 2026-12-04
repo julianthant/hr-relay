@@ -59,7 +59,7 @@ function schema33(): DatabaseSync {
 }
 
 describe("failure note removal migration 34", () => {
-  it("is schema version 34, under the current schema 56, and changes no table", () => {
+  it("is schema version 34 and changes no table", () => {
     assert.equal(FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, 34);
     assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 57);
     assert.deepEqual(migrationTableNames(34), migrationTableNames(33));
@@ -72,8 +72,10 @@ describe("failure note removal migration 34", () => {
       seed(database);
       assert.throws(() => commandFromRow(row(database, "commands", UUID_1)), /unrecognized_keys|Unrecognized key/u);
       const unchanged = [row(database, "commands", UUID_4), row(database, "commands", UUID_6), row(database, "command_audits", UUID_7)];
-      const others = migrationTableNames(33).filter(table => table !== "commands" && table !== "command_audits")
-        .map(table => ({ table, rows: database.prepare(`SELECT * FROM ${table}`).all() }));
+      const untouchedTables = migrationTableNames(33).filter(table => table !== "commands" && table !== "command_audits" && table !== "timeline_events");
+      const snapshot = () => untouchedTables.map(table => ({ table, rows: database.prepare(`SELECT * FROM ${table}`).all() }));
+      const others = snapshot();
+      assert.deepEqual(database.prepare("SELECT * FROM timeline_events").all(), []);
       database.exec("BEGIN");
       applyAuthorityMigrationsAfter(database, 33, CAPTURE);
       database.exec("COMMIT");
@@ -87,8 +89,8 @@ describe("failure note removal migration 34", () => {
       assert.equal(JSON.stringify(database.prepare("SELECT request_json,outcome_json FROM commands").all()).includes("Checked the record"), false);
       assert.equal(JSON.stringify(database.prepare("SELECT payload_json FROM command_audits").all()).includes("Checked the record"), false);
       assert.deepEqual([row(database, "commands", UUID_4), row(database, "commands", UUID_6), row(database, "command_audits", UUID_7)], unchanged);
-      assert.deepEqual(migrationTableNames(33).filter(table => table !== "commands" && table !== "command_audits")
-        .map(table => ({ table, rows: database.prepare(`SELECT * FROM ${table}`).all() })), others);
+      assert.deepEqual(snapshot(), others);
+      assert.deepEqual(database.prepare("SELECT * FROM run_evidence").all(), []);
       const current = new DatabaseSync(":memory:");
       try {
         for (const migration of SQLITE_MIGRATIONS) for (const statement of migration.statements) current.exec(statement);
