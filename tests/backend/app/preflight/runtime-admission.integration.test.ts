@@ -983,7 +983,7 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     await endpointReached.promise;
     const generation = h.database.getMeta().authorityGeneration;
     const at = h.clock.now().toISOString();
-    h.database.authority.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] });
+    h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
     assert.ok(h.database.getMeta().authorityGeneration > generation);
     release.resolve();
     const doctorError = await doctorOutcome;
@@ -996,7 +996,7 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     const readSpans = StoreDatabase.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
     const spans = vi.spyOn(StoreDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
       const snapshot = readSpans(...args);
-      h.database.authority.notificationHealth.put({ concern: "wal-growth", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] });
+      h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "wal-growth", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
       return snapshot;
     });
     const fullError = await h.preflight.admission.prepare(scope, signal()).catch((error: unknown) => error);

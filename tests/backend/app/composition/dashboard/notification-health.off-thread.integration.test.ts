@@ -10,26 +10,23 @@ import * as authorityInspection from "../../../../../src/backend/storage/sqlite/
 import { AuthoritySourceChangedError } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
+import { dryRunScenarioResultRecords } from "../../../../support/helpers/dry-run-scenario-fixtures.js";
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 
 const { fixture } = createNotificationCompositionTestWorld();
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const read = (f: Fixture, signal?: AbortSignal) => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock,
   ...(signal === undefined ? {} : { signal }) });
-/** Archived notifications increase the inspection workload without adding to the live-run list. */
+/** Blocked scenario results increase the inspection workload without adding live runs. */
 const LARGE_STORE_ROWS = 60_000;
 function seedLargeStore(f: Fixture): void {
   using database = new DatabaseSync(f.path);
+  const { NOT_STARTED_BLOCKED_RESULT: row } = dryRunScenarioResultRecords("a".repeat(64), f.clock.now().toISOString());
   database.prepare(`WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<?),
-    notices(id,fingerprint,at) AS (
-      SELECT printf('00000000-0000-4000-8000-%012d',i),printf('%064x',i),? FROM series
-    ) INSERT INTO notifications
-      (id,actor_id,dedupe_fingerprint,status,seen_count,version,payload_json,publications_json,created_at,updated_at)
-    SELECT id,'local-operator',fingerprint,'unread',1,1,
-      json_object('notificationId',id,'actorId','local-operator','dedupeFingerprint',fingerprint,'trigger','backfill-gap',
-        'channel','ping','status','unread','snooze',json_object('state','not-snoozed'),'title','Synthetic notification',
-        'summary','Historical monitoring fixture','links',json_array(),'count',1,'version',1,'createdAt',at,'updatedAt',at,'lastSeenAt',at),
-      '[]',at,at FROM notices`).run(LARGE_STORE_ROWS, f.clock.now().toISOString());
+    results(id) AS (SELECT printf('00000000-0000-4000-8000-%012d',i) FROM series)
+    INSERT INTO dryrun_results (id,scenario_id,workflow,subject_label,manifest_digest,verdict,execution_state,wall_time_ms,payload_json,created_at)
+    SELECT id,?,?,?,?,?,?,?,json_set(?,'$.resultId',id),? FROM results`)
+    .run(LARGE_STORE_ROWS, row.scenarioId, row.workflow, row.subjectLabel, row.manifestDigest, row.verdict, row.execution.state, row.wallTimeMs, JSON.stringify(row), row.recordedAt);
 }
 
 /** A consistent copy of the store in its own state root, with an audit row whose command does not exist: it fails foreign-key validation. */
