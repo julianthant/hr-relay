@@ -10,12 +10,52 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/**"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/installation-types.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
+        "src/backend/storage/admission/installation/root-ownership.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/authority-restore-evidence.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/installation-types.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/authority-restore-lease.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/installation/control-files.ts"],
       "privateImporters": [
         "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
         "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
         "src/backend/storage/admission/installation/root-ownership.ts"
       ],
       "frozenImports": []
@@ -25,6 +65,18 @@
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/installation/fixed-layout-publication.ts"],
       "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/installation-types.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -43,8 +95,33 @@
       "private": ["src/backend/storage/admission/installation/locator-records.ts"],
       "privateImporters": [
         "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
-        "src/backend/storage/admission/installation/lease-custody.ts"
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-control-formats.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-evidence.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-registry-evidence.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/authority-restore-lease.ts"
       ],
       "frozenImports": []
     },
@@ -183,9 +260,12 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
         "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
       "frozenImports": []
@@ -193,12 +273,26 @@
     {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
-      "private": [
-        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
-        "src/backend/runtime/writes/write-sequencer/write-commit.ts",
-        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
-      ],
+      "private": ["src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts"],
       "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/transaction-probe.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -208,7 +302,18 @@
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-commit.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts"
       ],
       "frozenImports": []
     },
@@ -218,8 +323,10 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-failure.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
-        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"
+        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts"
       ],
       "frozenImports": []
     },
@@ -230,10 +337,31 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
         "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-settlement.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-staging.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []
     },
     {
@@ -257,6 +385,7 @@
         "src/backend/runtime/writes/recovery-activity.ts",
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts"
       ],
       "frozenImports": []

@@ -479,7 +479,6 @@
     "src/backend/runtime/workers/worker-session-state.ts": 1,
     "src/backend/runtime/writes/receipt-derivation-binding.ts": 2,
     "src/backend/runtime/writes/write-resolution-binding.ts": 1,
-    "src/backend/storage/admission/installation.ts": 1,
     "src/backend/storage/admission/process-identity.ts": 2,
     "src/backend/storage/browser-roots.ts": 1,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1,
