@@ -10,6 +10,8 @@ const stateReaders = [
   "backend/runs/projections/run-state-presentation.ts",
   "backend/runs/projections/run-queue-projection/projection-activity.ts",
   "backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+  "backend/runs/projections/run-queue-projection/projection-day-cache.ts",
+  "backend/runs/projections/run-queue-projection/projection-day-reads.ts",
   "backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
   "backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
   "backend/runs/projections/run-queue-projection/projection-row-reads.ts",

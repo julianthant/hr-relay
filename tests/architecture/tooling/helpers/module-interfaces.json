@@ -152,6 +152,8 @@
         "src/backend/runs/projections/run-queue-projection.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
         "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
         "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
@@ -204,6 +206,16 @@
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-queue-projection/projection-day-builder.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection/projection-day-cache.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": [
+        "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts"
+      ],
       "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
       "frozenImports": []
     },
