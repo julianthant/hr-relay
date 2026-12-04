@@ -1,12 +1,12 @@
 import { createBackupFixtures, takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import fs, { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { afterEach,describe,it,vi } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
@@ -382,6 +382,39 @@ describe("backup log copy and state snapshot order", () => {
       const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
       assert.equal(countRows(backupLogPaths(backupPath)[0], "SELECT count(*) AS count FROM timeline_events WHERE id=?", gate.record.eventId), 1);
     } finally { await writer.close(); }
+  });
+
+  it("seals a split-log predecessor only for a stopped schema upgrade backup", async () => {
+    const world = await openCurrentWorld();
+    const predecessor = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
+    const { installationId, profileId } = world.admission.profileBinding;
+    world.closeDatabase();
+    for (const suffix of ["", "-shm", "-wal", "-journal"]) rmSync(world.authorityPath + suffix, { force: true });
+    {
+      using database = new DatabaseSync(world.authorityPath);
+      for (const migration of SQLITE_MIGRATIONS.filter(({ version }) => version <= predecessor)) {
+        for (const statement of migration.statements) database.exec(statement);
+      }
+      database.exec(`PRAGMA application_id=${AUTHORITY_APPLICATION_ID}; PRAGMA user_version=${predecessor}`);
+      database.prepare(`INSERT INTO database_states (id, schema_version, authority_generation, updated_at,
+        search_generation, search_state, installation_id, profile_id) VALUES (1, ?, 0, ?, 0, 'ready', ?, ?)`)
+        .run(predecessor, NOW, installationId, profileId);
+    }
+    chmodSync(world.authorityPath, 0o600);
+    const ordinaryLogs = join(world.workspace, "ordinary-stopped-logs");
+    mkdirSync(ordinaryLogs, { mode: 0o700 });
+    await copyLiveLogDatabases(world.stateRoot, ordinaryLogs, true);
+    assert.throws(() => sealBackupLogDatabases(world.authorityPath, ordinaryLogs, true), /log-database-state-schema-mismatch/u);
+
+    const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, hostFacts, CLOCK);
+    assert.equal(report.state, "upgraded");
+    assert.equal(report.fromSchemaVersion, predecessor);
+    assert.equal(report.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
+    const manifests = readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json"));
+    assert.equal(manifests.length, 1);
+    const { manifest } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, manifests[0]));
+    assert.ok(manifest.logFiles);
+    assert.equal(manifest.schemaVersion, predecessor);
   });
 
   it("replays undelivered evidence into a stopped backup's copy without touching the live log", async () => {
