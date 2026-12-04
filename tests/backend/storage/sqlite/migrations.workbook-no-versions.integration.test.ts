@@ -5,6 +5,7 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
@@ -139,7 +140,7 @@ it("refuses to drop historical spreadsheet content while its captured run is que
   seedSpreadsheet(database, "Roster", 1);
   database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
     .run(CONFIG_SNAPSHOT.configSnapshotId, CONFIG_SNAPSHOT.revision, CONFIG_SNAPSHOT.fingerprint, JSON.stringify(CONFIG_SNAPSHOT), CONFIG_SNAPSHOT.capturedAt);
-  const run = { ...QUEUED_RUN, input: { ...QUEUED_RUN.input, workbookReferences: [historicalWorkbookReference] } };
+  const run = RunRecordSchema.parse({ ...QUEUED_RUN, input: { ...QUEUED_RUN.input, workbookReferences: [historicalWorkbookReference] } });
   const columns = runRecordColumns(run);
   const names = Object.keys(columns);
   database.prepare(`INSERT INTO runs(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`).run(...Object.values(columns));
