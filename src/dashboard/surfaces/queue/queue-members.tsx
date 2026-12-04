@@ -1,3 +1,4 @@
+import type { QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { Fragment, type ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
@@ -41,16 +42,18 @@ function MemberWell({
   );
 }
 
-function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, onSelectRun }: {
+function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, onOpenMember }: {
   line: QueueMemberLine;
   workflowLabel: string;
   selectedRunId?: string;
   selected: boolean;
   onSelect?: () => void;
   onSelectRun: (runId: string) => void;
+  onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
   const Icon = view.icon;
+  const record = line.kind === "record" && line.member.kind === "record" ? line.member : undefined;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={line.kind === "record" && line.member.kind === "record" ? line.member.record.recordId : undefined}
     title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
@@ -69,11 +72,30 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.tone)}>
-      <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
+    <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", record?.filing === undefined && "w-px whitespace-nowrap", view.tone)}>
+      <span aria-label={record?.filing?.saveLabel ?? view.statusAccessibleLabel}>{record?.filing?.saveLabel ?? view.statusLabel}</span>
+      {record?.filing !== undefined && <FilingStatus record={record} onOpenMember={onOpenMember} />}
       {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
     </td>
   </tr>;
+}
+
+function FilingStatus({ record, onOpenMember }: { record: Extract<QueueRecordMember, { kind: "record" }>; onOpenMember?: QueueHandlers["onOpenMember"] }) {
+  const { filing } = record;
+  if (filing === undefined) return null;
+  const labels = {
+    queued: "OnBase queued", filing: "Filing to OnBase", "retry-queued": "OnBase retry queued", retrying: "Retrying OnBase",
+    failed: "OnBase filing failed", review: "OnBase needs review", verification: "OnBase Import needs verification",
+    cancelled: "OnBase filing stopped", filed: "Filed to OnBase", "filed-after-stop": "Filed to OnBase · Stopped", previewed: "OnBase previewed",
+  };
+  const label = labels[filing.state];
+  const open = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    onOpenMember?.({ ...record, target: filing.current });
+  };
+  return <> <span aria-hidden>·</span> <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)}
+    aria-label={`${label} for ${record.title}. Open OnBase attempt ${filing.current.attempt} in Logs`}
+    disabled={onOpenMember === undefined} onClick={open}>{label}</BareButton></>;
 }
 
 
@@ -187,6 +209,7 @@ export function GroupMemberList({
             if (line.kind === "record") {
               const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
               return <MemberLine key={line.key} line={line} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
+                onOpenMember={handlers.onOpenMember}
                 onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(line.member)} />;
             }
             const item = line.item;

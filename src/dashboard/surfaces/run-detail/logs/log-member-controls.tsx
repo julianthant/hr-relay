@@ -1,20 +1,47 @@
-import { Pause, Square } from "lucide-react";
+import { History, Pause, Square } from "lucide-react";
+import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
+import { routeToSearch } from "../../../app/navigation/url-state.js";
+import { Popover, PopoverContent, PopoverTrigger, dsFocus } from "../../../ds/ui.js";
+import { cn } from "../../../lib/utils.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { queueRowTitle } from "../../queue/queue-model.js";
-import { LogHeaderButton } from "./log-action-button.js";
+import { LogActionButton, LogHeaderButton } from "./log-action-button.js";
 import type { LogSelection } from "./log-selection-model.js";
 
-/** A running batch member is paused or stopped from its own Logs, never from its queue row. Each shows only when the row serves it. */
-export function MemberRunControls({ selection, onAction }: { selection: LogSelection; onAction?: DashboardActionHandler }) {
+export function MemberRunControls({ selection, onAction, filingAttempts, controlsReady }: {
+  selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetailWire["filingAttempts"]; controlsReady?: boolean;
+}) {
   const { row } = selection;
-  if (row.parent === null || row.status !== "running") return null;
+  if (row.parent === null) return null;
+  const filing = row.workflowId === "onbase" && row.parent.workflowId === "emergency-contact-member";
+  if (!filing && row.status !== "running") return null;
   const title = queueRowTitle(row);
   const target = { runId: row.runId, expectedVersion: row.rowRevision };
-  const pause = row.actions.find(action => action.kind === "command" && action.command === "pause");
+  const pause = filing ? undefined : row.actions.find(action => action.kind === "command" && action.command === "pause");
   const stop = row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  const run = (action: typeof pause) => { if (action !== undefined) void onAction?.(action, target); };
+  const canStop = filing ? filingAttempts?.currentRunId === row.runId && filingAttempts.stopAllowed : true;
+  const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
   return <>
     {pause !== undefined && <LogHeaderButton label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}
-    {stop !== undefined && <LogHeaderButton label={`Stop ${title}`} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
+    {stop !== undefined && canStop && <LogHeaderButton label={filing ? "Stop OnBase filing" : `Stop ${title}`}
+      disabled={filing && !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
   </>;
+}
+
+export function FilingAttemptLinks({ history, runId }: { history: NonNullable<RunDetailWire["filingAttempts"]>; runId: string }) {
+  const selected = history.attempts.find(attempt => attempt.runId === runId);
+  if (selected === undefined) return null;
+  const label = `OnBase attempt ${selected.attempt} · ${runId === history.currentRunId ? "current" : "earlier"}`;
+  return <Popover>
+    <PopoverTrigger asChild><LogActionButton label={label} variant="ghost" icon={<History aria-hidden className="size-4" />} /></PopoverTrigger>
+    <PopoverContent title="OnBase filing attempts" align="end" width="sm" hideClose>
+      <ul className="m-0 list-none p-0">{history.attempts.map(attempt => <li key={attempt.runId}>
+        <a href={routeToSearch({ day: attempt.partitionDay, run: attempt.runId, section: "logs", start: false })}
+          aria-current={attempt.runId === runId ? "page" : undefined}
+          className={cn("block min-h-9 rounded-md px-2 py-2 text-body text-ui-primary hover:bg-ui-hover", dsFocus)}>
+          {attempt.runId === history.currentRunId ? "Current attempt" : "Earlier attempt"} {attempt.attempt}
+        </a>
+      </li>)}</ul>
+    </PopoverContent>
+  </Popover>;
 }

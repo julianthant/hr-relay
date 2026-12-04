@@ -9,7 +9,9 @@ import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
-import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
+import { FilingAttemptLinks } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
+import { RowRevisionSchema } from '../../../../src/models/dashboard/primitives.js';
+import { LocalDateSchema, RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 
 {
@@ -71,6 +73,37 @@ afterEach_m0(_afterEachFixture1);
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps, timeline: [], content: createElement_m0('div', null, 'Editable records') }))));
       assert_m0.equal([...host.querySelectorAll('button')].filter(button => button.textContent === 'Review').length, 0);
     } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+  });
+
+  it_m0('opens the current OnBase filing on its own day while preserving the earlier attempt', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot_m0(host);
+    const original = RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360');
+    const current = RunIdSchema.parse('33a627de-084a-4b79-a019-766fbc0051bf');
+    const history = { currentRunId: current, stopAllowed: true, attempts: [
+      { runId: original, partitionDay: LocalDateSchema.parse('2026-12-03'), attempt: 1, version: RowRevisionSchema.parse(5) },
+      { runId: current, partitionDay: LocalDateSchema.parse('2026-12-04'), attempt: 2, version: RowRevisionSchema.parse(1) },
+    ] };
+    const failure = { id: 'filing', title: 'Import to OnBase', time: '09:10:00', entries: [
+      { id: 'error', kind: 'note' as const, time: '09:10:00', message: 'OnBase session unavailable.' },
+    ] };
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+        title: 'OnBase Emergency Contact', steps: [failure], timeline: [],
+        headerActions: createElement_m0(FilingAttemptLinks, { history, runId: original }),
+      }))));
+      assert_m0.match(host.textContent ?? '', /OnBase session unavailable/);
+      const attempts = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+      assert_m0(attempts);
+      assert_m0.match(attempts.textContent || attempts.getAttribute('aria-label') || '', /OnBase attempt 1 · earlier/);
+      await act_m0(async () => attempts.click());
+      const currentLink = document.body.querySelector<HTMLAnchorElement>(`a[href*="run=${current}"]`);
+      const earlierLink = document.body.querySelector<HTMLAnchorElement>(`a[href*="run=${original}"]`);
+      assert_m0.match(currentLink?.getAttribute('href') ?? '', /day=2026-12-04.*section=logs/);
+      assert_m0.equal(currentLink?.textContent, 'Current attempt 2');
+      assert_m0.equal(earlierLink?.getAttribute('aria-current'), 'page');
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
   it_m0('finds the historical screenshot placeholder after the indexed capture command misses', async () => {
