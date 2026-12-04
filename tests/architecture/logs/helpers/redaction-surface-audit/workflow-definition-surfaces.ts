@@ -12,6 +12,7 @@ export const workflowDefinitionCatalog: {
     readonly bootstrapWorkbookContracts: readonly SurfaceLeafOrigin[];
     readonly bootstrapReadiness: readonly SurfaceLeafOrigin[];
     readonly explorerDisplay: readonly SurfaceLeafOrigin[];
+    readonly operatorDisplayCases: readonly SurfaceLeafOrigin[];
     readonly workflowGroupsAndClock: readonly SurfaceLeafOrigin[];
     readonly bootstrapDefinitions: readonly SurfaceLeafOrigin[];
     readonly explorerDefinitions: readonly SurfaceLeafOrigin[];
@@ -55,6 +56,12 @@ export const workflowDefinitionCatalog: {
       {"surface": "wire/workflow-explorer", "path": "workflows[].timeline[].description", "origin": "repository-authored"},
       {"surface": "wire/workflow-explorer", "path": "workflows[].timeline[].operatorFields[].example", "origin": "repository-authored"},
       {"surface": "wire/workflow-explorer", "path": "workflows[].timeline[].operatorFields[].label", "origin": "repository-authored"},
+    ],
+    operatorDisplayCases: [
+      { surface: "wire/workflow-explorer", path: "workflows[].definitionPreview.groups[].operatorFields[].display.cases[].text", origin: "repository-authored" },
+      { surface: "wire/workflow-explorer", path: "workflows[].definitionPreview.groups[].operatorFields[].display.cases[].value", origin: "repository-authored" },
+      { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].text", origin: "repository-authored" },
+      { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].value", origin: "repository-authored" },
     ],
     workflowGroupsAndClock: [
       { surface: "wire/workflow-explorer", path: "workflows[].definitionPreview.groups[].key", origin: "repository-authored" },

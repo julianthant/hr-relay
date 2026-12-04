@@ -55,9 +55,6 @@ export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   ...notificationCatalog.surfaces.osDelivery,
 ] satisfies readonly RedactionSurface[]);
 
-
-
-
 const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   SurfaceLeafOriginSchema.array().parse([
     ...workflowDefinitionCatalog.origins.reviewSpec,
@@ -69,8 +66,8 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
     ...workbookIntakeCatalog.origins.compatibilityAndReferenceWrite,
     ...runStartCatalog.origins.plannedOutput,
     ...workbookIntakeCatalog.origins.libraryAndPlanReferences,
-  ...runDetailCatalog.origins.ocrReview,
-  ...commandResultCatalog.origins.ocr,
+    ...runDetailCatalog.origins.ocrReview,
+    ...commandResultCatalog.origins.ocr,
     ...queueStreamCatalog.origins.sharedActionTargets,
     ...runDetailCatalog.origins.referenceChoices,
     ...workbookIntakeCatalog.origins.runDetailReceipts,
@@ -78,81 +75,44 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
     ...runStartCatalog.origins.recoveryAndCorrection,
     ...workbookIntakeCatalog.origins.referenceWorksheets,
     ...runDetailCatalog.origins.previewAndLogRows,
-  ...queueStreamCatalog.origins.attemptHistory,
-  ...workflowDefinitionCatalog.origins.explorerDisplay,
-  ...runDetailCatalog.origins.nativeSpanPaths,
-  ...reportingCatalog.origins.activityPopulation,
-  ...notificationCatalog.origins.publication,
-
-  ...workbookIntakeCatalog.origins.workbookOperations,
-  ...commandResultCatalog.origins.intakeAndWorker,
-
-  ...queueStreamCatalog.origins.workerAuthority,
-  ...runDetailCatalog.origins.causalProvenance,
-  { surface: "wire/workflow-explorer", path: "workflows[].definitionPreview.groups[].operatorFields[].display.cases[].text", origin: "repository-authored" },
-  { surface: "wire/workflow-explorer", path: "workflows[].definitionPreview.groups[].operatorFields[].display.cases[].value", origin: "repository-authored" },
-  { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].text", origin: "repository-authored" },
-  { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].value", origin: "repository-authored" },
-  ...assistantCatalog.origins,
-  ...operatorAdministrationCatalog.origins.profileAndAccount,
-  ...runDetailCatalog.origins.failureDisplay,
-  ...notificationCatalog.origins.streamedInbox,
-  ...workflowDefinitionCatalog.origins.workflowGroupsAndClock,
-  ...reportingCatalog.origins.activityVolume,
-
-  ...runDetailCatalog.origins.detailAndSections,
-
-
-  ...operatorAdministrationCatalog.origins.settingsAndPicker,
-  ...runDetailCatalog.origins.producerAndReceipt,
-  ...queueStreamCatalog.origins.streamReadError,
-  ...runDetailCatalog.origins.resolutionAndProof,
-
-
-  ...notificationCatalog.origins.osTrigger,
-  ...queueStreamCatalog.origins.queueAndDay,
-  ...runStartCatalog.origins.rerunAndPlan,
-  ...queueStreamCatalog.origins.dayAndStream,
-
-  ...workflowDefinitionCatalog.origins.bootstrapDefinitions,
-
-  ...reportingCatalog.origins.activityDayAndSearch,
-
-
-  ...queueStreamCatalog.origins.actionDescriptor,
-
-  ...runEvidenceCatalog.origins.artifactsAndCaptures,
-
-  ...operatorAdministrationCatalog.origins.storageDoctor,
-
-  ...workflowDefinitionCatalog.origins.explorerDefinitions,
-
-
-
-
-
-
-
-
-
-
-
-
-  ...workbookIntakeCatalog.origins.intakeSession,
-
-
-  ...runEvidenceCatalog.origins.failureAndReceipt,
-
-  ...notificationCatalog.origins.durableInbox,
-
-  ...runEvidenceCatalog.origins.durableDiagnosticWarnings,
-
-  ...reportingCatalog.origins.retainedSearchAndExport,
-
-  ...runEvidenceCatalog.origins.ledger,
-
-
-  ...notificationCatalog.origins.osProjection,
+    ...queueStreamCatalog.origins.attemptHistory,
+    ...workflowDefinitionCatalog.origins.explorerDisplay,
+    ...runDetailCatalog.origins.nativeSpanPaths,
+    ...reportingCatalog.origins.activityPopulation,
+    ...notificationCatalog.origins.publication,
+    ...workbookIntakeCatalog.origins.workbookOperations,
+    ...commandResultCatalog.origins.intakeAndWorker,
+    ...queueStreamCatalog.origins.workerAuthority,
+    ...runDetailCatalog.origins.causalProvenance,
+    ...workflowDefinitionCatalog.origins.operatorDisplayCases,
+    ...assistantCatalog.origins,
+    ...operatorAdministrationCatalog.origins.profileAndAccount,
+    ...runDetailCatalog.origins.failureDisplay,
+    ...notificationCatalog.origins.streamedInbox,
+    ...workflowDefinitionCatalog.origins.workflowGroupsAndClock,
+    ...reportingCatalog.origins.activityVolume,
+    ...runDetailCatalog.origins.detailAndSections,
+    ...operatorAdministrationCatalog.origins.settingsAndPicker,
+    ...runDetailCatalog.origins.producerAndReceipt,
+    ...queueStreamCatalog.origins.streamReadError,
+    ...runDetailCatalog.origins.resolutionAndProof,
+    ...notificationCatalog.origins.osTrigger,
+    ...queueStreamCatalog.origins.queueAndDay,
+    ...runStartCatalog.origins.rerunAndPlan,
+    ...queueStreamCatalog.origins.dayAndStream,
+    ...workflowDefinitionCatalog.origins.bootstrapDefinitions,
+    ...reportingCatalog.origins.activityDayAndSearch,
+    ...queueStreamCatalog.origins.actionDescriptor,
+    ...runEvidenceCatalog.origins.artifactsAndCaptures,
+    ...operatorAdministrationCatalog.origins.storageDoctor,
+    ...workflowDefinitionCatalog.origins.explorerDefinitions,
+    ...workbookIntakeCatalog.origins.intakeSession,
+    ...runEvidenceCatalog.origins.failureAndReceipt,
+    ...notificationCatalog.origins.durableInbox,
+    ...runEvidenceCatalog.origins.durableDiagnosticWarnings,
+    ...reportingCatalog.origins.retainedSearchAndExport,
+    ...runEvidenceCatalog.origins.ledger,
+    ...notificationCatalog.origins.osProjection,
   ]),
 );
 
