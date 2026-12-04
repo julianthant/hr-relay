@@ -5,7 +5,7 @@ import { createAssistantTypedProposals } from "../../../../src/backend/assistant
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.js";
 import { EGRESS_DECISION_LEAVES } from "../../../architecture/logs/helpers/assistant-tool-egress.js";
-import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit.js";
+import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit/schema-leaves.js";
 
 const unused = () => { throw new Error("registry test reads declarations only"); };
 const plugins = (edits = false) => createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused,
