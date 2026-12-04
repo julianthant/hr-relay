@@ -9,7 +9,7 @@ async function authorityFoldWorld() {
   } });
   return {
     projection: world.projection,
-    dispose: world.dispose,
+    dispose: () => world.dispose(),
     advance() {
       position += 1;
       world.projection.ingestAuthority();
