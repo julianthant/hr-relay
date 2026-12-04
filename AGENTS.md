@@ -137,7 +137,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Update affected `docs/reference/` pages, folder `AGENTS.md`, `README.md` and `DESIGN.md` in the same PR.
   Treat those paths as implicitly owned. Use Read by task for references and flag stale documentation as FIX.
 - Separate backend and UI lanes for one area; merge the backend first.
-- Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
+- Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
   Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
   Never rebase, force-push or merge a PR by hand.
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Find check names in [repository governance](docs/repository-governance.md).
