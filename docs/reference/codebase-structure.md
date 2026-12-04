@@ -337,6 +337,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
+| `tests/architecture/tooling/helpers/development-ratchet.ts` | Reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.
@@ -363,6 +364,10 @@ tests/
 Architecture, performance, type, and support trees are exempt from source mirroring.
 `tests/architecture/logs/helpers/run-panel-leaf-origins.ts` carries the audited route field origins into streamed and batched Run Detail panels.
 Architecture fixtures and helpers stay beside their owning guard families.
+`shape-lint.test.ts` runs `.oxlintrc.shape.json` over `src/`, `scripts/`, `tests/`, and `electron/`.
+Its baseline freezes each existing count by rule and file. Lower or remove an entry when its count
+falls. The shared development ratchet allows a frozen violation to move when its rule's total stays
+within the development total.
 Module behaviour tests mirror their source owners. For example, worker loop and session
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
 tests live under `tests/backend/storage/sqlite/`.
