@@ -401,7 +401,7 @@ function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
 }
 
 /** Each step lifts an archive written at its key's schema to the next one; the archive keeps every row it imported. */
-const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
+export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
   39: archive => archive.exec(`ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id;
     UPDATE delegation_dependencies SET parent_run_id=json_extract(payload_json,'$.parentRunId')`),
   40: archive => {
@@ -440,6 +440,7 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
+  57: () => undefined, // Reused write checkpoint links add no archive tables.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 
