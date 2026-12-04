@@ -96,6 +96,16 @@ async function schema31Store() {
   return { ...f, raw };
 }
 
+function assertRetainedSchema31Rows(path: string, before: ReturnType<typeof tables>, after: ReturnType<typeof tables>): void {
+  for (const [table, rows] of Object.entries(before)) {
+    if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
+    if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+    else if (table === "timeline_events") assertRelocatedFixtureLogRows(path, table, rows);
+    else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preRunsNotificationsSettingsRow(table, row)), rows, table);
+    else assert.deepEqual(after[table], rows, table);
+  }
+}
+
 it("upgrades a schema-31 store: every settings value is kept, the later preference defaults are added, nothing else changes and a save is accepted", async () => {
   const f = await schema31Store();
   try {
@@ -110,14 +120,7 @@ it("upgrades a schema-31 store: every settings value is kept, the later preferen
     upgrade(f.raw);
 
     assert.equal(inspectNormalAuthority(f.raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    const after = tables(f.raw);
-    for (const [table, rows] of Object.entries(before)) {
-      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
-      if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "timeline_events") assertRelocatedFixtureLogRows(f.path, table, rows);
-      else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preRunsNotificationsSettingsRow(table, row)), rows, table);
-      else assert.deepEqual(after[table], rows, table);
-    }
+    assertRetainedSchema31Rows(f.path, before, tables(f.raw));
     const upgraded = readAppSettings(f.raw);
     assert.deepEqual(upgraded?.saved, stopped.saved);
     assert.equal(upgraded?.initialization.settings.settingsSchemaHash, SETTINGS_SCHEMA_HASH);
