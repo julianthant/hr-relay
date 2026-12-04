@@ -140,6 +140,18 @@ function initializes(node: ts.Node, name: string): boolean {
     && ts.isIdentifier(declaration.name) && declaration.name.text === name;
 }
 
+function runDetailTimelineWiring(call: ts.CallExpression): boolean {
+  const owner = call.parent;
+  return ts.isCallExpression(owner) && owner.expression.getText() === "laneTimeline" && owner.arguments.length === 2
+    && owner.arguments[0]?.getText() === "authority.timelineEvents" && owner.arguments[1] === call && initializes(owner, "timeline");
+}
+
+function activityTimelineWiring(call: ts.CallExpression): boolean {
+  const owner = call.parent;
+  return ts.isConditionalExpression(owner) && owner.whenTrue === call
+    && owner.condition.getText() === "readLogTiming" && owner.whenFalse.getText() === "undefined" && initializes(owner, "timing");
+}
+
 /** Run Detail admits the lane reader and gives its page port to composition; Activity uses it for timing. */
 function laneTimelineWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
   const call = portExpression(node);
@@ -149,13 +161,8 @@ function laneTimelineWiring(file: string, node: ts.Identifier | ts.StringLiteral
   const receiver = access.expression.getText();
   if (file === runDetailLaneReader) return receiver === "context.logs" && initializes(call, "timeline");
   if (receiver !== "logs") return false;
-  const owner = call.parent;
-  if (file === runDetailComposition) {
-    return ts.isCallExpression(owner) && owner.expression.getText() === "laneTimeline" && owner.arguments.length === 2
-      && owner.arguments[0]?.getText() === "authority.timelineEvents" && owner.arguments[1] === call && initializes(owner, "timeline");
-  }
-  return file === activityComposition && ts.isConditionalExpression(owner) && owner.whenTrue === call
-    && owner.condition.getText() === "readLogTiming" && owner.whenFalse.getText() === "undefined" && initializes(owner, "timing");
+  if (file === runDetailComposition) return runDetailTimelineWiring(call);
+  return file === activityComposition && activityTimelineWiring(call);
 }
 
 function strictResolverViolations(file: string, content: string): string[] {
