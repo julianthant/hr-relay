@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installMacUpdate, macBundleIdentity, macUpdateMarker, runMacInstaller } from "../../../electron/update/mac-installer.js";
+import { installMacUpdate, macBundleIdentity, MacUpdateTrialStillRunning, runMacInstaller } from "../../../electron/update/mac-installer.js";
+import { macUpdateMarkerPath, writeMacUpdateMarker } from "../../../electron/update/mac-update-marker.js";
 
 let root: string;
 let installedBundle: string;
@@ -47,14 +48,25 @@ it("restores and relaunches the previous bundle when the new app fails to start"
   expect(await readdir(root)).toEqual(["My Relay.app"]);
 });
 
+it("leaves both bundles intact when the replacement has not stopped", async () => {
+  const failure = new MacUpdateTrialStillRunning("The replacement is still running.");
+  const launch = vi.fn().mockRejectedValue(failure);
+  const relaunchPrevious = vi.fn();
+
+  await expect(installMacUpdate({ installedBundle, directory, version: "2.0.0" }, { launch, relaunchPrevious })).rejects.toBe(failure);
+  expect(relaunchPrevious).not.toHaveBeenCalled();
+  await expect(readFile(join(installedBundle, "version"), "utf8")).resolves.toBe("new");
+  await expect(readFile(join(directory, "previous.app", "version"), "utf8")).resolves.toBe("old");
+});
+
 it("leaves the original app launchable when the stage vanishes before the swap", async () => {
   const exitedParent = spawn(process.execPath, ["-e", ""]);
   const parentPid = exitedParent.pid;
   if (parentPid === undefined) throw new Error("Could not start the installer fixture parent.");
   await once(exitedParent, "exit");
   const token = randomUUID();
-  const marker = macUpdateMarker(root);
-  await writeFile(marker, token);
+  const marker = macUpdateMarkerPath(root);
+  await writeMacUpdateMarker(root, { token, helperPid: process.pid });
   await rm(directory, { recursive: true });
 
   await expect(runMacInstaller({ update: { installedBundle, directory, version: "2.0.0" }, userData: root,

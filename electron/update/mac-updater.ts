@@ -1,28 +1,20 @@
 import { spawn } from "node:child_process";
 import { createPublicKey, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { appendFile, copyFile, open, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
-import { macBundleIdentity, MacUpdateLaunchSchema, macUpdateMarker } from "./mac-installer.js";
+import { macBundleIdentity, MacUpdateLaunchSchema } from "./mac-installer.js";
 import { installedMacBundle, MacUpdateLocationError, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
+import { clearMacUpdateMarker, writeMacUpdateMarker } from "./mac-update-marker.js";
 
 export { reportMacUpdateReady, UPDATE_READY_SWITCH, UPDATE_ROLLBACK_SWITCH } from "./mac-installer.js";
 export { requestIdleMacQuit } from "./mac-quit.js";
+export { macUpdateStartup } from "./mac-update-marker.js";
 
 const RELEASE_URL = "https://github.com/julianthant/hr-relay/releases/latest/download/";
 const INTERVAL_MS = 24 * 60 * 60_000;
-
-export function canStartMacApp(userData: string, readinessAddress?: string): boolean {
-  try {
-    const token = readFileSync(macUpdateMarker(userData), "utf8");
-    return readinessAddress?.split(":")[1] === token;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return readinessAddress === undefined;
-    throw error;
-  }
-}
 
 interface MacUpdaterHost {
   executable: string;
@@ -53,6 +45,7 @@ export class MacUpdater {
   #checking: Promise<void> | undefined;
   #offered: StagedMacUpdate | undefined;
   #offering = false;
+  #locationReported = false;
 
   constructor(host: MacUpdaterHost) {
     this.#host = host;
@@ -105,8 +98,10 @@ export class MacUpdater {
     this.#checking = this.#refresh().catch(async error => {
       if (this.#cancel.signal.aborted || error instanceof ReleaseUnavailableError || error instanceof Error
         && error.message === "Release version is not newer than the installed version") return;
-      if (error instanceof MacUpdateLocationError) this.#host.onLocationError(error.message);
-      else await this.report(error);
+      if (!(error instanceof MacUpdateLocationError)) { await this.report(error); return; }
+      if (this.#locationReported) return;
+      this.#locationReported = true;
+      this.#host.onLocationError(error.message);
     }).finally(() => {
       this.#checking = undefined;
       this.offer();
@@ -121,18 +116,21 @@ export class MacUpdater {
     const helper = join(staged.update.directory, "mac-installer.mjs");
     await copyFile(join(resources, "app.asar", "mac-installer.mjs"), helper);
     const log = await open(this.#logPath, "a", 0o600);
-    const marker = macUpdateMarker(userData);
     try {
-      await writeFile(marker, token, { flag: "wx", mode: 0o600 });
+      const child = spawn(join(resources, "node", "bin", "node"), [helper], {
+        cwd: "/", detached: true, stdio: ["pipe", log.fd, log.fd], env: workerBootstrapEnvironment(),
+      });
       try {
-        const child = spawn(join(resources, "node", "bin", "node"), [helper, JSON.stringify(plan)], {
-          cwd: "/", detached: true, stdio: ["ignore", log.fd, log.fd], env: workerBootstrapEnvironment(),
-        });
         await once(child, "spawn");
-        child.unref();
+        if (child.pid === undefined || child.stdin === null) throw new Error("The Mac installer could not receive its launch plan.");
+        await writeMacUpdateMarker(userData, { token, helperPid: child.pid });
+        await pipeline([JSON.stringify(plan)], child.stdin);
       } catch (error) {
-        await unlink(marker);
+        clearMacUpdateMarker(userData, token);
         throw error;
+      } finally {
+        child.stdin?.destroy();
+        child.unref();
       }
     } finally { await log.close().catch(error => this.report(error)); }
   }

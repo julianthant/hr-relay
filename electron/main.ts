@@ -26,7 +26,8 @@ const bootLog = join(app.getPath("userData"), "backend.log");
 const mac = app.isPackaged && process.platform === "darwin" ? await import("./update/mac-updater.js") : undefined;
 const readinessAddress = mac !== undefined && app.commandLine.hasSwitch(mac.UPDATE_READY_SWITCH)
   ? app.commandLine.getSwitchValue(mac.UPDATE_READY_SWITCH) : undefined;
-let trialBoot = readinessAddress !== undefined;
+const updateStartup = app.requestSingleInstanceLock() ? mac?.macUpdateStartup(app.getPath("userData"), readinessAddress) ?? "normal" : "blocked";
+let trialBoot = updateStartup === "trial";
 let updater: InstanceType<NonNullable<typeof mac>["MacUpdater"]> | undefined;
 let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
@@ -200,7 +201,7 @@ async function restartForUpdate(): Promise<void> {
   finally { asking = false; }
 }
 
-if (mac?.canStartMacApp(app.getPath("userData"), readinessAddress) === false || !app.requestSingleInstanceLock()) app.exit(0);
+if (updateStartup === "blocked") app.exit(0);
 else {
   if (trialBoot) process.once("SIGTERM", stopTrial);
   app.on("second-instance", () => {
@@ -232,10 +233,13 @@ else {
     startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
     if (mac !== undefined) {
       const restored = app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH);
-      if (restored) void dialog.showMessageBox(window, { type: "warning", message: "Relay restored its previous version because the update did not start." });
+      const interrupted = updateStartup === "interrupted";
+      if (interrupted || restored) void dialog.showMessageBox(window, { type: "warning", message: interrupted
+        ? `Relay's last update did not finish. Relay ${app.getVersion()} is running.`
+        : "Relay restored its previous version because the update did not start." });
       updater = new mac.MacUpdater({ executable: process.execPath, resources: process.resourcesPath, version: app.getVersion(),
         userData: app.getPath("userData"), userDataOverride: app.commandLine.hasSwitch("user-data-dir") ? app.commandLine.getSwitchValue("user-data-dir") : undefined,
-        defer: trialBoot || restored,
+        defer: trialBoot || restored || interrupted,
         canOffer: async () => !asking && !stopping && !exiting && await activeRuns() === 0,
         confirmRestart: async version => {
           if (window === undefined || window.isDestroyed() || asking || stopping || exiting) return false;

@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { lstat, readFile, rename, rm, unlink } from "node:fs/promises";
+import { lstat, rename, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { isMacUpdateStage, macBundleExecutable, stagedMacBundle, type StagedMacUpdate } from "./mac-release.js";
+import { clearMacUpdateMarker, requireMacUpdateMarker } from "./mac-update-marker.js";
 
 const LOCALHOST = "127.0.0.1";
 const STARTUP_TIMEOUT_MS = 2 * 60_000;
@@ -24,17 +25,13 @@ export const MacUpdateLaunchSchema = z.strictObject({
 });
 export type MacUpdateLaunch = z.infer<typeof MacUpdateLaunchSchema>;
 
-export function macUpdateMarker(userData: string): string {
-  return join(userData, "mac-update-installing");
-}
-
 export async function macBundleIdentity(bundle: string): Promise<string> {
   const info = await lstat(bundle, { bigint: true });
   if (!info.isDirectory()) throw new Error("The installed Relay path is no longer an app directory.");
   return `${info.dev}:${info.ino}`;
 }
 
-class MacUpdateTrialStillRunning extends Error {}
+export class MacUpdateTrialStillRunning extends Error {}
 
 export async function installMacUpdate(update: StagedMacUpdate, operations: {
   launch(): Promise<void>;
@@ -134,8 +131,8 @@ async function waitForAppExit(pid: number): Promise<void> {
 }
 
 export async function runMacInstaller(plan: MacUpdateLaunch): Promise<void> {
-  const marker = macUpdateMarker(plan.userData);
-  if (await readFile(marker, "utf8") !== plan.token) throw new Error("The Mac installer handoff is not current.");
+  const { userData, token } = plan;
+  requireMacUpdateMarker(userData, token);
   try {
     await waitForAppExit(plan.parentPid);
     if (await macBundleIdentity(plan.update.installedBundle) !== plan.installedIdentity) {
@@ -147,13 +144,14 @@ export async function runMacInstaller(plan: MacUpdateLaunch): Promise<void> {
       throw new Error("The Mac update stage is no longer private.");
     }
   } catch (error) {
-    await unlink(marker);
+    clearMacUpdateMarker(userData, token);
     throw error;
   }
+  requireMacUpdateMarker(userData, token);
   const result = await installMacUpdate(plan.update, {
     launch: () => launchTrial(plan),
     relaunchPrevious: async () => {
-      await unlink(marker);
+      clearMacUpdateMarker(userData, token);
       const child = spawn(macBundleExecutable(plan.update.installedBundle), [...plan.args, `--${UPDATE_ROLLBACK_SWITCH}`], {
         cwd: "/", detached: true, stdio: "ignore",
       });
@@ -161,6 +159,6 @@ export async function runMacInstaller(plan: MacUpdateLaunch): Promise<void> {
       child.unref();
     },
   });
-  if (result.state === "installed") await unlink(marker);
+  if (result.state === "installed") clearMacUpdateMarker(userData, token);
   else process.stderr.write(`Restored the previous Relay after startup failed: ${String(result.failure)}\n`);
 }

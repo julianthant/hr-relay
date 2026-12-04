@@ -87,8 +87,9 @@ async function packageMac(arch: MacArch): Promise<void> {
     const shellBundle = { bundle: true, platform: "node", format: "esm", target: "node24" } as const;
     await bundle({ ...shellBundle, entryPoints: [join(root, "electron", "main.ts")], outfile: join(shell, "main.mjs"), external: ["electron"] });
     await bundle({ ...shellBundle, outfile: join(shell, "mac-installer.mjs"), stdin: { resolveDir: root, contents: `
+      import { text } from "node:stream/consumers";
       import { MacUpdateLaunchSchema, runMacInstaller } from "./electron/update/mac-installer.js";
-      try { await runMacInstaller(MacUpdateLaunchSchema.parse(JSON.parse(process.argv[2]))); }
+      try { await runMacInstaller(MacUpdateLaunchSchema.parse(JSON.parse(await text(process.stdin)))); }
       catch (error) { process.stderr.write(\`Mac update failed: \${String(error)}\\n\`); process.exitCode = 1; }
     ` } });
     copyTrackedRuntime(runtime);
