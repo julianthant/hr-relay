@@ -18,8 +18,7 @@ export const G4ProbeSchema = z.strictObject({
 const g4Probe = Symbol.for("relay.read-lanes.g4");
 type G4Probe = z.infer<typeof G4ProbeSchema>;
 
-function withG4Routes(lanes: readonly string[], logPush: boolean) {
-  const target = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
+function withG4Routes(lanes: readonly string[], logPush: boolean, target: string) {
   const cli = new URL("../../src/cli.ts", import.meta.url).href;
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
   const workerProcess = new URL("worker-process.ts", wiring).href;
@@ -57,7 +56,7 @@ function withG4Routes(lanes: readonly string[], logPush: boolean) {
   } });
 }
 
-export async function serveG4(lanes: readonly string[], workspace: string, logPush: boolean) {
+export async function serveG4(lanes: readonly string[], workspace: string, logPush: boolean, readHostUrl: string) {
   if (process.send === undefined) throw new Error("read-lanes-g4-ipc-required");
   const { Entry } = await import("@napi-rs/keyring");
   const refuse = (): never => { throw new Error("read-lanes-g4-keychain-write-refused"); };
@@ -76,7 +75,7 @@ export async function serveG4(lanes: readonly string[], workspace: string, logPu
       void reply.then(({ cached }) => scans.push({ start, end: systemClock.nowMs(), cached }), () => { scanFailures++; });
     },
   } });
-  const hook = withG4Routes(lanes, logPush);
+  const hook = withG4Routes(lanes, logPush, readHostUrl);
   process.on("message", (message: unknown) => {
     if (message === "g4-start") {
       scans = []; scanFailures = 0; measuring = true;

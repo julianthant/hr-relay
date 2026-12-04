@@ -20,6 +20,7 @@ const READY_LIMIT_MS = 5_000;
 const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
 const SETTLE_MS = 500;
 const CLONE_PREFIX = "relay-read-lanes-";
+const G4_READ_HOST_URL = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
 
 const ShapeSchema = z.enum(["A", "B"]);
 type Shape = z.infer<typeof ShapeSchema>;
@@ -616,7 +617,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
     if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-fresh-copy-required");
-    await serveG4(LANES[ShapeSchema.parse(g4Backend)], clonedWorkspace, values["g4-log-push-backend"] === true);
+    await serveG4(LANES[ShapeSchema.parse(g4Backend)], clonedWorkspace, values["g4-log-push-backend"] === true, G4_READ_HOST_URL);
   } else {
     const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
     const workspace = applicationDataWorkspace(undefined, profile);
