@@ -54,11 +54,15 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
 describe("shape lint", () => {
   it("matches the checkout to its frozen counts and checks development ceilings", () => {
     const baseline = parseShapeBaseline(readFileSync(join(REPO_ROOT, BASELINE_PATH), "utf8"));
-    const violations = auditShapeBaseline(runShapeLint(REPO_ROOT), baseline);
+    const measured = runShapeLint(REPO_ROOT);
+    const reactMeasurements = Object.entries(measured)
+      .filter(([rule]) => rule.startsWith("react/") || rule.startsWith("shape/component-"))
+      .map(entry => `Error: S12 counts ${JSON.stringify(entry)}`);
+    const violations = auditShapeBaseline(measured, baseline);
     if (developmentRatchetTarget() === "development") {
       violations.push(...auditShapeRatchet(baseline, developmentShapeBaseline(), BASELINE_PATH));
     }
-    assert.deepEqual(violations, [], violations.join("\n"));
+    assert.deepEqual(violations, [], [...reactMeasurements, ...violations].join("\n"));
   });
 
   it("reports each enabled shape rule through the frozen-count audit", () => {
@@ -136,7 +140,8 @@ describe("shape lint", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
     const hooks = "useState(); ";
     const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
-    const view = (depth: number) => `${"<div>".repeat(depth - 1)}<div />${"</div>".repeat(depth - 1)}`;
+    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
+    const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
     const fixtures = {
       "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,
       "prop-contract.ts": `export interface PropContract { ${props} }`,
