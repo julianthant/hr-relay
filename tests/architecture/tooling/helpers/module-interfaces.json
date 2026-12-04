@@ -83,6 +83,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
+      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
       "private": ["src/backend/profiles/profile-runtime-logout.ts"],
