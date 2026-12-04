@@ -17,7 +17,7 @@ const LEDGER_BLOCK_BUILDERS = [
 ];
 const LEDGER_BLOCK_CONSUMERS = [
   "src/backend/storage/sqlite/transaction-history.ts",
-  THE_PROJECTION,
+  "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
   "src/backend/runs/queries/activity-summaries.ts",
 ];
 

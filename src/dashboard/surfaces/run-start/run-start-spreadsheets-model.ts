@@ -41,8 +41,7 @@ export function useRunStartSpreadsheets(
     const entry = library.catalog.find(candidate => candidate.libraryId === source.libraryId && candidate.state.origin.kind === "local" && !candidate.state.removed);
     const worksheets = source.sheets.filter(sheet => sheet.mappings.some(mapping => mapping.fieldId === workbookCheck.keyFieldId)).map(sheet => ({ sheetId: sheet.sheetId, sheetName: sheet.sheetName }));
     return entry === undefined || worksheets.length === 0 || entry.libraryId === referenceDrafts[workbookReference?.id ?? ""]?.libraryId ? []
-      : [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, currentVersionId: source.versionId, currentSheets: worksheets,
-        versions: entry.state.versions.map((version, index) => ({ id: version.id, savedAt: version.savedAt, name: version.name || `v${entry.state.versions.length - index}` })) }];
+      : [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, currentVersionId: source.versionId, currentSheets: worksheets }];
   }).toSorted((a, b) => a.name.localeCompare(b.name)), [workbookCheck, library.compatibility, library.catalog, referenceDrafts, workbookReference?.id]);
   const historicalChecks = useMemo(() => checkLibraries.flatMap(entry => {
     const pick = checkPicks[entry.libraryId];
@@ -53,7 +52,7 @@ export function useRunStartSpreadsheets(
     const pick = checkPicks[entry.libraryId];
     const versionId = pick?.versionId ?? entry.currentVersionId;
     const loaded = versionId === entry.currentVersionId ? { state: "ready" as const, sheets: entry.currentSheets } : checkVersionSheets?.[checkVersionKey(entry.libraryId, versionId)] ?? { state: "loading" as const, sheets: [] };
-    return { libraryId: entry.libraryId, name: entry.name, pinned: entry.pinned, versions: entry.versions, versionId, versionName: entry.versions.find(version => version.id === versionId)?.name ?? "",
+    return { libraryId: entry.libraryId, name: entry.name, pinned: entry.pinned, versionId,
       worksheets: loaded.sheets, worksheetsState: loaded.state, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }),
       ...(loaded.state === "error" ? { onRetry: () => retryCheckVersion(entry.libraryId, versionId) } : {}) };
   }), [checkLibraries, checkPicks, checkVersionSheets, retryCheckVersion]);
@@ -98,7 +97,7 @@ export function useRunStartWorkbookRows(
   const rowSelectionFresh = selectedWorkbookRows === undefined || selectedWorkbookRows.source === rowSource
     && selectedWorkbookRows.choices.every(row => rowReference?.sheetIds.includes(row.sheetId));
   const rowChoices = rowSelectionFresh ? workbookRows.choices : selectedWorkbookRows?.choices ?? [];
-  return { rowCapability, rowReference, rowLibrary, rowVersion, rowIdentity, workbookRows, rowSource, rowSelectionFresh, rowChoices };
+  return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowSource, rowSelectionFresh, rowChoices };
 }
 
 export function runStartSpreadsheetReadiness(

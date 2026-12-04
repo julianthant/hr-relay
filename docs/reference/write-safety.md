@@ -8,7 +8,8 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
-| Dry-run preview, subject observation, fence, commit, and saved-effect verification | `src/backend/runtime/writes/write-sequencer.ts` |
+| Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Lease acquisition, subject observation, fence, commit, and saved-effect verification | `src/backend/runtime/writes/write-sequencer.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
 | Negative recovery evidence | `src/rules/write-safety/write-safety.ts` |
