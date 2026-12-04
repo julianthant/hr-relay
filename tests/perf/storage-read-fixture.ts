@@ -6,6 +6,7 @@ import { createBoundProfileFixture } from "../support/helpers/admission-fixture.
 import { CONFIG_SNAPSHOT } from "../support/fixtures/phase1c-contract-fixtures.js";
 import { enqueueRun, type RunSpec, type SeedContext } from "./dashboard-fixture.js";
 import { assertFakeKeychain } from "./fake-keychain-entry.js";
+import { bindFixtureLogFiles } from "../support/helpers/storage/captured-logs.js";
 
 export const STORAGE_READ_FIXTURE_DAYS = Object.freeze(["2026-08-10", "2026-08-11", "2026-08-12", "2026-08-13", "2026-08-14"] as const);
 /** Notes per run, so the timeline grows with the run count the way a real store's does. */
@@ -25,6 +26,18 @@ export interface StorageReadFixture {
   close(): Promise<void>;
 }
 
+/** Commit one notification-health row without changing the runs the benchmark reads. */
+export function commitPeerHealthSample({ writer, clock }: StorageReadFixture): void {
+  const observedAt = clock.now().toISOString();
+  writer.withAuthorityTransaction(repositories => {
+    const prior = repositories.notificationHealth.get("disk-space");
+    const active = prior?.active !== true;
+    const occurrence = (prior?.occurrence ?? 0) + (active ? 1 : 0);
+    repositories.notificationHealth.put({ concern: "disk-space", active, occurrence, observedAt,
+      createdAt: prior?.createdAt ?? observedAt, samples: [] });
+  });
+}
+
 /** `runCount` queued runs (one in five a Separations run) spread over five days, each with a short note trail. */
 export async function seedStorageReadFixture(runCount: number, additionalRuns: readonly RunSpec[] = []): Promise<StorageReadFixture> {
   await assertFakeKeychain();
@@ -34,10 +47,14 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
   const clock = manualClock(new Date(`${STORAGE_READ_FIXTURE_DAYS[0]}T09:00:00.000-07:00`));
   const reader = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-reader" }, clock);
   const opened: AuthorityDatabase[] = [reader];
+  let closeLogs: (() => void) | undefined;
   try {
+    const logs = bindFixtureLogFiles(reader, profile);
+    closeLogs = logs.close;
     // Opened on the empty store: opening after the seed would validate every seeded row once more.
     const writer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-writer" }, clock);
     opened.push(writer);
+    writer.bindLogPublisher(logs.publish);
     const spans = createTimelineEmitter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const notes = createNoteTimelineWriter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const context: SeedContext = { workers: new Map(), path, database: reader, clock, spans, notes };
@@ -65,11 +82,13 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
     return Object.freeze({
       path, clock, reader, writer, writerContext, runCount, seedMs,
       close: async (): Promise<void> => {
+        logs.close();
         for (const database of opened) database.close();
         await profile.close();
       },
     });
   } catch (error) {
+    closeLogs?.();
     for (const database of opened) database.close();
     await profile.close();
     throw error;
