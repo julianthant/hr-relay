@@ -24,7 +24,7 @@ import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
 import { backfillRunSearchOcrSubjects, copySeedSearchColumns } from "./run-search-index.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
-import { timelineEventColumns } from "./timeline-repository.js";
+import { isRunEvidence, RUN_EVIDENCE_SQL, runEvidenceTable, timelineEventColumns } from "./timeline-repository.js";
 import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
@@ -49,7 +49,7 @@ const dashboardEvidenceTables = {
 const historyTables = {
   runs: "", run_batches: "", deleted_runs: "", run_delegations: "", delegation_dependencies: "",
   run_checkpoints: "", gate_results: "", run_results: "", run_failures: "", run_receipts: "",
-  write_intents: "", write_attempts: "", timeline_events: "", notifications: "", run_search: "",
+  write_intents: "", write_attempts: "", run_evidence: "", notifications: "", run_search: "",
   run_state_facts: "",
   diagnostic_snapshots: "", diagnostic_files: "", dryrun_results: "", ocr_approved_snapshots: "", ocr_review_revisions: "",
   commands: ` WHERE ${commandFamilies}`,
@@ -78,8 +78,36 @@ export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_wo
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
 
-export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at: IsoInstant) {
-  return materializeHistoryArchive(source, path, binding, at);
+type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
+
+/** `timelineLog` is a private verified backup or migrated predecessor log. */
+export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, contents: HistoryArchiveContents) {
+  return materializeHistoryArchive(source, path, binding, contents);
+}
+
+/** The archive keeps its own `timeline_events` log beside its run evidence: Logs reads archived history from it. */
+function writeArchivedLog(source: DatabaseSync, archive: DatabaseSync, timelineLog: string | undefined): number {
+  const columns = source.prepare("SELECT * FROM run_evidence LIMIT 0").columns().map(column => Column.parse(column.name));
+  createHistoryTable(archive, "timeline_events", columns);
+  const insert = archive.prepare(`INSERT INTO timeline_events VALUES(${columns.map(() => "?").join(",")})`);
+  let count = 0;
+  if (timelineLog === undefined) {
+    archive.exec(`INSERT INTO timeline_events SELECT ${columns.join(",")} FROM run_evidence WHERE kind<>'operation-confirmed' ORDER BY cursor`);
+    return z.object({ count: z.number().int() }).parse(archive.prepare("SELECT count(*) AS count FROM timeline_events").get()).count;
+  }
+  const runs = new Set(archive.prepare("SELECT id FROM runs").all().map(row => z.object({ id: z.string() }).parse(row).id));
+  // The verified image is self-contained, so read it without creating SQLite companions.
+  const logUrl = pathToFileURL(timelineLog);
+  logUrl.search = "mode=ro&immutable=1";
+  const log = new DatabaseSync(logUrl, { readOnly: true });
+  try {
+    for (const row of log.prepare(`SELECT ${columns.join(",")} FROM timeline_events ORDER BY cursor`).iterate()) {
+      if (row.run_id !== null && !runs.has(z.string().parse(row.run_id))) continue;
+      insert.run(...columns.map(key => row[key]));
+      count++;
+    }
+  } finally { log.close(); }
+  return count;
 }
 
 function createHistoryTable(archive: DatabaseSync, name: string, columns: readonly string[]): void {
@@ -89,7 +117,7 @@ function createHistoryTable(archive: DatabaseSync, name: string, columns: readon
   if (columns.includes("run_id") && key !== "run_id") archive.exec(`CREATE INDEX ${name}_owner ON ${name}(run_id)`);
 }
 
-function materializeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at?: IsoInstant) {
+function materializeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, { at, timelineLog }: Partial<HistoryArchiveContents>) {
   const archive = new DatabaseSync(path);
   try {
     archive.exec("BEGIN");
@@ -115,6 +143,7 @@ function materializeHistoryArchive(source: DatabaseSync, path: string, binding: 
       }
       counts[name] = count;
     }
+    counts.timeline_events = writeArchivedLog(source, archive, at === undefined ? undefined : timelineLog);
     archive.exec("UPDATE run_search SET state='discarded' WHERE run_id IN (SELECT id FROM runs WHERE outcome='discarded') AND state NOT IN ('done','failed','cancelled','discarded','interrupted','superseded')");
     backfillRunSearchOcrSubjects(archive);
     for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement);
@@ -169,7 +198,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
       if (!NotificationRecordSchema.parse(JSON.parse(row.payload_json)).title.startsWith("Synthetic ")) throw new Error("copy-seed-notification-membership-mismatch");
     }
   }
-  for (const table of ["write_attempts", "write_intents", "run_search", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
+  for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
     archive.exec(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"} IN (SELECT id FROM copy_seed_members WHERE kind='run')`);
   }
   // Seed members are gone, so any run still in a seed batch is foreign.
@@ -183,7 +212,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
 }
 
 export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding: ProfileDatabaseBinding, cloned: boolean, seed: CopyHistorySeed) {
-  if (!cloned) materializeHistoryArchive(local, path, binding);
+  if (!cloned) materializeHistoryArchive(local, path, binding, {});
   const archive = new DatabaseSync(path);
   try {
     archive.exec("PRAGMA secure_delete=ON; BEGIN IMMEDIATE");
@@ -192,9 +221,10 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
     const existing = [archive, local].flatMap(database => database.prepare("SELECT * FROM runs WHERE local_day>=?").all(from).map(runRecordFromRow));
     const population = seed.build(existing);
     let { cursor } = z.strictObject({ cursor: z.number().int().nonnegative() }).parse(archive.prepare(
-      "SELECT max(coalesce((SELECT max(cursor) FROM timeline_events),0),coalesce((SELECT max(cursor) FROM run_state_facts),0)) AS cursor").get());
+      `SELECT max(coalesce((SELECT max(cursor) FROM timeline_events),0),coalesce((SELECT max(cursor) FROM run_evidence),0),
+        coalesce((SELECT max(cursor) FROM run_state_facts),0)) AS cursor`).get());
     const membership = archive.prepare("INSERT INTO copy_seed_members(kind,id) VALUES(?,?)");
-    const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "timeline_events" | "notifications", columns: Record<string, SQLInputValue>) => {
+    const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "run_evidence" | "timeline_events" | "notifications", columns: Record<string, SQLInputValue>) => {
       const key = table === "run_search" ? "run_id" : "id";
       if (archive.prepare(`SELECT 1 FROM ${table} WHERE ${key}=? LIMIT 1`).get(columns[key]) !== undefined) throw new Error(`copy-seed-id-collision: ${table}`);
       const keys = Object.keys(columns);
@@ -223,6 +253,8 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
         const found = archive.prepare("SELECT 1 FROM timeline_events WHERE id=?").get(append.eventId) !== undefined;
         const record = TimelineEventRecordSchema.parse({ ...append, cursor: found ? cursor : ++cursor });
         if (found) return { state: "existing", record };
+        // Like a live store: evidence in run_evidence, and every record in the log under the same cursor.
+        if (isRunEvidence(record)) insert("run_evidence", timelineEventColumns(record));
         insert("timeline_events", timelineEventColumns(record));
         return { state: "inserted", record };
       } };
@@ -290,7 +322,8 @@ export function readCopySeedSamples(path: string, binding: ProfileDatabaseBindin
 
 /** Refuse ambiguous identities before replacing the last usable archive, and after local commits while serving it. */
 function checkIdentities(database: DatabaseSync): void {
-  for (const [table] of tables) {
+  const evidence = runEvidenceTable(database);
+  for (const table of tables.map(([name]) => name === "run_evidence" ? evidence : name)) {
     const hasId = database.prepare(`SELECT * FROM history.${table} LIMIT 0`).columns().some(column => column.name === "id");
     if (hasId && database.prepare(`SELECT 1 FROM history.${table} JOIN main.${table} USING(id) LIMIT 1`).get()) {
       throw new Error(`isolated-history-local-id-collision: ${table}`);
@@ -398,6 +431,15 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   },
   54: () => undefined, // Change-log capture triggers live in the person database.
   55: () => undefined, // Assistant turn queues and replies live in the person database.
+  // The archive's timeline stays its log; the evidence that decides run state is copied beside it, as in the person database.
+  56: archive => {
+    // An archive built since the cutover already holds its evidence, whatever schema its source backup had.
+    if (archive.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_evidence'").get() !== undefined) return;
+    const columns = archive.prepare("SELECT * FROM timeline_events LIMIT 0").columns().map(column => Column.parse(column.name));
+    createHistoryTable(archive, "run_evidence", columns);
+    archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
+      WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
+  },
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 
@@ -448,15 +490,22 @@ function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: Prof
 export function attachHistoryArchive(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   attach(database, path, binding, mode);
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
+    database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.run_evidence").get());
+  const { offset: logOffset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
     database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.timeline_events").get());
   const { offset: stateOffset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
     database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.run_state_facts").get());
-  for (const [name] of tables) {
+  // A predecessor store still holds its timeline, so it reads the archive's log beside its own.
+  const native = new Set(database.prepare("SELECT name FROM main.sqlite_schema WHERE type='table'").all()
+    .map(row => z.object({ name: z.string() }).parse(row).name));
+  for (const name of [...tables.map(([table]) => table), "timeline_events"].filter(table => native.has(table))) {
     const columns = database.prepare(`SELECT * FROM main.${name} LIMIT 0`).columns().map(column => Column.parse(column.name));
     const selection = columns.map(key => {
-      if (name === "timeline_events" && key === "cursor") return `cursor+${String(offset)} AS cursor`;
+      if (name === "run_evidence" && key === "cursor") return `cursor+${String(offset)} AS cursor`;
+      if (name === "timeline_events" && key === "cursor") return `cursor+${String(logOffset)} AS cursor`;
       if (name === "run_state_facts" && key === "cursor") return `cursor+${String(stateOffset)} AS cursor`;
-      if (name === "timeline_events" && key === "payload_json") return `json_set(payload_json,'$.cursor',cursor+${String(offset)}) AS payload_json`;
+      if (name === "run_evidence" && key === "payload_json") return `json_set(payload_json,'$.cursor',cursor+${String(offset)}) AS payload_json`;
+      if (name === "timeline_events" && key === "payload_json") return `json_set(payload_json,'$.cursor',cursor+${String(logOffset)}) AS payload_json`;
       return key;
     });
     database.exec(`CREATE TEMP VIEW ${name} AS SELECT ${selection.join(",")} FROM main.${name} UNION ALL SELECT ${columns.join(",")} FROM history.${name}`);

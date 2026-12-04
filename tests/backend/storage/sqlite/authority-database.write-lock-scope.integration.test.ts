@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
-import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -14,14 +15,25 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
 const WHOLE_STORE = /\b(?:settings_snapshots|command_audits|workbook_\w+)\b/u;
-/** The reader's read of the entries above its cursor, and its re-validation of the peer's one logged timeline row. */
+const AUDIT_BY_RUN = /\bFROM run_references AS reference JOIN command_audits AS \w+ ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
+const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
+const scopedAudit = (sql: string) => AUDIT_BY_RUN.test(sql) || AUDIT_BY_CHANGED_RUNS.test(sql);
+const wholeStore = (sql: string) => WHOLE_STORE.test(sql) && !scopedAudit(sql);
+/** The reader's change cursor and its revalidation of the peer's durable evidence row. */
 const LOG_READ = /\bFROM authority_changes WHERE seq>\?/u;
-const PEER_ROW = /^SELECT \* FROM timeline_events WHERE cursor=\?$/u;
+const PEER_ROW = /^SELECT \* FROM run_evidence WHERE cursor=\?$/u;
+const evidenceRun = runRecordOf({ seed: 7 });
 
-function emitNote(database: AuthorityDatabase, message: string) {
-  createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({
-    workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message,
+function appendEvidence(database: AuthorityDatabase, gate: string) {
+  const { workflow, runId, attempt, traceId } = evidenceRun.envelope;
+  createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit({
+    t: "gate.opened", ts: clock.now().toISOString(), workflow, runId, attempt, traceId, spanPath: traceId, gate,
   });
+}
+
+function seedEvidenceOwner(database: AuthorityDatabase): void {
+  database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  assert.equal(database.authority.runs.enqueue(evidenceRun).state, "inserted");
 }
 
 function traceSql(work: () => void): string[] {
@@ -42,32 +54,33 @@ function underWriteLock(statements: readonly string[]): string[] {
 async function peers() {
   const profile = await profileFixtures.create();
   const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope" }, clock);
+  seedEvidenceOwner(database);
   const peer = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope-peer" }, clock);
-  emitNote(database, "own-first");
-  emitNote(peer, "peer-commit");
+  appendEvidence(database, "own-first");
+  appendEvidence(peer, "peer-commit");
   return { profile, database, peer, async close() { peer.close(); database.close(); await profile.close(); } };
 }
 
 describe("authority write lock scope", () => {
-  it("appends a timeline event after a peer commit without whole-store reads under the write lock", async () => {
+  it("appends durable run evidence after a peer commit without whole-store reads under the write lock", async () => {
     const f = await peers();
     try {
-      const statements = traceSql(() => { emitNote(f.database, "traced"); });
-      assert.deepEqual(underWriteLock(statements).filter(sql => WHOLE_STORE.test(sql)), []);
+      const statements = traceSql(() => { appendEvidence(f.database, "traced"); });
+      assert.deepEqual(underWriteLock(statements).filter(wholeStore), []);
     } finally { await f.close(); }
   });
 
   it("validates the peer's logged closure before the write lock when registering search declarations, and nothing under it", async () => {
     const f = await peers();
     try {
-      const run = runRecordOf({ seed: 7 }).envelope;
+      const run = evidenceRun.envelope;
       const statements = traceSql(() => { f.database.registerRunSearchDeclarations([{ workflow: run.workflow, version: run.descriptorVersion,
         contractFingerprint: run.contractFingerprint, subjectProjection: null }]); });
       const begin = statements.indexOf("BEGIN IMMEDIATE"), logRead = statements.findIndex(sql => LOG_READ.test(sql));
       assert.ok(logRead >= 0 && logRead < begin, "the logged changes are read and validated before BEGIN IMMEDIATE");
       assert.ok(statements.slice(logRead, begin).some(sql => PEER_ROW.test(sql)), "the peer's logged row is re-validated before the lock");
-      assert.deepEqual(statements.filter(sql => WHOLE_STORE.test(sql)), []);
-      assert.deepEqual(underWriteLock(statements).filter(sql => LOG_READ.test(sql) || PEER_ROW.test(sql)), []);
+      assert.deepEqual(statements.filter(wholeStore), []);
+      assert.deepEqual(underWriteLock(statements).filter(sql => LOG_READ.test(sql) || PEER_ROW.test(sql) || scopedAudit(sql)), []);
     } finally { await f.close(); }
   });
 
@@ -77,7 +90,7 @@ describe("authority write lock scope", () => {
       const statements = traceSql(() => { f.database.authority.runs.search({ q: "", scope: "run", facets: {}, limit: 10 }); });
       assert.ok(statements.some(sql => LOG_READ.test(sql)));
       assert.ok(statements.some(sql => PEER_ROW.test(sql)));
-      assert.deepEqual(statements.filter(sql => WHOLE_STORE.test(sql)), []);
+      assert.deepEqual(statements.filter(wholeStore), []);
     } finally { await f.close(); }
   });
 
@@ -86,11 +99,12 @@ describe("authority write lock scope", () => {
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 50, migrationOwner: "write-lock-busy" }, clock);
     const raw = new DatabaseSync(profile.path);
     try {
-      const count = () => Number(raw.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n);
+      seedEvidenceOwner(database);
+      const count = () => Number(raw.prepare("SELECT count(*) AS n FROM run_evidence").get()?.n);
       const before = count();
       raw.exec("BEGIN IMMEDIATE");
       let thrown: unknown;
-      try { emitNote(database, "busy"); }
+      try { appendEvidence(database, "busy"); }
       catch (error) { thrown = error; }
       raw.exec("ROLLBACK");
       assert.ok(thrown instanceof AuthorityWriterBusyError);

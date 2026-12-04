@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { buffer } from "node:stream/consumers";
 import { ARTIFACT_COLLECTION_MEDIA_TYPE } from "../../../src/models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -65,6 +66,9 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       assert.ok(publication);
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: f.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
     } });
+    const manualOmission = mode === "manual-package" || mode === "manual-reference";
+    using files = manualOmission ? bindFixtureLogFiles(f.db, f.profile) : undefined;
+    using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
     let libraryId: string, workbookReferences: { entry: number; libraryId: string; versionId: string; sheetId: string; expectedVersion: number }[];
@@ -224,7 +228,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       providers: selected.providers, artifacts, artifactProjector: composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock }) },
       context = { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: controller.signal };
     let result = await executeClaimedRun(execution, context);
-    if (mode === "manual-package" || mode === "manual-reference") {
+    if (manualOmission) {
       const failures = f.db.authority.failures.listByRun(runId);
       assert.equal(result.state, "done", JSON.stringify(failures.map(failure => failure.summary)));
       const run = f.db.authority.runs.get(runId), terminal = f.db.authority.runResults.get(runId);
@@ -245,10 +249,12 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         assert.deepEqual(f.db.authority.gateResults.listByRun(runId), []);
       }
       const reader = testRunService(f.db, f.clock), descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-      const projection = createOperatorProjection({ database: f.db, reader, descriptors, stateRoot: f.root, clock: f.clock,
+      assert.ok(files);
+      const timeline = { ...f.db.authority.timelineEvents, ...files.reader };
+      const projection = createOperatorProjection({ database: f.db, reader, descriptors, stateRoot: f.root, timeline, clock: f.clock,
         appVersion: "fixture", descriptorSetHash: descriptor.contractFingerprint, ledger: createTransactionHistory(f.db.authority) });
       projection.ingestFromTimeline();
-      const deps = createOperatorRunDetail({ database: f.db, runReader: reader, projection, stateRoot: f.root });
+      const deps = createOperatorRunDetail({ database: f.db, runReader: reader, projection, timeline, stateRoot: f.root });
       const logs = buildRunSection(deps, runId, "logs"); assert.equal(logs.section, "logs");
       const view = projectRunLogs({ detail: buildRunDetail(deps, runId), logs: logs.payload, sections: [], unavailableEvidence: [] },
         { artifactUrl: id => `/artifact/${id}` });

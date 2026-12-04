@@ -61,7 +61,7 @@ it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d his
     assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, systemClock),
       { state: "upgraded", fromSchemaVersion, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const added = fromSchemaVersion === 42 ? tables : fromSchemaVersion >= 50 ? ["assistant_run_watches"] : fromSchemaVersion === 49 ? laterTables : ["assistant_applied_edits", ...laterTables];
-    assert.deepEqual(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION).filter(table => !migrationTableNames(fromSchemaVersion).includes(table)), [...added, "run_state_facts"]);
+    assert.deepEqual(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION).filter(table => !migrationTableNames(fromSchemaVersion).includes(table)), [...added, "run_state_facts", "run_evidence"]);
     {
       using upgraded = new DatabaseSync(profile.path, { readOnly: true });
       assert.equal(inspectNativeAuthority(upgraded).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);

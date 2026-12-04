@@ -14,6 +14,7 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { DAY,makeWorld,queuedEventOf,uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { AuthorityDatabase,doctorAuthorityStorage,summarizeSpanAuthorityReconciliation } from "../../../support/helpers/synthetic-storage-admission.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
 const profiles = createProfileFixtureSet();
 const heldProfiles: BoundProfileStorageFixture[] = [];
@@ -54,7 +55,10 @@ async function fixture(
     authorityPath,
     emit: (event: Readonly<Record<string, unknown>>) => {
       const writer = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-fixture" }, clock);
-      try { createTimelineEmitter({ repository: writer.authority.timelineEvents, clock, pid: 4242 }).emit(event); }
+      try {
+        using _logs = bindFixtureLogFiles(writer, profile);
+        createTimelineEmitter({ repository: writer.authority.timelineEvents, clock, pid: 4242 }).emit(event);
+      }
       finally { writer.close(); }
     },
     retiredFile: (event: Readonly<Record<string, unknown>>) => {
@@ -119,8 +123,11 @@ describe("storage doctor span/authority reconciliation", () => {
     const spy = vi.spyOn(ProductionAuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
       if (!committed) {
         committed = true;
-        f.emit({ t: "span.started", kind: "worker", ts: NOW, workflow: "person-lookup",
-          workerId: "concurrent-worker", spanPath: "worker/concurrent-worker", name: "Worker" });
+        const writer = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-peer" }, clock);
+        try {
+          writer.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+            occurrence: 1, observedAt: NOW, createdAt: NOW, samples: [] }));
+        } finally { writer.close(); }
       }
       return inspect(...args);
     });
@@ -133,23 +140,21 @@ describe("storage doctor span/authority reconciliation", () => {
   it("withholds a transient history replacement even when its generation and final bytes are unchanged", async () => {
     const f = await fixture();
     f.emit(rootEvent());
-    f.emit({ t: "span.started", kind: "worker", ts: NOW, workflow: "person-lookup",
-      workerId: "snapshot-worker", spanPath: "worker/snapshot-worker", name: "Original" });
     const inspect = ProductionAuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(ProductionAuthorityDatabase);
     const spy = vi.spyOn(ProductionAuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
       const raw = new DatabaseSync(f.authorityPath);
-      const row = raw.prepare("SELECT cursor,payload_json FROM timeline_events ORDER BY cursor DESC LIMIT 1").get();
+      const row = raw.prepare("SELECT cursor,payload_json FROM run_evidence WHERE kind='run.queued'").get();
       assert.ok(row);
-      const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='timeline_events_immutable'").get();
+      const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='run_evidence_immutable'").get();
       assert.equal(typeof trigger?.sql, "string");
       try {
-        raw.exec("DROP TRIGGER timeline_events_immutable; PRAGMA ignore_check_constraints=ON");
-        raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json,'$.payload.event.name','Replacement') WHERE cursor=?").run(row.cursor);
+        raw.exec("DROP TRIGGER run_evidence_immutable; PRAGMA ignore_check_constraints=ON");
+        raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json,'$.payload.event.title','Replacement') WHERE cursor=?").run(row.cursor);
         raw.exec(String(trigger?.sql));
         return inspect(...args);
       } finally {
-        raw.exec("DROP TRIGGER IF EXISTS timeline_events_immutable");
-        raw.prepare("UPDATE timeline_events SET payload_json=? WHERE cursor=?").run(row.payload_json, row.cursor);
+        raw.exec("DROP TRIGGER IF EXISTS run_evidence_immutable");
+        raw.prepare("UPDATE run_evidence SET payload_json=? WHERE cursor=?").run(row.payload_json, row.cursor);
         raw.exec(String(trigger?.sql));
         raw.close();
       }
@@ -200,8 +205,8 @@ describe("storage doctor span/authority reconciliation", () => {
     f.emit(rootEvent());
     const raw = new DatabaseSync(f.authorityPath);
     try {
-      raw.exec("DROP TRIGGER timeline_events_immutable; PRAGMA ignore_check_constraints=ON");
-      raw.prepare("UPDATE timeline_events SET payload_json = ?").run(JSON.stringify({ private: "DO-NOT-PRINT" }));
+      raw.exec("DROP TRIGGER run_evidence_immutable; PRAGMA ignore_check_constraints=ON");
+      raw.prepare("UPDATE run_evidence SET payload_json = ?").run(JSON.stringify({ private: "DO-NOT-PRINT" }));
     } finally { raw.close(); }
     const report = await f.read();
     assert.equal(report.state, "unavailable");
@@ -214,7 +219,7 @@ describe("storage doctor span/authority reconciliation", () => {
     f.emit(rootEvent());
     const raw = new DatabaseSync(f.authorityPath);
     try {
-      raw.prepare("INSERT INTO timeline_events (id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,operation_id,operation_generation,confirmed_at,system,payload_json) SELECT ?,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,operation_id,operation_generation,confirmed_at,system,json_set(payload_json,'$.eventId',?,'$.cursor',cursor+1) FROM timeline_events LIMIT 1").run(UUID_7, UUID_7);
+      raw.prepare("INSERT INTO run_evidence (id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,operation_id,operation_generation,confirmed_at,system,payload_json) SELECT ?,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,operation_id,operation_generation,confirmed_at,system,json_set(payload_json,'$.eventId',?,'$.cursor',cursor+1) FROM run_evidence WHERE kind='run.queued'").run(UUID_7, UUID_7);
     } finally { raw.close(); }
     const report = await f.read();
     assert.equal(report.state, "degraded");
@@ -258,8 +263,10 @@ describe("storage doctor span/authority reconciliation", () => {
       return;
     }
     f.emit(requeue);
+    using state = new DatabaseSync(f.authorityPath, { readOnly: true });
+    assert.equal(state.prepare("SELECT 1 FROM run_evidence WHERE kind='run.requeued'").get() !== undefined, nextAttempt > 1);
     const report = await f.read();
-    assert.equal(report.state, healthy ? "reconciled" : "degraded");
+    assert.equal(report.state, healthy ? "reconciled" : "degraded", JSON.stringify(report));
     if (!healthy) {
       assert.equal(report.state, "degraded");
       if (report.state !== "degraded") throw new Error("invalid requeue must degrade");

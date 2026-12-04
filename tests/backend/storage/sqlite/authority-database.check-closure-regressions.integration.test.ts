@@ -115,9 +115,9 @@ describe("authority check closure regressions", () => {
       // Only the cross-row invariant refuses, not the row's own validation.
       expect(refusal(() => validateAuthorityStore(raw, "none"))).toBe("current composite authority is invalid");
       expect(refusal(() => validateAuthorityChanges(raw, change, [], "none"))).toBe("current composite authority is invalid");
-      raw.exec("UPDATE timeline_events SET cursor=cursor WHERE rowid=(SELECT min(rowid) FROM timeline_events)");
+      raw.exec("UPDATE run_evidence SET cursor=cursor WHERE rowid=(SELECT min(rowid) FROM run_evidence)");
       const unrelated = logged().slice(change.length);
-      expect(unrelated.map(entry => entry.table)).toEqual(["timeline_events"]);
+      expect(unrelated.map(entry => entry.table)).toEqual(["run_evidence"]);
       expect(refusal(() => validateAuthorityChanges(raw, unrelated, [], "none"))).toBeUndefined();
     });
   });
@@ -181,7 +181,7 @@ describe("authority check closure regressions", () => {
         payload: { kind: "checkpoint-replayed", runId: peer.envelope.runId, workflow: peer.envelope.workflow, attempt: peer.envelope.attempt, claimGeneration: 1,
           checkpoint: timelineCheckpointReference(RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", checkpoint))) },
       });
-      raw.prepare("DELETE FROM timeline_events WHERE run_id=? AND kind='checkpoint-recorded'").run(text(checkpoint.run_id));
+      raw.prepare("DELETE FROM run_evidence WHERE run_id=? AND kind='checkpoint-recorded'").run(text(checkpoint.run_id));
       expect(refusal(() => validateAuthorityStore(raw, "none"))).toBeUndefined();
 
       const replayed = logged().length;
