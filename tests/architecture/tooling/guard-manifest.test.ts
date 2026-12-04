@@ -426,13 +426,13 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/workers/worker-loop.ts",
       "src/backend/runtime/workers/worker-sessions.ts",
       "src/**/*recovery*.ts",
-      "src/backend/runtime/writes/write-resolution-binding.ts",
-      "src/backend/runtime/writes/write-sequencer.ts",
-      "src/backend/runtime/writes/bounded-task.ts",
-      "src/backend/runtime/writes/idempotency-probe.ts",
-      ...["transaction-probe", "transaction-task-steps", "write-commit",
-        "write-failure", "write-sequencer-ports", "write-staging"]
-        .map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
+      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+        .map((file) => `src/backend/runtime/writes/${file}.ts`),
+      ...[
+        "inline-write-recovery", "settled-write-reuse", "transaction-probe",
+        "transaction-task-steps", "write-commit", "write-failure",
+        "write-sequencer-ports", "write-settlement", "write-staging",
+      ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
       "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
