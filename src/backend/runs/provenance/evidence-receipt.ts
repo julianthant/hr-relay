@@ -95,7 +95,9 @@ import {
   LATEST_RECEIPT_COMPOSITION,
   ReceiptWriteCompletionAuthorityUnavailableError,
   ensureReceiptFromStore,
+  findHistoricalReceiptWrite,
   findReceiptWriteByTask,
+  matchesReceiptWriteOwner,
   readReusedReceiptWrite,
   type EnsureReceiptOutcome,
   type EvidenceReceiptStore,
@@ -269,12 +271,6 @@ export function deriveActionWriteProof(input: Readonly<{
     );
   }
   return writeProofFromOutcome(commitContract.id, commitContract.writeSafety.completion.kind, outcome, intent);
-}
-
-function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"], outcome: TransactionOutcome): boolean {
-  return intent.workflowId === envelope.workflow && intent.itemId === envelope.itemId
-    && (intent.status === "observed-present" || (intent.status === "committed" && outcome.proofSource === "durable-intent")
-      || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
 }
 
 function retainedWriteProof(input: {
@@ -1156,7 +1152,7 @@ function checkHistoricalReceipt(input: {
   writes: readonly ReceiptWriteEvidence[];
   failure?: FailureRecord;
 }): void {
-  const { receipt, run, result, receiptId, checkpoints, gates, writes, protect } = input;
+  const { receipt, run, result, receiptId, checkpoints, gates, writes, protect, readConfirmedWrite } = input;
   const { envelope, lifecycle } = run;
   const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
   if (lifecycle.state !== "terminal" || receipt.receiptId !== receiptId || receipt.runId !== envelope.runId
@@ -1315,16 +1311,12 @@ function checkHistoricalReceipt(input: {
     if (commit !== undefined) {
       const outcome = recordedTransactionOutcome(record);
       const reused = readReusedReceiptWrite(input.readReusedWrite, record, commit.taskId);
-      const matching = reused === undefined
-        ? writes.filter(({ intent }) => intent.taskId === commit.taskId && matchesReceiptWriteOwner(intent, envelope, outcome)) : [reused];
-      const write = matching[0], prepare = actions.get(id("action", `${nodeId}.prepare`));
-      if (write === undefined && outcome.disposition === "already-present") throw new ReceiptWriteCompletionAuthorityUnavailableError();
-      if (matching.length !== 1 || write === undefined || prepare?.kind !== "prepare" || prepare.writeState !== "prepared"
+      const { intent } = reused ?? findHistoricalReceiptWrite(writes, commit.taskId, envelope, outcome);
+      const prepare = actions.get(id("action", `${nodeId}.prepare`));
+      if (prepare?.kind !== "prepare" || prepare.writeState !== "prepared"
         || prepare.occurredAt !== record.writtenAt || commit.proved === undefined) throw new Error("receipt-write-owner-conflict");
-      const { intent } = write;
       const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, intent });
-      expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite: input.readConfirmedWrite,
-        reusedPublication: reused?.publication });
+      expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite, reusedPublication: reused?.publication });
       if (!same(commit, protectReceiptAction(expected, protect))) throw new Error("receipt-write-proof-conflict");
       for (const decision of transactionDecisions(id, nodeId, commit.id, outcome, intent)) {
         const recorded = receipt.decisions.find(row => row.id === decision.id);

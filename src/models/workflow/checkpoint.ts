@@ -1,26 +1,21 @@
-import { DeclaredActionIdentitySchema } from "./operation-action-identity.js";
-/** The checkpoint record, its loader, and the freshness walk: a union loader with no defaultable shape, mandatory fingerprints, and a walk that keeps a stale read out of a live write. */
 import { z } from "zod";
 import { DataObservationOriginsSchema, observationLeafPaths } from "../events/data-observation-origin.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../rules/write-safety/write-safety-primitives.js";
-import { ContractFieldPathSchema } from "../task/task-contract.js";
-import type { FreshnessPolicy } from "../task/task-contract.js";
+import { ContractFieldPathSchema, type FreshnessPolicy } from "../task/task-contract.js";
 import {
   FingerprintSchema,
   IsoInstantSchema,
   ItemIdSchema,
-  NodeIdSchema,
+  NodeIdSchema, type NodeId,
   PositiveIntSchema,
   RunIdSchema,
   WorkflowIdSchema,
   WriteIntentIdSchema,
 } from "../../rules/identity/ids.js";
-import type { NodeId } from "../../rules/identity/ids.js";
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
 import type { RuntimeFlowNode } from "./graph.js";
-
-/* ── the durable record ──────────────────────────────────────────────────── */
+import { DeclaredActionIdentitySchema } from "./operation-action-identity.js";
 
 /** Field-level fact provenance: `originalObservedAt` is the oldest contributing live capture, so a pure transform cannot refresh its inputs. */
 export const FactProvenanceSchema = z.strictObject({
@@ -58,12 +53,12 @@ export const RunCheckpointRecordSchema = z.strictObject({
     step: z.string().min(1),
     assertedAt: IsoInstantSchema,
   }).optional(),
-}).superRefine((record, context) => {
-  if (record.output.reusedWrite !== undefined) {
-    const outcome = TransactionOutcomeSchema.safeParse(record.output.value);
-    if (!outcome.success || outcome.data.disposition !== "already-present" || outcome.data.proofSource !== "durable-intent"
-      || record.assertion !== undefined) context.addIssue({ code: "custom", path: ["output", "reusedWrite"], message: "a reused write link requires an already-present durable intent outcome" });
-  }
+}).refine(record => {
+  if (record.output.reusedWrite === undefined) return true;
+  const outcome = TransactionOutcomeSchema.safeParse(record.output.value);
+  return record.assertion === undefined && outcome.success && outcome.data.disposition === "already-present"
+    && outcome.data.proofSource === "durable-intent";
+}, { path: ["output", "reusedWrite"], message: "a reused write link requires an already-present durable intent outcome" }).superRefine((record, context) => {
   if (record.observationOrigins !== undefined) {
     const expected = new Set(observationLeafPaths(record.output.value).map(path => JSON.stringify(path)));
     const actual = new Set(record.observationOrigins.map(entry => JSON.stringify(entry.path)));
@@ -85,7 +80,6 @@ export const RunCheckpointRecordSchema = z.strictObject({
 });
 export type RunCheckpointRecord = z.infer<typeof RunCheckpointRecordSchema>;
 
-/** What the current build expects a replayable checkpoint to have been written under. */
 export const CheckpointExpectationSchema = z.strictObject({
   descriptorVersion: PositiveIntSchema,
   contractFingerprint: FingerprintSchema,
@@ -115,7 +109,6 @@ export type CheckpointLoad<Output> =
   }>
   | Readonly<{ found: false; reason: CheckpointMissReason; detail: string }>;
 
-/** Decide whether a stored checkpoint may be replayed; `stored` is `undefined` when no row exists. */
 export function loadCheckpoint<OutputSchema extends z.ZodType>(
   stored: RunCheckpointRecord | undefined,
   expectation: CheckpointExpectation,
@@ -165,8 +158,6 @@ export function loadCheckpoint<OutputSchema extends z.ZodType>(
     runId: record.runId,
   };
 }
-
-/* ── the freshness walk ────────────────────────────────────────────── */
 
 /** One operator correction to a replayed upstream checkpoint; `value` is raw JSON until the whole post-patch output re-parses. */
 export const CheckpointPatchSchema = z.strictObject({

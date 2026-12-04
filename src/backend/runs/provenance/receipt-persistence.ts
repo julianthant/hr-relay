@@ -1,12 +1,12 @@
 import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import type { OcrApprovedSnapshot } from "../../../models/ocr/review.js";
-import { RunRecordSchema } from "../../../models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js";
-import type { WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import type { TransactionOutcome, WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 
 /* ── inputs ──────────────────────────────────────────────────────────────── */
@@ -101,6 +101,21 @@ export function findReceiptWriteByTask(writes: readonly ReceiptWriteEvidence[], 
     );
   }
   return matchingWrites[0];
+}
+
+export function matchesReceiptWriteOwner(intent: WriteIntentRecord, envelope: RunRecord["envelope"], outcome: TransactionOutcome): boolean {
+  return intent.workflowId === envelope.workflow && intent.itemId === envelope.itemId
+    && (intent.status === "observed-present" || (intent.status === "committed" && outcome.proofSource === "durable-intent")
+      || (intent.runId === envelope.runId && intent.runAttempt === envelope.attempt));
+}
+
+export function findHistoricalReceiptWrite(writes: readonly ReceiptWriteEvidence[], taskId: string,
+  envelope: RunRecord["envelope"], outcome: TransactionOutcome): ReceiptWriteEvidence {
+  const matching = writes.filter(({ intent }) => intent.taskId === taskId && matchesReceiptWriteOwner(intent, envelope, outcome));
+  const [write] = matching;
+  if (matching.length === 1 && write !== undefined) return write;
+  if (write === undefined && outcome.disposition === "already-present") throw new ReceiptWriteCompletionAuthorityUnavailableError();
+  throw new Error("receipt-write-owner-conflict");
 }
 
 export function ensureReceiptFromStore(

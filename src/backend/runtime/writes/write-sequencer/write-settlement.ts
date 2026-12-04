@@ -2,7 +2,7 @@ import type { AnyCommitTaskContract } from "../../../../models/task/task-contrac
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
-import { IsoInstantSchema, WriteIntentIdSchema, type ActorId, type IsoInstant } from "../../../../rules/identity/ids.js";
+import { IsoInstantSchema, WriteIntentIdSchema, type ActorId, type IsoInstant, type WriteIntentId } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
@@ -31,6 +31,7 @@ type AlreadyPresentInput = Readonly<{
   proofValue: JsonValue;
   outputValue: JsonValue;
   recordObservedPresent?: unknown;
+  reusedIntentId?: WriteIntentId;
 }>;
 
 type ParkInput = Readonly<{
@@ -53,7 +54,8 @@ function settlementNow(deps: Pick<SettlementDeps, "clock">): IsoInstant {
   return IsoInstantSchema.parse(deps.clock.now().toISOString());
 }
 
-function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInstant): RunCheckpointRecord {
+function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInstant,
+  reusedWrite: RunCheckpointRecord["output"]["reusedWrite"]): RunCheckpointRecord {
   const { context, commitContract } = input;
   const envelope = context.run.envelope;
   const proofSchemaHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
@@ -73,6 +75,7 @@ function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInsta
     claimGeneration: context.run.claimGeneration,
     runId: envelope.runId,
     output: { schemaHash: TRANSACTION_OUTCOME_SCHEMA_HASH, value: JsonValueSchema.parse(outcome),
+      ...(reusedWrite === undefined ? {} : { reusedWrite }),
       ...(retainedRunProtectedBindings(context.run).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(context.run) }) },
     descriptorVersion: context.descriptor.version,
     contractFingerprint: context.descriptor.contractFingerprint,
@@ -85,10 +88,9 @@ function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInsta
 function recordAlreadyPresent(
   deps: SettlementDeps,
   input: AlreadyPresentInput,
-  checkpoint: RunCheckpointRecord,
   now: IsoInstant,
 ): void {
-  const { context, commitContract } = input;
+  const { context, commitContract, reusedIntentId } = input;
   const envelope = context.run.envelope;
   deps.authority.withAuthorityTransaction((repositories) => {
     if (input.recordObservedPresent !== undefined) {
@@ -100,7 +102,11 @@ function recordAlreadyPresent(
         );
       }
     }
-    repositories.runCheckpoints.insert(checkpoint);
+    const publication = reusedIntentId === undefined ? undefined : repositories.writeIntents.getPublication(reusedIntentId);
+    if (reusedIntentId !== undefined && publication === undefined) throw new Error(`reused write ${reusedIntentId} has no confirmation publication`);
+    const reusedWrite = publication === undefined ? undefined
+      : { writeIntentId: publication.ledger.writeIntentId, publicationEventId: publication.timeline.eventId };
+    repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, reusedWrite));
     const current = repositories.runs.get(envelope.runId);
     if (current === undefined) throw new Error(`run ${envelope.runId} disappeared during settlement`);
     if (current.lifecycle.state !== "running") {
@@ -126,8 +132,7 @@ function recordAlreadyPresent(
 
 async function settleAlreadyPresent(deps: SettlementDeps, input: AlreadyPresentInput): Promise<unknown> {
   const now = settlementNow(deps);
-  const checkpoint = buildAlreadyPresentCheckpoint(input, now);
-  recordAlreadyPresent(deps, input, checkpoint, now);
+  recordAlreadyPresent(deps, input, now);
   await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
   return {
     disposition: "already-present",
