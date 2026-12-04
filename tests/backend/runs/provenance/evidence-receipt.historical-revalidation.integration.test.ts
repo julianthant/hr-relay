@@ -15,6 +15,7 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
+import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -25,7 +26,6 @@ import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/wri
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { registration as separations } from "../../../../src/workflows/separations/index.js";
-import { Plan1CanonicalInput, Plan1Input } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
 import {
   absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID,
@@ -40,18 +40,20 @@ import { personLookupDescriptor, separationsKualiFinalizationDescriptor } from "
 it("reopens a later run's receipt with the completion kind of the write it reused", async () => {
   const world = createRunExecutorTestWorld();
   try {
+    const input = z.strictObject({ name: z.string().min(1) });
+    const output = z.strictObject({ done: z.literal(true) });
     const { definition, descriptor } = compileWorkflow(defineWorkflow({
-      id: "fixture-reused-write-receipt", version: 1, code: "rwr", label: "Reused write receipt", icon: "Search",
-      category: "operations", input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid",
+      id: "wiring-projection", version: 1, code: "rwr", label: "Reused write receipt", icon: "Search",
+      category: "operations", input, canonicalInput: defineCanonicalInput(input, input, [{ name: "Fixture subject" }]), inputSubject: "name",
       surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
-      identity: { matchKey: input => input.text }, presentation: { title: () => "Reused write receipt" },
+      identity: { matchKey: value => value.name }, presentation: { title: () => "Reused write receipt" },
       scenarios: ["write-fixture/happy"], role: defineWorkflowRole({ kind: "standalone" }),
       steps: ({ transaction, result }) => {
         const save = transaction({ id: "save", label: "Save", prepare: WriteFixturePrepare, commit: WriteFixtureSaveCommit,
           dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 }, [], {
-          prepareBind: ({ input }) => ({ eid: input.emplId }), commitBind: ({ input }) => ({ eid: input.emplId }),
+          prepareBind: () => ({ eid: WRITE_FIXTURE_EID }), commitBind: () => ({ eid: WRITE_FIXTURE_EID }),
         });
-        return { steps: [[{ key: "save", label: "Save" }, [save]]], result: result(Plan1Input, [save], ({ input }) => input) };
+        return { steps: [[{ key: "save", label: "Save" }, [save]]], result: result(output, [save], () => ({ done: true as const })) };
       },
     }));
     const driver = createWriteFixtureWorld();
@@ -63,7 +65,7 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     driver.probeResults.push(absentProbeEvidence(clock.now().toISOString()));
     driver.verifyResults.push(WriteFixtureVerify.example);
 
-    const start = (text: string) => execution.start(descriptor, { emplId: WRITE_FIXTURE_EID, mode: "ok", text }, { dryRun: false });
+    const start = (name: string) => execution.start(descriptor, { name }, { dryRun: false });
     const original = start("original item");
     assert.equal((await execution.execute(original, world.SIGNAL)).outcomes.at(-1)?.state, "done");
     const receipts = createReceiptService({ database, runReader: execution.lifecycle, descriptors: [descriptor] });
