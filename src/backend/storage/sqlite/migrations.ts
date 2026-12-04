@@ -14,8 +14,7 @@ import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-migrations.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../models/dashboard/workbooks.js";
-import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../models/dashboard/workbooks-historical.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
@@ -1094,30 +1093,30 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: 18, statements: [
     `CREATE TABLE workbook_reference_upgrade_guard (refused INTEGER CONSTRAINT workbook_reference_schema_upgrade_unproved CHECK(refused=0)) STRICT`,
     `INSERT INTO workbook_reference_upgrade_guard SELECT 1 FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference
-      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output")}' LIMIT 1`,
+      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.keyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.all}' LIMIT 1`,
     `INSERT INTO workbook_reference_upgrade_guard SELECT 1 FROM run_requests,json_each(run_requests.payload_json,'$.planned') planned,
       json_each(planned.value,'$.workbookReferences') reference
-      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output")}' LIMIT 1`,
+      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.keyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.all}' LIMIT 1`,
     `DROP TABLE workbook_reference_upgrade_guard`,
     ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements,
   ] },
   { version: 19, statements: [
     `CREATE TABLE workbook_reference_upgrade_guard (refused INTEGER CONSTRAINT workbook_reference_schema_upgrade_unproved CHECK(refused=0)) STRICT`,
     `INSERT INTO workbook_reference_upgrade_guard SELECT 1 FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference
-      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookNamedReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookNamedAllRowsReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookSelectedRowReferenceSchema, "output")}' LIMIT 1`,
+      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.keyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.all}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedKeyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedAll}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.selectedRow}' LIMIT 1`,
     `INSERT INTO workbook_reference_upgrade_guard SELECT 1 FROM run_requests,json_each(run_requests.payload_json,'$.planned') planned,
       json_each(planned.value,'$.workbookReferences') reference
-      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookNamedReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookNamedAllRowsReferenceSchema, "output")}'
-        AND json_extract(reference.value,'$.schemaHash') IS NOT '${deriveSchemaHash(RunWorkbookSelectedRowReferenceSchema, "output")}' LIMIT 1`,
+      WHERE json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.keyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.all}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedKeyed}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedAll}'
+        AND json_extract(reference.value,'$.schemaHash') IS NOT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.selectedRow}' LIMIT 1`,
     `DROP TABLE workbook_reference_upgrade_guard`,
   ] },
   { version: 20, statements: [
@@ -1231,7 +1230,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   ] },
   { version: WORKER_CUSTODY_SCHEMA_VERSION, statements: WORKER_CUSTODY_MIGRATION_STATEMENTS },
   { version: 25, statements: [
-    `SELECT '${deriveSchemaHash(CapturedWorkbookWriteSourceSchema, "output")}'`,
+    `SELECT '${HISTORICAL_WORKBOOK_SCHEMA_HASHES.writeSource}'`,
     `CREATE TABLE workflow_workbook_selection_upgrade_guard (refused INTEGER CONSTRAINT workflow_workbook_selection_pending_library_operation CHECK(refused=0)) STRICT`,
     `INSERT INTO workflow_workbook_selection_upgrade_guard SELECT 1 FROM workbook_operations
       WHERE receipt_json IS NULL AND json_extract(request_json,'$.source.kind')='operator' AND substr(operation_id,1,8)='library:' LIMIT 1`,

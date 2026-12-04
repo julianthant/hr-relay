@@ -45,7 +45,7 @@ const BOOKS = [[BOOK, BOOK_NAME], [OTHER_BOOK, OTHER_BOOK_NAME]] as const;
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
 const compatibility = projectWorkbookCompatibility([i9CheckStartWorkflow], BOOKS.map(([libraryId]) => ({
-  libraryId, versionId: "current", origin: { kind: "local" }, removed: false, sheets: [],
+  libraryId, version: 1, origin: { kind: "local" }, removed: false, sheets: [],
 })));
 const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
 

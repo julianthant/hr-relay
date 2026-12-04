@@ -12,7 +12,7 @@ import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 const readAt = "2026-11-01T12:00:00.000Z";
 function reference() {
   return RunWorkbookAllRowsReferenceSchema.parse({
-    request: { typeId: "ocr-roster", libraryId: "roster", expectedVersion: 4, mode: "all", fields: ["eid", "fullName"] },
+    request: { typeId: "ocr-roster", libraryId: "roster", expectedVersion: 4, sheetId: "people", mode: "all", fields: ["eid", "fullName"] },
     snapshot: { libraryId: "roster", version: 4, type: { id: "ocr-roster", name: "Roster", keyFieldId: "eid",
       fields: ["eid", "fullName"], defaultWorkbookId: "roster" }, worksheets: [{ sheetId: "people", name: "People" }],
     rows: ["first", "duplicate", "missing"].map((id, index) => ({ key: id, state: "matched", matches: [{ sheetId: "people", rowId: id,

@@ -348,8 +348,7 @@ export function createScriptedExecutor(deps: Readonly<{
         { id: "column-1", sourceColumn: 1, sourceHeader: "fullName", fieldId: "fullName", basis: "manual" }],
       rows: [{ id: "header", cells: [{ value: "eid" }, { value: "fullName" }] },
         { id: "row-0", cells: [{ value: "10812345" }, { value: "Fictional Different Person" }] }] }] }).libraryId;
-    return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: referenceLibraryId, versionId: library.libraryVersion(referenceLibraryId).version.id,
-      sheetId: "sheet", expectedVersion: library.read(referenceLibraryId).version };
+    return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: referenceLibraryId, sheetId: "sheet", expectedVersion: library.read(referenceLibraryId).version };
   };
 
   const rosterLibraries = new Map<string, string>();
@@ -369,7 +368,7 @@ export function createScriptedExecutor(deps: Readonly<{
       libraryId = saved.libraryId;
       rosterLibraries.set(key, libraryId);
     }
-    return { entry: 1, typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, versionId: "original", sheetId: "sheet", expectedVersion: library.read(libraryId).version };
+    return { entry: 1, typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, sheetId: "sheet", expectedVersion: library.read(libraryId).version };
   };
 
   let ocrRosterLibraryId: string | undefined;
@@ -383,8 +382,7 @@ export function createScriptedExecutor(deps: Readonly<{
       library.operatorOperation(saved.libraryId, "set-roster-type", { kind: "metadata", expectedVersion: saved.version, metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null } });
       ocrRosterLibraryId = saved.libraryId;
     }
-    return { entry: 1, typeId: OCR_ROSTER_TYPE_ID, libraryId: ocrRosterLibraryId, versionId: library.libraryVersion(ocrRosterLibraryId).version.id,
-      sheetId: "people", expectedVersion: library.read(ocrRosterLibraryId).version };
+    return { entry: 1, typeId: OCR_ROSTER_TYPE_ID, libraryId: ocrRosterLibraryId, sheetId: "people", expectedVersion: library.read(ocrRosterLibraryId).version };
   };
 
   let i9LibraryId: string | undefined;
@@ -399,7 +397,7 @@ export function createScriptedExecutor(deps: Readonly<{
       library.operatorOperation(saved.libraryId, "i9-reference-type", { kind: "metadata", expectedVersion: saved.version, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
       i9LibraryId = saved.libraryId;
     }
-    return { entry: 1, typeId: I9_CHECK_REFERENCE.typeId, libraryId: i9LibraryId, versionId: "original", sheetId: "history", expectedVersion: library.read(i9LibraryId).version };
+    return { entry: 1, typeId: I9_CHECK_REFERENCE.typeId, libraryId: i9LibraryId, sheetId: "history", expectedVersion: library.read(i9LibraryId).version };
   };
 
   const ocrApproval = (rootRunId: string, ocrRunId?: string): Record<string, unknown> => {
@@ -449,7 +447,7 @@ export function createScriptedExecutor(deps: Readonly<{
         ...rows.map(([email, fullName], index) => ({ id: `row-${String(index)}`, cells: fields.map(field => ({ value: field === "email" ? email : field === "fullName" ? fullName : null })) }))] }] });
     library.putType({ id: ONBOARDING_ROSTER_TYPE_ID, name: "Onboarding roster", keyFieldId: "email", fields, defaultWorkbookId: null });
     library.operatorOperation(saved.libraryId, "type", { kind: "metadata", expectedVersion: saved.version, metadata: { typeId: ONBOARDING_ROSTER_TYPE_ID, sharePoint: null } });
-    return { entry: 1, typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: saved.libraryId, versionId: "original", sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
+    return { entry: 1, typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: saved.libraryId, sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
   };
 
   return {

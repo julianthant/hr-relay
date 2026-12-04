@@ -1,4 +1,4 @@
-import { RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
 import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
@@ -155,7 +155,7 @@ describe("public onboarding write execution", () => {
 
   it("starts from the selected saved row, parks before all writes, then files three fenced receipts and patches only the captured live master", async () => {
     const h = await world.executionFixture(false, { match: "unique", selectedRow: true }), root = h.start();
-    assert.deepEqual(RunWorkbookSelectedRowReferenceSchema.parse(root.input.workbookReferences?.[0].value).request.selectedRow, { sheetId: "people", rowId: "people-person" });
+    assert.deepEqual(RunWorkbookReferenceSchema.parse(root.input.workbookReferences?.[0].value).request.selectedRow, { sheetId: "people", rowId: "people-person" });
     const review = await h.rawExecution.execute(root, signal());
     assert.equal(review.run?.lifecycle.state, "parked-gate", JSON.stringify(h.database.authority.failures.listByRun(root.envelope.runId)));
     assert.equal(review.run.lifecycle.state === "parked-gate" && review.run.lifecycle.gateId, ONBOARDING_WRITE_REVIEW_GATE);
@@ -180,7 +180,7 @@ describe("public onboarding write execution", () => {
   it("starts from the second worksheet's picked row, files one hire and fills every agreeing copy", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "worksheet", selectedRow: "archive", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     const root = h.start();
-    assert.deepEqual(root.input.workbookReferences?.map(bound => RunWorkbookSelectedRowReferenceSchema.parse(bound.value).request.selectedRow),
+    assert.deepEqual(root.input.workbookReferences?.map(bound => RunWorkbookReferenceSchema.parse(bound.value).request.selectedRow),
       [undefined, { sheetId: "archive", rowId: "archive-person" }]);
     const review = await h.rawExecution.execute(root, signal());
     assert.ok(review.run?.lifecycle.state === "parked-gate" && review.run.lifecycle.gateId === ONBOARDING_WRITE_REVIEW_GATE);

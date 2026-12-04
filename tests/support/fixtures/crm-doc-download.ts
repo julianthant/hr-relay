@@ -1,4 +1,4 @@
-import { RunWorkbookNamedReferenceSchema, EditableWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema, EditableWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
 import { CrmDocumentRecordsSchema } from "../../../src/models/systems/crm/documents.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../src/models/workflows/crm-doc-download/documents.js";
 
@@ -9,11 +9,11 @@ export const CRM_DOCUMENT_RECORDS_FIXTURE = CrmDocumentRecordsSchema.parse({ rec
 
 export function crmDocumentReferenceFixture() {
   const keys = ["one@example.test", "two@example.test", "other@example.test"];
-  return RunWorkbookNamedReferenceSchema.parse({ request: { typeId: "onboarding-roster", keys, fields: [...CRM_DOCUMENT_ROSTER_FIELDS] },
-    snapshot: { libraryId: "roster", version: 2, worksheets: [{ sheetId: "july", name: "July 6" }, { sheetId: "august", name: "August 2" }],
+  return RunWorkbookReferenceSchema.parse({ request: { typeId: "onboarding-roster", libraryId: "roster", sheetId: "july", expectedVersion: 2, keys, fields: [...CRM_DOCUMENT_ROSTER_FIELDS] },
+    snapshot: { libraryId: "roster", version: 2, worksheets: [{ sheetId: "july", name: "July 6" }],
       type: { id: "onboarding-roster", name: "Onboarding roster", keyFieldId: "email", fields: [...CRM_DOCUMENT_ROSTER_FIELDS], defaultWorkbookId: "roster" },
       rows: keys.map((key, index) => ({ key, state: index === 2 ? "missing" : "matched", matches: index === 2 ? [] : [{
-        sheetId: index === 0 ? "july" : "august", rowId: `row-${String(index)}`, values: {
+        sheetId: "july", rowId: `row-${String(index)}`, values: {
           email: key, firstName: index === 0 ? "Legal" : "Second", lastName: "Fixture", middleName: "",
           "roster.livedFirstName": null, "roster.livedLastName": null, "roster.livedMiddleName": null,
         },

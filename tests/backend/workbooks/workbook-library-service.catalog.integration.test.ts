@@ -6,13 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../src/backend/storage/sqlite/workbook-migrations.js';
-import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, verifyRetainedNamedWorkbookReference } from '../../../src/backend/workbooks/workbook-library-service.js';
+import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, verifyCurrentWorkbookReference } from '../../../src/backend/workbooks/workbook-library-service.js';
 import { WorkbookLibraryOriginSchema, WorkbookLibraryChangeSchema, WorkbookLibraryEntrySchema, WorkbookCompatibilitySchema, projectWorkbookCompatibility } from '../../../src/models/dashboard/workbook-library.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
 import type { WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
 import type { z } from 'zod';
-import { encodeEditableWorkbook, RunWorkbookNamedReferenceSchema } from '../../../src/models/dashboard/workbooks.js';
+import { encodeEditableWorkbook, RunWorkbookReferenceSchema } from '../../../src/models/dashboard/workbooks.js';
 import { spreadsheetValuesOnly } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 
 const databases: DatabaseSync[] = [];
@@ -203,22 +203,22 @@ it('links and unlinks without treating link time as a successful sync', async ()
   expect(f.service.catalog()[0].metadata.sharePoint).toBeNull();
 });
 
-it('captures exact named all-row bytes separately from live CAS and refuses missing named versions', () => {
+it('captures current all-row content and refuses stale revisions', () => {
   const f = fixture(), id = f.record.libraryId;
   f.repository.putType({ id: 'ocr-roster', name: 'OCR roster', keyFieldId: 'eid', fields: ['eid', 'fullName'], defaultWorkbookId: null });
   f.service.operatorOperation(id, 'type', { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'ocr-roster', sharePoint: null } });
   const edited = structuredClone(f.service.read(id).workbook);
-  edited.sheets[0].rows[1].cells[1].value = 'Changed, Person';
+  edited.sheets[0].rows[1].cells[1].value = 'Updated';
   f.service.save(id, 2, edited);
   const request = { kind: 'selected-source', mode: 'all', keys: [], typeId: 'ocr-roster', keyFieldId: 'eid',
-    libraryId: id, versionId: 'original', sheetId: 'people', expectedVersion: 3,
+    libraryId: id, sheetId: 'people', expectedVersion: 3,
     fields: ['eid', 'fullName'], writableFields: [] };
   const captured = f.service.snapshot(request);
-  expect(captured).toMatchObject({ version: 3, versionId: 'original', versionName: 'Original version', rows: [{ matches: [{ values: { fullName: 'Example, Person' } }] }] });
+  expect(captured).toMatchObject({ version: 3, rows: [{ matches: [{ values: { fullName: 'Updated' } }] }] });
   expect(() => f.service.snapshot({ mode: 'all', typeId: 'ocr-roster', libraryId: id,
-    versionId: 'original', expectedVersion: 3, fields: ['eid', 'fullName'] }))
+    expectedVersion: 3, fields: ['eid', 'fullName'] }))
     .toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
-  expect(() => f.service.snapshot({ ...request, versionId: 'missing' })).toThrow(expect.objectContaining({ code: 'WORKBOOK_REVISION_UNAVAILABLE' }));
+  expect(() => f.service.snapshot({ ...request, versionId: 'missing' })).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
   expect(() => f.service.snapshot({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
 });
 
@@ -247,17 +247,17 @@ it('serves one General Library worksheet to two workflows without type assignmen
     fixAction: { kind: 'choose-workbook-sources', workflowId: 'second' } });
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
-it('refuses a named snapshot whose stored row value changed while its current revision still matches', () => {
+it('refuses a captured spreadsheet whose row value changed while its current revision still matches', () => {
   const f = fixture(), id = f.record.libraryId;
   const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', typeId: 'roster', keyFieldId: 'eid',
-    libraryId: id, versionId: 'original', sheetId: 'people', expectedVersion: 1,
+    libraryId: id, sheetId: 'people', expectedVersion: 1,
     keys: ['10000001'], fields: ['eid', 'fullName'], writableFields: [] });
-  const named = f.repository.libraryVersion(id, 'original'), workbook = structuredClone(named.workbook);
+  const current = f.service.read(id), workbook = structuredClone(current.workbook);
   workbook.sheets[0].rows[1].cells[1].value = 'Altered';
-  const reference = RunWorkbookNamedReferenceSchema.parse({ request: { typeId: 'roster', libraryId: id,
-    versionId: 'original', keys: ['10000001'], fields: ['eid', 'fullName'] }, snapshot });
-  expect(() => verifyRetainedNamedWorkbookReference({ ...f.repository,
-    libraryVersion: () => ({ ...named, workbook }) }, reference))
+  const reference = RunWorkbookReferenceSchema.parse({ request: { typeId: 'roster', libraryId: id,
+    sheetId: 'people', expectedVersion: 1, keys: ['10000001'], fields: ['eid', 'fullName'] }, snapshot });
+  expect(() => verifyCurrentWorkbookReference({ ...f.repository,
+    read: () => ({ ...current, workbook }) }, reference))
     .toThrow(expect.objectContaining({ code: 'WORKBOOK_STORAGE_CORRUPT' }));
 });
 it('serves one concrete fix for an empty Library or incomplete worksheet mappings', () => {
@@ -338,11 +338,11 @@ it('keeps local, workflow and unavailable output origins in the workbook catalog
 function captureRequest(f: ReturnType<typeof fixture>, keys = ['10000001']) {
   return { kind: 'selected-source' as const, mode: 'keys' as const, typeId: 'roster', keyFieldId: 'eid',
     fields: ['eid', 'fullName'], writableFields: [], keys, libraryId: f.record.libraryId,
-    versionId: 'original', sheetId: 'people', expectedVersion: 1 };
+    sheetId: 'people', expectedVersion: 1 };
 }
 
 it('indexes each selected source once across keys and entries and starts fresh on the next scope', () => {
-  const f = fixture(), read = vi.spyOn(f.repository, 'libraryVersion');
+  const f = fixture(), read = vi.spyOn(f.repository, 'read');
   const capture = f.service.createReferenceCapture(), request = captureRequest(f);
   expect(capture({ ...request, keys: ['missing', '10000001'] }).rows.map(row => row.state)).toEqual(['missing', 'matched']);
   expect(capture(request)).toEqual(f.service.snapshot(request));
@@ -353,7 +353,7 @@ it('indexes each selected source once across keys and entries and starts fresh o
   changed.sheets[0].columnBindings?.reverse();
   f.service.save(f.record.libraryId, 1, changed);
   expect(() => f.service.createReferenceCapture()(request)).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
-  expect(f.service.createReferenceCapture()({ ...request, versionId: 'revision:2', expectedVersion: 2 }).rows[0].state).toBe('missing');
+  expect(f.service.createReferenceCapture()({ ...request, expectedVersion: 2 }).rows[0].state).toBe('missing');
 });
 
 it('ignores an unmapped binding with a matching field ID when indexing selected-source keys', () => {
@@ -395,29 +395,25 @@ it('retains ordered missing, numeric, ambiguous and tagged-date values with exac
 
 it('keeps equal sheet and row identities separate across Library sources and rejects stale requests without caching success', () => {
   const f = fixture(), other = f.service.create({ ...f.record.workbook, libraryId: undefined });
-  const read = vi.spyOn(f.repository, 'libraryVersion'), capture = f.service.createReferenceCapture(), request = captureRequest(f);
+  const read = vi.spyOn(f.repository, 'read'), capture = f.service.createReferenceCapture(), request = captureRequest(f);
   expect(() => capture({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
   expect(capture(request).libraryId).toBe(f.record.libraryId);
   expect(capture({ ...request, libraryId: other.libraryId }).libraryId).toBe(other.libraryId);
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
   expect(() => capture({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
 });
 
-it.each([{ width: 2, value: 'populated', named: true }, { width: 4, value: null, named: false }])(
-  'bounds aggregate selected sheets, counting repeat captures once ($width columns)', async ({ width, value, named }) => {
+it.each([{ width: 2, value: 'populated' }, { width: 4, value: null }])(
+  'bounds aggregate selected sheets, counting repeat captures once ($width columns)', ({ width, value }) => {
     const f = fixture();
     const request = captureRequest(f, ['absent']);
-    const next = named
-      ? { ...request, versionId: (await f.apply({ kind: 'create-version', name: 'Second named bytes',
-        from: { kind: 'version', versionId: 'original' }, useNow: false })).action.operationId }
-      : { ...request, libraryId: f.service.create({ ...f.record.workbook, libraryId: undefined }).libraryId };
-
-    // Supply the full-size sheet at the decoded read boundary so capture accounting still uses the production limits.
+    const next = { ...request, libraryId: f.service.create({ ...f.record.workbook, libraryId: undefined }).libraryId };
     const cells = Array.from({ length: width }, () => ({ value }));
     const rows = Array.from({ length: 62_501 }, (_, index) => ({ id: `row-${index}`, cells }));
-    const libraryVersion = f.repository.libraryVersion.bind(f.repository);
-    vi.spyOn(f.repository, 'libraryVersion').mockImplementation((id, versionId) => {
-      const selected = libraryVersion(id, versionId);
+    const read = f.repository.read.bind(f.repository);
+    vi.spyOn(f.repository, 'read').mockImplementation(id => {
+      const selected = read(id);
+      if (selected === undefined) return selected;
       const [sheet] = selected.workbook.sheets;
       const columnBindings = Array.from({ length: width }, (_, index) => sheet.columnBindings?.[index]
         ?? { id: `column-${index}`, sourceColumn: index, sourceHeader: '', fieldId: null, basis: 'unmapped' as const });
@@ -440,11 +436,11 @@ it('bounds the unique selected-source count independently of repeated captures',
 });
 
 it('builds the key index once rather than rescanning for each key or entry', () => {
-  const f = fixture(), selected = structuredClone(f.repository.libraryVersion(f.record.libraryId, 'original'));
+  const f = fixture(), selected = structuredClone(f.service.read(f.record.libraryId));
   let keyReads = 0;
   const cell = selected.workbook.sheets[0].rows[1].cells[0], key = cell.value;
   Object.defineProperty(cell, 'value', { enumerable: true, get: () => { keyReads++; return key; } });
-  vi.spyOn(f.repository, 'libraryVersion').mockReturnValue(selected);
+  vi.spyOn(f.repository, 'read').mockReturnValue(selected);
   const capture = f.service.createReferenceCapture(), request = captureRequest(f, ['missing', '10000001', 'another']);
   capture(request);
   const firstReads = keyReads;
@@ -453,14 +449,15 @@ it('builds the key index once rather than rescanning for each key or entry', () 
   expect(keyReads - firstReads).toBe(2);
 });
 
-it('charges distinct named versions separately and does not charge invalid captures', async () => {
-  const f = fixture();
-  const created = await f.apply({ kind: 'create-version', name: 'Another', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const read = vi.spyOn(f.repository, 'libraryVersion'), capture = f.service.createReferenceCapture();
-  const request = { ...captureRequest(f), expectedVersion: f.service.read(f.record.libraryId).version };
-  capture(request);
-  capture({ ...request, versionId: created.action.operationId });
-  capture(request); capture({ ...request, versionId: created.action.operationId });
+it('charges separate worksheets independently and does not charge invalid captures', () => {
+  const f = fixture(), current = f.service.read(f.record.libraryId);
+  const workbook = structuredClone(current.workbook);
+  workbook.sheets.push({ ...workbook.sheets[0], id: 'other-sheet', name: 'Other sheet' });
+  const saved = f.service.save(current.libraryId, current.version, workbook);
+  const read = vi.spyOn(f.repository, 'read'), capture = f.service.createReferenceCapture();
+  const request = { ...captureRequest(f), expectedVersion: saved.version };
+  const other = { ...request, sheetId: 'other-sheet' };
+  capture(request); capture(other); capture(request); capture(other);
   expect(read).toHaveBeenCalledTimes(2);
   for (let index = 0; index < 31; index++) {
     const record = f.service.create({ ...f.record.workbook, libraryId: undefined });

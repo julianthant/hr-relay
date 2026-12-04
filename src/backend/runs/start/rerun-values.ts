@@ -455,9 +455,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       const references = run.input.workbookReferences ?? [];
       const spreadsheets = references.flatMap((bound) => {
         const { request: picked, snapshot } = parseRunWorkbookReference(bound);
-        return "versionId" in snapshot && snapshot.versionId !== undefined ? snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId,
-          libraryId: snapshot.libraryId, versionId: snapshot.versionId, sheetId,
-          ...("selectedRow" in picked && picked.selectedRow?.sheetId === sheetId ? { selectedRow: picked.selectedRow } : {}) })) : [];
+        return snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId, libraryId: snapshot.libraryId, sheetId }));
       });
       const browserMode = sourceBrowserMode(repositories, run);
       const retainedSteps = !older && isInterruptedRerunSource(repositories, run) && run.envelope.parent === undefined

@@ -1,3 +1,4 @@
+import { historicalWorkbookSelection } from "../../../models/dashboard/workbooks-historical.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { readProfileIdentity } from "../../../models/config/secrets.js";
 import type { ProfileIdentity } from "../../../models/profiles/profile-identity.js";
@@ -13,7 +14,7 @@ import type { RunInputStorage } from "../../../models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../../models/workflows/onboarding/roster.js";
 import { WorkStudyInput } from "../../../models/workflows/work-study/input.js";
-import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { parseCurrentRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { redactValue, type RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import type { z } from "zod";
 
@@ -65,7 +66,10 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
     for (const reference of runInput?.workbookReferences ?? []) {
       const { request, snapshot } = parseRunWorkbookReference(reference);
       if (request.typeId !== ONBOARDING_ROSTER_TYPE_ID || snapshot.libraryId !== binding.workbookId) continue;
-      if ("versionId" in snapshot && snapshot.versionId !== undefined) privateValues.push(snapshot.versionId);
+      if (parseCurrentRunWorkbookReference(reference) === undefined) {
+        const selection = historicalWorkbookSelection(reference);
+        if (selection !== undefined) privateValues.push(selection);
+      }
       if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
     }
   }

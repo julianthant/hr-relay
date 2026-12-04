@@ -1,8 +1,9 @@
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, historicalWorkbookSelection, projectHistoricalWorkbookRead } from "../../models/dashboard/workbooks-historical.js";
 import { z } from "zod";
-import { RunWorkbookNamedReferenceSchema, parseRunWorkbookReference, type RunWorkbookSnapshotReferenceSchema } from "../../models/dashboard/workbooks.js";
+import { parseCurrentRunWorkbookReference, parseRunWorkbookReference, type RunWorkbookReference } from "../../models/dashboard/workbooks.js";
 import type { WorkbookReferenceRowCandidateWireSchema } from "../../models/dashboard/run-detail.js";
 import type { TimelineEventRecord } from "../../models/events/timeline.js";
-import { ReadWorkbookReference } from "../../models/processing/workbooks/read-reference.js";
+import { ReadWorkbookReference, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../models/processing/workbooks/reference-choice.js";
 import { CompareReferenceFields, REFERENCE_CHECK_ID, type ReadReferenceFieldsRequestSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -26,9 +27,8 @@ import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { readRunCheckpoint } from "../storage/sqlite/run-continuation.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { readRetainedWorkbookReference } from "../workbooks/workbook-library-service.js";
 
-export type Reference = z.infer<typeof RunWorkbookSnapshotReferenceSchema>;
+export type Reference = RunWorkbookReference;
 
 const crmReferenceWorkflows = new Set(["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]);
 const i9ReferenceWorkflows = new Set(["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"]);
@@ -48,11 +48,11 @@ export function references(run: RunRecord): readonly Readonly<{ value: Reference
     value: parseRunWorkbookReference(bound),
     digest: sha256Hex(canonicalJsonStringify(bound)), bound,
   }));
-  const identity = (reference: Reference) => {
-    const versionId = "versionId" in reference.snapshot ? reference.snapshot.versionId : "";
-    return JSON.stringify([reference.snapshot.libraryId, versionId, reference.snapshot.worksheets.map(sheet => sheet.sheetId)]);
+  const identity = ({ bound, value }: typeof parsed[number]) => {
+    const selected = parseCurrentRunWorkbookReference(bound) === undefined ? historicalWorkbookSelection(bound) : value.snapshot.version;
+    return JSON.stringify([value.snapshot.libraryId, selected, value.snapshot.worksheets.map(sheet => sheet.sheetId)]);
   };
-  if (new Set(parsed.map(reference => identity(reference.value))).size !== parsed.length) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  if (new Set(parsed.map(identity)).size !== parsed.length) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return parsed;
 }
 
@@ -128,6 +128,7 @@ function referenceCheckpoint(repositories: AuthorityRepositories, run: RunRecord
   const checkpoint = readRunCheckpoint(repositories, run.envelope, nodeId, true);
   if (checkpoint === undefined) return undefined;
   const owner = checkpoint.runId === run.envelope.runId ? run : repositories.runs.get(checkpoint.runId);
+  const historical = contract === ReadWorkbookReference && checkpoint.output.schemaHash === HISTORICAL_WORKBOOK_SCHEMA_HASHES.readOutput;
   if (owner === undefined || checkpoint.runId !== run.envelope.runId && run.envelope.continuation === undefined
     || canonicalJsonStringify(owner.input.parsed) !== canonicalJsonStringify(run.input.parsed)
     || canonicalJsonStringify(owner.input.workbookReferences) !== canonicalJsonStringify(run.input.workbookReferences)
@@ -135,8 +136,8 @@ function referenceCheckpoint(repositories: AuthorityRepositories, run: RunRecord
     || checkpoint.nodeId !== nodeId || checkpoint.attempt > run.envelope.attempt || Number(checkpoint.claimGeneration) > Number(owner.claimGeneration)
     || checkpoint.descriptorVersion !== run.envelope.descriptorVersion
     || checkpoint.contractFingerprint !== run.envelope.contractFingerprint
-    || !retained && checkpoint.implFingerprint !== taskImplFingerprint(contract)
-    || checkpoint.output.schemaHash !== deriveSchemaHash(contract.output, "output")) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    || !retained && !historical && checkpoint.implFingerprint !== taskImplFingerprint(contract)
+    || !historical && checkpoint.output.schemaHash !== deriveSchemaHash(contract.output, "output")) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return checkpoint;
 }
 
@@ -158,9 +159,7 @@ function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, r
   const checkpoint = referenceCheckpoint(repositories, run, "document-rows", ReadCrmDocumentRows, retained);
   if (checkpoint === undefined) return undefined;
   const rows = ReadCrmDocumentRows.output.parse(checkpoint.output.value);
-  const sources = referencesFor(run, ONBOARDING_ROSTER_TYPE_ID).map(reference => ({
-    ...reference, value: RunWorkbookNamedReferenceSchema.parse(reference.value),
-  }));
+  const sources = referencesFor(run, ONBOARDING_ROSTER_TYPE_ID);
   const input = parseCanonicalInputSnapshot(CrmDocDownloadCanonicalInput, run.input.parsed);
   if (canonicalJsonStringify(rows.sourceDigests) !== canonicalJsonStringify(sources.map(source => source.digest))
     || canonicalJsonStringify(rows.people.map(person => person.subject)) !== canonicalJsonStringify(input.people)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
@@ -204,10 +203,21 @@ function worksheetCandidate(sources: BatchRows["sources"], match: Reference["sna
   const source = sources.find(source => source.digest === match.referenceDigest);
   const sheet = source?.value.snapshot.worksheets.find(sheet => sheet.sheetId === match.sheetId);
   if (source === undefined || sheet === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const version = "versionName" in source.value.snapshot ? source.value.snapshot.versionName : undefined;
-  const label = [version, sheet.name, match.rowId].filter(Boolean).join(" · ");
+  const label = `${source.value.snapshot.type.name} · ${sheet.name} · ${match.rowId}`;
   return { referenceDigest: FingerprintSchema.parse(match.referenceDigest), sheetId: match.sheetId, rowId: match.rowId, label,
     values: Object.entries(match.values).map(([fieldId, value]) => ({ fieldId, value })) };
+}
+
+function i9EvidenceMatches(sources: ReturnType<typeof referencesFor>, read: z.output<typeof WorkbookReferenceReadSchema>) {
+  return sources.length === read.sources.length && sources.every(({ digest, value }, index) => {
+    const proof = read.sources[index];
+    const captured = value.snapshot;
+    return proof?.referenceDigest === digest && proof.reference.snapshot.libraryId === captured.libraryId
+      && proof.reference.snapshot.version === captured.version
+      && canonicalJsonStringify(proof.reference.snapshot.worksheets) === canonicalJsonStringify(captured.worksheets)
+      && canonicalJsonStringify(proof.reference.snapshot.type) === canonicalJsonStringify(captured.type)
+      && canonicalJsonStringify(proof.reference.request.fields) === canonicalJsonStringify(value.request.fields);
+  });
 }
 
 export function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
@@ -217,17 +227,16 @@ export function batchReferenceRows(repositories: AuthorityRepositories, run: Run
     if (run.envelope.descriptorVersion < 2) return undefined;
     const checkpoint = referenceCheckpoint(repositories, run, "read-reference", ReadWorkbookReference, retained);
     if (checkpoint === undefined) return undefined;
-    const read = ReadWorkbookReference.output.parse(checkpoint.output.value);
+    const historical = checkpoint.output.schemaHash === HISTORICAL_WORKBOOK_SCHEMA_HASHES.readOutput;
+    const read = WorkbookReferenceReadSchema.parse(historical
+      ? projectHistoricalWorkbookRead(checkpoint.output, run.input.workbookReferences ?? []) : checkpoint.output.value);
     const sources = referencesFor(run, I9_CHECK_REFERENCE.typeId);
     const pending = resolveI9WorksheetRows(read).flatMap(({ key, resolution }) => resolution.state !== "ambiguous" ? []
       : [{ key, reason: "row-ambiguous" as const, title: "Retention roster rows",
         candidates: resolution.rows.map(row => worksheetCandidate(sources, row)) }]);
     if (pending.length === 0) return undefined;
-    const current = sources.map(source => {
-      const retained = readRetainedWorkbookReference(repositories.workbooks, source.bound, { typeId: I9_CHECK_REFERENCE.typeId, keys: read.reference.request.keys });
-      return { referenceDigest: retained.referenceDigest, reference: retained.reference };
-    });
-    if (canonicalJsonStringify(current) !== canonicalJsonStringify(read.sources)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    if (!i9EvidenceMatches(sources, read))
+      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
     return worksheetBatchRows({ typeId: I9_CHECK_REFERENCE.typeId, sources, pending, sourceAttempt: checkpoint.attempt,
       checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)),
       choiceRefusal: (key, candidate) => {

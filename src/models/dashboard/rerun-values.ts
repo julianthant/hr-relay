@@ -49,8 +49,7 @@ export const RerunValuesSnapshotSchema = z.strictObject({
     dryRun: z.boolean(), priority: RunPrioritySchema, browserMode: BrowserPresentationModeSchema.optional(),
   }),
   /** The spreadsheets the source run was started with, one entry per picked worksheet. */
-  spreadsheets: z.array(z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
-    selectedRow: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema }).optional() })).optional(),
+  spreadsheets: z.array(z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema })).optional(),
   steps: z.array(StepCompletionSchema),
   /** Completed steps an interrupted rerun can retain. Delegated results stay bound to their authenticated run. */
   retainedSteps: z.array(z.strictObject({ key: z.string().min(1), repeatable: z.boolean() })).optional(),

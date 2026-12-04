@@ -15,7 +15,6 @@ import { wireError } from "./failure-status.js";
 const WORKBOOK_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
 const LibraryPathSchema = z.strictObject({ libraryId: WorkbookIdSchema });
 const OperationPathSchema = LibraryPathSchema.extend({ operationId: WorkbookIdSchema });
-const VersionPathSchema = LibraryPathSchema.extend({ versionId: WorkbookIdSchema });
 
 export interface WorkbooksRouteDeps {
   readonly workbooks?: Readonly<{ library: WorkbookLibraryService; workflows: readonly WorkbookReferenceWorkflow[];
@@ -95,10 +94,6 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     c.json(encodeSavedWorkbook(service().library.create(decodeEditableWorkbook(request.workbook))), 201)));
   app.get("/api/v1/workbooks/types", etag(), workbookRead(() => service().library.types()));
   app.post("/api/v1/workbooks/types", c => withWorkbookBody(c, WorkbookTypeSchema, request => c.json(service().library.putType(request))));
-  app.get("/api/v1/workbooks/:libraryId/versions/:versionId", c => {
-    const { libraryId, versionId } = workbookPath(VersionPathSchema, c.req);
-    return c.json(service().library.libraryVersion(libraryId, versionId));
-  });
   app.get("/api/v1/workbooks/:libraryId", c => {
     const { libraryId } = workbookPath(LibraryPathSchema, c.req);
     return c.json(encodeSavedWorkbook(service().library.read(libraryId)));

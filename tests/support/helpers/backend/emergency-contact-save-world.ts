@@ -169,7 +169,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
   const member = (recordId: string = approved.record.recordId, sourcePage: number | null = options.sourcePage === undefined ? 2 : options.sourcePage) => ({ ...approved, record: { ...approved.record, recordId }, document: filing.document, sourcePage, onbaseFiling: options.onbaseFiling ?? "file" });
   const run = execution.start(contactSaveMember.descriptor, member(), { dryRun: options.dryRun ?? false,
     ...(reference === undefined ? {} : { workbookReferences: [{ entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: reference.libraryId,
-      versionId: workbooks.libraryVersion(reference.libraryId).version.id, sheetId: "sheet", expectedVersion: workbooks.read(reference.libraryId).version }] }),
+      sheetId: "sheet", expectedVersion: workbooks.read(reference.libraryId).version }] }),
     ...(options.stepOmissions === undefined ? {} : { stepOmissions: options.stepOmissions,
       selectedStepKeys: contactSaveMember.descriptor.timeline.map(step => step.key)
         .filter(key => !options.stepOmissions?.some(omission => omission.step === key)) }) });

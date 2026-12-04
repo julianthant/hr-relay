@@ -24,13 +24,13 @@ export const ROSTER_REFERENCE_STEP = Object.freeze({
         mode: "Read only",
         nodeIds: ["read-reference", "read-reference-conflicts", WORKSHEET_ROW_CHOICE_GATE, "read-requests"],
         lines: [
-          { id: "reference", kind: "read", text: "Read the captured roster version for the approved people.", nodeIds: ["read-reference"] },
-          { id: "captured", kind: "check", text: "Keep the captured spreadsheet version and worksheet rows selected when the run started.", nodeIds: ["read-reference"] },
+          { id: "reference", kind: "read", text: "Read the captured roster for the approved people.", nodeIds: ["read-reference"] },
+          { id: "captured", kind: "check", text: "Check that the selected spreadsheet revision is still current before reading the worksheet rows.", nodeIds: ["read-reference"] },
           { id: "bind", kind: "check", text: "Check the selected worksheet rows and retention evidence before checking each person.", nodeIds: ["read-requests"] }
         ],
         fields: [
-          { id: "version", label: "Reference version", taskFields: [{ nodeId: "read-reference", kind: "output", fieldPath: "reference.snapshot.versionName" }], example: "Fictional retention roster",
-            source: { origin: "Selected reference spreadsheet", detail: "The named version captured when the run starts.", chain: [] } },
+          { id: "version", label: "Reference spreadsheet", taskFields: [{ nodeId: "read-reference", kind: "output", fieldPath: "reference.snapshot.type.name" }], example: "Fictional retention roster",
+            source: { origin: "Selected reference spreadsheet", detail: "The spreadsheet selected when the run starts.", chain: [] } },
           { id: "eid", label: "Employee ID", taskFields: [{ nodeId: "read-requests", kind: "output", fieldPath: "people.eid" }], example: PERSON_LOOKUP_EXAMPLE_EID,
             source: { origin: "Approved PDF records", detail: "Look up each approved Employee ID in the captured roster.",
               read: { stepKey: "documents", page: "I-9 PDFs and approved records", field: "Employee ID" }, chain: [] } },

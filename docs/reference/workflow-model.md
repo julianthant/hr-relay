@@ -71,13 +71,13 @@ Batch members receive the parent's optional picks for their own comparison. Pers
 return the Employee ID to a parent without consuming the picks.
 `defineReferenceCheck` declares the key and spreadsheet field bindings in the workflow kit.
 As soon as the key resolves, `workbooks/read-reference-fields` captures the matching rows from
-each selected worksheet version. Comparisons use that capture for earlier and later fields.
+each selected worksheet at the captured revision. Comparisons use that capture for earlier and later fields.
 Onboarding keys by email and the other checks key by Employee ID. A missing row or key adds a
 Logs note and continues. A mismatch opens a review in both live and dry runs. The review shows
 both values and the sheet and row. Continue applies to the field and sheet for the rest of the run.
 The captured cell values stay in the run's retained checkpoint and the active review.
 
-Start planning takes an explicit entry-scoped Library, named version and worksheet selection.
+Start planning takes an explicit entry-scoped spreadsheet and worksheet selection with the current content revision.
 For keyed reads it derives keys from admitted ingress; the frozen declaration supplies fields,
 key and logical ID. Each selected worksheet must map every required field exactly once. Captured
 references bind canonical input before identity and output planning. Their schema-bound values
@@ -85,9 +85,9 @@ retain exact cells, revision and selected worksheet identity in the confirmation
 native run input. The confirmed Start rechecks the captured source before accepting it.
 [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns explicit saved-row selection and public entry coverage.
 
-The I-9 PDF parent captures Action History's named version with no keys until OCR review supplies
-the approved EIDs. Its run-bound read uses those late keys against the captured immutable version,
-retaining the original version label and worksheet/row coordinates. Confirm lists every PDF and one
+The I-9 PDF parent captures Action History with no keys until OCR review supplies the approved EIDs.
+Its run-bound read checks the captured revision before resolving those keys. It retains the spreadsheet
+name and worksheet and row coordinates. Confirm lists every PDF and one
 results workbook with one row per person after review.
 
 Onboarding maps the exact requested email key and five required fields: `email`, `fullName` (Legal
@@ -135,9 +135,10 @@ branches. Those transactions declare `stop-after-prepare` for dry runs.
 
 `workbooks/read-reference` resolves keys learned during execution through the existing run-bound
 `workbooks.library` provider. The caller supplies only a captured type and lookup keys. Runs checks
-the running claim, envelope and native input, then reads the exact retained named version through
-`libraryVersion`. Captured fields, worksheets and original row matches must still agree with those
-immutable bytes. Missing versions refuse; editable-head changes never replace the selected version.
+the running claim, envelope and native input, then reads the spreadsheet at the captured content
+revision. It refuses a changed revision and checks that the captured fields, worksheet and original
+row matches agree before resolving the additional keys. Historical reference envelopes retain their
+original bytes and are validated against the predecessor grammar.
 
 CRM Document Download keeps a mixed EID/email list in one batch. Verified CRM identities supply
 additional email lookup keys; names and worksheet destinations come only from the retained roster.
@@ -151,9 +152,9 @@ Missing rows remain unavailable; the workflow never substitutes a current-head r
 
 The `workbooks/read-result` task accepts `patch-reference` with a stable run-local write ID and
 explicit field/value entries. Runs derives its target from the captured reference and journals the
-receipt with native run evidence. A revision change or ambiguous/missing key requires a Logs row
-choice. `resolve-workbook-row` binds the original receipt, run version and current workbook revision;
-it rechecks the live key, row, original worksheet membership and cell ownership before applying only
+receipt with native run evidence. Logs only offers a row choice while the captured revision is
+current. `resolve-workbook-row` binds the original receipt, run version and workbook revision.
+It rechecks the live key, row, original worksheet membership and cell ownership before applying only
 the retained operation's values. Operator-owned cells remain protected. Exact command replay uses
 the original operation receipt; it never invents replacement values or retries an HR write.
 

@@ -1,7 +1,6 @@
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { i9CheckStartModule } from "../registered-workflows.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
-import { WorkbookNamedReferenceSnapshotSchema } from "../../../../src/models/dashboard/workbooks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { CHILD_ONLY_WORKFLOW_MODULES, SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -108,22 +107,7 @@ export function createI9CheckStartWorld() {
       : [rosterSheet("history", "Action History", [0, 1])] });
     database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
     library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
-    const referenceChange = async (change: z.infer<typeof WorkbookLibraryChangeSchema>) => {
-      const entry = library.catalog().find(entry => entry.libraryId === saved.libraryId); assert.ok(entry);
-      return library.libraryAction(saved.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision,
-        expectedVersion: entry.version, change }, new AbortController().signal);
-    };
-    const named = await referenceChange({ kind: "create-version", name: "Fall review", from: { kind: "version", versionId: "original" }, useNow: true });
-    const referenceDeclaration = root.descriptor.workbookReference;
-    assert.ok(referenceDeclaration);
-    const sourceSheet = saved.workbook.sheets[0]; assert.ok(sourceSheet);
-    const selectedSource = (sourceLibraryId: string, versionId: string, keys: readonly string[]) => library.snapshot({
-      kind: "selected-source", typeId: referenceDeclaration.id, keyFieldId: referenceDeclaration.keyFieldId,
-      fields: [...root.descriptor.requiredWorkbookFields], writableFields: [...referenceDeclaration.writableFields],
-      mode: referenceDeclaration.mode, keys: [...keys], libraryId: sourceLibraryId, versionId, sheetId: sourceSheet.id,
-      expectedVersion: library.read(sourceLibraryId).version,
-    });
-    const selectedReference = WorkbookNamedReferenceSnapshotSchema.parse(selectedSource(saved.libraryId, named.action.operationId, []));
+    const referenceVersion = library.read(saved.libraryId).version;
     const runWorkbooks = createRunWorkbookService({ database, clock }), readRefusals = new Set<string>();
     const projector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
     const resolve = (id: string) => (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
@@ -183,28 +167,19 @@ export function createI9CheckStartWorld() {
       const extra = library.create({ name: check.name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: check.sheet, width: check.fields.length, hidden: [], headerRow: 1,
         columnBindings: check.fields.map((fieldId, index) => ({ id: `check-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: check.fields.map(value => ({ value })) }, ...check.rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
-      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, versionId: library.libraryVersion(extra.libraryId).version.id,
-        sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
+      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
     });
     const run = canonical.start(root.descriptor, input, { dryRun: options.dryRun ?? false, ...options.selection, workbookReferences: [
-      ...saved.workbook.sheets.map(({ id: sheetId }) => ({ entry: 1, libraryId: saved.libraryId, versionId: selectedReference.versionId,
-        sheetId, expectedVersion: library.read(saved.libraryId).version })), ...checks] });
-    const changeReference = async () => {
-      const current = library.read(saved.libraryId), workbook = structuredClone(current.workbook);
+      ...saved.workbook.sheets.map(({ id: sheetId }) => ({ entry: 1, libraryId: saved.libraryId, sheetId, expectedVersion: referenceVersion })), ...checks] });
+    const changeDefaultReference = () => {
+      const workbook = structuredClone(library.read(saved.libraryId).workbook);
       for (const row of workbook.sheets[0].rows.slice(1)) row.cells[1].value = "999999999";
-      library.save(saved.libraryId, current.version, workbook);
-      await referenceChange({ kind: "rename-version", versionId: named.action.operationId, name: "Renamed later" });
       const other = library.create({ name: "New default", themes: [], hasFormulas: false, sheets: workbook.sheets });
       library.operatorOperation(other.libraryId, "new-default-type", { kind: "metadata", expectedVersion: 1,
         metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
       const type = library.types().find(type => type.id === I9_CHECK_REFERENCE.typeId); assert.ok(type);
       database.authority.workbooks.putType({ ...type, defaultWorkbookId: other.libraryId });
-      const keys = candidates.map(candidate => candidate.emplId);
-      const currentSource = library.catalog().find(entry => entry.libraryId === saved.libraryId); assert.ok(currentSource);
-      const otherSource = library.catalog().find(entry => entry.libraryId === other.libraryId); assert.ok(otherSource);
-      return { master: selectedSource(saved.libraryId, currentSource.state.selectedVersionId, keys),
-        otherSource: selectedSource(other.libraryId, otherSource.state.selectedVersionId, keys),
-        renamed: WorkbookNamedReferenceSnapshotSchema.parse(selectedSource(saved.libraryId, named.action.operationId, keys)) };
+      return other.libraryId;
     };
     const approveNext = () => {
       const child = database.authority.runs.listChildren(run.envelope.runId).find(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate"); assert.ok(child);
@@ -234,6 +209,6 @@ export function createI9CheckStartWorld() {
       return child.envelope.runId;
     };
     return { harness, database, clock, admission, artifacts, canonical, run, input, root, library, referenceId: saved.libraryId,
-      selectedReference, changeReference, readRefusals, approveNext, publishCalls, fieldReads, projections, plan: canonical.plans.at(-1) };
+      referenceVersion, changeDefaultReference, readRefusals, approveNext, publishCalls, fieldReads, projections, plan: canonical.plans.at(-1) };
   } };
 }

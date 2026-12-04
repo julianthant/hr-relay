@@ -174,7 +174,6 @@ field membership and discriminated states. The client checks identity as well as
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Workbook revisions | `queries/workbook-library-queries.ts` | `workbooks.ts`: read-only `GET /api/v1/workbooks/:libraryId/revisions/:version`; exact CAS revision for attachment open/download, independent of named-version history |
 | Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` |
 | Day events | `subscriptions/subscription.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]` |
 
@@ -291,11 +290,9 @@ The workbook catalogue uses the existing client facade for named version create/
 source/type changes and removal. Its catalogue revision and editable workbook revision both bind a
 mutation. The immutable action record supports a read-only result check after a lost response;
 a refresh never resubmits a change. Removing catalogue membership keeps retained snapshot evidence.
-`workbookLibraryVersion` reads exact named bytes independently of the numeric editable revision.
-Reference requests may choose `versionId` or omit it to use the current named version. The retained
-snapshot carries the resolved `versionId` and `versionName`, while `version` remains the current library CAS revision. Row-choice producers
-read named bytes through `WorkbookLibraryRepository.libraryVersion`, preserving selected worksheet
-and row identities even when a run chooses a version other than the one in use.
+Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
+planning. Start confirmation and live row choices check that revision. Old run reference envelopes
+keep their original bytes for historical evidence.
 
 Runs with captured workbook references advertise the lazy `workbook-writes` section. Native receipt
 events order its existing Logs decision rows. Row choices carry the original receipt digest and live
@@ -565,12 +562,12 @@ before the account owner when the active profile changes or the page closes.
 
 `WorkflowStartWire.requiredWorkbookFields` and `workbookReference` declare the required fields,
 logical capture ID, key, mode and writable outputs. The dashboard sends one explicit
-`workbookReferences: [{entry, libraryId, versionId?, sheetId, expectedVersion, selectedRow?}]` selection
+`workbookReferences: [{entry, libraryId, sheetId, expectedVersion, selectedRow?}]` selection
 per entry. The browser cannot supply lookup keys, fields or write authority. Keyed workflows
 declare `referenceKeys(input)`; planning derives the captured request from that callback and the
 frozen static declaration. Each selected worksheet must map every required field exactly once.
 
-`selectedRow` binds to the supplied library, the resolved immutable named version and exactly one derived key.
+`selectedRow` binds to the selected spreadsheet, worksheet and content revision. It must match exactly one derived key.
 The descriptor's `inputRun.workbookRows` must declare that logical capture ID, and its input field must equal
 the derived key. The selected sheet/row pair must occur exactly once among that key's retained matches.
 Expected unavailable selections produce entry refusals. Captured references bind canonical input before

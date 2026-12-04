@@ -266,7 +266,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     for (const request of [
       { ...f.request, submissions: [{ ...f.request.submissions[0], roster: ONBOARDING_INPUT_EXAMPLE.roster }] },
       { ...f.request, workbookReferences: [] },
-      { ...f.request, workbookReferences: [{ ...f.selection, versionId: "missing" }] },
+      { ...f.request, workbookReferences: [{ ...f.selection, expectedVersion: f.selection.expectedVersion + 1 }] },
     ]) assert.equal(f.plan(request).planned.length, 0);
     const wrongType = f.plan({ ...f.request, workbookReferences: [{ ...f.selection, typeId: "general" }] });
     assert.deepEqual(wrongType.planned, []);
@@ -276,8 +276,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     }
     for (const values of [["", null], [4, null], [null, "Lived Name"], ["   ", "Lived Name"]]) {
       f.edit(workbook => { workbook.sheets[0].rows[1].cells = [f.key, ...values, null, null].map(value => ({ value })); });
-      assert.equal(f.plan({ ...f.request, workbookReferences: [{ ...f.selection, expectedVersion: f.library.read(f.id).version,
-        versionId: f.library.libraryVersion(f.id).version.id }] }).planned.length, 0);
+      assert.equal(f.plan({ ...f.request, workbookReferences: [{ ...f.selection, expectedVersion: f.library.read(f.id).version }] }).planned.length, 0);
     }
   });
 
@@ -347,7 +346,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     assert.equal(f.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "parked-gate");
   });
 
-  it("keeps the captured row when only the library type label changes", async () => {
+  it("refuses a stale revision even when only the library type changes", async () => {
     const f = await fixture(), run = f.park(f.start()), command = f.choice(run);
     f.repository.putType({ id: "other-roster", name: "Other roster", keyFieldId: "email",
       fields: [...ONBOARDING_ROSTER_FIELDS], defaultWorkbookId: null });
@@ -357,8 +356,8 @@ describe("Onboarding captured roster admission and row choice", () => {
     assert.equal(receipt.state, "applied"); assert.equal(f.repository.metadata(f.id).typeId, "other-roster");
     const changed = f.library.read(f.id); assert.ok(changed);
     assert.ok(command.type === "resolve-workbook-reference-row");
-    assert.equal(f.kernel.execute({ ...command, target: { ...command.target, workbookVersion: changed.version } }).state, "applied");
-    assert.equal(f.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+    assert.equal(f.kernel.execute({ ...command, target: { ...command.target, workbookVersion: changed.version } }).state, "rejected");
+    assert.equal(f.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "parked-gate");
   });
   it.each(["revision", "key", "sheet", "fields", "names"] as const)("refuses stale %s authority without resuming or writing", async change => {
     const f = await fixture(), run = f.park(f.start()), command = f.choice(run);

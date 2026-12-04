@@ -16,7 +16,7 @@ it("resolves an EID-learned email and mixed batch to only their exact worksheet 
   assert.deepEqual(resolved.map(person => person.resolution.state), ["resolved", "resolved"]);
   assert.deepEqual(resolved.map(person => person.resolution.state === "resolved" ? person.resolution.selected.row : null), [
     { referenceDigest: digest, worksheetId: "july", worksheetName: "July 6", rowId: "row-0", names: { legalName: { firstName: "Legal", lastName: "Fixture", middleName: "" }, livedName: null } },
-    { referenceDigest: digest, worksheetId: "august", worksheetName: "August 2", rowId: "row-1", names: { legalName: { firstName: "Second", lastName: "Fixture", middleName: "" }, livedName: null } },
+    { referenceDigest: digest, worksheetId: "july", worksheetName: "July 6", rowId: "row-1", names: { legalName: { firstName: "Second", lastName: "Fixture", middleName: "" }, livedName: null } },
   ]);
 });
 
@@ -25,7 +25,7 @@ it("collapses agreeing worksheet rows and keeps missing, conflicting or alternat
   assert.deepEqual(rowsOf(missing)[0]?.resolution, { state: "resolve-required", reason: "row-missing", candidates: [] });
   const duplicate = reference(), row = duplicate.snapshot.rows[0]; assert.ok(row?.matches[0]);
   const first = row.matches[0];
-  row.state = "ambiguous"; row.matches.push({ ...first, sheetId: "august", rowId: "duplicate" });
+  row.state = "ambiguous"; row.matches.push({ ...first, sheetId: "july", rowId: "duplicate" });
   const resolved = rowsOf(duplicate)[0]?.resolution;
   assert.equal(resolved?.state, "resolved");
   assert.equal(resolved.selected.row.worksheetId, "july");
@@ -60,7 +60,7 @@ it("binds each downloaded identity to its retained row and refuses swapped PDFs 
     } }],
   })) });
   const value = reference(), first = value.snapshot.rows[0], match = first?.matches[0]; assert.ok(first && match);
-  first.state = "ambiguous"; first.matches.push({ ...match, sheetId: "august", rowId: "operator-choice", values: { ...match.values, firstName: "Other" } });
+  first.state = "ambiguous"; first.matches.push({ ...match, sheetId: "july", rowId: "operator-choice", values: { ...match.values, firstName: "Other" } });
   const rows = CrmDocumentRowsSchema.parse({ referenceDigest: digest, sourceDigests: [digest], state: "resolve-required", people: rowsOf(value) });
   assert.throws(() => bindCrmWorksheetPeople(downloads, rows));
   const choice = CrmDocumentRowChoiceSchema.parse({ ...rows, state: "resolved", decision: "selected", people: rows.people.map(person => {
@@ -70,7 +70,7 @@ it("binds each downloaded identity to its retained row and refuses swapped PDFs 
   }) });
   const people = bindCrmWorksheetPeople(downloads, rows, choice);
   assert.deepEqual(people.map(person => [person.identity.recordId, person.reference.referenceDigest, person.reference.worksheetId, person.reference.rowId]), [
-    ["one", digest, "august", "operator-choice"], ["two", digest, "august", "row-1"],
+    ["one", digest, "july", "operator-choice"], ["two", digest, "july", "row-1"],
   ]);
   assert.throws(() => bindCrmWorksheetPeople({ people: downloads.people.toReversed() }, rows, choice));
   assert.throws(() => bindCrmWorksheetPeople(downloads, rows, { ...choice, referenceDigest: "b".repeat(64), sourceDigests: ["b".repeat(64)] }));
@@ -88,7 +88,7 @@ it("offers a same-email row with a blank first name beside its valid counterpart
     } }],
   })) });
   const value = reference(), first = value.snapshot.rows[0], match = first?.matches[0]; assert.ok(first && match);
-  first.state = "ambiguous"; first.matches.push({ ...match, sheetId: "august", rowId: "blank-name", values: { ...match.values, firstName: null } });
+  first.state = "ambiguous"; first.matches.push({ ...match, sheetId: "july", rowId: "blank-name", values: { ...match.values, firstName: null } });
   const rows = CrmDocumentRowsSchema.parse({ referenceDigest: digest, sourceDigests: [digest], state: "resolve-required", people: rowsOf(value) });
   const pending = rows.people[0]?.resolution; assert.ok(pending?.state === "resolve-required");
   assert.deepEqual(pending.candidates.map(candidate => [candidate.row.rowId, candidate.row.names.legalName.firstName]), [["row-0", "Legal"], ["blank-name", null]]);

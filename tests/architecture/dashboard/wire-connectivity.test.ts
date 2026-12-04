@@ -296,7 +296,7 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
   const record = runRecordOf({ seed: 1 });
   const ocr = runRecordOf({ seed: 1, workflow: "ocr" });
   for (const section of availableSections(true, ocr, trust, undefined, true)) reachable.add(section);
-  const reference = bindRunWorkbookReference({ typeId: "roster", keys: [], fields: [] }, {
+  const reference = bindRunWorkbookReference({ typeId: "roster", libraryId: "roster-workbook", sheetId: "roster-sheet", expectedVersion: 1, keys: [], fields: [] }, {
     libraryId: "roster-workbook", version: 1, worksheets: [{ sheetId: "roster-sheet", name: "Roster" }],
     type: { id: "roster", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null }, rows: [],
   });

@@ -22,7 +22,7 @@ export const CRM_DOCUMENT_REFERENCE_MANUAL: StepManualDeclaration = {
 const group = Object.freeze({
   ...defineWorkflowStep({ key: "reference", label: "Resolve worksheet rows" }), system: "local",
   operatorFields: [
-    { label: "Reference version", sources: [{ nodeId: "workbook-reference", kind: "output", fieldPath: "reference.snapshot.versionName" }] },
+    { label: "Reference spreadsheet", sources: [{ nodeId: "workbook-reference", kind: "output", fieldPath: "reference.snapshot.type.name" }] },
     { label: "Row resolution", sources: [{ nodeId: "document-rows", kind: "output", fieldPath: "people.resolution.state" }] },
     { label: "Worksheet", sources: [{ nodeId: "document-rows", kind: "output", fieldPath: "people.resolution.selected.row.worksheetName" }] },
   ],
@@ -40,12 +40,12 @@ const group = Object.freeze({
         fields: [
           {
             id: "reference-version",
-            operatorField: "Reference version",
+            operatorField: "Reference spreadsheet",
             source: {
               origin: "Saved roster",
               detail: "The exact version captured for this run.",
               chain: [],
-              read: { stepKey: "reference", page: "Saved roster", field: "Reference version" }
+              read: { stepKey: "reference", page: "Saved roster", field: "Reference spreadsheet" }
             }
           },
           {

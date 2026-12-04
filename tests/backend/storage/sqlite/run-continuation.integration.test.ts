@@ -26,7 +26,7 @@ it("offers the dry run's reference checkpoint only for the same captured workboo
   cleanups.push(f.close);
   const typeId = "reference-check";
   const start = (version: number, dryRun: boolean) => {
-    const reference = bindRunWorkbookReference({ libraryId: "roster", typeId, keys: [], fields: ["eid"] }, {
+    const reference = bindRunWorkbookReference({ libraryId: "roster", sheetId: "sheet", expectedVersion: version, typeId, keys: [], fields: ["eid"] }, {
       libraryId: "roster", version, worksheets: [{ sheetId: "sheet", name: "People" }], rows: [],
       type: { id: typeId, name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
     });

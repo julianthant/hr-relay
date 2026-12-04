@@ -4,7 +4,7 @@ import { EditableWorkbookSchema, EditableWorkbookWireSchema, SavedWorkbookSchema
 import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, bindRunWorkbookReference, parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
-import { RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema as HistoricalKeyedSchema, RunWorkbookAllRowsReferenceSchema as HistoricalAllSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks-historical.js";
 import { SchemaBoundCanonicalValueSchema, deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 
 it('admits 250,000 false values in a 500,000-position grid and refuses either limit independently', () => {
@@ -23,58 +23,58 @@ it('admits 250,000 false values in a 500,000-position grid and refuses either li
 });
 
 it("preserves the keyed reference schema hash and reads each active reference by its declared hash", () => {
-  assert.equal(deriveSchemaHash(RunWorkbookReferenceSchema, "output"), "bb13aafcb41e28b291bd51f4b9a803f6fabcbd71a6b92cf2a036a3d0c1cc6bac");
-  assert.equal(deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"), "a6278c40db9223757b28b00d0e975a3bf6f58e2d4444b527a4d2b04e5680d419");
+  assert.equal(deriveSchemaHash(HistoricalKeyedSchema, "output"), "bb13aafcb41e28b291bd51f4b9a803f6fabcbd71a6b92cf2a036a3d0c1cc6bac");
+  assert.equal(deriveSchemaHash(HistoricalAllSchema, "output"), "a6278c40db9223757b28b00d0e975a3bf6f58e2d4444b527a4d2b04e5680d419");
   const snapshot = { libraryId: "library", version: 2, worksheets: [{ sheetId: "people", name: "People" }],
     type: { id: "roster", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: "library" }, rows: [] };
-  const keyed = bindRunWorkbookReference({ typeId: "roster", keys: [], fields: ["eid"] }, snapshot);
-  const all = bindRunWorkbookReference({ mode: "all", typeId: "roster", libraryId: "library", expectedVersion: 2, fields: ["eid"] }, snapshot);
+  const pick = { typeId: "roster", libraryId: "library", sheetId: "people", expectedVersion: 2, fields: ["eid"] };
+  const keyed = bindRunWorkbookReference({ ...pick, keys: [] }, snapshot);
+  const all = bindRunWorkbookReference({ ...pick, mode: "all" }, snapshot);
   assert.equal(keyed.schemaHash, deriveSchemaHash(RunWorkbookReferenceSchema, "output"));
   assert.equal(all.schemaHash, deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"));
   assert.notEqual(keyed.schemaHash, all.schemaHash);
-  assert.deepEqual(parseRunWorkbookReference(keyed), { request: { typeId: "roster", keys: [], fields: ["eid"] }, snapshot });
+  assert.deepEqual(parseRunWorkbookReference(keyed), { request: { ...pick, keys: [] }, snapshot });
   assert.deepEqual(parseRunWorkbookReference(all).snapshot, snapshot);
   assert.throws(() => parseRunWorkbookReference({ ...all, schemaHash: keyed.schemaHash }));
   assert.throws(() => parseRunWorkbookReference({ ...keyed, schemaHash: all.schemaHash }));
 });
-import { WorkbookSelectedRowReferenceRequestSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { WorkbookActiveSelectionSchema } from "../../../src/models/dashboard/workbook-library.js";
 
-it("retains selected physical row authority with explicit library, version and at least one key", () => {
+it("retains selected physical row authority with explicit library, worksheet, content revision and at least one key", () => {
   const selectedRow = { sheetId: "people", rowId: "person" };
-  const request = { typeId: "onboarding-roster", libraryId: "roster", versionId: "saved", selectedRow,
+  const request = { typeId: "onboarding-roster", libraryId: "roster", sheetId: "people", expectedVersion: 1, selectedRow,
     keys: ["hire@example.test"], fields: ["email"] };
-  const snapshot = { libraryId: "roster", version: 1, versionId: "saved", versionName: "Saved",
+  const snapshot = { libraryId: "roster", version: 1,
     worksheets: [{ sheetId: "people", name: "People" }],
     type: { id: "onboarding-roster", name: "Roster", keyFieldId: "email", fields: ["email"], defaultWorkbookId: null },
     rows: [{ key: request.keys[0], state: "matched", matches: [{ ...selectedRow, values: { email: request.keys[0] } }] }] };
-  assert.deepEqual(RunWorkbookSelectedRowReferenceSchema.parse({ request, snapshot }), { request, snapshot });
-  assert.equal(bindRunWorkbookReference(request, snapshot).schemaHash, deriveSchemaHash(RunWorkbookSelectedRowReferenceSchema, "output"));
+  assert.deepEqual(RunWorkbookReferenceSchema.parse({ request, snapshot }), { request, snapshot });
+  assert.equal(bindRunWorkbookReference(request, snapshot).schemaHash, deriveSchemaHash(RunWorkbookReferenceSchema, "output"));
   const { selectedRow: _selection, ...ordinary } = request;
-  assert.equal(bindRunWorkbookReference(ordinary, snapshot).schemaHash, deriveSchemaHash(RunWorkbookNamedReferenceSchema, "output"));
+  assert.equal(bindRunWorkbookReference(ordinary, snapshot).schemaHash, deriveSchemaHash(RunWorkbookReferenceSchema, "output"));
   assert.deepEqual(WorkbookActiveSelectionSchema.parse({ entry: 1,
-    libraryId: request.libraryId, versionId: request.versionId, sheetId: selectedRow.sheetId,
+    libraryId: request.libraryId, sheetId: selectedRow.sheetId,
     expectedVersion: 1, selectedRow }).selectedRow, selectedRow);
-  assert.equal(WorkbookSelectedRowReferenceRequestSchema.safeParse({ ...request, keys: [...request.keys, "other@example.test"] }).success, true);
-  for (const value of [{ ...request, libraryId: undefined }, { ...request, versionId: undefined }, { ...request, keys: [] }]) {
-    assert.equal(WorkbookSelectedRowReferenceRequestSchema.safeParse(value).success, false);
+  assert.equal(RunWorkbookReferenceSchema.shape.request.safeParse({ ...request, keys: [...request.keys, "other@example.test"] }).success, true);
+  for (const value of [{ ...request, libraryId: undefined }, { ...request, expectedVersion: undefined }, { ...request, sheetId: undefined }]) {
+    assert.equal(RunWorkbookReferenceSchema.shape.request.safeParse(value).success, false);
   }
   for (const value of [{ ...request, selectedRow: { ...selectedRow, sheetId: "foreign" } },
     { ...request, selectedRow: { ...selectedRow, rowId: "missing" } }]) {
-    assert.equal(RunWorkbookSelectedRowReferenceSchema.safeParse({ request: value, snapshot }).success, false);
+    assert.equal(RunWorkbookReferenceSchema.safeParse({ request: value, snapshot }).success, false);
   }
-  assert.equal(RunWorkbookSelectedRowReferenceSchema.safeParse({ request, snapshot: { ...snapshot, versionId: "different" } }).success, false);
-  assert.equal(RunWorkbookSelectedRowReferenceSchema.safeParse({ request, snapshot: { ...snapshot,
+  assert.equal(RunWorkbookReferenceSchema.safeParse({ request, snapshot: { ...snapshot, version: 2 } }).success, false);
+  assert.equal(RunWorkbookReferenceSchema.safeParse({ request, snapshot: { ...snapshot,
     rows: [{ ...snapshot.rows[0], state: "ambiguous", matches: [...snapshot.rows[0].matches, ...snapshot.rows[0].matches] }] } }).success, false);
   assert.equal(WorkbookActiveSelectionSchema.safeParse({ entry: 1, selectedRow }).success, false);
   assert.equal(WorkbookActiveSelectionSchema.safeParse({ entry: 1, typeId: request.typeId,
-    libraryId: request.libraryId, versionId: request.versionId, sheetId: selectedRow.sheetId,
+    libraryId: request.libraryId, sheetId: selectedRow.sheetId,
     expectedVersion: 1 }).success, true);
   assert.equal(WorkbookActiveSelectionSchema.safeParse({ entry: 1, keys: request.keys,
-    libraryId: request.libraryId, versionId: request.versionId, sheetId: selectedRow.sheetId,
+    libraryId: request.libraryId, sheetId: selectedRow.sheetId,
     expectedVersion: 1 }).success, false);
   assert.equal(WorkbookActiveSelectionSchema.safeParse({ entry: 1, libraryId: request.libraryId,
-    versionId: request.versionId, sheetId: selectedRow.sheetId }).success, false);
+    sheetId: selectedRow.sheetId }).success, false);
 });
 
 it("retains the exact published selected-row hash even without a selector or version metadata", () => {

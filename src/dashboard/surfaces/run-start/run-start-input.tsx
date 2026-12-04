@@ -18,7 +18,7 @@ import { WORKBOOK_ROW_UNAVAILABLE_TEXT, resolveWorkbookRowSelection } from "./ru
 export function RunStartInput({
   workflow, workflowId, inputRun, pdfSurface, pdfInput, draft: { text, referenceDrafts, referenceSelections, selectedWorkbookRows },
   typedValues, typedInputRef, preview, busy, sending, recovery, update, referencesOnly = false,
-  spreadsheets: { library, selectedWorkflow, workbookCheck, requiredTypes, compatibilityMissing, referenceSources, checkSheets, versionSources },
+  spreadsheets: { library, selectedWorkflow, workbookCheck, requiredTypes, compatibilityMissing, referenceSources, checkSheets, worksheetSources },
   savedRows: { rowCapability, rowLibrary, workbookRows, rowSource, rowSelectionFresh, rowChoices },
 }: {
   workflow: RunStartWorkflow | undefined;
@@ -43,10 +43,10 @@ export function RunStartInput({
   const checkBusy = library.catalogRefreshing || library.compatibility === undefined;
   const checkHandlers = {
     onAdd: (libraryId: string) => { const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
-      if (sheet !== undefined) update(current => launchDraft.pickCheck(current, libraryId, { versionId: sheet.versionId, sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
+      if (sheet !== undefined) update(current => launchDraft.pickCheck(current, libraryId, { sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
-      return pick === undefined ? current : launchDraft.pickCheck(current, libraryId, { versionId: pick.versionId, sheetIds });
+      return pick === undefined ? current : launchDraft.pickCheck(current, libraryId, { sheetIds });
     }),
     onRemove: (libraryId: string) => update(current => launchDraft.removeCheck(current, libraryId)),
   };
@@ -62,22 +62,22 @@ export function RunStartInput({
     if (library.catalogLoading) return referenceLoading();
     return <>{types.map(typeId => {
       const draft = referenceDrafts[typeId];
-      const sheetOptions = versionSources.state === 'ready' ? versionSources.sources : [];
+      const sheetOptions = worksheetSources;
       const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
       const sheets = library.catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned,
         worksheets: referenceSources.filter(source => source.libraryId === entry.libraryId).map(source => source.sheetName) }));
       return <RunSpreadsheets key={typeId} check={check !== undefined && checkSheets.length > 0 ? check : undefined} busy={library.catalogRefreshing || library.compatibility === undefined} locked={referencesLocked} catalogError={library.catalogError}
         onRefresh={() => void library.adapter.refreshCatalog()} inspectWorksheets={referencesOnly}
         reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets, chosenLibraryId: draft?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
-          worksheets: sheetOptions.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })), worksheetsState: versionSources.state, worksheetsError: versionSources.error,
+          worksheets: sheetOptions.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })), worksheetsState: "ready", worksheetsError: null,
           onPick: libraryId => {
             const entry = library.catalog.find(candidate => candidate.libraryId === libraryId);
-            if (entry !== undefined) update(current => launchDraft.pickReference(current, typeId, libraryId, entry.state.selectedVersionId));
+            if (entry !== undefined) update(current => launchDraft.pickReference(current, typeId, libraryId));
           },
           onWorksheets: sheetIds => {
             const sources = sheetOptions.filter(candidate => sheetIds.includes(candidate.sheetId));
             const [source] = sources;
-            if (source !== undefined) update(current => launchDraft.pickWorksheet(current, typeId, { libraryId: source.libraryId, versionId: source.versionId, sheetIds: sources.map(picked => picked.sheetId) }));
+            if (source !== undefined) update(current => launchDraft.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
           },
           onRemove: () => update(current => launchDraft.removeReference(current, typeId)) }} />;
     })}</>;

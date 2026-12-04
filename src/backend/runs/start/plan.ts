@@ -243,7 +243,7 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest, onA
         const capturedSources = new Set<string>();
         const capture = (sheetId: string, request: unknown) => {
           const snapshot = captureReference(request);
-          const identity = JSON.stringify([snapshot.libraryId, snapshot.versionId, sheetId]);
+          const identity = JSON.stringify([snapshot.libraryId, snapshot.version, sheetId]);
           if (capturedSources.has(identity)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
           capturedSources.add(identity);
           return snapshot;
@@ -263,21 +263,21 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest, onA
             keyFieldId: requirement.keyFieldId, fields: planning.requiredWorkbookFields,
             writableFields: requirement.writableFields,
             mode: requirement.mode, keys: "mode" in lookup ? [] : lookup.keys,
-            libraryId: selection.libraryId, versionId: selection.versionId, sheetId: selection.sheetId,
+            libraryId: selection.libraryId, sheetId: selection.sheetId,
             expectedVersion: selection.expectedVersion,
             ...(selection.selectedRow === undefined ? {} : { selectedRow: selection.selectedRow }) });
-          return bindRunWorkbookReference({ ...lookup, libraryId: selection.libraryId, versionId: snapshot.versionId,
-            ...(selection.selectedRow === undefined ? {} : { selectedRow: selection.selectedRow }),
-            ...("mode" in lookup ? { expectedVersion: selection.expectedVersion } : {}) }, snapshot);
+          return bindRunWorkbookReference({ ...lookup, libraryId: selection.libraryId, sheetId: selection.sheetId,
+            expectedVersion: selection.expectedVersion, ...(selection.selectedRow === undefined ? {} : { selectedRow: selection.selectedRow }) }, snapshot);
         });
         if (workbookReferences.length === 0) workbookReferences = undefined;
         checkReferences = checkPicks.map(selection => {
           if (check === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
           const fields = [check.keyFieldId];
           const snapshot = capture(selection.sheetId, { kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId, fields,
-            writableFields: [], mode: "keys", keys: [], libraryId: selection.libraryId, versionId: selection.versionId,
+            writableFields: [], mode: "keys", keys: [], libraryId: selection.libraryId,
             sheetId: selection.sheetId, expectedVersion: selection.expectedVersion });
-          return bindRunWorkbookReference({ typeId: check.id, keys: [], fields, libraryId: selection.libraryId, versionId: snapshot.versionId }, snapshot);
+          return bindRunWorkbookReference({ typeId: check.id, keys: [], fields, libraryId: selection.libraryId,
+            sheetId: selection.sheetId, expectedVersion: selection.expectedVersion }, snapshot);
         });
       } catch (error) {
         if (!(error instanceof WorkbookLibraryError)) throw error;

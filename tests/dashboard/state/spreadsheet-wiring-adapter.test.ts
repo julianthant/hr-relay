@@ -3,7 +3,7 @@ import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import assert from 'node:assert/strict';
 import { describe, it, vi } from 'vitest';
 import { createSpreadsheetWiringAdapter } from '../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
-import { newEditableWorkbook, spreadsheetValuesOnly } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
+import { newEditableWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { closeDraft, editMapping, importWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
 import { datasetOf } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.js';
 import { prepareSpreadsheetColumns } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
@@ -11,7 +11,7 @@ import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../src/dashboard/client/read-deadline.js';
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
-import { SavedWorkbookSchema, encodeEditableWorkbook, encodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
+import { SavedWorkbookSchema, encodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 const book = () => ({ ...newEditableWorkbook(), libraryId: 'saved' });
 const saved = (version = 3, workbook = book()): SavedWorkbook => SavedWorkbookSchema.parse({ libraryId: workbook.libraryId, version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-15T00:00:00Z', workbook });
@@ -24,9 +24,9 @@ function setup() {
     workbookClone: vi.fn<WorkbookLibraryQueries['workbookClone']>(async () => { throw new Error('Unexpected workbookClone call'); }),
     workbookImport: vi.fn<WorkbookLibraryQueries['workbookImport']>(async () => { throw new Error('Unexpected workbookImport call'); }),
     workbookCompatibility: vi.fn<WorkbookLibraryQueries['workbookCompatibility']>(async () => WorkbookCompatibilitySchema.parse({ workflows: [], libraries: [
-      { libraryId: 'saved', versionId: 'original', sheets: [{ sheetId: 'sheet', sheetName: 'People', mappings: [], workflows: [] }] },
+      { libraryId: 'saved', version: 3, sheets: [{ sheetId: 'sheet', sheetName: 'People', mappings: [], workflows: [] }] },
     ] })),
-    workbookList: vi.fn(async () => [summaryOf(saved())]), workbookOpen: vi.fn(async () => saved()), workbookCreate: vi.fn(async (workbook: unknown) => saved(1, { ...workbook as ReturnType<typeof book>, libraryId: 'generated' })), workbookSave: vi.fn(async (_id: string, version: number, workbook: unknown) => saved(version + 1, workbook as ReturnType<typeof book>)), workbookHistory: vi.fn(), workbookCatalog: vi.fn<WorkbookLibraryQueries['workbookCatalog']>(async () => []), workbookTypes: vi.fn<WorkbookLibraryQueries['workbookTypes']>(async () => []), workbookPutType: vi.fn<WorkbookLibraryQueries['workbookPutType']>(), workbookLibraryVersion: vi.fn<WorkbookLibraryQueries['workbookLibraryVersion']>(), workbookLibraryAction: vi.fn<WorkbookLibraryQueries['workbookLibraryAction']>(), workbookLibraryActionStatus: vi.fn<WorkbookLibraryQueries['workbookLibraryActionStatus']>(), workbookCopyMapping: vi.fn<WorkbookLibraryQueries['workbookCopyMapping']>() } satisfies WorkbookLibraryQueries;
+    workbookList: vi.fn(async () => [summaryOf(saved())]), workbookOpen: vi.fn(async () => saved()), workbookCreate: vi.fn(async (workbook: unknown) => saved(1, { ...workbook as ReturnType<typeof book>, libraryId: 'generated' })), workbookSave: vi.fn(async (_id: string, version: number, workbook: unknown) => saved(version + 1, workbook as ReturnType<typeof book>)), workbookHistory: vi.fn(), workbookCatalog: vi.fn<WorkbookLibraryQueries['workbookCatalog']>(async () => []), workbookTypes: vi.fn<WorkbookLibraryQueries['workbookTypes']>(async () => []), workbookPutType: vi.fn<WorkbookLibraryQueries['workbookPutType']>(), workbookLibraryAction: vi.fn<WorkbookLibraryQueries['workbookLibraryAction']>(), workbookLibraryActionStatus: vi.fn<WorkbookLibraryQueries['workbookLibraryActionStatus']>(), workbookCopyMapping: vi.fn<WorkbookLibraryQueries['workbookCopyMapping']>() } satisfies WorkbookLibraryQueries;
   return { client, adapter: createSpreadsheetWiringAdapter(client) };
 }
 describe('served workbook authority', () => {
@@ -258,7 +258,7 @@ describe('named library actions', () => {
     const workflow = { id: 'onboarding', label: 'Onboarding', requiredWorkbookFields: ['eid'],
       workbookReference: { id: 'roster', keyFieldId: 'eid', mode: 'keys' as const, writableFields: [] } };
     const projection = (fieldId: string | undefined) => projectWorkbookCompatibility([workflow], [{ libraryId: file.libraryId,
-      versionId: file.state.selectedVersionId, origin: { kind: 'local' }, removed: false,
+      version: file.version, origin: { kind: 'local' }, removed: false,
       sheets: [{ id: 'sheet', name: 'People', mappings: fieldId === undefined ? [] : [{ fieldId, column: 0, basis: 'manual' as const }] }] }]);
     client.workbookCatalog.mockResolvedValue([file]);
     client.workbookCompatibility.mockResolvedValueOnce(projection(undefined)).mockResolvedValueOnce(projection('eid')).mockResolvedValueOnce(projection(undefined));
@@ -286,28 +286,6 @@ describe('named library actions', () => {
     type: { id: 'roster', name: 'Roster', fields: ['eid'], keyFieldId: 'eid', defaultWorkbookId: null },
     state: { libraryId: 'saved', revision: 1, selectedVersionId: 'original', removed: false, pinned: false, tags: [], origin: { kind: 'local' },
       versions: [{ id: 'original', name: 'Original', snapshotId: 'original', version: 3, savedAt: '2026-11-01T00:00:00Z', source: 'import' }] } });
-  it('saves a dirty values-only draft once and confirms only its exact named snapshot after response loss', async () => {
-    const { client, adapter } = setup(), file = entry(), document = spreadsheetValuesOnly(book());
-    client.workbookCatalog.mockResolvedValue([file]); client.workbookTypes.mockResolvedValue([file.type]);
-    await adapter.list(); await adapter.refreshCatalog(); await adapter.open('saved'); adapter.change('saved', document, true);
-    client.workbookLibraryAction.mockRejectedValue(new Error('lost response')); client.workbookLibraryActionStatus.mockResolvedValue({ state: 'absent' });
-    assert.equal((await adapter.saveValuesVersion('saved', 'Edited values', document)).state, 'uncertain');
-    assert.equal((await adapter.saveValuesVersion('saved', 'Other name', document)).state, 'refused');
-    assert.equal((await adapter.saveValuesVersion('saved', 'Edited values', document)).state, 'uncertain');
-    const action = client.workbookLibraryAction.mock.calls[0][1];
-    assert.deepEqual(action.change, { kind: 'create-version', name: 'Edited values', from: { kind: 'values', workbook: encodeEditableWorkbook(document) }, useNow: false });
-    const version = { ...file.state.versions[0], id: action.operationId, snapshotId: action.operationId, name: 'Edited values' };
-    const result = { ...file.state, revision: 2, versions: [...file.state.versions, version] };
-    client.workbookCatalog.mockResolvedValue([{ ...file, state: result }]);
-    client.workbookLibraryActionStatus.mockResolvedValue({ state: 'recorded', record: { libraryId: 'saved', action, at: version.savedAt, result } });
-    client.workbookLibraryVersion.mockResolvedValue({ libraryId: 'saved', version, workbook: encodeEditableWorkbook({ ...document, name: 'Wrong.xlsx' }) });
-    assert.equal((await adapter.saveValuesVersion('saved', 'Edited values', document)).state, 'uncertain');
-    client.workbookLibraryVersion.mockResolvedValue({ libraryId: 'saved', version, workbook: encodeEditableWorkbook(document) });
-    assert.equal((await adapter.saveValuesVersion('saved', 'Edited values', document)).state, 'confirmed');
-    assert.equal(client.workbookLibraryAction.mock.calls.length, 1); assert.equal(client.workbookSave.mock.calls.length, 0);
-    assert.equal(adapter.draft('saved')?.document, document); assert(adapter.draft('saved')?.dirty);
-    assert.equal(adapter.snapshot().catalog[0].state.selectedVersionId, 'original');
-  });
   it('keeps a retired action unavailable without posting it again', async () => {
     const { client, adapter } = setup(), file = entry();
     client.workbookCatalog.mockResolvedValue([file]); client.workbookTypes.mockResolvedValue([file.type]);

@@ -1,3 +1,4 @@
+import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
@@ -6,11 +7,10 @@ import { afterEach, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
-import { WorkbookLibraryEntrySchema, WorkbookLibraryVersionViewSchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
-import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { RunStartDialog, type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -39,7 +39,8 @@ const entry = WorkbookLibraryEntrySchema.parse({ libraryId: "roster", name: "Ros
   worksheets: [{ id: "first", name: "First" }, { id: "second", name: "Second" }], metadata: { typeId: "onboarding-roster", sharePoint: null },
   type: { id: "onboarding-roster", name: "Roster", keyFieldId: "email", fields: ["email"], defaultWorkbookId: "roster" },
   state: { libraryId: "roster", revision: 1, selectedVersionId: "version", removed: false, pinned: false, tags: [], origin: { kind: "local" }, versions: [{ id: "version", name: "Reviewed", snapshotId: "snapshot", version: 1, savedAt: "2026-11-01T00:00:00Z", source: "operator" }] } });
-const versionView = WorkbookLibraryVersionViewSchema.parse({ libraryId: entry.libraryId, version: entry.state.versions[0], workbook: {
+const currentWorkbook = SavedWorkbookSchema.parse({ libraryId: entry.libraryId, version: entry.version,
+  createdAt: entry.updatedAt, savedAt: entry.updatedAt, workbook: {
   name: "Roster", libraryId: entry.libraryId, themes: [], hasFormulas: false,
   sheets: entry.worksheets.map(sheet => ({ ...sheet, width: descriptor.requiredWorkbookFields.length, hidden: [],
     columnBindings: descriptor.requiredWorkbookFields.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
@@ -47,11 +48,11 @@ const versionView = WorkbookLibraryVersionViewSchema.parse({ libraryId: entry.li
       ...["same-row", "next-row"].map(id => ({ id, cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === 'email' ? 'duplicate@example.test' : '' })) }))],
   })),
 } });
-const compatibility = projectWorkbookCompatibility([descriptor], [{ libraryId: entry.libraryId, versionId: 'version', origin: { kind: 'local' }, removed: false,
-  sheets: versionView.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
+const compatibility = projectWorkbookCompatibility([descriptor], [{ libraryId: entry.libraryId, version: entry.version, origin: { kind: 'local' }, removed: false,
+  sheets: currentWorkbook.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
     mappings: (sheet.columnBindings ?? []).map((binding, column) => ({ fieldId: binding.fieldId!, column, basis: 'manual' as const })) })) }]);
 const libraryReads = { workbookList: async () => [], workbookCatalog: async () => [entry], workbookCompatibility: async () => compatibility,
-  workbookTypes: async () => [entry.type], workbookLibraryVersion: async () => versionView };
+  workbookTypes: async () => [entry.type], workbookOpen: async () => currentWorkbook };
 const checkboxRows = () => [...document.querySelectorAll<HTMLButtonElement>('table[aria-label="Saved spreadsheet rows"] button[role="checkbox"]')];
 async function mode(value: string) { const radio = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`); assert.ok(radio); await act(async () => radio.click()); }
 async function select(index: number) { const checkbox = checkboxRows()[index]; assert.ok(checkbox); await act(async () => checkbox.click()); }
@@ -60,7 +61,7 @@ function proposal(request: StartPlanRequest, partial = false) {
   return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptorId, priority: request.priority,
     ...(request.rerunSource ? { rerun: { source: request.rerunSource, warnings: [], warningDigest: h.HASH, acknowledgment: request.warningAcknowledgment } } : {}),
     planned: request.submissions.flatMap((_, index) => partial && index === 1 ? [] : [{ logicalKey: `entry-${index}`, title: `Row ${index + 1}`, matchKey: `row-${index}`,
-      workbookReferences: (request.workbookReferences ?? []).filter(reference => reference.entry === index + 1).map(reference => ({ libraryId: reference.libraryId, version: 1, versionId: reference.versionId, versionName: "Reviewed", worksheets: entry.worksheets.filter(sheet => sheet.id === reference.sheetId).map(sheet => ({ sheetId: sheet.id, name: sheet.name })), type: entry.type,
+      workbookReferences: (request.workbookReferences ?? []).filter(reference => reference.entry === index + 1).map(reference => ({ libraryId: reference.libraryId, version: reference.expectedVersion, worksheets: entry.worksheets.filter(sheet => sheet.id === reference.sheetId).map(sheet => ({ sheetId: sheet.id, name: sheet.name })), type: entry.type,
         ...(reference.selectedRow ? { selectedRow: reference.selectedRow } : {}) })),
     }]), refused: partial ? [{ entry: 2, code: "active-run-exists", message: "Duplicate email refused" }] : [],
   });
@@ -133,8 +134,8 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   assert.equal(dialog.text().includes("Reference spreadsheet"), false, "row-source reference controls are only in Input");
   await dialog.press("Start live run"); assert.ok(planned);
   assert.deepEqual(planned.submissions, [{ email: "duplicate@example.test", mode: "rehire" }, { email: "duplicate@example.test", mode: "rehire" }]);
-  assert.deepEqual(planned.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.versionId, reference.selectedRow]), [
-    [1, "roster", "version", { sheetId: "first", rowId: "same-row" }], [2, "roster", "version", { sheetId: "first", rowId: "next-row" }],
+  assert.deepEqual(planned.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.expectedVersion, reference.selectedRow]), [
+    [1, "roster", 1, { sheetId: "first", rowId: "same-row" }], [2, "roster", 1, { sheetId: "first", rowId: "next-row" }],
   ]);
   assert.match(dialog.text(), /First · Row 3: duplicate@example\.test already has a run in progress\./u);
   assert.doesNotMatch(dialog.text(), /Duplicate email refused/u, "the refusal notice is one plain sentence, never the server text");
@@ -170,13 +171,12 @@ function rerunSnapshot(several = false) {
   const source = RerunValuesRequestSchema.parse({ runId: "22222222-2222-4222-8222-222222222222", expectedVersion: 3 });
   const snapshot = RerunValuesSnapshotSchema.parse({ source: { runId: source.runId, version: source.expectedVersion, workflow: rerunDescriptor.id,
     descriptorVersion: rerunDescriptor.version, contractFingerprint: rerunDescriptor.contractFingerprint, outcome: "failed", dryRun: false, priority: "interactive", browserMode: "headless" }, sourceInput: { state: "available", value: { email: "source@example.test", mode: "rehire" } },
-    spreadsheets: (several ? ["first", "second"] : ["first"]).map(sheetId => ({ typeId: workflow.workbookReference?.id, libraryId: entry.libraryId, versionId: "version", sheetId,
-      ...(sheetId === (several ? "second" : "first") ? { selectedRow: { sheetId, rowId: "row-2" } } : {}) })),
+    spreadsheets: (several ? ["first", "second"] : ["first"]).map(sheetId => ({ typeId: workflow.workbookReference?.id, libraryId: entry.libraryId, sheetId })),
     steps: rerunDescriptor.timeline.map(step => ({ key: step.key, state: "unfinished", nodes: step.nodes.map(node => ({ nodeId: node.id, state: "unfinished", reason: "not-recorded" })) })), values: [], transactions: [] });
   return { source, snapshot };
 }
 
-it("reruns the original person and mode with both saved worksheets and the picked row on its own sheet", async () => {
+it("reruns the original person and mode with both saved worksheets at the current revision", async () => {
   const { source, snapshot } = rerunSnapshot(true);
   let planned: StartPlanRequest | undefined;
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, rerunValues: async () => ({ state: "available", snapshot }),
@@ -194,39 +194,40 @@ it("reruns the original person and mode with both saved worksheets and the picke
   await dialog.press("2 Start"); await dialog.press("Start live run"); assert.ok(planned);
   assert.deepEqual(planned.submissions, [{ email: "source@example.test", mode: "rehire" }]);
   assert.deepEqual(planned.workbookReferences, [
-    { entry: 1, libraryId: entry.libraryId, versionId: "version", sheetId: "first", expectedVersion: 1 },
-    { entry: 1, libraryId: entry.libraryId, versionId: "version", sheetId: "second", expectedVersion: 1, selectedRow: { sheetId: "second", rowId: "row-2" } },
+    { entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 1 },
+    { entry: 1, libraryId: entry.libraryId, sheetId: "second", expectedVersion: 1 },
   ]);
 });
 
-it("refuses a rerun whose saved spreadsheet version is no longer the active one, never moving its row to another version", async () => {
+it("preselects the historical worksheet and plans the revised content only on confirmation", async () => {
   const { source, snapshot } = rerunSnapshot();
-  const moved = WorkbookLibraryEntrySchema.parse({ ...entry, version: 2, state: { ...entry.state, selectedVersionId: "edited", versions: [...entry.state.versions, { ...entry.state.versions[0], id: "edited", name: "Edited", snapshotId: "edited-snapshot", version: 2 }] } });
-  const reads: string[] = [];
+  const moved = WorkbookLibraryEntrySchema.parse({ ...entry, version: 2 });
+  const movedCompatibility = projectWorkbookCompatibility([descriptor], compatibility.libraries.map(({ libraryId, sheets }) => ({
+    libraryId, version: moved.version, origin: { kind: "local" as const }, removed: false,
+    sheets: sheets.map(sheet => ({ id: sheet.sheetId, name: sheet.sheetName, mappings: sheet.mappings })),
+  })));
+  let planned: StartPlanRequest | undefined;
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [moved],
-    workbookCompatibility: async () => projectWorkbookCompatibility([descriptor], [{ libraryId: entry.libraryId, versionId: "edited", origin: { kind: "local" }, removed: false,
-      sheets: versionView.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name, mappings: (sheet.columnBindings ?? []).map((binding, column) => ({ fieldId: binding.fieldId!, column, basis: "manual" as const })) })) }]),
-    workbookLibraryVersion: async (_libraryId, versionId) => { reads.push(versionId); return versionView; },
-    rerunValues: async () => ({ state: "available", snapshot }),
+    workbookCompatibility: async () => movedCompatibility, rerunValues: async () => ({ state: "available", snapshot }),
     previewRerunWarnings: async input => RerunWarningWireSchema.parse({ workflowId: descriptor.id, rerun: { source: RerunWarningRequestSchema.parse(input).source, warnings: [], warningDigest: h.HASH } }),
-    submitStartPlan: async () => { throw new Error("a stale spreadsheet version must not reach planning"); },
+    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return proposal(planned); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
   await h.settle();
-  await dialog.press("Next"); await dialog.press("Start live run");
-  assert.deepEqual([...new Set(reads)], ["version"], "the original version is the one read");
-  assert.ok(dialog.text().includes(ERROR_CATALOG.WORKBOOK_INVALID.text), dialog.text());
+  assert.equal(planned, undefined);
+  await dialog.press("2 Start"); await dialog.press("Start live run");
+  assert.deepEqual(planned?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
 it("keeps earlier selected rows visible and disabled after changing spreadsheets until explicitly cleared", async () => {
   const alternative = WorkbookLibraryEntrySchema.parse({ ...entry, libraryId: "alternate", name: "Alternate",
     state: { ...entry.state, libraryId: "alternate" } });
   const workbookCompatibility = projectWorkbookCompatibility([descriptor], compatibility.libraries.flatMap(source =>
-    [source.libraryId, alternative.libraryId].map(libraryId => ({ libraryId, versionId: source.versionId,
+    [source.libraryId, alternative.libraryId].map(libraryId => ({ libraryId, version: source.version,
       origin: { kind: "local" as const }, removed: false,
       sheets: source.sheets.map(sheet => ({ id: sheet.sheetId, name: sheet.sheetName, mappings: sheet.mappings })) }))));
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [entry, alternative],
-    workbookCompatibility: async () => workbookCompatibility, workbookLibraryVersion: async libraryId =>
-      WorkbookLibraryVersionViewSchema.parse({ ...versionView, libraryId, workbook: { ...versionView.workbook, libraryId } }),
+    workbookCompatibility: async () => workbookCompatibility, workbookOpen: async libraryId =>
+      SavedWorkbookSchema.parse({ ...currentWorkbook, libraryId, workbook: { ...currentWorkbook.workbook, libraryId } }),
   }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await h.settle(); await chooseCurrent(); await select(0); await mode("new-hire");
   await dialog.press("Remove Roster");

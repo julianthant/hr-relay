@@ -1,3 +1,4 @@
+import { HistoricalCapturedWorkbookWriteSourceSchema } from '../../../../src/models/dashboard/workbooks-historical.js';
 import { applyOlderBuildStatements } from '../../../support/fixtures/storage/older-build-authority.js';
 import { installRetainedMergeFixture } from '../../../support/fixtures/storage/retained-workbook-merge.js';
 import { withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
@@ -9,7 +10,7 @@ import { SQLITE_MIGRATIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableName
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { nativeOrdinaryRecordFromRow } from '../../../../src/backend/storage/sqlite/native-record-row.js';
 import { WorkflowWorkbookSelectionRecordSchema } from '../../../../src/models/dashboard/workbook-library.js';
-import { SavedWorkbookSchema, CapturedWorkbookWriteSourceSchema, WorkbookOperationSchema } from '../../../../src/models/dashboard/workbooks.js';
+import { SavedWorkbookSchema, WorkbookOperationSchema } from '../../../../src/models/dashboard/workbooks.js';
 import { canonicalJsonStringify } from '../../../../src/rules/validation/canonical-json.js';
 import { WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from '../../../support/fixtures/phase1c-contract-fixtures.js';
 import { WriteIntentRecordSchema, WriteAttemptRecordSchema } from '../../../../src/rules/write-safety/write-safety.js';
@@ -199,7 +200,7 @@ it('applies captured write authority to a General workbook and replays its histo
   try {
     capturedSource(f);
     const operation = capturedPatch();
-    expect(CapturedWorkbookWriteSourceSchema.parse(operation.source)).toEqual(operation.source);
+    expect(HistoricalCapturedWorkbookWriteSourceSchema.parse(operation.source)).toEqual(operation.source);
     expect(WorkbookOperationSchema.parse(operation)).toEqual(operation);
     const first = f.repository.operation('library', operation);
     expect(first.state).toBe('applied');

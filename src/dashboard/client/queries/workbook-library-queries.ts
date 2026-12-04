@@ -11,7 +11,7 @@ import { schemaError } from "../errors.js";
 import type { DashboardTransport } from "../transport.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { EditableWorkbook } from "../../../rules/spreadsheets/workbook-io.js";
-import { WorkbookCloneRequestSchema, WorkbookLibraryImportRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId, WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionResultSchema, WorkbookLibraryActionStatusSchema, WorkbookLibraryVersionViewSchema,
+import { WorkbookCloneRequestSchema, WorkbookLibraryImportRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId, WorkbookCompatibilitySchema, WorkbookLibraryCatalogSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionResultSchema, WorkbookLibraryActionStatusSchema,
   type WorkbookLibraryEntry, type WorkbookLibraryAction, type WorkbookLibraryActionResult } from "../../../models/dashboard/workbook-library.js";
 
 type WorkbookImport = (Omit<z.input<typeof WorkbookLocalImportRequestSchema>, 'workbook'> & { workbook: EditableWorkbook })
@@ -25,7 +25,6 @@ export interface WorkbookLibraryQueries {
   workbookTypes(): Promise<readonly z.infer<typeof WorkbookTypeSchema>[]>;
   workbookPutType(type: z.infer<typeof WorkbookTypeSchema>): Promise<z.infer<typeof WorkbookTypeSchema>>;
 
-  workbookLibraryVersion(libraryId: string, versionId: string): Promise<z.infer<typeof WorkbookLibraryVersionViewSchema>>;
   workbookLibraryAction(libraryId: string, action: WorkbookLibraryAction): Promise<WorkbookLibraryActionResult>;
   workbookLibraryActionStatus(libraryId: string, operationId: string): Promise<z.infer<typeof WorkbookLibraryActionStatusSchema>>;
   workbookList(): Promise<readonly WorkbookSummary[]>;
@@ -66,12 +65,6 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
       const saved = parseOrThrow(WorkbookTypeSchema, path, await transport.requestJson(path, { method: 'POST', body: JSON.stringify(type) }));
       if (canonicalContent(saved) !== canonicalContent(type)) throw schemaError(path, 'workbook type acknowledgment differs from request');
       return saved;
-    },
-    async workbookLibraryVersion(libraryId: string, versionId: string) {
-      const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/versions/${encodeURIComponent(versionId)}`;
-      const view = parseOrThrow(WorkbookLibraryVersionViewSchema, path, await transport.requestJson(path));
-      if (view.libraryId !== libraryId || view.version.id !== versionId) throw schemaError(path, 'named version identity mismatch');
-      return view;
     },
     async workbookClone(libraryId: string, value: z.infer<typeof WorkbookCloneRequestSchema>) {
       const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/clone`;

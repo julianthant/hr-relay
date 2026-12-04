@@ -3,7 +3,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context.js';
-import { encodeEditableWorkbook, type SavedWorkbook, type WorkbookSummary, type WorkbookType } from '../../models/dashboard/workbooks.js';
+import { type SavedWorkbook, type WorkbookSummary, type WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibraryAction, WorkbookLibraryActionResult } from '../../models/dashboard/workbook-library.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
 import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
@@ -13,7 +13,7 @@ import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { NOT_MAPPED, spreadsheetEditorField, type RegisteredSpreadsheet } from '../surfaces/spreadsheets/spreadsheet-fields-model.js';
 
 type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping' | 'workbookHistory'
-  | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookLibraryVersion' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
+  | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
 export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
 type Snapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; error: string;
   catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string; catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean; pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
@@ -21,7 +21,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 function assertCatalogCompatibility(catalog: readonly WorkbookLibraryEntry[], compatibility: WorkbookCompatibility): void {
   const local = catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed);
   if (compatibility.libraries.length !== local.length || compatibility.libraries.some(library =>
-    local.find(entry => entry.libraryId === library.libraryId)?.state.selectedVersionId !== library.versionId))
+    local.find(entry => entry.libraryId === library.libraryId)?.version !== library.version))
     throw new Error('WORKBOOK_COMPATIBILITY_CATALOG_MISMATCH');
 }
 function libraryRow(id: string, document: EditableWorkbook, addedAt?: string, version?: number): RegisteredSpreadsheet {
@@ -165,10 +165,6 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
           record = status.record;
         }
         if (record.libraryId !== libraryId || canonicalJsonStringify(record.action) !== canonicalJsonStringify(action)) return { state: 'uncertain', message: 'The library result does not match the retained change.' };
-        if (action.change.kind === 'create-version' && action.change.from.kind === 'values') {
-          const saved = await client.workbookLibraryVersion(libraryId, action.operationId);
-          if (saved.version.id !== action.operationId || saved.libraryId !== libraryId || canonicalJsonStringify(saved.workbook) !== canonicalJsonStringify(action.change.from.workbook)) return { state: 'uncertain', message: 'The values-only version readback does not match the saved draft.' };
-        }
         const refreshed = authority === readAuthority ? await refreshCatalog() : undefined;
         if (refreshed === undefined || authority !== readAuthority) return { state: 'uncertain', message: 'Library changed. Reload it to see the result.' };
         if (refreshed.state === 'failed') throw refreshed.error;
@@ -221,16 +217,6 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
     cloneLibrary(libraryId: string, request: Parameters<WorkbookLibraryQueries['workbookClone']>[1]) { return adapter.addLibrary(() => client.workbookClone(libraryId, request)); },
     importSharePoint(request: Extract<Parameters<WorkbookLibraryQueries['workbookImport']>[0], { source: 'sharepoint' }>) { return adapter.addLibrary(() => client.workbookImport(request)); },
     importLocal(importId: string, workbook: EditableWorkbook, tags: readonly string[]) { return adapter.addLibrary(() => client.workbookImport({ importId, workbook, tags: [...tags] })); },
-    async saveValuesVersion(id: string, name: string, document: EditableWorkbook): Promise<LibraryChangeResult> {
-      const draft = drafts.get(keyFor(id)), libraryId = draft?.opened?.libraryId;
-      if (!libraryId || draftHoldsSave(draft)) return { state: 'refused', message: 'Check the current save result before saving a new version.' };
-      const pending = libraryIntents.get(libraryId);
-      if (pending) return pending.change.kind === 'create-version' && pending.change.from.kind === 'values' && pending.change.name === name
-        ? adapter.settleLibrary(libraryId) : { state: 'refused', message: 'Check the pending library change before saving a new version.' };
-      const entry = snapshot.catalog.find(entry => entry.libraryId === libraryId);
-      if (!entry || entry.version !== draft.opened?.version) return { state: 'refused', message: 'Refresh the library before saving a new version.' };
-      return adapter.changeLibrary(entry, { kind: 'create-version', name, from: { kind: 'values', workbook: encodeEditableWorkbook(document) }, useNow: false });
-    },
     list(): Promise<void> {
       if (pendingList !== undefined) return pendingList;
       const listingNow = (async () => {
@@ -265,9 +251,6 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       return client.workbookHistory(libraryId);
     },
     async readVersion(libraryId: string, version: number) { const saved = await client.workbookOpen(libraryId); if (saved.version !== version) throw new Error('SPREADSHEET_CHANGED_SINCE_SAVED'); return saved; },
-    async readNamedVersion(libraryId: string, versionId: string) {
-      return client.workbookLibraryVersion(libraryId, versionId);
-    },
     markRegistered(id: string, version: number, status: "Attached" | "Generated" | "Updated") {
       const key = keyFor(id), draft = drafts.get(key);
       if (!draft || draft.opened?.version !== version || draft.dirty) throw new Error("SPREADSHEET_REGISTRATION_UNCONFIRMED");

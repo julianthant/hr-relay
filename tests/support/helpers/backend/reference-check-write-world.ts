@@ -69,8 +69,7 @@ export function createReferenceCheckWriteWorld() {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
-      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: saved.libraryId, versionId: library.libraryVersion(saved.libraryId).version.id,
-        sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
+      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: saved.libraryId, sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
     };
     const start = (input: unknown, picks: readonly z.infer<typeof WorkbookActiveSelectionSchema>[], dryRun = false,
       extra: Readonly<Pick<Parameters<typeof execution.start>[2], "stepOmissions" | "selectedStepKeys" | "protectedSubmissionBindings">

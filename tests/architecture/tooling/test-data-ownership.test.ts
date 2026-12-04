@@ -565,7 +565,7 @@ describe("test-data ownership", () => {
     for (const [name, entry] of Object.entries(example.inputs)) {
       if (name === "onboardingCanaryRosterRow") {
         assert.ok(typeof entry.value === "object");
-        assert.deepEqual(Object.keys(entry.value).sort(), ["libraryId", "rowId", "sheetId", "versionId"]);
+        assert.deepEqual(Object.keys(entry.value).sort(), ["expectedVersion", "libraryId", "rowId", "sheetId"]);
         for (const value of Object.values(entry.value)) assert.match(value, /^<[^<>]+>$/u);
       } else {
         assert.ok(typeof entry.value === "string");

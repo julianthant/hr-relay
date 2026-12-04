@@ -1,3 +1,4 @@
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../../src/models/dashboard/workbooks-historical.js";
 import { DatabaseSync } from 'node:sqlite';
 import { createWorkbookLibraryRepository } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../../src/backend/storage/sqlite/workbook-migrations.js';
@@ -18,7 +19,7 @@ import { DashboardClientError } from '../../../../../src/dashboard/client/errors
 
 import assert from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vitest";
-import { WorkbookImportResultSchema, bindRunWorkbookReference, encodeEditableWorkbook, decodeSavedWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { WorkbookImportResultSchema, encodeEditableWorkbook, decodeSavedWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
 import { RunRecordSchema } from '../../../../../src/models/run/record.js';
 import { derivePlannedInputFingerprint } from '../../../../../src/models/run/start-plan.js';
 import { deriveSchemaHash } from '../../../../../src/models/validation/schema-bound-value.js';
@@ -30,7 +31,7 @@ import { sha256Hex } from '../../../../../src/rules/validation/sha256.js';
 import { QUEUED_RUN, START_PLAN } from '../../../../support/fixtures/phase1f-run-fixtures.js';
 import { HASH_B } from '../../../../support/fixtures/phase1c-contract-fixtures.js';
 import { testRunService } from '../../../../support/fixtures/run-lifecycle-fixtures.js';
-import { WorkbookLibraryActionStatusSchema, WorkbookLibraryCatalogSchema, WorkbookLibraryVersionViewSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryActionStatusSchema, WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { assertHttpFaultOnly,faultAuthoritySnapshot,disposeHttpRouteHarness, foreignOriginCases, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 
 afterEach(disposeHttpRouteHarness);
@@ -368,9 +369,7 @@ it('serves persisted types and manual named versions, refusing forged sources an
   ]);
   assert.equal((await post(request)).status, 200);
   assert.deepEqual(await catalog(), after);
-  const view = await h.app.request(`${path}/versions/${encodeURIComponent(request.operationId)}`);
-  assert.equal(view.status, 200);
-  assert.equal(WorkbookLibraryVersionViewSchema.parse(await view.json()).version.name, 'Reviewed');
+  assert.equal((await h.app.request(`${path}/versions/${encodeURIComponent(request.operationId)}`)).status, 404);
   for (const forged of [{ ...request, source: { kind: 'run', runId: 'foreign' } }, { ...request, at: '2099-01-01T00:00:00.000Z' }, { ...request, operationId: 'run', change: { kind: 'patch', key: '001', values: { 'roster.notes': 'forged' } } }])
     assert.equal((await post(forged)).status, 400);
   const sync = await post({ operationId: 'sync', expectedVersion: first.version, expectedRevision: after.state.revision, change: { kind: 'sync' } });
@@ -394,8 +393,7 @@ it('serves persisted types and manual named versions, refusing forged sources an
   assert.equal(inUse.status, 409);
   assert.equal((await inUse.json() as { code: string }).code, 'WORKBOOK_VERSION_IN_USE');
   assert.equal((await action('rename-reviewed', { kind: 'rename-version', versionId: request.operationId, name: 'Approved' })).status, 200);
-  const renamed = await h.app.request(`${path}/versions/${encodeURIComponent(request.operationId)}`);
-  assert.equal(WorkbookLibraryVersionViewSchema.parse(await renamed.json()).version.name, 'Approved');
+  assert.equal((await catalog()).state.versions.find(version => version.id === request.operationId)?.name, 'Approved');
   const branch = await action('archive-review', { kind: 'create-version', name: 'Archived review', from: { kind: 'version', versionId: request.operationId }, useNow: false });
   assert.equal(branch.status, 200);
   assert.equal((await action('delete-reviewed', { kind: 'delete-version', versionId: request.operationId })).status, 200);
@@ -438,10 +436,12 @@ it('protects a version held by a start plan or queued run and keeps the finished
   };
 
   const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, versionId, keys: ['retained@example.test'], fields: ['email'] };
-  const snapshot = snapshotWorkbookReference(authority.workbooks, {
-    ...request, kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: entry.version, keyFieldId: 'email', writableFields: [],
+  const current = snapshotWorkbookReference(authority.workbooks, {
+    typeId: request.typeId, libraryId, keys: request.keys, fields: request.fields,
+    kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: entry.version, keyFieldId: 'email', writableFields: [],
   });
-  const bound = bindRunWorkbookReference(request, snapshot);
+  const snapshot = { ...current, versionId, versionName: "Historical roster" };
+  const bound = { schemaHash: HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedKeyed, value: { request, snapshot } };
   const planned = START_PLAN.planned.map(run => ({ ...run, workbookReferences: [bound] }));
   const plannedAt = h.clock.now().toISOString(), expiresAt = new Date(h.clock.nowMs() + 60_000).toISOString();
   assert.equal(authority.startPlans.create({
@@ -528,9 +528,7 @@ it('creates a named version from SharePoint only after its download settles', as
 
   available = true;
   assert.equal((await action(request)).status, 200);
-  const read = await h.app.request(`${path}/versions/${request.operationId}`);
-  assert.equal(read.status, 200);
-  const named = WorkbookLibraryVersionViewSchema.parse(await read.json());
+  const named = h.database.authority.workbooks.libraryVersion(saved.libraryId, request.operationId);
   assert.equal(named.version.name, 'Remote review');
   assert.equal(named.version.source, 'sharepoint');
   assert.equal(named.workbook.sheets[0].rows[1].cells[0].value, 'Remote');
@@ -653,7 +651,6 @@ it("refuses malformed workbook path encoding across reads and mutations", async 
   const requests = [
     new Request(`${base}/%zz`),
     new Request(`${base}/%zz/history`),
-    new Request(`${base}/example/versions/%zz`),
     new Request(`${base}/example/library-actions/%zz`),
     ...["clone", "library-actions", "save"].map(action =>
       new Request(`${base}/%zz/${action}`, { method: "POST", headers, body: "{}" })),

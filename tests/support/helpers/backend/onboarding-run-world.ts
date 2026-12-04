@@ -92,16 +92,15 @@ export function createOnboardingRunWorld() {
       configSnapshotId: config.configSnapshotId, plannedBy: "local-operator", protectedSubmissionBindings: options.protectedSubmissionBindings });
     const version = library.read(saved.libraryId).version;
     const selection = { entry: 1, libraryId: saved.libraryId,
-      versionId: library.libraryVersion(saved.libraryId).version.id, sheetId: "people", expectedVersion: version,
+      sheetId: "people", expectedVersion: version,
       ...(options.selectedRow === true ? { selectedRow: { sheetId: "people", rowId: "people-person" } } : {}) };
     const request = { workflowId: descriptor.id, submissions: [{ email: key, mode: options.mode ?? "new-hire", configuredJobEndDate: "06/30/2027" }],
       dryRun: options.dryRun ?? false, workbookReferences: sameWorkbook ? [selection, { entry: 1, libraryId: selection.libraryId,
-        versionId: selection.versionId, expectedVersion: version, sheetId: "archive",
+        expectedVersion: version, sheetId: "archive",
         ...(options.selectedRow === "archive" ? { selectedRow: { sheetId: "archive", rowId: "archive-person" } } : {}) }] : second === undefined ? [selection]
-        : [selection, { entry: 1, libraryId: second.libraryId, versionId: library.libraryVersion(second.libraryId).version.id, sheetId: "people",
+        : [selection, { entry: 1, libraryId: second.libraryId, sheetId: "people",
           expectedVersion: library.read(second.libraryId).version },
-          ...(options.second === "conflicting-worksheet" ? [{ entry: 1, libraryId: selection.libraryId, versionId: selection.versionId,
-            expectedVersion: version, sheetId: "archive" }] : [])] };
+          ...(options.second === "conflicting-worksheet" ? [{ entry: 1, libraryId: selection.libraryId, expectedVersion: version, sheetId: "archive" }] : [])] };
     const plan = (value: unknown = request) => {
       const wire = planner.plan(value), record = h.database.authority.startPlans.get(wire.startPlanId); assert.ok(record); return record;
     };
@@ -152,8 +151,7 @@ export function createOnboardingRunWorld() {
       const extra = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `check-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
-      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, versionId: library.libraryVersion(extra.libraryId).version.id,
-        sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
+      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
     };
     /** The start request with the required roster pick and these extra spreadsheets as the second check. */
     const withChecks = (picks: readonly ReturnType<typeof checkSheet>[]) => ({ ...request, workbookReferences: [...request.workbookReferences, ...picks] });

@@ -67,17 +67,20 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
   selectedPositions: readonly string[]): readonly CrossCheckRow[] | CrossCheckReply {
   const library = ports.workbooks(), entry = library.catalog().find(candidate => candidate.libraryId === selected.libraryId);
   if (entry === undefined || entry.state.removed || entry.version !== selected.version || entry.state.revision !== selected.state.revision)
-    return crossCheckNotice("The workbook changed while I was preparing the cross-check. Ask again to check the current version.");
+    return crossCheckNotice("The workbook changed while I was preparing the cross-check. Ask again to check the current content.");
   if (!["separations", "separations tracker"].includes(normalize(entry.type.name)) || entry.type.keyFieldId !== "eid"
     || FIELDS.some(field => !entry.type.fields.includes(field))) return crossCheckNotice("I can only cross-check a Separations tracker.");
-  if (entry.rowCount > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(entry.rowCount)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);
   const byEid = new Map<string, CrossCheckRow[]>();
   const read = library.createReferenceCapture(), readAt = ports.clock.now().toISOString();
   let rows = 0;
   try {
-    for (const [index, sheet] of entry.worksheets.entries()) {
+    const current = library.read(entry.libraryId);
+    if (current.version !== entry.version) return crossCheckNotice("The workbook changed while I was preparing the cross-check. Ask again to check the current content.");
+    const rowCount = current.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0);
+    if (rowCount > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(rowCount)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);
+    for (const [index, sheet] of current.workbook.sheets.entries()) {
       const snapshot = read({ kind: "selected-source", typeId: entry.type.id, keyFieldId: "eid", fields: [...FIELDS], writableFields: [],
-        mode: "all", keys: [], libraryId: entry.libraryId, versionId: entry.state.selectedVersionId, sheetId: sheet.id, expectedVersion: entry.version });
+        mode: "all", keys: [], libraryId: entry.libraryId, sheetId: sheet.id, expectedVersion: entry.version });
       rows += snapshot.rows.length;
       for (const [offset, item] of snapshot.rows.entries()) {
         const location = position(index + 1, offset + 1), values = item.matches[0]?.values;
@@ -93,7 +96,7 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
       }
     }
   } catch (error) {
-    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't read the selected Separations tracker version and its required columns.");
+    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't read the selected Separations tracker and its required columns.");
     throw error;
   }
   if (rows > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(rows)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);

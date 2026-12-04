@@ -71,7 +71,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
     using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
-    let libraryId: string, workbookReferences: { entry: number; libraryId: string; versionId: string; sheetId: string; expectedVersion: number }[];
+    let libraryId: string, workbookReferences: { entry: number; libraryId: string; sheetId: string; expectedVersion: number }[];
     if (mode === "split") {
       const headers = [...CRM_DOCUMENT_ROSTER_FIELDS];
       const csvLibrary = async (name: string, dataRows: readonly (readonly string[])[]) => {
@@ -88,7 +88,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       };
       const first = await csvLibrary("First.csv", [["two@example.test", "Second", "Fixture", ""], ["one@example.test", "Legal", "Fixture", ""]]);
       const second = await csvLibrary("Second.csv", [["one@example.test", "Other", "Fixture", ""]]);
-      const reference = (id: string) => ({ entry: 1, libraryId: id, versionId: "original", sheetId: "csv", expectedVersion: library.read(id).version });
+      const reference = (id: string) => ({ entry: 1, libraryId: id, sheetId: "csv", expectedVersion: library.read(id).version });
       libraryId = first.libraryId;
       workbookReferences = [reference(first.libraryId), reference(second.libraryId)];
     } else {
@@ -113,7 +113,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       libraryId = saved.libraryId;
       library.putType({ id: ONBOARDING_ROSTER_TYPE_ID, name: "Onboarding roster", keyFieldId: "email", fields: [...CRM_DOCUMENT_ROSTER_FIELDS], defaultWorkbookId: null });
       library.operatorOperation(libraryId, "type", { kind: "metadata", expectedVersion: saved.version, metadata: { typeId: ONBOARDING_ROSTER_TYPE_ID, sharePoint: null } });
-      workbookReferences = [{ entry: 1, libraryId, versionId: "original", sheetId: selectedSheet.id, expectedVersion: library.read(libraryId).version }];
+      workbookReferences = [{ entry: 1, libraryId, sheetId: selectedSheet.id, expectedVersion: library.read(libraryId).version }];
       if (mode === "complete" || mode === "split-blank") workbookReferences.push({ ...workbookReferences[0], sheetId: secondSheet.id });
     }
     const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: f.clock, ids: h.plannerIds,
@@ -186,7 +186,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows.flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.worksheets), [[{ sheetId: "csv", name: "Sheet 1" }], [{ sheetId: "csv", name: "Sheet 1" }]]);
         } else {
-          assert.equal(read.reference.snapshot.versionId, "original");
+          assert.equal(read.reference.snapshot.version, library.read(libraryId).version);
           if (mode === "complete" || mode === "split-blank") {
             assert.deepEqual(read.sources.map(source => source.reference.snapshot.worksheets[0]?.name), ["July 6", "August 2"]);
             assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows[0]?.matches[0]?.values.firstName),

@@ -101,7 +101,7 @@ function scenarioRoster(at: string, saved: boolean): ReturnType<NonNullable<Para
     state: { libraryId, revision: 1, selectedVersionId: versionId, removed: false, pinned: false, tags: [], origin: { kind: "local" },
       versions: [{ id: versionId, name: "Reviewed", snapshotId: "synthetic-roster-snapshot", version: 1, savedAt: at, source: "operator" }] } });
   const acceptedCommandId = randomUUID();
-  return { catalog: () => [entry], compatibility: workflows => projectWorkbookCompatibility(workflows, [{ libraryId, versionId,
+  return { catalog: () => [entry], compatibility: workflows => projectWorkbookCompatibility(workflows, [{ libraryId, version: entry.version,
     origin: entry.state.origin, removed: false, sheets: [{ ...sheet, mappings: OCR_ROSTER_FIELDS.map((fieldId, column) => ({ fieldId, column, basis: "manual" })) }] }],
   saved ? [{ workflowId: "emergency-contact", revision: 1, acceptedCommandId, usedAt: at, sources: [{ libraryId, sheetId: sheet.id }] }] : []) };
 }

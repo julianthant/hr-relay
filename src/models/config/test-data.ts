@@ -53,7 +53,7 @@ export const TestDataInputValueSchemas = Object.freeze({
   personLookupCanaryEid: EidSchema,
   emergencyContactCanaryPdf: DeclaredPrivatePathSchema,
   onboardingCanaryRosterRow: z.strictObject({
-    libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema, sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema,
+    libraryId: WorkbookIdSchema, expectedVersion: z.number().int().positive(), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema,
   }),
   workStudyCanaryEid: EidSchema,
   crmDocDownloadCanaryEid: EidSchema,

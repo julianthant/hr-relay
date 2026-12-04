@@ -1,4 +1,4 @@
-import { bindRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { bindRunWorkbookReference, parseCurrentRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { isStartPlanExpired } from "../../../models/run/start-plan.js";
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
@@ -135,15 +135,15 @@ export function readStartPlan(
     }
     for (const bound of captured) {
       try {
-        const reference = parseRunWorkbookReference(bound);
+        const reference = parseCurrentRunWorkbookReference(bound);
+        if (reference === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
         const snapshot = reference.snapshot;
         const worksheet = snapshot.worksheets[0];
-        if (snapshot.worksheets.length !== 1 || worksheet === undefined
-          || !("versionId" in snapshot) || snapshot.versionId === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+        if (worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
         if (check !== undefined && reference.request.typeId === check.id) {
           const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
             fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,
-            versionId: snapshot.versionId, sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
+            sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
           if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
             throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
           continue;
@@ -153,7 +153,7 @@ export function readStartPlan(
           kind: "selected-source", typeId: requirement.id, keyFieldId: requirement.keyFieldId,
           fields: descriptor.requiredWorkbookFields, writableFields: requirement.writableFields,
           mode: requirement.mode, keys: "mode" in reference.request ? [] : reference.request.keys,
-          libraryId: snapshot.libraryId, versionId: snapshot.versionId, sheetId: worksheet.sheetId,
+          libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
           expectedVersion: snapshot.version,
           ...("selectedRow" in reference.request && reference.request.selectedRow !== undefined
             ? { selectedRow: reference.request.selectedRow } : {}),

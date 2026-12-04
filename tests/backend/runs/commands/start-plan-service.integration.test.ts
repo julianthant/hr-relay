@@ -311,7 +311,7 @@ it.each(["revoked session", "missing OCR model"] as const)("checks Emergency Con
       columnBindings: ["eid", "fullName"].map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
       rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }] }] });
     library.operatorOperation(roster.libraryId, "set-roster-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: "ocr-roster", sharePoint: null } });
-    const workbookReferences = [{ entry: 1, libraryId: roster.libraryId, versionId: library.libraryVersion(roster.libraryId).version.id, sheetId: "people",
+    const workbookReferences = [{ entry: 1, libraryId: roster.libraryId, sheetId: "people",
       expectedVersion: library.read(roster.libraryId).version }];
     const start = (extractWithOcr: boolean) => ({ workflowId: descriptor.id, dryRun: true, selectedStepKeys: descriptor.timeline.map(step => step.key),
       submissions: [{ document: OCR_INPUT_EXAMPLE.document, fileName: "scan.pdf", readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" }, onbaseFiling: "file", extractWithOcr }],
@@ -362,7 +362,7 @@ it("names the missing reference spreadsheet when an Emergency Contact start send
   const applicants = library.create({ name: "Student Applicants", themes: [], hasFormulas: false, sheets: [{ id: "july", name: "July 6", width: 2, hidden: [], headerRow: 1,
     columnBindings: ["eid", "fullName"].map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
     rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }, { id: "r1", cells: [{ value: "10873698" }, { value: "Doe, Jane" }] }] }] });
-  const pick = { entry: 1, libraryId: applicants.libraryId, versionId: library.libraryVersion(applicants.libraryId).version.id, sheetId: "july",
+  const pick = { entry: 1, libraryId: applicants.libraryId, sheetId: "july",
     expectedVersion: library.read(applicants.libraryId).version };
   const plan = (workbookReferences: readonly Record<string, unknown>[]) => h.service.plan({ workflowId: descriptor.id, dryRun: true, selectedStepKeys: descriptor.timeline.map(step => step.key),
     submissions: [{ document: OCR_INPUT_EXAMPLE.document, fileName: "scan.pdf", readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" }, onbaseFiling: "file" }],
@@ -379,7 +379,7 @@ it("names the missing reference spreadsheet when an Emergency Contact start send
   const current = library.save(applicants.libraryId, pick.expectedVersion, edited);
   const selected = plan([{ ...pick, expectedVersion: current.version }]);
   assert.deepEqual(selected.refused, []);
-  assert.equal(selected.planned[0]?.workbookReferences?.[0]?.versionName, "Original version");
+  assert.equal(selected.planned[0]?.workbookReferences?.[0]?.version, pick.expectedVersion);
   const retained = h.database.authority.startPlans.get(selected.startPlanId)?.planned[0].workbookReferences?.[0];
   assert.ok(retained);
   assert.equal(parseRunWorkbookReference(retained).snapshot.rows[0]?.matches[0]?.values.fullName, "Doe, Jane");

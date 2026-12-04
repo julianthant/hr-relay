@@ -159,8 +159,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
           { id: `${name}-private-row`, cells: values.map(value => ({ value })) }],
       })) });
       workbooks.operatorOperation(record.libraryId, randomUUID(), { kind: "metadata", expectedVersion: record.version, metadata: { typeId, sharePoint: null } });
-      return { entry: 1, libraryId: record.libraryId, versionId: workbooks.libraryVersion(record.libraryId).version.id,
-        sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
+      return { entry: 1, libraryId: record.libraryId, sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
     };
     const workStudyEid = "10000002", email = "canary-roster@example.test";
     const rosterName = "Synthetic Canary";
@@ -172,7 +171,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
     const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues, ["Archive"]);
     const unverifiedHistory = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Unverified", historyValues);
-    const { versionId: historyVersionId, ...activeHistory } = history;
+    const activeHistory = history;
     const archive = { ...activeHistory, sheetId: "Archive", typeId: I9_CHECK_REFERENCE.typeId };
     const referenceWorkbookPath = join(root, "canary-private-history.xlsx");
     const historyWorkbook = decodeEditableWorkbook(workbooks.libraryVersion(history.libraryId, historyVersionId).workbook);
@@ -181,7 +180,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     copyFileSync(sample, contactPath); copyFileSync(sample, packetPath);
     const rowId = `${roster.sheetId}-private-row`;
     const values = {
-      emergencyContactCanaryPdf: contactPath, onboardingCanaryRosterRow: { libraryId: roster.libraryId, versionId: roster.versionId, sheetId: roster.sheetId, rowId },
+      emergencyContactCanaryPdf: contactPath, onboardingCanaryRosterRow: { libraryId: roster.libraryId, expectedVersion: roster.expectedVersion, sheetId: roster.sheetId, rowId },
       workStudyCanaryEid: workStudyEid, i9CheckCanaryPdf: packetPath, i9CheckCanaryActionHistory: referenceWorkbookPath,
     };
     const shared = JSON.parse(readFileSync(sharedPath, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
@@ -255,7 +254,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       if (expectedField === "documents") {
         const sheets = (entry.workbookReferences ?? []).map(reference => {
           const { snapshot } = parseRunWorkbookReference(reference);
-          assert.equal("versionId" in snapshot ? snapshot.versionId : undefined, historyVersionId);
+          assert.equal(snapshot.version, history.expectedVersion);
           return snapshot.worksheets[0].sheetId;
         });
         assert.deepEqual(sheets, refs.map(ref => ref.sheetId));
@@ -308,7 +307,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.equal(check.snapshot.libraryId, onboardingCheck.libraryId);
         assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
         assert.equal(held.snapshot.libraryId, roster.libraryId);
-        assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);
+        assert.equal(held.snapshot.version, roster.expectedVersion);
         expectedSpawns += 1;
         await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
         const [slot] = db.authority.workerSlots.active(workflow);
@@ -342,7 +341,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.equal(replan.planned.length, 1);
         assert.equal(replan.planned[0].workbookReferences, undefined);
         assert.deepEqual(db.authority.startPlans.get(replan.startPlanId)?.planned[0]?.workbookReferences, run.input.workbookReferences);
-        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId]) {
+        for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId]) {
           assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
           assert.equal(replanBody.includes(JSON.stringify(privateValue)), false, "Interrupted replan exposed a private input");
         }
@@ -358,7 +357,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         for (const field of ["email", "workbookId", "sheetId", "rowId", "legalName"]) {
           assert.ok(receipt.payload.value.input.some(fact => fact.field === field && fact.state === "satisfied" && fact.value.state === "redacted"));
         }
-        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId, rosterName]) {
+        for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId, rosterName]) {
           assert.equal(receiptBody.includes(privateValue), false, "Receipt exposed a private roster value");
         }
       }

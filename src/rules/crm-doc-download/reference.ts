@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { RunWorkbookNamedReferenceSchema } from "../../models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../models/dashboard/workbooks.js";
 import { CrmDocumentRecordsSchema, CrmDownloadedPeopleSchema } from "../../models/systems/crm/documents.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS, CrmWorksheetPersonSchema } from "../../models/workflows/crm-doc-download/documents.js";
 import { type CrmDocumentRowCapturedCandidateSchema, CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../models/workflows/crm-doc-download/read-document-rows.js";
@@ -10,7 +10,7 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import { matchesCrmDocumentSubject } from "./documents.js";
 
 type Records = z.output<typeof CrmDocumentRecordsSchema>;
-type Reference = z.output<typeof RunWorkbookNamedReferenceSchema>;
+type Reference = z.output<typeof RunWorkbookReferenceSchema>;
 type CapturedRow = z.output<typeof CrmDocumentRowCapturedCandidateSchema>["row"];
 type Candidate = Readonly<{ key: string; referenceDigest: string; row: CapturedRow }>;
 type Source = Readonly<{ referenceDigest: string; reference: Reference }>;
@@ -32,7 +32,7 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
   const records = CrmDocumentRecordsSchema.parse(value).records;
   const sources = sourcesValue.map(source => ({
     referenceDigest: FingerprintSchema.parse(source.referenceDigest),
-    reference: RunWorkbookNamedReferenceSchema.parse(source.reference),
+    reference: RunWorkbookReferenceSchema.parse(source.reference),
   }));
   const keys = crmDocumentReferenceKeys({ records });
   if (sources.length === 0 || new Set(sources.map(source => source.referenceDigest)).size !== sources.length) {

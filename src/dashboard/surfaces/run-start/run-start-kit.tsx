@@ -423,7 +423,7 @@ export interface ReferenceSheet { readonly libraryId: string; readonly name: str
 /** One library spreadsheet that fits the optional check, as the card draws it: its worksheets that map the key field. `pickedSheetIds` is absent while the row is unpicked. */
 export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
-  readonly versionId: string;
+  readonly version: number;
   readonly worksheets: readonly ReferenceWorksheet[]; readonly worksheetsState: "loading" | "ready" | "error";
   readonly pickedSheetIds?: readonly string[]; readonly onRetry?: () => void;
 }

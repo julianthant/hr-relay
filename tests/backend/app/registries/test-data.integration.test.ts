@@ -613,7 +613,7 @@ afterEach(_afterEachFixture0);
     }
   });
 
-  const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
+  const rosterRow = { libraryId: "fixture-library", expectedVersion: 1, sheetId: "fixture-sheet", rowId: "fixture-row" };
   const cases = [
     { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
       startInput: { documentPath: "/fixture/contact.pdf" } },

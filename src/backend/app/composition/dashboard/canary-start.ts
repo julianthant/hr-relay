@@ -2,7 +2,6 @@ import { open } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { z } from "zod";
 import type { StartPlanIngress } from "../../../../models/dashboard/start-plan.js";
-import { decodeEditableWorkbook } from "../../../../models/dashboard/workbooks.js";
 import { isOrdinaryPersonLookupCanary, TestDataLocalConfigError } from "../../../../models/config/test-data.js";
 import { EmergencyContactInputSchema } from "../../../../models/workflows/emergency-contact/input.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../models/workflows/i9-check/start.js";
@@ -51,7 +50,7 @@ const DateChoices = z.strictObject({ effectiveDate: z.string().min(1) });
 
 export function createCanaryStartAdmission(deps: Readonly<{
   repoRoot: string;
-  workbooks: Pick<WorkbookLibraryService, "catalog" | "libraryVersion">;
+  workbooks: Pick<WorkbookLibraryService, "catalog" | "read">;
   ocr: Pick<OcrSourceService, "upload">;
   mintReadingId: () => string;
   assertCurrent: () => void;
@@ -107,16 +106,16 @@ export function createCanaryStartAdmission(deps: Readonly<{
         const hire = HireChoices.parse(choices);
         const checks = ingress.workbookReferences ?? [];
         if (checks.some(reference => reference.typeId !== REFERENCE_CHECK_ID)) return refuse("The test subject selects its own saved roster row.");
-        const { libraryId, versionId, sheetId, rowId } = canary.startInput.rosterRow;
+        const { libraryId, expectedVersion, sheetId, rowId } = canary.startInput.rosterRow;
         try {
-          const saved = deps.workbooks.libraryVersion(libraryId, versionId);
+          const saved = deps.workbooks.read(libraryId);
           const sheet = saved.workbook.sheets.find(candidate => candidate.id === sheetId);
           const row = sheet?.rows.slice(sheet.headerRow ?? 1).find(candidate => candidate.id === rowId);
           const emailColumns = sheet?.columnBindings?.flatMap(({ fieldId }, index) => fieldId === "email" ? [index] : []) ?? [];
           const email = emailColumns.length === 1 ? OnboardingInput.shape.email.safeParse(row?.cells[emailColumns[0]]?.value).data : undefined;
           const version = deps.workbooks.catalog().find(entry => entry.libraryId === libraryId && !entry.state.removed)?.version;
-          if (email !== undefined && version !== undefined) return admitted({ ...hire, email }, { inputPath: "email", name: "onboardingCanaryRosterRow" },
-            [{ entry: 1, libraryId, versionId, sheetId, selectedRow: { sheetId, rowId }, expectedVersion: version }, ...checks]);
+          if (email !== undefined && version === expectedVersion && saved.version === expectedVersion) return admitted({ ...hire, email }, { inputPath: "email", name: "onboardingCanaryRosterRow" },
+            [{ entry: 1, libraryId, sheetId, selectedRow: { sheetId, rowId }, expectedVersion }, ...checks]);
         } catch {
           return refuse(`The saved roster row for ${label} could not be admitted.`);
         }
@@ -142,12 +141,12 @@ export function createCanaryStartAdmission(deps: Readonly<{
           const cells = (rows: typeof imported.sheets[number]["rows"]) => rows.map(row => row.cells.map(cellText));
           verified = references.map(selected => {
             if (selected.typeId === REFERENCE_CHECK_ID) return selected;
-            const saved = deps.workbooks.libraryVersion(selected.libraryId, selected.versionId);
-            const sheet = decodeEditableWorkbook(saved.workbook).sheets.find(candidate => candidate.id === selected.sheetId);
+            const saved = deps.workbooks.read(selected.libraryId);
+            const sheet = saved.workbook.sheets.find(candidate => candidate.id === selected.sheetId);
             const original = imported.sheets.find(candidate => candidate.name === sheet?.name);
-            if (sheet === undefined || original === undefined || JSON.stringify(cells(sheet.rows)) !== JSON.stringify(cells(original.rows)))
+            if (saved.version !== selected.expectedVersion || sheet === undefined || original === undefined || JSON.stringify(cells(sheet.rows)) !== JSON.stringify(cells(original.rows)))
               return refuse(`The saved Action History sheet does not match the private source for ${label}.`);
-            return { ...selected, versionId: saved.version.id };
+            return selected;
           });
         } catch (error) {
           signal.throwIfAborted();

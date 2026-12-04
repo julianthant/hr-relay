@@ -1,3 +1,4 @@
+import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference } from "./workbooks-historical.js";
 import { deriveSchemaHash, schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
@@ -61,11 +62,14 @@ export type SavedWorkbook = z.infer<typeof SavedWorkbookSchema>;
 export const SavedWorkbookWireSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(), createdAt: IsoInstantSchema, savedAt: IsoInstantSchema, workbook: EditableWorkbookWireSchema }).refine(record => record.workbook.libraryId === record.libraryId && Date.parse(record.savedAt) >= Date.parse(record.createdAt));
 export type SavedWorkbookWire = z.infer<typeof SavedWorkbookWireSchema>;
 
+export function encodeWorkbookCellValue(value: EditableWorkbook["sheets"][number]["rows"][number]["cells"][number]["value"]): z.infer<typeof WorkbookCellValueWireSchema> {
+  return value instanceof Date ? { type: "date", value: IsoInstantSchema.parse(value.toISOString()) } : value;
+}
 function workbookToWire(workbook: EditableWorkbook) {
   return { ...workbook, sheets: workbook.sheets.map(sheet => ({
     ...sheet, rows: sheet.rows.map(row => ({
       ...row, cells: row.cells.map(cell => ({
-        ...cell, value: cell.value instanceof Date ? { type: "date", value: cell.value.toISOString() } : cell.value,
+        ...cell, value: encodeWorkbookCellValue(cell.value),
       })),
     })),
   })) };
@@ -152,7 +156,7 @@ export const WorkbookCellValuesSchema = z.record(FieldSchema, WorkbookCellValueW
 const CapturedWorkbookFieldsSchema = z.array(FieldSchema).min(1)
   .refine(fields => new Set(fields).size === fields.length, { message: 'captured workbook fields must be unique' });
 export const WorkbookReferenceWriteAuthoritySchema = z.strictObject({
-  versionId: WorkbookIdSchema, sheetId: WorkbookIdSchema, keyFieldId: FieldSchema,
+  contentRevision: WorkbookRevisionSchema, sheetId: WorkbookIdSchema, keyFieldId: FieldSchema,
   requiredFields: CapturedWorkbookFieldsSchema, writableFields: CapturedWorkbookFieldsSchema,
 }).superRefine((authority, context) => {
   if (!authority.requiredFields.includes(authority.keyFieldId)
@@ -167,7 +171,9 @@ export const WorkbookWriteSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('operator') }),
   z.strictObject({ kind: z.literal('run'), runId: z.string().min(1), referenceDigest: FingerprintSchema.optional() }),
   z.strictObject({ kind: z.literal('sync'), syncId: z.string().min(1) }),
-  CapturedWorkbookWriteSourceSchema,
+  CapturedWorkbookWriteSourceSchema.extend({
+    authority: z.union([WorkbookReferenceWriteAuthoritySchema, HistoricalWorkbookWriteAuthoritySchema]),
+  }),
 ]);
 export const WorkbookOperationSchema = z.strictObject({
   operationId: WorkbookIdSchema, source: WorkbookWriteSourceSchema, at: IsoInstantSchema,
@@ -213,123 +219,80 @@ export const WorkbookOperatorOperationRequestSchema = WorkbookOperationSchema.sh
 export const WorkbookOperationRecordSchema = z.strictObject({ libraryId: WorkbookIdSchema, operation: WorkbookOperationSchema, receipt: WorkbookOperationReceiptSchema });
 export type WorkbookOperationRecord = z.infer<typeof WorkbookOperationRecordSchema>;
 export const WorkbookNamedVersionSchema = z.strictObject({ name: NameSchema, provenance: z.enum(['operator', 'migration']), snapshot: SavedWorkbookWireSchema });
-export const WorkbookReferenceRequestSchema = z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema.optional(),
-  keys: z.array(z.string().min(1)), fields: z.array(FieldSchema) });
-export const WorkbookAllRowsRequestSchema = z.strictObject({ mode: z.literal("all"), typeId: WorkbookIdSchema,
-  libraryId: WorkbookIdSchema, expectedVersion: WorkbookRevisionSchema, fields: z.array(FieldSchema) });
-export const WorkbookNamedReferenceRequestSchema = WorkbookReferenceRequestSchema.extend({ versionId: WorkbookIdSchema.optional() });
-export const WorkbookNamedAllRowsRequestSchema = WorkbookAllRowsRequestSchema.extend({ versionId: WorkbookIdSchema.optional() });
-const WorkbookSelectedRowReferenceRequestBaseSchema = z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema.optional(),
-  versionId: WorkbookIdSchema.optional(), selectedRow: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema }).optional(),
-  keys: z.array(z.string().min(1)), fields: z.array(FieldSchema) });
-export const WorkbookSelectedRowReferenceRequestSchema = WorkbookSelectedRowReferenceRequestBaseSchema.refine(request => request.selectedRow === undefined
-  || (request.libraryId !== undefined && request.versionId !== undefined && request.keys.length >= 1),
-{ message: 'selected workbook rows require an explicit library and version' });
-export const WorkbookSelectedRowReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(),
-  versionId: WorkbookIdSchema.optional(), versionName: NameSchema.optional(),
-  worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
-  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
-    matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: z.record(FieldSchema, WorkbookCellValueWireSchema) })) })) });
-export const RunWorkbookSelectedRowReferenceSchema = z.strictObject({ request: WorkbookSelectedRowReferenceRequestSchema, snapshot: WorkbookSelectedRowReferenceSnapshotSchema }).superRefine((reference, ctx) => {
-  const { request, snapshot } = reference;
-  const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId));
-  if (request.typeId !== snapshot.type.id || request.libraryId !== undefined && request.libraryId !== snapshot.libraryId
-    || request.versionId !== undefined && request.versionId !== snapshot.versionId
-    || (snapshot.versionId === undefined) !== (snapshot.versionName === undefined)
-    || (request.selectedRow !== undefined && snapshot.rows.flatMap(row => row.matches).filter(match =>
-      match.sheetId === request.selectedRow?.sheetId && match.rowId === request.selectedRow?.rowId).length !== 1)
-    || new Set(request.keys).size !== request.keys.length || new Set(request.fields).size !== request.fields.length
-    || sheets.size !== snapshot.worksheets.length || request.keys.length !== snapshot.rows.length
-    || snapshot.rows.some((row, index) => row.key !== request.keys[index]
-      || row.state !== (row.matches.length === 0 ? 'missing' : row.matches.length === 1 ? 'matched' : 'ambiguous')
-      || row.matches.some(match => !sheets.has(match.sheetId)
-        || Object.keys(match.values).length !== request.fields.length || request.fields.some(field => !Object.hasOwn(match.values, field))))) {
-    ctx.addIssue({ code: 'custom', message: 'run workbook reference must retain its exact requested values and membership' });
-  }
+const WorkbookReferenceSelectionSchema = z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema,
+  sheetId: WorkbookIdSchema, expectedVersion: WorkbookRevisionSchema, fields: z.array(FieldSchema) });
+export const WorkbookReferenceRequestSchema = WorkbookReferenceSelectionSchema.extend({
+  keys: z.array(z.string().min(1)),
+  selectedRow: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema }).optional(),
 });
-export const WorkbookSnapshotRequestSchema = z.union([WorkbookReferenceRequestSchema, WorkbookAllRowsRequestSchema,
-  WorkbookNamedReferenceRequestSchema, WorkbookNamedAllRowsRequestSchema, WorkbookSelectedRowReferenceRequestSchema]);
-export const WorkbookReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(),
-  worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
-  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
-    matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: z.record(FieldSchema, WorkbookCellValueWireSchema) })) })) });
+export const WorkbookAllRowsRequestSchema = WorkbookReferenceSelectionSchema.extend({ mode: z.literal("all") });
 export const WorkbookReferenceLookupSchema = z.union([WorkbookReferenceRequestSchema.pick({ typeId: true, keys: true, fields: true }),
   WorkbookAllRowsRequestSchema.pick({ mode: true, typeId: true, fields: true })]);
 export type WorkbookReferenceLookup = z.infer<typeof WorkbookReferenceLookupSchema>;
-export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema }).superRefine((reference, ctx) => {
-  const { request, snapshot } = reference;
-  const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId));
-  if (request.typeId !== snapshot.type.id || request.libraryId !== undefined && request.libraryId !== snapshot.libraryId
-    || new Set(request.keys).size !== request.keys.length || new Set(request.fields).size !== request.fields.length
-    || sheets.size !== snapshot.worksheets.length || request.keys.length !== snapshot.rows.length
-    || snapshot.rows.some((row, index) => row.key !== request.keys[index]
-      || row.state !== (row.matches.length === 0 ? 'missing' : row.matches.length === 1 ? 'matched' : 'ambiguous')
-      || row.matches.some(match => !sheets.has(match.sheetId)
-        || Object.keys(match.values).length !== request.fields.length || request.fields.some(field => !Object.hasOwn(match.values, field))))) {
-    ctx.addIssue({ code: 'custom', message: 'run workbook reference must retain its exact requested values and membership' });
-  }
-});
-export const RunWorkbookAllRowsReferenceSchema = z.strictObject({ request: WorkbookAllRowsRequestSchema, snapshot: WorkbookReferenceSnapshotSchema }).superRefine(({ request, snapshot }, ctx) => {
-  const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId)), rows = new Set<string>();
-  if (request.typeId !== snapshot.type.id || request.libraryId !== snapshot.libraryId || request.expectedVersion !== snapshot.version
-    || new Set(request.fields).size !== request.fields.length || sheets.size !== snapshot.worksheets.length
-    || snapshot.rows.some(row => row.state !== "matched" || row.matches.length !== 1 || row.matches.some(match => {
-      const identity = JSON.stringify([match.sheetId, match.rowId]);
-      if (rows.has(identity)) return true;
-      rows.add(identity);
-      return !sheets.has(match.sheetId) || Object.keys(match.values).length !== request.fields.length
-        || request.fields.some(field => !Object.hasOwn(match.values, field));
-    }))) ctx.addIssue({ code: "custom", message: "Full workbook reference must retain its exact version, fields and row identities" });
-});
-export const WorkbookNamedReferenceSnapshotSchema = WorkbookReferenceSnapshotSchema.extend({ versionId: WorkbookIdSchema, versionName: NameSchema });
-export const WorkbookSnapshotSchema = z.union([WorkbookReferenceSnapshotSchema, WorkbookNamedReferenceSnapshotSchema]);
-export const WorkbookSelectedReferenceSnapshotSchema = WorkbookReferenceSnapshotSchema.extend({ versionId: WorkbookIdSchema.optional(), versionName: NameSchema.optional() });
-export const RunWorkbookNamedReferenceSchema = z.strictObject({ request: WorkbookNamedReferenceRequestSchema, snapshot: WorkbookSelectedReferenceSnapshotSchema }).superRefine((reference, ctx) => {
-  const { request, snapshot } = reference;
-  const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId));
-  if (request.typeId !== snapshot.type.id || request.libraryId !== undefined && request.libraryId !== snapshot.libraryId
-    || request.versionId !== undefined && request.versionId !== snapshot.versionId
-    || (snapshot.versionId === undefined) !== (snapshot.versionName === undefined)
-    || new Set(request.keys).size !== request.keys.length || new Set(request.fields).size !== request.fields.length
-    || sheets.size !== snapshot.worksheets.length || request.keys.length !== snapshot.rows.length
-    || snapshot.rows.some((row, index) => row.key !== request.keys[index]
-      || row.state !== (row.matches.length === 0 ? 'missing' : row.matches.length === 1 ? 'matched' : 'ambiguous')
-      || row.matches.some(match => !sheets.has(match.sheetId)
-        || Object.keys(match.values).length !== request.fields.length || request.fields.some(field => !Object.hasOwn(match.values, field))))) {
-    ctx.addIssue({ code: 'custom', message: 'run workbook reference must retain its exact requested values and membership' });
-  }
-});
-export const RunWorkbookNamedAllRowsReferenceSchema = z.strictObject({ request: WorkbookNamedAllRowsRequestSchema, snapshot: WorkbookNamedReferenceSnapshotSchema })
+export const WorkbookReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema,
+  worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
+  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
+    matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: WorkbookCellValuesSchema })) })) });
+type ReferenceSelection = z.infer<typeof WorkbookReferenceSelectionSchema>;
+type ReferenceSnapshot = z.infer<typeof WorkbookReferenceSnapshotSchema>;
+
+function referenceMembershipMatches(request: ReferenceSelection, snapshot: ReferenceSnapshot) {
+  return request.typeId === snapshot.type.id && request.libraryId === snapshot.libraryId && request.expectedVersion === snapshot.version
+    && snapshot.worksheets.length === 1 && snapshot.worksheets[0]?.sheetId === request.sheetId
+    && new Set(request.fields).size === request.fields.length
+    && snapshot.rows.every(row => row.matches.every(match => match.sheetId === request.sheetId
+      && Object.keys(match.values).length === request.fields.length && request.fields.every(field => Object.hasOwn(match.values, field))));
+}
+
+export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
   .superRefine(({ request, snapshot }, ctx) => {
-    const { versionId: requested, ...masterRequest } = request;
-    const { versionId, versionName: _name, ...masterSnapshot } = snapshot;
-    if (requested !== undefined && requested !== versionId || !RunWorkbookAllRowsReferenceSchema.safeParse({ request: masterRequest, snapshot: masterSnapshot }).success)
-      ctx.addIssue({ code: "custom", message: "Named full workbook reference must retain its exact selected version and membership" });
+    const picked = request.selectedRow;
+    if (!referenceMembershipMatches(request, snapshot) || new Set(request.keys).size !== request.keys.length
+      || request.keys.length !== snapshot.rows.length || snapshot.rows.some((row, index) => row.key !== request.keys[index]
+        || row.state !== (row.matches.length === 0 ? 'missing' : row.matches.length === 1 ? 'matched' : 'ambiguous'))
+      || picked !== undefined && (picked.sheetId !== request.sheetId
+        || snapshot.rows.flatMap(row => row.matches).filter(match => match.rowId === picked.rowId).length !== 1)) {
+      ctx.addIssue({ code: 'custom', message: 'run workbook reference must retain its exact revision, values and membership' });
+    }
   });
-export const RunWorkbookSnapshotReferenceSchema = z.union([RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema,
-  RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema]);
-/** The declared reference ids a run holds picked spreadsheets for. */
+export const RunWorkbookAllRowsReferenceSchema = z.strictObject({ request: WorkbookAllRowsRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
+  .superRefine(({ request, snapshot }, ctx) => {
+    const ids = snapshot.rows.flatMap(row => row.matches.map(match => match.rowId));
+    if (!referenceMembershipMatches(request, snapshot) || new Set(ids).size !== ids.length
+      || snapshot.rows.some(row => row.state !== 'matched' || row.matches.length !== 1)) {
+      ctx.addIssue({ code: 'custom', message: 'full workbook reference must retain its exact revision, values and row identities' });
+    }
+  });
+
+const keyedReferenceHash = deriveSchemaHash(RunWorkbookReferenceSchema, "output");
+const allRowsReferenceHash = deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output");
+const boundKeyedReference = schemaBoundValueSchema(RunWorkbookReferenceSchema, keyedReferenceHash);
+const boundAllRowsReference = schemaBoundValueSchema(RunWorkbookAllRowsReferenceSchema, allRowsReferenceHash);
+
+export function parseCurrentRunWorkbookReference(bound: SchemaBoundCanonicalValue) {
+  if (bound.schemaHash === keyedReferenceHash) return boundKeyedReference.parse(bound).value;
+  if (bound.schemaHash === allRowsReferenceHash) return boundAllRowsReference.parse(bound).value;
+  return undefined;
+}
+
+export function parseRunWorkbookReference(bound: SchemaBoundCanonicalValue) {
+  return parseCurrentRunWorkbookReference(bound) ?? parseHistoricalWorkbookReference(bound);
+}
+
 export function runWorkbookReferenceTypeIds(references: readonly SchemaBoundCanonicalValue[] | undefined): readonly string[] {
   return [...new Set((references ?? []).map(bound => parseRunWorkbookReference(bound).request.typeId))];
 }
-export function parseRunWorkbookReference(bound: SchemaBoundCanonicalValue): z.output<typeof RunWorkbookSnapshotReferenceSchema> {
-  for (const schema of [RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema]) {
-    const hash = deriveSchemaHash(schema, "output");
-    if (bound.schemaHash === hash) return schemaBoundValueSchema(schema, hash).parse(bound).value;
-  }
-  throw new Error("workbook-reference-schema-invalid");
-}
-export function bindRunWorkbookReference(requestValue: unknown, snapshot: unknown) {
-  const request = WorkbookSnapshotRequestSchema.parse(requestValue);
-  const source = WorkbookSnapshotSchema.parse(snapshot);
-  const schema = "selectedRow" in request && request.selectedRow !== undefined ? RunWorkbookSelectedRowReferenceSchema : "mode" in request
-    ? "versionId" in source ? RunWorkbookNamedAllRowsReferenceSchema : RunWorkbookAllRowsReferenceSchema
-    : "versionId" in source ? RunWorkbookNamedReferenceSchema : RunWorkbookReferenceSchema;
-  return { schemaHash: deriveSchemaHash(schema, "output"), value: JsonValueSchema.parse(schema.parse({ request, snapshot })) };
+
+export function bindRunWorkbookReference(request: unknown, snapshot: unknown) {
+  const value = { request, snapshot };
+  const parsed = WorkbookAllRowsRequestSchema.safeParse(request);
+  return parsed.success
+    ? { schemaHash: allRowsReferenceHash, value: JsonValueSchema.parse(RunWorkbookAllRowsReferenceSchema.parse(value)) }
+    : { schemaHash: keyedReferenceHash, value: JsonValueSchema.parse(RunWorkbookReferenceSchema.parse(value)) };
 }
 export type WorkbookType = z.infer<typeof WorkbookTypeSchema>;
 export type WorkbookMetadata = z.infer<typeof WorkbookMetadataSchema>;
 export type WorkbookOperation = z.infer<typeof WorkbookOperationSchema>;
 export type WorkbookOperationReceipt = z.infer<typeof WorkbookOperationReceiptSchema>;
 
-export type RunWorkbookReference = z.infer<typeof RunWorkbookSnapshotReferenceSchema>;
+export type RunWorkbookReference = ReturnType<typeof parseRunWorkbookReference>;

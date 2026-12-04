@@ -79,7 +79,7 @@ it("reports a pending library read as loading and keeps loaded rows through a fa
   let compatibilityReads = 0;
   const client = { ...createDashboardClient({ baseUrl: "http://fixture.test" }),
     workbookCatalog: () => new Promise<readonly typeof sheet[]>((resolve, reject) => { reads.push({ finish: resolve, fail: () => reject(new Error("storage")) }); }),
-    workbookCompatibility: async () => { compatibilityReads++; return { workflows: [], libraries: [{ libraryId: "x", versionId: "v1", sheets: [] }] }; },
+    workbookCompatibility: async () => { compatibilityReads++; return { workflows: [], libraries: [{ libraryId: "x", version: 1, sheets: [] }] }; },
     workbookTypes: async () => [] };
   let seen: ReturnType<typeof useLibrarySheets> | undefined;
   let adapter: ReturnType<typeof useWorkbookSession> | undefined;

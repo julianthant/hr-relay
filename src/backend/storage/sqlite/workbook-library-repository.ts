@@ -1,9 +1,10 @@
+import { HistoricalWorkbookSnapshotRequestSchema, HistoricalWorkbookNamedSnapshotSchema } from "../../../models/dashboard/workbooks-historical.js";
 import { randomUUID } from "node:crypto";
 import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryEntrySchema, WorkbookLibrarySnapshotSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionRecordSchema, WorkbookLibraryActionResultSchema, WorkbookLibrarySyncRecordSchema, type WorkbookLibrarySyncRecord, type WorkbookLibraryState, type WorkbookLibraryActionRecord } from "../../../models/dashboard/workbook-library.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { applyMasterChange, WorkbookOwnershipSchema, workbookKey, workbookMatches, type WorkbookOwnership, type WorkbookReplayContext } from "../../workbooks/master-changes.js";
-import { WorkbookSnapshotRequestSchema, WorkbookReferenceSnapshotSchema, WorkbookNamedReferenceSnapshotSchema, WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookNamedVersionSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
+import { WorkbookReferenceSnapshotSchema, WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookNamedVersionSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -13,7 +14,6 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, S
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
-
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
@@ -1038,7 +1038,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     })),
     metadata: id => storage(() => deps.read(() => { required(id); return metadata(id); })),
     snapshot: value => storage(() => deps.read(() => {
-      const request = WorkbookSnapshotRequestSchema.parse(value), workbookType = type(request.typeId);
+      const request = HistoricalWorkbookSnapshotRequestSchema.parse(value), workbookType = type(request.typeId);
       if (!workbookType || workbookType.keyFieldId === null || request.fields.some(field => !workbookType.fields.includes(field))) throw new WorkbookLibraryError('WORKBOOK_INVALID');
       const id = request.libraryId ?? workbookType.defaultWorkbookId;
       if (!id) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
@@ -1054,7 +1054,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
           if (indexes.length !== 1) throw new WorkbookLibraryError('WORKBOOK_INVALID');
           return [field, row.cells[indexes[0]].value];
         }));
-      const schema = selected === undefined ? WorkbookReferenceSnapshotSchema : WorkbookNamedReferenceSnapshotSchema;
+      const schema = selected === undefined ? WorkbookReferenceSnapshotSchema : HistoricalWorkbookNamedSnapshotSchema;
       const { fieldLabels: _labels, requiredFields: _required, ...referenceType } = workbookType;
       return deepFreeze(schema.parse({ libraryId: id, version: record.version, type: referenceType,
         ...(selected === undefined ? {} : { versionId: selected.version.id, versionName: selected.version.name }),
