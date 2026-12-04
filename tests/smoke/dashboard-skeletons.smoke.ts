@@ -378,18 +378,18 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         const libraryId = await seedRoster(page, seeded.baseUrl);
         await dashboard.openDataPage("Spreadsheets");
         const open = page.getByRole("listitem", { name: SHEET_NAME });
-        const versions = page.getByRole("button", { name: "Versions, now Original version" });
+        const pin = page.getByRole("button", { name: `Pin ${SHEET_NAME}`, exact: true });
         const loading = `[aria-label="Opening ${SHEET_NAME}"]`;
         const hold = await holdDashboardSkeletonRead(page, { pathname: `/api/v1/workbooks/${encodeURIComponent(libraryId)}` });
         await measure(page, open, async () => {
           await open.click();
-          await versions.focus();
+          await pin.focus();
         }, async () => {
           await expect(page.getByRole("searchbox", { name: "Search this sheet" })).toBeVisible();
-          await expect(versions).toBeFocused();
+          await expect(pin).toBeFocused();
         }, {
           pendingRegion: loading, bounds: { pending: loading, settled: `${SHEETS} section[aria-label="Preview"]` },
-          keep: { selector: `${SHEETS} h1`, text: SHEET_NAME }, focus: `${SHEETS} [aria-label="Versions, now Original version"]`,
+          keep: { selector: `${SHEETS} h1`, text: SHEET_NAME }, focus: `${SHEETS} [aria-label="Pin ${SHEET_NAME}"]`,
         }, hold);
       });
 

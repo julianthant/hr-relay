@@ -75,13 +75,13 @@ it.each([
       const requested = StartPlanRequestSchema.parse(request), plan = h.planResponse("5a000000-0000-4000-8000-000000000001");
       return { ...plan, workflowId: parent.id, omittedSteps: requested.stepOmissions?.map(({ step }) => step),
         planned: plan.planned.map(entry => ({ ...entry, workbookReferences: TWO_SHEETS.map(({ id, name }) => ({ libraryId: reference.libraryId, version: reference.version,
-          versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: id, name }], type: reference.type })) })) };
+          versionId: "current", versionName: "Current", worksheets: [{ sheetId: id, name }], type: reference.type })) })) };
     },
     executeCommand: async request => { commands.push(request); return h.APPLIED; },
   }, parent.requiredWorkbookFields, parent, TWO_SHEETS), { workflows: [h.WORKFLOWS[0], flow], panelWorkflowId: h.WORKFLOW_ID });
   await dialog.press(flow.label);
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference("Action History.xlsx", "Fall review");
+  await h.chooseReference("Action History.xlsx");
   await h.chooseWorksheets(["Action History", "Archive"]);
   await dialog.press("Next");
   if (parent.id === "emergency-contact") {
@@ -125,7 +125,7 @@ it("uploads both original PDFs through the typed client and plans one parent wit
     const plannedRequest = StartPlanRequestSchema.parse(request);
     return { ...plan, workflowId: descriptor.id, planned: plan.planned.map(entry => ({ ...entry,
       outputs: [...plannedOutputs(I9CheckStartInput.parse(plannedRequest.submissions[0]), [])],
-      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review",
+      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "current", versionName: "Current",
         worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }],
     })) }; } });
   const dialog = await h.openDialog(served, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
@@ -138,15 +138,16 @@ it("uploads both original PDFs through the typed client and plans one parent wit
   expect(uploads).toEqual(["first.pdf", "second.pdf"]);
   expect(dialog.text()).toContain("2 PDFs selected");
   expect(dialog.disabled("Next")).toBe(true);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   expect(dialog.disabled("Next")).toBe(false);
   await dialog.press("Next");
-  expect(dialog.text()).toContain("Action History.xlsx · Fall review");
+  expect(dialog.text()).toContain("Action History.xlsx");
+  expect(dialog.text()).not.toContain("Action History.xlsx ·");
   await dialog.press("Start live run");
   expect(plans).toHaveLength(1);
   const request = StartPlanRequestSchema.parse(plans[0]);
   expect(request.submissions).toHaveLength(1);
-  expect(request.workbookReferences).toEqual([{ entry: 1, libraryId: reference.libraryId, versionId: "earlier", sheetId: 'history', expectedVersion: 3 }]);
+  expect(request.workbookReferences).toEqual([{ entry: 1, libraryId: reference.libraryId, versionId: "current", sheetId: 'history', expectedVersion: 3 }]);
   const input = I9CheckStartInput.parse(request.submissions[0]);
   expect(input.documents.map(file => file.fileName)).toEqual(uploads);
   expect(new Set(input.documents.map(file => file.readingId)).size).toBe(2);
@@ -162,11 +163,11 @@ it("offers the Dry run switch for the PDF workflow and plans and confirms a dry 
     artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } }),
   submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000001");
     return { ...plan, workflowId: descriptor.id, dryRun: true, planned: plan.planned.map(entry => ({ ...entry, outputs: [],
-      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review",
+      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "current", versionName: "Current",
         worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } });
   const dialog = await h.openDialog(served, { workflows: [dryWorkflow], panelWorkflowId: dryWorkflow.workflowId });
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   await dialog.press("Next");
   const dryRunSwitch = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
   assert.ok(dryRunSwitch, "Dry run switch is missing");
@@ -188,7 +189,7 @@ it("holds Continue until the required reference spreadsheet is chosen and shows 
   expect(dialog.disabled("Next")).toBe(true);
   expect(dialog.text()).toContain("Add a reference spreadsheet first.");
   expect(dialog.text()).not.toContain("malformed");
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   expect(dialog.disabled("Next")).toBe(false);
   expect(dialog.text()).not.toContain("Add a reference spreadsheet first.");
   await dialog.press("Next");
@@ -321,12 +322,12 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
         artifact: { id: `00000000-0000-4000-8000-${String(uploads.length).padStart(12, "0")}`, mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } });
     }, submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
       return { ...plan, dryRun: true, workflowId: contact.id, planned: ["first.pdf", "second.pdf"].map(title => ({ ...plan.planned[0], title,
-        workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
+        workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "current", versionName: "Current", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
     inputRun: { state: "absent", reason: "PDF input" }, uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true }, requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   await dialog.press("Next");
   const dryRun = [...document.querySelectorAll<HTMLElement>('[role="checkbox"], [role="switch"]')].find(node => node.closest("label")?.textContent?.startsWith("Dry run"));
   assert.ok(dryRun); await act(async () => dryRun.click());
@@ -361,14 +362,14 @@ async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boo
     uploadOcrSource: async request => OcrSourceUploadSchema.parse({ fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
       artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } }),
     submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
-      return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
+      return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "current", versionName: "Current", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
     inputRun: { state: "absent", reason: "PDF input" },
     uploadRun: options.withoutOcrFields ? { ...uploadRun, fields: uploadRun.fields.filter(field => field.kind !== "boolean") } : uploadRun,
     requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference("Action History.xlsx", "Fall review", "Action History");
+  await h.chooseReference("Action History.xlsx", "Action History");
   await dialog.press("Next");
   const skip = document.querySelector<HTMLInputElement>('input[type="radio"][name^="File to OnBase-"][value="skip"]'); assert.ok(skip);
   await act(async () => skip.click());

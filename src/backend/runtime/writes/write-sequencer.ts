@@ -1,100 +1,60 @@
-import { flushSettlementDiagnostics } from "../execution/settlement-diagnostics.js";
-import { readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
-import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
-import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
-import { containsDryRunSample, DryRunSampleSchema } from "../../../models/workflow/dry-run.js";
-import { isFreshParkedWriteAbsence } from "../../../rules/write-safety/parked-resolution.js";
-import { retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
+import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
+import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
-import { transactionCheckpointProvenance } from "../../runs/provenance/task-provenance.js";
-import { decideDurableIntent } from "../policies/durable-intent.js";
 import { runMandatorySavedVerification, completeProtectedWrite } from "./mandatory-saved-verification.js";
 
 import { z } from "zod";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { TaskError } from "../../../workflow-kit/errors.js";
-import type { AnyTask, BrowserDriver, TaskLogger } from "../../../workflow-kit/task.js";
-import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
+import type { AnyTask, BrowserDriver } from "../../../workflow-kit/task.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
-import type { Clock } from "../../../rules/time/clock.js";
 import type {
   AnyCommitTaskContract,
-  AnyPrepareTaskContract,
-  SubjectBindingSpec,
 } from "../../../models/task/task-contract.js";
-import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import {
   ActorIdSchema,
   BrowserSystemIdSchema,
   FingerprintSchema,
   IsoInstantSchema,
   LeaseIdSchema,
-  PageStateIdSchema,
   TraceIdSchema,
   WriteAttemptIdSchema,
-  WriteBindingProofIdSchema,
   WriteIntentIdSchema,
 } from "../../../rules/identity/ids.js";
-import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
-import { RunRecordSchema } from "../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
 import { assertMintedMutationCapability, mintMutationCapability } from "../../../workflow-kit/mutation-capability.js";
-import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { currentBuildId } from "../build-id.js";
 import {
-  RunCheckpointRecordSchema,
-  type RunCheckpointRecord,
-} from "../../../models/workflow/checkpoint.js";
-import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
-import {
-  deriveIdempotencyKeyDigest,
   deriveWriteBindingProofDigest,
-  IdempotencyKeySchema,
   probeVerdictSchema,
-  SubjectEvidenceSchema,
-  SubjectProofSchema,
-  TransactionOutcomeSchema,
-  UnscopedBindingProofSchema,
   WriteAttemptRecordSchema,
-  WriteBindingProofSchema,
   WriteIntentRecordSchema,
-  WriteSafetyAuthorityError,
   type WriteAuthorityReason,
   type WriteAuthorityReasonCode,
-  type WriteBindingProof,
   type WriteIntentRecord,
 } from "../../../rules/write-safety/write-safety.js";
-import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import type { AtomicWriteCommitReport, SequencedWriteCommitStep, WriteIntentParkCode } from "../../storage/sqlite/write-commit-contracts.js";
-import type { SessionNeed } from "../../../models/sessions/session.js";
-import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
-import type { ExecutorSpanEvent, SpanEmitter } from "../../logs/span-emitter.js";
+import type { WriteIntentParkCode } from "../../storage/sqlite/write-commit-contracts.js";
+import type { ExecutorSpanEvent } from "../../logs/span-emitter.js";
 import { ExecutorSpanEventSchema } from "../../logs/span-emitter.js";
-import { requestedParkedWriteRecheck, WriteParkedError } from "../execution/run-execution-write.js";
+import { WriteParkedError } from "../execution/run-execution-write.js";
 import type { WriteSequencer, WriteSequencerContext } from "../execution/run-execution-write.js";
 import {
   beginBoundedTask,
-  invokeBoundedTask,
-  raceAbortable,
   RunnableTaskSchema,
   taskCtx,
   taskIndexOf,
   type BoundedTaskInvocation,
 } from "./bounded-task.js";
-import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./idempotency-probe.js";
-import {
-  buildCommittedSettlement,
-  executeSequencedWriteCommit,
-  TRANSACTION_OUTCOME_SCHEMA_HASH,
-  type CommitSettlementIdentity,
-} from "./write-sequencer/write-commit.js";
-import { createTransactionTaskSteps, type ProbeRole } from "./write-sequencer/transaction-task-steps.js";
+import type { TransactionDriverOperation, TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer/write-sequencer-ports.js";
+import { observeStagedSubject, stageWritePage } from "./write-sequencer/write-staging.js";
+import { admitTransaction, requireCurrentPermanentKey } from "./write-sequencer/transaction-admission.js";
+import { executeTransactionPreview } from "./write-sequencer/transaction-preview.js";
+import { recoverOwnIntent } from "./write-sequencer/inline-write-recovery.js";
+import { createSettledWriteReuse } from "./write-sequencer/settled-write-reuse.js";
+import { createWriteSettlement } from "./write-sequencer/write-settlement.js";
+import { createTransactionProbe } from "./write-sequencer/transaction-probe.js";
+import { createTransactionTaskSteps } from "./write-sequencer/transaction-task-steps.js";
 import {
   aggregateSecondaryFailure,
   authorityExceptionDetail,
@@ -133,70 +93,12 @@ class FenceLostRaceError extends Error {
   }
 }
 
-/* ── injected seams ──────────────────────────────────────────────────────── */
-
-/** The authority surface the sequencer needs; `AuthorityDatabase` satisfies it. */
-export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
-  readonly runs: Pick<AuthorityRepositories["runs"], "get">;
-};
-
-export interface WriteSequencerAuthority {
-  readonly evidenceSchemaHash?: EvidenceSchemaReader;
-  readonly authority: WriteSequencerRepositories;
-  withAuthorityTransaction<Result>(work: (repositories: WriteSequencerRepositories) => Result): Result;
-  commitWriteAttempt(input: unknown, checkpoint: unknown): AtomicWriteCommitReport;
-  commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport;
-  settleResolvedParkedAbsence(input: unknown): WriteIntentRecord;
-}
-
-type TransactionDriverOperation<Result> = (
-  driver: BrowserDriver,
-  ownership: Readonly<{ readonly signal: AbortSignal; retainAfterFence(): void }>,
-  captureScreenshot: (boundary?: "step" | "before-submit" | "after-submit") => Promise<void>,
-) => Promise<Result>;
-
-// Use the same session manager bound by the worker loop; recovery binds retained config separately.
-export interface TransactionSessionHost {
-  withDriver<Result>(
-    need: SessionNeed,
-    instance: string | undefined,
-    signal: AbortSignal,
-    operation: (driver: BrowserDriver, captureScreenshot: () => Promise<void>) => Promise<Result>,
-    screenshotOwner?: Readonly<{ taskId: TaskId; nodeId: string; attempt: number; log: Pick<TaskLogger, "warn">; sampleLabels?: readonly string[] }>,
-  ): Promise<Result>;
-  withTransactionDriver<Result>(
-    need: SessionNeed,
-    instance: string | undefined,
-    signal: AbortSignal,
-    operation: TransactionDriverOperation<Result>,
-    screenshotOwner?: Readonly<{ taskId: TaskId; nodeId: string; attempt: number; log: Pick<TaskLogger, "warn">; sampleLabels?: readonly string[] }>,
-  ): Promise<Result>;
-  closeAll(reason: "parked"): Promise<void>;
-}
-
-export interface WriteSequencerHooks {
-  afterSequencedStep?(step: SequencedWriteCommitStep): void;
-}
-
-import { lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
-
-export interface WriteSequencerDependencies {
-  readonly flushDiagnostics?: () => Promise<void>;
-  readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition">;
-  readonly stores: TaskStoreRegistry;
-  readonly authority: WriteSequencerAuthority;
-  readonly sessions: TransactionSessionHost;
-  readonly emitter: SpanEmitter;
-  readonly clock: Clock;
-  readonly ids: IdFactory;
-  readonly scheduler: MonotonicDeadlineScheduler;
-  /** Immutable per-invocation task bound (ref execution-and-sessions ); no default, no opt-out. */
-  readonly taskDeadlineMs: number;
-  /** The acting operator identity from the config domain (ref clock-config-secrets); never fabricated. */
-  readonly operator: unknown;
-  readonly log: TaskLogger;
-  readonly hooks?: WriteSequencerHooks;
-}
+export type {
+  TransactionSessionHost,
+  WriteSequencerAuthority,
+  WriteSequencerHooks,
+  WriteSequencerRepositories,
+} from "./write-sequencer/write-sequencer-ports.js";
 
 export interface ProductionWriteSequencer extends WriteSequencer {
   executeDryRun(context: WriteSequencerContext): Promise<TransactionDryRunPreview>;
@@ -206,7 +108,6 @@ export interface ProductionWriteSequencer extends WriteSequencer {
 
 
 import {
-  DryRunProbeObservationSchema,
   TransactionDryRunPreviewSchema,
   type TransactionDryRunPreview,
 } from "../../../rules/write-safety/write-safety-primitives.js";
@@ -215,55 +116,10 @@ export type { TransactionDryRunPreview };
 
 /* ── small helpers ───────────────────────────────────────────────────────── */
 
-type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 type AttemptingIntent = Extract<WriteIntentRecord, { status: "attempting" }>;
 
 function systemOf(taskId: string) {
   return BrowserSystemIdSchema.parse(taskId.slice(0, taskId.lastIndexOf("/")));
-}
-
-function readInputPath(value: unknown, path: string, owner: string): string {
-  let current: unknown = value;
-  for (const segment of path.split(".")) {
-    if (current === null || typeof current !== "object" || !Object.hasOwn(current, segment)) {
-      throw new Error(`${owner}: commit input has no value at subject path "${path}"`);
-    }
-    current = Reflect.get(current, segment);
-  }
-  return z.string().min(1).parse(current);
-}
-
-// Normalize EID and name only by their declared match rules; combined eid-and-name has no supported contract.
-function normalizeSubjectIdentifier(
-  identity: "eid" | "name" | "eid-and-name",
-  raw: string,
-  owner: string,
-): string {
-  if (identity === "eid") {
-    const normalized = raw.replaceAll(/\s+/gu, "");
-    if (!/^\d{6,10}$/.test(normalized)) {
-      throw new Error(`${owner}: subject identifier does not normalize to an EID (6–10 digits)`);
-    }
-    return normalized;
-  }
-  if (identity === "name") {
-    const normalized = raw.trim().toLowerCase().replaceAll(/\s+/gu, " ");
-    if (normalized.length === 0) throw new Error(`${owner}: subject name is empty after normalization`);
-    return normalized;
-  }
-  throw new Error(
-    `${owner}: eid-and-name subject matching has no registered value format yet; `
-    + "it lands with its first real contract rather than a guessed combination",
-  );
-}
-
-function subjectBindingDigest(identifierKind: string, normalized: string): Fingerprint {
-  return FingerprintSchema.parse(sha256Hex(`hrauto:subject-binding:v1\0${identifierKind}\0${normalized}`));
-}
-
-function displaySuffixOf(normalized: string): string {
-  const raw = normalized.slice(-4).replaceAll(/[^A-Za-z0-9*@._-]/gu, "*");
-  return raw.length >= 2 ? raw : `${raw}**`.slice(0, 2);
 }
 
 /* ── the sequencer ───────────────────────────────────────────────────────── */
@@ -273,6 +129,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
   z.number().int().positive().parse(deps.taskDeadlineMs);
   const taskIndex = taskIndexOf(deps.stores);
   const instant = () => IsoInstantSchema.parse(deps.clock.now().toISOString());
+  const steps = createTransactionTaskSteps(deps);
   const {
     bufferCommitDiagnostics,
     bufferTaskStep,
@@ -280,7 +137,22 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     reportDiagnosticFailure,
     startTaskStep,
     transactionTaskSpanPath,
-  } = createTransactionTaskSteps(deps);
+  } = steps;
+
+  const probe = createTransactionProbe(deps, {
+    steps, resolveInstance: (context, taskId) => resolvedInstanceFor(context, systemOf(taskId)),
+  });
+  const settlement = createWriteSettlement(deps, operator, reportDiagnosticFailure);
+  const settledWriteReuse = createSettledWriteReuse(deps, { probe, settlement });
+  const admissionPorts = {
+    systemOf, probe, settlement, settledWriteReuse,
+    recoverOwnIntent: (input: Parameters<typeof recoverOwnIntent>[2]) => recoverOwnIntent(deps, { probe, settlement }, input),
+  };
+  const withPreviewDriver: TransactionSessionHost["withDriver"] = (...args) => deps.sessions.withDriver(...args);
+  const previewPorts = {
+    probe, steps, systemOf, requireTask, resolveInstance: resolvedInstanceFor, withPreviewDriver,
+    requireCurrentPermanentKey: (input: Parameters<typeof requireCurrentPermanentKey>[1]) => requireCurrentPermanentKey(deps, input),
+  };
 
   function requireTask(taskId: string, role: string): AnyTask {
     const task = taskIndex.get(taskId);
@@ -297,557 +169,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       );
     }
     return instance;
-  }
-
-  /** Beat ③ — kernel-owned fresh subject observation on the staged page. */
-  async function buildBindingProof(input: Readonly<{
-    driver: BrowserDriver;
-    subject: SubjectBindingSpec;
-    commitContract: AnyCommitTaskContract;
-    commitInput: unknown;
-    context: WriteSequencerContext;
-    leaseId: string;
-    stagedPageState: string;
-    afterPrepareSpanPath: string;
-  }>): Promise<WriteBindingProof> {
-    const { subject, commitContract, context } = input;
-    const envelope = context.run.envelope;
-    const observedAt = instant();
-    const base = {
-      version: 1,
-      proofId: WriteBindingProofIdSchema.parse(deps.ids.uuid()),
-      runId: envelope.runId,
-      attempt: envelope.attempt,
-      leaseId: LeaseIdSchema.parse(input.leaseId),
-      taskId: commitContract.id,
-      pageStateId: PageStateIdSchema.parse(input.stagedPageState),
-      observedAt,
-      afterPrepareSpanPath: input.afterPrepareSpanPath,
-    };
-    if (subject.kind === "none") {
-      if (subject.reviewedReasonId === undefined) {
-        throw new Error(`${commitContract.id} unscoped commit carries no reviewed reason; refusing to fence`);
-      }
-      return WriteBindingProofSchema.parse(UnscopedBindingProofSchema.parse({
-        ...base,
-        kind: "unscoped",
-        reviewedReasonId: subject.reviewedReasonId,
-      }));
-    }
-    if (subject.kind === "artifact") {
-      throw new Error(
-        `${commitContract.id}: artifact subject binding lands with the first artifact commit store; `
-        + "refusing to fence without a verified observation arm",
-      );
-    }
-    const expectedRaw = readInputPath(input.commitInput, subject.expected.fromInput, commitContract.id);
-    const expectedNormalized = normalizeSubjectIdentifier(subject.expected.identity, expectedRaw, commitContract.id);
-    const reader: unknown = Reflect.get(input.driver, "read");
-    if (typeof reader !== "function") {
-      throw new Error(
-        `${commitContract.id}: the ${input.driver.system} driver exposes no semantic read() for subject `
-        + `observation ${subject.observe}; refusing to fence without a fresh observation`,
-      );
-    }
-    let observedRaw: unknown;
-    try {
-      observedRaw = await raceAbortable(
-        Promise.resolve().then((): Promise<unknown> => {
-          const result: unknown = Reflect.apply(reader, input.driver, [subject.observe]);
-          return Promise.resolve(result);
-        }),
-        context.signal,
-        `${commitContract.id} subject observation`,
-      );
-    } catch {
-      // Subject-read exceptions can contain protected values; retain the named refusal.
-      throw new Error(
-        `${commitContract.id}: subject observation ${subject.observe} failed on the staged page — `
-        + "zero fence, zero click; inspect the bound observation and driver diagnostics",
-      );
-    }
-    const observedText = z.string().min(1).parse(observedRaw);
-    const observedNormalized = normalizeSubjectIdentifier(subject.expected.identity, observedText, commitContract.id);
-    const identifierKind = subject.expected.identity === "name" ? "email" : "eid";
-    const expectedEvidence = SubjectEvidenceSchema.parse({
-      kind: "person",
-      identifierKind: identifierKind === "eid" ? "eid" : "email",
-      bindingDigest: subjectBindingDigest(subject.expected.identity, expectedNormalized),
-      displaySuffix: displaySuffixOf(expectedNormalized),
-    });
-    const observedEvidence = SubjectEvidenceSchema.parse({
-      kind: "person",
-      identifierKind: identifierKind === "eid" ? "eid" : "email",
-      bindingDigest: subjectBindingDigest(subject.expected.identity, observedNormalized),
-      displaySuffix: displaySuffixOf(observedNormalized),
-    });
-    if (expectedNormalized !== observedNormalized) {
-      throw new Error(
-        `${commitContract.id}: staged-page subject does not match commit-input subject — subject mismatch, `
-        + "zero fence, zero click; reopen the target and verify the run's subject binding",
-      );
-    }
-    return WriteBindingProofSchema.parse(SubjectProofSchema.parse({
-      ...base,
-      kind: "subject-match",
-      observationId: subject.observe,
-      expected: expectedEvidence,
-      observed: observedEvidence,
-      match: "match",
-    }));
-  }
-
-  /** The staged page-state identity the binding proof binds (see module NOTE). */
-  function stagedPageStateOf(prepareOutput: unknown, prepareContract: AnyPrepareTaskContract): string {
-    if (prepareOutput === null || typeof prepareOutput !== "object"
-      || !Object.hasOwn(prepareOutput, "stagedPageState")) {
-      throw new Error(
-        `${prepareContract.id}: prepare output carries no "stagedPageState" page-state identity; `
-        + "the binding proof cannot name the exact staged page, so the transaction refuses to fence",
-      );
-    }
-    return PageStateIdSchema.parse(Reflect.get(prepareOutput, "stagedPageState"));
-  }
-
-  /** Beat ① live probe on a separate read lease. */
-  async function runLiveProbe(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    role: ProbeRole = "probe",
-    recheck?: Readonly<{ transactionId?: string }>,
-  ): Promise<RuntimeProbeVerdict> {
-    const instance = resolvedInstanceFor(context, systemOf(commitContract.id));
-    const step = bufferTaskStep(context, role);
-    let verdict: RuntimeProbeVerdict;
-    try {
-      verdict = await executeIdempotencyProbe({ ...deps, log: step.log }, {
-        commitContract,
-        commitInput,
-        parkedRecheck: recheck !== undefined,
-        ...(recheck?.transactionId === undefined ? {} : { transactionId: recheck.transactionId }),
-        instance,
-        signal: context.signal,
-        screenshotOwner: { nodeId: String(context.node.id), attempt: context.run.envelope.attempt, log: context.captureLog ?? deps.log },
-        onRecord: step.observe,
-      });
-    } catch (error) {
-      throw preserveTaskFailure(context, role, error, step.finish);
-    }
-    step.finish("done");
-    return verdict;
-  }
-
-  async function readPrewriteProbe(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    keyDigest: string,
-    businessKeyDigest: string,
-    role: ProbeRole = "probe",
-  ) {
-    let verdict: RuntimeProbeVerdict;
-    try {
-      verdict = await runLiveProbe(context, commitContract, commitInput, role);
-    } catch (error) {
-      rethrowIfOwnerLost(error);
-      throw new WriteSafetyAuthorityError(
-        `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
-          + "refusing to fence or click because the target state is unknown",
-        authorityReason(context.run, "prewrite-probe-exception", "exception", error),
-        error,
-      );
-    }
-    if (verdict.state === "ambiguous" || verdict.state === "unknown") {
-      const detail = verdict.state === "ambiguous"
-        ? `found ${String(verdict.matches)} matches`
-        : "is indeterminate";
-      throw new WriteSafetyAuthorityError(
-        `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
-        + "refusing to fence or click — "
-        + "verify in the target system, then retry",
-        authorityReason(context.run,
-          verdict.state === "ambiguous" ? "prewrite-probe-ambiguous" : "prewrite-probe-unknown",
-          "probe",
-          verdict,
-        ),
-      );
-    }
-    if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== businessKeyDigest) {
-      throw new WriteSafetyAuthorityError(
-        `pre-write probe absent evidence does not match ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))}; `
-        + "refusing to treat foreign evidence as absence",
-        authorityReason(context.run, "prewrite-probe-foreign-absence", "probe", verdict),
-      );
-    }
-    return verdict;
-  }
-
-  async function requireHistoricalContactPresent(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    durable: WriteIntentRecord,
-  ): Promise<void> {
-    if (commitContract.id !== "ucpath/save-emergency-contact" || durable.status !== "committed"
-      || durable.runId === context.run.envelope.runId) return;
-    if (context.previewBinding !== undefined && context.previewBinding.samples.length > 0) {
-      throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm an earlier Save.");
-    }
-    const verdict = await readPrewriteProbe(context, commitContract, commitInput, durable.idempotencyKeyDigest,
-      durable.occurrence?.businessKeyDigest ?? durable.idempotencyKeyDigest, "reuse-probe");
-    if (verdict.state === "absent") {
-      throw new TaskError(commitContract.id, "WRITE_COMMITTED_EFFECT_ABSENT", ERROR_CATALOG.WRITE_COMMITTED_EFFECT_ABSENT.text);
-    }
-  }
-
-  function requiresI9ReuseProof(taskId: TaskId): boolean {
-    return taskId === "i9/create-profile" || taskId === "i9/create-remote-record";
-  }
-
-  async function requireFreshI9ReuseProof(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    durable: WriteIntentRecord,
-  ): Promise<void> {
-    if (context.previewBinding !== undefined && context.previewBinding.samples.length > 0) {
-      throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm a saved I-9 record.");
-    }
-    const stored = durable.status === "committed" ? durable.completionProof
-      : durable.status === "observed-present" ? durable.observedProof : undefined;
-    if (stored === undefined) throw new Error("I-9 reuse requires a settled write proof");
-    const verdict = await readPrewriteProbe(context, commitContract, commitInput, durable.idempotencyKeyDigest,
-      (durable.status === "committed" ? durable.occurrence?.businessKeyDigest : undefined) ?? durable.idempotencyKeyDigest, "reuse-probe");
-    if (verdict.state !== "present") {
-      throw new TaskError(commitContract.id, "I9_WRITE_REFUSED", ERROR_CATALOG.I9_WRITE_REFUSED.text,
-        { cause: new Error("i9-retained-effect-not-present") });
-    }
-    const completion = commitContract.writeSafety.completion;
-    const observed = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
-    if (canonicalJsonStringify(observed) !== canonicalJsonStringify(stored.value)) {
-      throw new TaskError(commitContract.id, "I9_WRITE_REFUSED", ERROR_CATALOG.I9_WRITE_REFUSED.text,
-        { cause: new Error("i9-retained-proof-mismatch") });
-    }
-  }
-
-  /** Persist an already-present settlement (checkpoint + run advance, one txn). */
-  async function settleAlreadyPresent(input: Readonly<{
-    context: WriteSequencerContext;
-    commitContract: AnyCommitTaskContract;
-    proofSource: "durable-intent" | "live-probe";
-    proofValue: JsonValue;
-    outputValue: JsonValue;
-    recordObservedPresent?: unknown;
-  }>): Promise<unknown> {
-    const { context, commitContract } = input;
-    const envelope = context.run.envelope;
-    const now = instant();
-    const proofSchemaHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
-    const outputSchemaHash = deriveSchemaHash(commitContract.output, "output");
-    const outcome = TransactionOutcomeSchema.parse({
-      disposition: "already-present",
-      proofSource: input.proofSource,
-      proof: { schemaHash: proofSchemaHash, value: input.proofValue },
-      output: { schemaHash: outputSchemaHash, value: input.outputValue },
-      observedAt: now,
-    });
-    const checkpoint = RunCheckpointRecordSchema.parse({
-      workflowId: context.descriptor.id,
-      itemId: envelope.itemId,
-      nodeId: String(context.node.id),
-      attempt: envelope.attempt,
-      claimGeneration: context.run.claimGeneration,
-      runId: envelope.runId,
-      output: { schemaHash: TRANSACTION_OUTCOME_SCHEMA_HASH, value: JsonValueSchema.parse(outcome),
-        ...(retainedRunProtectedBindings(context.run).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(context.run) }) },
-      descriptorVersion: context.descriptor.version,
-      contractFingerprint: context.descriptor.contractFingerprint,
-      implFingerprint: taskImplFingerprint(commitContract),
-      provenance: transactionCheckpointProvenance(outcome, now),
-      writtenAt: now,
-    });
-    deps.authority.withAuthorityTransaction((repositories) => {
-      if (input.recordObservedPresent !== undefined) {
-        const recorded = repositories.writeIntents.recordObservedPresent(input.recordObservedPresent);
-        if (recorded.state !== "recorded-observed-present") {
-          throw new Error(
-            `permanent key for ${commitContract.id} was claimed concurrently while recording a live-probe `
-            + "present observation; refusing to settle over the race",
-          );
-        }
-      }
-      repositories.runCheckpoints.insert(checkpoint);
-      const current = repositories.runs.get(envelope.runId);
-      if (current === undefined) throw new Error(`run ${envelope.runId} disappeared during settlement`);
-      if (current.lifecycle.state !== "running") {
-        throw new Error(`run ${envelope.runId} is ${current.lifecycle.state}; an already-present settlement requires a running claim`);
-      }
-      const applied = deps.lifecycle.workerTransition({
-        commandId: lifecycleCommandId("sequencer-transition", { runId: envelope.runId,
-          generation: context.claim.claimGeneration, version: current.version }),
-        runId: envelope.runId,
-        expectedVersion: current.version,
-        claim: context.claim,
-        lifecycle: {
-          state: "running",
-          workerId: current.lifecycle.workerId,
-          claimedAt: current.lifecycle.claimedAt,
-          heartbeatAt: now,
-          currentNodeId: context.node.id,
-        },
-      });
-      requireLifecycleApplied(applied);
-    });
-    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    return {
-      disposition: "already-present",
-      proofSource: input.proofSource,
-      output: input.outputValue,
-      proof: input.proofValue,
-    };
-  }
-
-
-  async function reuseDurableIntent(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    durable: WriteIntentRecord,
-  ): Promise<unknown> {
-    const completion = commitContract.writeSafety.completion;
-    const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-    const stored = durable.status === "committed"
-      ? durable.completionProof
-      : durable.status === "observed-present"
-        ? durable.observedProof
-        : undefined;
-    if (stored === undefined) {
-      throw new Error(`write intent ${durable.writeIntentId} is ${durable.status}; there is no proof to reuse`);
-    }
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
-      throw new Error(
-        `write intent ${durable.writeIntentId} retains proof bound to schema ${stored.schemaHash.slice(0, 12)}…, `
-        + `but ${commitContract.id} currently requires ${proofSchemaHash.slice(0, 12)}…; refusing to reuse drifted proof`,
-      );
-    }
-    const proof = completion.proofSchema.parse(stored.value);
-    const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-    const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-    if (requiresI9ReuseProof(commitContract.id)) await requireFreshI9ReuseProof(context, commitContract, commitInput, durable);
-    await requireHistoricalContactPresent(context, commitContract, commitInput, durable);
-    return settleAlreadyPresent({
-      context,
-      commitContract,
-      proofSource: "durable-intent",
-      proofValue: JsonValueSchema.parse(proof),
-      outputValue,
-    });
-  }
-
-  // Fresh facts must address the exact settled permanent intent and proof before checkpoint replay can reuse a write.
-  function intentMatchingCheckpoint(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-    system: BrowserSystemId,
-    key: string,
-    keyDigest: string,
-  ): WriteIntentRecord {
-    // Drift first: a checkpoint from another descriptor/impl is reported as
-    // drift, never dressed up as a fresh-fact mismatch.
-    assertNoCheckpointDrift(context, commitContract, stored);
-    const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-    const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-    const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
-    if (durable === undefined) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
-        + "which names no permanent write intent; refusing to relabel a completed external write as the consequence "
-        + "of new facts",
-      );
-    }
-    const durableProof = durable.status === "committed"
-      ? durable.completionProof
-      : durable.status === "observed-present"
-        ? durable.observedProof
-        : undefined;
-    if (durableProof === undefined) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
-        + `whose permanent intent ${durable.writeIntentId} is ${durable.status}; an unfinished write follows the `
-        + "recovery-probe path under its own run and is never reused as this node's settlement",
-      );
-    }
-    const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
-    const durableHash = deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
-    const outcomeHash = deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, expectedProofHash) ?? outcome.proof.schemaHash;
-    if (durableHash !== expectedProofHash || outcomeHash !== expectedProofHash
-      || canonicalJsonStringify({ ...durableProof, schemaHash: durableHash }) !== canonicalJsonStringify({ ...outcome.proof, schemaHash: outcomeHash })) {
-      throw new Error(
-        `transaction node "${context.node.id}" holds a completed settlement whose proof is not the proof of the `
-        + `write the fresh facts address (${reference}); refusing to relabel a completed external write as the `
-        + "consequence of new facts",
-      );
-    }
-    return durable;
-  }
-
-  /** A transaction checkpoint never replays across descriptor/impl/schema drift and never re-clicks. */
-  function assertNoCheckpointDrift(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-  ): void {
-    if (stored.descriptorVersion !== context.descriptor.version
-      || stored.contractFingerprint !== context.descriptor.contractFingerprint
-      || stored.implFingerprint !== taskImplFingerprint(commitContract)
-      || stored.output.schemaHash !== TRANSACTION_OUTCOME_SCHEMA_HASH) {
-      throw new Error(
-        `transaction node "${context.node.id}" has a stored outcome from a drifted descriptor/impl; `
-        + "a transaction checkpoint never replays across contract drift and never re-clicks — resolve the drift first",
-      );
-    }
-  }
-
-  /** Validate and replay this node's existing durable transaction checkpoint. */
-  function replayCheckpoint(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    stored: RunCheckpointRecord,
-  ): unknown {
-    assertNoCheckpointDrift(context, commitContract, stored);
-    const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-    const completion = commitContract.writeSafety.completion;
-    const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
-      throw new Error(
-        `transaction node "${context.node.id}" stored proof is bound to a different proof schema; refusing to replay`,
-      );
-    }
-    if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
-      throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
-    }
-    const proof = completion.proofSchema.parse(outcome.proof.value);
-    const output = commitContract.output.parse(outcome.output.value);
-    return {
-      disposition: outcome.disposition,
-      proofSource: outcome.proofSource,
-      output: JsonValueSchema.parse(output),
-      proof: JsonValueSchema.parse(proof),
-    };
-  }
-
-  /** Durably park intent then run; intent-first so the click stays blocked even if the run CAS races. */
-  async function parkAfterFence(
-    context: WriteSequencerContext,
-    failure: PostFenceWriteFailure,
-    cause: Error = failure,
-    deliverCommitEnd?: () => void,
-  ): Promise<never> {
-    let closeFailure: string | undefined;
-    try {
-      await deps.sessions.closeAll("parked");
-    } catch (error) {
-      closeFailure = error instanceof Error ? error.message : "non-Error";
-    }
-    const now = instant();
-    const envelope = context.run.envelope;
-    deps.authority.withAuthorityTransaction((repositories) => {
-      const intent = repositories.writeIntents.get(failure.writeIntentId);
-      const request = {
-        writeIntentId: failure.writeIntentId,
-        generation: failure.generation,
-        expectedVersion: failure.intentVersion,
-        code: failure.parkCode,
-        message: failure.operatorMessage,
-        authorityReason: failure.authorityReason,
-        now,
-      };
-      if (intent?.status === "parked" && intent.recheck !== undefined) {
-        repositories.writeIntents.parkRecheck({ ...request, commandId: intent.recheck.commandId });
-      } else repositories.writeIntents.parkAttempt(request);
-      const current = repositories.runs.get(envelope.runId);
-      if (current === undefined) throw new Error(`run ${envelope.runId} disappeared while parking`);
-      if (current.lifecycle.state !== "running") {
-        throw new Error(
-          `run ${envelope.runId} is ${current.lifecycle.state}; the intent is parked but the run cannot `
-          + "transition to parked-write from here",
-        );
-      }
-      const applied = deps.lifecycle.workerTransition({
-        commandId: lifecycleCommandId("sequencer-transition", { runId: envelope.runId,
-          generation: context.claim.claimGeneration, version: current.version }),
-        runId: envelope.runId,
-        expectedVersion: current.version,
-        claim: context.claim,
-        lifecycle: {
-          state: "parked-write",
-          writeIntentId: WriteIntentIdSchema.parse(failure.writeIntentId),
-          intentGeneration: failure.generation,
-          parkedAt: now,
-          code: failure.parkCode,
-          message: failure.operatorMessage,
-        },
-      });
-      requireLifecycleApplied(applied);
-    });
-    deliverCommitEnd?.();
-    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    if (closeFailure !== undefined) {
-      try {
-        deps.log.warn("browser close before write park failed", { writeIntentId: failure.writeIntentId, error: closeFailure });
-      } catch { reportDiagnosticFailure(context); }
-    }
-    throw new WriteParkedError({
-      writeIntentId: failure.writeIntentId,
-      intentGeneration: failure.generation,
-      parkCode: failure.parkCode,
-      message: failure.message,
-      cause,
-    });
-  }
-
-  async function settleVerified(
-    context: WriteSequencerContext,
-    intent: CommitSettlementIdentity["intent"],
-    proofSource: "normal-output" | "recovery-probe",
-    proofValue: JsonValue,
-    outputValue: JsonValue,
-    deliverCommitEnd?: () => void,
-  ) {
-    try {
-      const commitContract = context.node.commit.uses;
-      const built = buildCommittedSettlement({
-        descriptor: context.descriptor, nodeId: String(context.node.id), run: context.run, intent,
-        commitContract, operator, implFingerprint: taskImplFingerprint(commitContract),
-        proofSource, proofValue, outputValue, confirmedAt: instant(), ids: deps.ids,
-      });
-      if (built.outcome.disposition !== "committed") throw new Error("committed-settlement-disposition-mismatch");
-      deps.authority.withAuthorityTransaction(repositories => {
-        const runId = context.run.envelope.runId;
-        const current = repositories.runs.get(runId);
-        if (current === undefined) throw new Error(`run ${runId} disappeared from authority`);
-        executeSequencedWriteCommit(deps.authority, {
-          run: { runId, expectedVersion: current.version, claim: context.claim },
-          checkpoint: built.checkpoint, commit: built.commit,
-        }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
-      });
-      deliverCommitEnd?.();
-      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-      return built.outcome;
-    } catch (error) {
-      throw new PostFenceWriteFailure({
-        writeIntentId: intent.writeIntentId,
-        generation: intent.generation,
-        intentVersion: intent.version,
-        parkCode: "unknown",
-        message: `the save was proven but its settlement did not commit: ${failureMessage(error)}`,
-        operatorMessage: "The save was proven but could not be recorded; check again to confirm it",
-        authorityReason: authorityReason(context.run, "post-fence-session-exception", "settlement", authorityExceptionDetail(error)),
-        cause: error,
-      });
-    }
   }
 
   /** Beat ⑥ — capture/verify: every completion arm parses through its proofSchema. */
@@ -999,354 +320,20 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
   }
 
 
-  async function recoverOwnIntent(
-    context: WriteSequencerContext,
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>,
-    recheckKeyDigest?: string,
-    absenceOperator?: ActorId,
-  ) {
-    const recheck = intent.status === "parked" ? intent.recheck : undefined;
-    let verdict: RuntimeProbeVerdict;
-    let probeCompletedAt: number;
-    try {
-      if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
-      verdict = await runLiveProbe(context, commitContract, commitInput, "probe", absenceOperator === undefined ? recheck : undefined);
-      probeCompletedAt = deps.clock.monotonicMs();
-    } catch (error) {
-      const failure = new PostFenceWriteFailure({
-        writeIntentId: intent.writeIntentId,
-        generation: intent.generation,
-        intentVersion: intent.version,
-        parkCode: "unknown",
-        message: `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
-        authorityReason: authorityReason(context.run, "inline-recovery-probe-exception", "exception", error),
-        cause: error,
-      });
-      return parkAfterFence(context, failure);
-    }
-    const completion = commitContract.writeSafety.completion;
-    if (verdict.state === "present") {
-      let proofValue: JsonValue;
-      let outputValue: JsonValue;
-      try {
-        const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-        const proof = completion.proofSchema.parse(proofRaw);
-        const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-        proofValue = JsonValueSchema.parse(proof);
-        outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-      } catch (error) {
-        const failure = new PostFenceWriteFailure({
-          writeIntentId: intent.writeIntentId,
-          generation: intent.generation,
-          intentVersion: intent.version,
-          parkCode: "present-proof-invalid",
-          message: `recovery probe for ${commitContract.id} found the write present, but its proof cannot be `
-            + "validated; a present we cannot validate is indeterminate, not done",
-          authorityReason: authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error),
-          cause: error,
-        });
-        return parkAfterFence(context, failure);
-      }
-      if (!isFreshOccurrenceProof(intent, context.run.envelope, {
-        schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: proofValue,
-      })) {
-        const failure = new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-          intentVersion: intent.version, parkCode: "unknown", message: "Earlier receipt cannot settle the new write occurrence",
-          authorityReason: authorityReason(context.run, "recovery-probe-unknown", "proof", proofValue) });
-        return parkAfterFence(context, failure);
-      }
-      try {
-        const settled = await settleVerified(context, intent, "recovery-probe", proofValue, outputValue);
-        return { disposition: "committed" as const, proofSource: "recovery-probe", output: settled.output.value, proof: settled.proof.value };
-      } catch (error) {
-        if (error instanceof PostFenceWriteFailure) return parkAfterFence(context, error);
-        throw error;
-      }
-    }
-    if (verdict.state === "absent" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
-      context.signal.throwIfAborted();
-      const resolvedAt = instant();
-      if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {
-        try {
-          const resolved = deps.authority.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-            expectedIntentVersion: intent.version, claim: context.claim,
-            settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId, generation: intent.generation,
-              operator: absenceOperator, confirmedAt: resolvedAt, evidence: verdict.evidence },
-            resolution: { commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion,
-              writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
-              bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
-              runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } });
-          if (resolved.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
-          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-          return { disposition: "retry-after-read" as const, intent: resolved, probeCompletedAt };
-        } catch (error) {
-          return parkAfterFence(context, new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-            intentVersion: intent.version, parkCode: "unknown", message: "The read found the write absent, but Relay could not record the result",
-            authorityReason: authorityReason(context.run, "negative-settlement-inconsistent-evidence", "settlement", authorityExceptionDetail(error)),
-            cause: error }));
-        }
-      }
-    }
-
-    const parkCode: WriteIntentParkCode = verdict.state === "ambiguous" ? "ambiguous" : "unknown";
-    const failure = new PostFenceWriteFailure({
-      writeIntentId: intent.writeIntentId,
-      generation: intent.generation,
-      intentVersion: intent.version,
-      parkCode,
-      message: `recovery probe for ${commitContract.id} reports ${verdict.state} for `
-        + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(context.run))}; `
-        + (absenceOperator === undefined ? "the write remains parked" : "the read did not authorize another attempt"),
-      authorityReason: authorityReason(context.run,
-        verdict.state === "absent"
-          ? "inline-recovery-absent"
-          : verdict.state === "ambiguous"
-            ? "inline-recovery-ambiguous"
-            : "inline-recovery-unknown",
-        "probe",
-        verdict,
-      ),
-    });
-    return parkAfterFence(context, failure);
-  }
-
-  function claimedAtFor(context: WriteSequencerContext): string {
-    const lifecycle = context.run.lifecycle;
-    if (!("claimedAt" in lifecycle)) throw new Error("sequencer context has no original claim");
-    return lifecycle.claimedAt;
-  }
-
   function refuseRequestedCancellation(context: WriteSequencerContext): void {
     const current = deps.authority.authority.runs.get(context.run.envelope.runId);
     if (current === undefined) throw new Error("run disappeared before write fence");
     if (current.cancelRequested === true) throw new Error("run cancellation requested before write fence");
   }
 
-  // Earlier permanent-key material cannot reinterpret immutable intents; refuse before probing or browser effects.
-  function refuseRetiredPermanentKeys(
-    commitContract: AnyCommitTaskContract,
-    commitInput: unknown,
-    system: z.output<typeof BrowserSystemIdSchema>,
-    currentKey: string,
-    protectedTransaction: boolean,
-  ): void {
-    const retired = commitContract.writeSafety.idempotency.retiredKeys;
-    if (retired === undefined) return;
-    const seen = new Set<string>([currentKey]);
-    for (const entry of retired) {
-      const raw: unknown = Reflect.apply(entry.key, undefined, [commitInput]);
-      const key = IdempotencyKeySchema.parse(raw);
-      if (seen.has(key)) {
-        throw new Error(
-          `${commitContract.id} declares duplicate current/retired permanent key material; refusing an ambiguous permanent-key policy`,
-        );
-      }
-      seen.add(key);
-      const intent = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-      if (intent === undefined) continue;
-      const digest = deriveIdempotencyKeyDigest(system, key);
-      throw new Error(
-        `${commitContract.id} found immutable retired-key intent ${intent.writeIntentId} (${intent.status}) for `
-        + `${idempotencyKeyDigestReference(digest, protectedTransaction)}; ${entry.reason}. Refusing before any probe, browser, fence, or click`,
-      );
-    }
-  }
-
   async function executeTransaction(context: WriteSequencerContext): Promise<unknown> {
     refuseRequestedCancellation(context);
-    const run = RunRecordSchema.parse(context.run);
-    const node: TransactionRuntimeNode = context.node;
-    const commitContract = node.commit.uses;
-    const prepareContract = node.prepare.uses;
-    const envelope = run.envelope;
-
-    if (context.dryRun) {
-      throw new TaskError(
-        commitContract.id,
-        "capability-unavailable",
-        `transaction node "${node.id}" was asked for a dry run, and this is the arm that FENCES AND `
-        + "CLICKS; the sequencer never substitutes a real write for a preview. The interpreter's "
-        + "preview arm calls executeDryRun (zero intent, zero fence, zero commit). Reaching "
-        + "here with dryRun means a caller routed a preview into the commit path.",
-      );
-    }
-    // Check the durable dry-run envelope independently of caller context before any fence or click.
-    if (envelope.dryRun) {
-      throw new TaskError(commitContract.id, "capability-unavailable",
-        `run ${envelope.runId} was enqueued as a dry run; transaction node "${node.id}" refuses to fence or `
-        + "click a real external write for it, whatever the caller passed — use executeDryRun");
-    }
-
-    if (context.previewBinding !== undefined || context.scope.dryRun !== undefined) {
-      throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Dry-run samples cannot authorize a real submission.");
-    }
-
-    /* stable commit input + key BEFORE any replay, probe or browser (ref workflow-model ) */
-    const commitInput: unknown = commitContract.input.parse(node.commit.bind(context.scope));
-    const prepareInput: unknown = prepareContract.input.parse(node.prepare.bind(context.scope));
-    if (containsDryRunSample(commitInput) || containsDryRunSample(prepareInput)) {
-      throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Dry-run samples cannot authorize a real submission.");
-    }
-    const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
-    const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
-      ? undefined : envelope.sourceBound;
-    const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
-    const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
-    const absenceOperator = recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined;
-    const payPathRecheck = commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write";
-    if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
-      throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
-        "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
-    }
-    const system = systemOf(commitContract.id);
-    const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
-    const naturalKey = IdempotencyKeySchema.parse(keyRaw);
-    const businessKeyDigest = deriveIdempotencyKeyDigest(system, naturalKey);
-    const repeatBindings = sourceBound?.protectedBindings ?? retainedRunProtectedBindings(run);
-    const consent = sourceBound?.warnings.filter((warning) => warning.nodeId === node.id
-      && warning.taskId === commitContract.id && warning.system === system && warning.businessKeyDigest === businessKeyDigest);
-    const occurrence = sourceBound === undefined || consent === undefined || consent.length === 0 ? undefined
-      : RepeatOccurrenceSchema.parse({ ...consent[0], confirmationCommandId: sourceBound.confirmationCommandId,
-        sourceRunId: sourceBound.source.runId, sourceVersion: sourceBound.source.expectedVersion,
-        warningDigest: sourceBound.warningDigest,
-        ...(repeatBindings.length === 0 ? {} : { protectedBindings: repeatBindings }),
-        baselineEvidence: consent.map(({ writeIntentId, evidenceDigest }) => ({ writeIntentId, evidenceDigest })) });
-    if (occurrence !== undefined && sourceBound?.acknowledgment !== sourceBound?.warningDigest) {
-      throw new Error("confirmation-required: repeat acknowledgment is missing or stale");
-    }
-    const key = occurrence === undefined ? naturalKey
-      : IdempotencyKeySchema.parse(repeatOccurrenceKey(businessKeyDigest, occurrence.confirmationCommandId, String(node.id)));
-    const keyDigest = deriveIdempotencyKeyDigest(system, key);
-    if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-      return await recoverOwnIntent(context, commitContract, commitInput, recheck.intent, keyDigest);
-    }
-    const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
-    if (siblings.some((intent) => intent.idempotencyKey !== key && (intent.status !== "committed" && intent.status !== "observed-present"))) {
-      throw new Error("business key has an unresolved write occurrence");
-    }
-    if (sourceBound !== undefined) {
-      for (const intent of siblings) {
-        if (intent.idempotencyKey === key && "runId" in intent && intent.runId === envelope.runId) continue;
-        if (intent.status !== "committed" && intent.status !== "observed-present") continue;
-        if (!consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
-          && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))) {
-          throw new Error("confirmation-required: fresh transaction facts require renewed warning acknowledgment");
-        }
-      }
-    }
-
-
-    if (replaysCommittedOutcome) {
-      const intent = intentMatchingCheckpoint(context, commitContract, storedCheckpoint, system, key, keyDigest);
-      if (storedCheckpoint.runId !== envelope.runId && requiresI9ReuseProof(commitContract.id)) {
-        await requireFreshI9ReuseProof(context, commitContract, commitInput, intent);
-      }
-      if (storedCheckpoint.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
-        await requireHistoricalContactPresent(context, commitContract, commitInput, intent);
-      }
-      return replayCheckpoint(context, commitContract, storedCheckpoint);
-    }
-    refuseRetiredPermanentKeys(commitContract, commitInput, system, naturalKey, hasProtectedTransactionInput(context.run));
-
-    /* beat ① — durable permanent-key lookup, regardless of status/origin */
-    let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-    let resolvedProbeAt: number | undefined;
-    if (recheck !== undefined) {
-      if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
-        throw new Error("parked-write-recheck-intent-changed");
-      }
-      const recovery = await recoverOwnIntent(context, commitContract, commitInput, durable, keyDigest, absenceOperator);
-      if (recovery.disposition !== "retry-after-read") return recovery;
-      durable = recovery.intent;
-      resolvedProbeAt = recovery.probeCompletedAt;
-    }
-    const decision = decideDurableIntent(durable, { runId: envelope.runId, runAttempt: envelope.attempt });
-    if (decision.kind === "reuse") {
-      return reuseDurableIntent(context, commitContract, commitInput, decision.record);
-    }
-    if (decision.kind === "recover-own") {
-      return await recoverOwnIntent(context, commitContract, commitInput, decision.record);
-    }
-    if (decision.kind === "refuse-foreign") {
-      const existing = decision.record;
-      throw new Error(
-        `another run (${existing.runId} attempt ${String(existing.runAttempt)}) is mid-submit for `
-        + `${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} — refusing to double-fence`,
-      );
-    }
-    if (decision.kind === "refuse-parked") {
-      const existing = decision.record;
-      throw new Error(
-        `write intent ${existing.writeIntentId} for ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} is parked (`
-        + `${existing.parkedCode}); stored detail is retained only in authority. `
-        + "only the typed operator resolutions may release it",
-      );
-    }
-    // A retryable intent CASes the next generation with a fresh proof.
-    const generation = decision.generation;
-    const refenceExpectedVersion = decision.expectedVersion;
-
-    /* beat ① — the policy-controlled live probe on a separate read lease */
-    const mustProbe = sourceBound !== undefined || node.probePolicy === "always"
-      || durable !== undefined
-      || envelope.attempt > 1;
-    if (mustProbe && resolvedProbeAt === undefined) {
-      const verdict = await readPrewriteProbe(context, commitContract, commitInput, keyDigest, businessKeyDigest);
-      if (verdict.state === "present" && occurrence !== undefined) {
-        const completion = commitContract.writeSafety.completion;
-        const proof = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
-        const evidenceDigest = repeatProofDigest({ schemaHash: deriveSchemaHash(completion.proofSchema, "output"),
-          value: JsonValueSchema.parse(proof) }, repeatBindings);
-        if (!consent?.some((warning) => warning.evidenceDigest === evidenceDigest)) {
-          throw new Error("confirmation-required: live completion evidence changed");
-        }
-      } else if (verdict.state === "present") {
-        if (sourceBound !== undefined) throw new Error("confirmation-required: a newly discovered completed transaction requires acknowledgment");
-        if (durable !== undefined) {
-          throw new Error(
-            `live probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `
-            + `${durable.writeIntentId} is `
-            + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
-          );
-        }
-        const completion = commitContract.writeSafety.completion;
-        const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-        const proof = completion.proofSchema.parse(proofRaw);
-        const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-        const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-        const now = instant();
-        const observedPresentRecord = WriteIntentRecordSchema.parse({
-          writeIntentId: deps.ids.uuid(),
-          workflowId: context.descriptor.id,
-          itemId: envelope.itemId,
-          taskId: commitContract.id,
-          system,
-          idempotencyKey: key,
-          idempotencyKeyDigest: keyDigest,
-          generation: 1,
-          status: "observed-present",
-          observedProof: {
-            schemaHash: deriveSchemaHash(completion.proofSchema, "output"),
-            value: JsonValueSchema.parse(proof),
-          },
-          observedAt: now,
-          version: 1,
-          createdAt: now,
-          updatedAt: now,
-        });
-        return settleAlreadyPresent({
-          context,
-          commitContract,
-          proofSource: "live-probe",
-          proofValue: JsonValueSchema.parse(proof),
-          outputValue,
-          recordObservedPresent: observedPresentRecord,
-        });
-      }
-    }
-    const probeDeadline = (resolvedProbeAt ?? deps.clock.monotonicMs()) + node.probeToFenceMaxMs;
+    const admission = await admitTransaction(deps, admissionPorts, context);
+    if (admission.state === "completed") return admission.outcome;
+    const { input, identity, ready, probeDeadline } = admission;
+    const { node, commitContract, prepareContract, envelope, commitInput, prepareInput } = input;
+    const { system, key, keyDigest, occurrence } = identity;
+    const { durable, generation, expectedVersion: refenceExpectedVersion } = ready;
     const assertProbeFresh = (): void => {
       if (deps.clock.monotonicMs() >= probeDeadline) {
         throw new StagedPageDiscardedError(
@@ -1384,33 +371,14 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         const leaseId = deps.ids.uuid();
 
         /* beat ② — prepare stages the page; output is preview data only */
-        const prepareStep = bufferTaskStep(context, "prepare");
-        let prepareOutput: unknown;
-        try {
-          const { raw } = await invokeBoundedTask(
-            deps,
-            prepareContract.id,
-            ownership.signal,
-            (innerSignal, recordData) => {
-              const runImpl = RunnableTaskSchema.parse(prepareTask.impl.run);
-              return runImpl({
-                input: prepareInput,
-                ctx: { ...taskCtx(prepareContract.id, innerSignal, recordData, prepareStep.log), driver,
-                  captureScreenshot: () => captureScreenshot("step") },
-              });
-            },
-            batch => prepareStep.observe(prepareContract.id, batch),
-          );
-          await captureScreenshot("step");
-          prepareOutput = prepareContract.output.parse(raw);
-        } catch (error) {
-          throw preserveTaskFailure(context, "prepare", error, prepareStep.finish);
-        }
-        prepareStep.finish("done");
-        const stagedPageState = stagedPageStateOf(prepareOutput, prepareContract);
+        const { stagedPageState } = await stageWritePage(deps, steps, {
+          context, driver, signal: ownership.signal, prepareTask, prepareInput, prepareContract,
+          captureInTask: () => captureScreenshot("step"),
+          capturePrepared: () => captureScreenshot("step"),
+        });
 
         /* beat ③ — kernel-owned fresh binding proof on this exact page */
-        const bindingProof = await buildBindingProof({
+        const bindingProof = await observeStagedSubject(deps, {
           driver,
           subject: commitContract.subject,
           commitContract,
@@ -1666,7 +634,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       return completeProtectedWrite({
         performCommitAndVerify,
         settleVerified: async proof => {
-          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue, deliverCommitEnd);
+          const settled = await settlement.settleVerified({ ...proof, context, proofSource: "normal-output", deliverCommitEnd });
           // A later lease cleanup failure cannot park a durably committed Save.
           retainedIntent = undefined;
           return settled;
@@ -1694,11 +662,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       // Before the fence nothing is retained, so a lost owner leaves; after it, recovery keeps its path.
       if (retainedIntent === undefined) rethrowIfOwnerLost(error);
       if (error instanceof PostFenceWriteFailure) {
-        return parkAfterFence(context, error, error, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure: error, cause: error, deliverCommitEnd });
       }
       if (error instanceof AggregateError && error.cause instanceof PostFenceWriteFailure
         && error.cause.authorityReason.evidence.kind === "settlement") {
-        return parkAfterFence(context, error.cause, error, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure: error.cause, cause: error, deliverCommitEnd });
       }
       if (retainedIntent !== undefined) {
         const failure = new PostFenceWriteFailure({
@@ -1712,14 +680,14 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           authorityReason: authorityReason(context.run, "post-fence-session-exception", "session", authorityExceptionDetail(error)),
           cause: error,
         });
-        return parkAfterFence(context, failure, failure, deliverCommitEnd);
+        return settlement.parkAfterFence({ context, failure, cause: failure, deliverCommitEnd });
       }
       if (error instanceof FenceLostRaceError) {
         // The staged page is already poison-closed. Route the race winner:
         // committed / observed-present reuses its proof; anything else refuses.
         const winner = error.existing;
         if (winner.status === "committed" || winner.status === "observed-present") {
-          return reuseDurableIntent(context, commitContract, commitInput, winner);
+          return settledWriteReuse.reuseDurableIntent({ context, commitContract, commitInput, durable: winner });
         }
         throw new Error(
           `write fence for ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} lost the race to intent `
@@ -1732,274 +700,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     }
   }
 
-  // Preview runs the same initial probe and refusals as real execution, without storing settlement or advancing the run.
-  async function executeDryRun(context: WriteSequencerContext): Promise<TransactionDryRunPreview> {
-    const node = context.node;
-    const commitContract = node.commit.uses;
-    const prepareContract = node.prepare.uses;
-    const envelope = context.run.envelope;
-    if (!context.dryRun || !envelope.dryRun) {
-      throw new TaskError(commitContract.id, "capability-unavailable", "Preview requires an accepted dry-run envelope.");
-    }
-    if (node.dryRun !== "stop-after-prepare") {
-      throw new TaskError(commitContract.id, "capability-unavailable",
-        `transaction node "${node.id}" declares dryRun:"${node.dryRun}"; there is no preview arm to run`);
-    }
-    const commitInput: unknown = commitContract.input.parse(context.previewBinding?.commit ?? node.commit.bind(context.scope));
-    const samples = DryRunSampleSchema.array().parse(context.previewBinding?.samples ?? []);
-    const usesSamples = samples.length > 0;
-    const ancestors = new Set<string>();
-    const includeAncestors = (ids: readonly string[]): void => {
-      for (const id of ids) {
-        if (ancestors.has(id)) continue;
-        ancestors.add(id);
-        const source = descriptorRuntimeNodes(context.descriptor).find(candidate => candidate.id === id);
-        if (source === undefined) throw new Error("preview dependency is undeclared");
-        includeAncestors(source.dependsOn);
-      }
-    };
-    if (usesSamples) includeAncestors(node.dependsOn);
-    if (samples.some(sample => !ancestors.has(sample.sourceNodeId)
-      || !context.scope.dryRun?.transactions.some(step => step.nodeId === sample.sourceNodeId
-        && step.preview.outcome.state === "would-prepare"))) {
-      throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_UNDECLARED", "Dry-run sample values require declared preview provenance.");
-    }
-    if (!usesSamples && containsDryRunSample(commitInput)) throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_UNDECLARED", "Dry-run sample values require declared preview provenance.");
-    const completion = commitContract.writeSafety.completion;
-    const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-    const outputSchemaHash = deriveSchemaHash(commitContract.output, "output");
-    const system = systemOf(commitContract.id);
-    const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
-    const key = IdempotencyKeySchema.parse(keyRaw);
-    const keyDigest = deriveIdempotencyKeyDigest(system, key);
-    refuseRetiredPermanentKeys(commitContract, commitInput, system, key, hasProtectedTransactionInput(context.run));
-    const source = envelope.sourceBound;
-    const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
-    const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id
-      && warning.system === system && warning.businessKeyDigest === keyDigest);
-    const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest);
-    if (siblings.some((intent) => intent.idempotencyKey !== key
-      && intent.status !== "committed" && intent.status !== "observed-present")) {
-      throw new Error("business key has an unresolved write occurrence");
-    }
-    if (source !== undefined && siblings.some((intent) => (intent.status === "committed" || intent.status === "observed-present")
-      && (source.acknowledgment !== source.warningDigest || !consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
-        && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))))) {
-      throw new Error("confirmation-required: preview completion evidence changed");
-    }
-
-
-    /** The settlement the real path would reuse — DERIVED, never fabricated. */
-    const presentFromProof = (proofRaw: unknown): Readonly<{ proof: JsonValue; output: JsonValue }> => {
-      const proof = completion.proofSchema.parse(proofRaw);
-      const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
-      return Object.freeze({
-        proof: JsonValueSchema.parse(proof),
-        output: JsonValueSchema.parse(commitContract.output.parse(outputRaw)),
-      });
-    };
-
-    /* beat ① — the durable permanent-key lookup, before any browser */
-    const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-    if (durable !== undefined) {
-      if (durable.status === "attempting") {
-        throw new Error(
-          `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} mid-submit under run `
-          + `${durable.runId} attempt `
-          + `${String(durable.runAttempt)}; a preview may not run recovery, and reporting a settlement `
-          + "it did not observe would fabricate a settlement",
-        );
-      }
-      if (durable.status === "parked") {
-        throw new Error(
-          `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} parked `
-          + `(${durable.parkedCode}); stored detail is retained only in authority. `
-          + "only the typed operator resolutions may release it, so there is nothing to rehearse",
-        );
-      }
-      if (source === undefined && (durable.status === "committed" || durable.status === "observed-present")) {
-        const stored = durable.status === "committed" ? durable.completionProof : durable.observedProof;
-        if ((deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
-          throw new Error(
-            `preview of "${node.id}": write intent ${durable.writeIntentId} retains proof bound to schema `
-            + `${stored.schemaHash.slice(0, 12)}…, and ${commitContract.id} currently requires `
-            + `${proofSchemaHash.slice(0, 12)}…; refusing to rehearse a drifted proof`,
-          );
-        }
-        const settled = presentFromProof(stored.value);
-        if (requiresI9ReuseProof(commitContract.id)) await requireFreshI9ReuseProof(context, commitContract, commitInput, durable);
-        await requireHistoricalContactPresent(context, commitContract, commitInput, durable);
-        return TransactionDryRunPreviewSchema.parse({
-          kind: "transaction-dry-run-preview",
-          nodeId: String(node.id),
-          probe: {
-            state: "durable-intent",
-            status: durable.status,
-            proof: { schemaHash: proofSchemaHash, value: settled.proof },
-            output: { schemaHash: outputSchemaHash, value: settled.output },
-          },
-          outcome: { state: "already-present", proofSource: "durable-intent" },
-          observedAt: instant(),
-        });
-      }
-      // retryable — the real path re-fences after a fresh probe, so the preview
-      // goes on to that probe exactly as the real path does.
-    }
-
-    /* beat ① — the policy-controlled live probe, on its own read lease */
-    const mustProbe = !usesSamples && (source !== undefined || node.probePolicy === "always"
-      || durable !== undefined || envelope.attempt > 1);
-    let probe: z.input<typeof DryRunProbeObservationSchema>;
-    if (!mustProbe) {
-      probe = { state: "not-required", reason: usesSamples ? "preview-only-sample" : "policy-retries-and-recovery-only" };
-    } else {
-      let verdict: RuntimeProbeVerdict;
-      try {
-        verdict = await runLiveProbe(context, commitContract, commitInput);
-      } catch (error) {
-        rethrowIfOwnerLost(error);
-        throw new WriteSafetyAuthorityError(
-          `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
-            + "the preview refuses because the real run could not prove a safe target state",
-          authorityReason(context.run, "preview-probe-exception", "exception", error),
-          error,
-        );
-      }
-      if (verdict.state === "ambiguous" || verdict.state === "unknown") {
-        const detail = verdict.state === "ambiguous"
-          ? `found ${String(verdict.matches)} matches`
-          : "is indeterminate";
-        throw new WriteSafetyAuthorityError(
-          `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
-          + "the real run would refuse to "
-          + "fence or click here, so the preview refuses too rather than staging a page it could not use",
-          authorityReason(context.run,
-            verdict.state === "ambiguous" ? "preview-probe-ambiguous" : "preview-probe-unknown",
-            "probe",
-            verdict,
-          ),
-        );
-      }
-      if (verdict.state === "present" && source !== undefined) {
-        const raw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-        const settled = presentFromProof(raw);
-        const proof = { schemaHash: proofSchemaHash, value: settled.proof };
-        if (source.acknowledgment !== source.warningDigest
-          || !consent?.some((warning) => warning.evidenceDigest === repeatProofDigest(proof, repeatBindings))) {
-          throw new Error("confirmation-required: preview found unacknowledged completion evidence");
-        }
-        probe = { state: "present", proof, output: { schemaHash: outputSchemaHash, value: settled.output } };
-      } else if (verdict.state === "present") {
-        if (durable !== undefined) {
-          throw new Error(
-            `preview probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `
-            + `${durable.writeIntentId} is `
-            + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
-          );
-        }
-        const settled = presentFromProof(verdict.proof);
-        return TransactionDryRunPreviewSchema.parse({
-          kind: "transaction-dry-run-preview",
-          nodeId: String(node.id),
-          probe: {
-            state: "present",
-            proof: { schemaHash: proofSchemaHash, value: settled.proof },
-            output: { schemaHash: outputSchemaHash, value: settled.output },
-          },
-          outcome: { state: "already-present", proofSource: "live-probe" },
-          observedAt: instant(),
-        });
-      }
-      if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== keyDigest) {
-        throw new WriteSafetyAuthorityError(
-          `preview probe absent evidence does not match ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))}; `
-          + "refusing to treat foreign evidence as absence",
-          authorityReason(context.run, "preview-probe-foreign-absence", "probe", verdict),
-        );
-      }
-      if (verdict.state === "absent") probe = { state: "absent", evidence: verdict.evidence };
-    }
-
-    /* the staged rehearsal — reached only when the real run would fence */
-    const prepareTask = requireTask(prepareContract.id, "prepare");
-    const commitTask = requireTask(commitContract.id, "commit");
-    const need = commitTask.impl.sessions[0];
-    if (need === undefined) throw new Error(`${commitContract.id} declares no transaction session need`);
-    const instance = resolvedInstanceFor(context, need.system);
-    return deps.sessions.withDriver(need, instance, context.signal, async (driver, captureScreenshot) => {
-      const prepareInput: unknown = prepareContract.input.parse(context.previewBinding?.prepare ?? node.prepare.bind(context.scope));
-      if (!usesSamples && containsDryRunSample(prepareInput)) throw new TaskError(prepareContract.id, "DRY_RUN_SAMPLE_UNDECLARED", "Dry-run sample values require declared preview provenance.");
-      const prepareStep = bufferTaskStep(context, "prepare");
-      let prepareOutput: unknown;
-      try {
-        const { raw } = await invokeBoundedTask(
-          deps,
-          prepareContract.id,
-          context.signal,
-          (innerSignal, recordData) => {
-            const runImpl = RunnableTaskSchema.parse(prepareTask.impl.run);
-            return runImpl({
-              input: prepareInput,
-              ctx: { ...taskCtx(prepareContract.id, innerSignal, recordData, prepareStep.log), driver,
-                captureScreenshot: () => captureScreenshot() },
-            });
-          },
-          batch => prepareStep.observe(prepareContract.id, batch),
-        );
-        prepareOutput = prepareContract.output.parse(raw);
-      } catch (error) {
-        throw preserveTaskFailure(context, "prepare", error, prepareStep.finish);
-      }
-      prepareStep.finish("done");
-      const stagedPageState = stagedPageStateOf(prepareOutput, prepareContract);
-      const observedAt = instant();
-      const subjectSpec = commitContract.subject;
-      type PreviewOutcome = z.input<typeof TransactionDryRunPreviewSchema>["outcome"];
-      let subject: Extract<PreviewOutcome, { state: "would-prepare" }>["subject"];
-      if (subjectSpec.kind === "none") {
-        subject = { state: "unscoped", reviewedReasonId: subjectSpec.reviewedReasonId ?? "unscoped" };
-      } else {
-        try {
-          const proof = await buildBindingProof({
-            driver,
-            subject: subjectSpec,
-            commitContract,
-            commitInput,
-            context,
-            leaseId: deps.ids.uuid(),
-            stagedPageState,
-            afterPrepareSpanPath: `${TraceIdSchema.parse(context.run.envelope.traceId)}/${String(node.id)}/prepare`,
-          });
-          if (proof.kind !== "subject-match") throw new Error("person subject produced a non-subject proof");
-          subject = { state: "match", evidence: proof.expected };
-        } catch (error) {
-          rethrowIfOwnerLost(error);
-          throw new Error(
-            `dry-run subject observation for "${node.id}" did not match; the real write would refuse to fence: `
-            + `${error instanceof Error ? error.message : "non-Error"}`,
-            { cause: error },
-          );
-        }
-      }
-      await captureScreenshot();
-      return TransactionDryRunPreviewSchema.parse({
-        kind: "transaction-dry-run-preview",
-        nodeId: String(node.id),
-        probe,
-        outcome: {
-          state: "would-prepare",
-          prepare: {
-            schemaHash: deriveSchemaHash(prepareContract.output, "output"),
-            value: JsonValueSchema.parse(prepareOutput),
-          },
-          subject,
-        },
-        observedAt,
-      });
-    }, { taskId: prepareContract.id, nodeId: String(node.id), attempt: envelope.attempt, log: context.captureLog ?? deps.log,
-      ...(samples.length === 0 ? {} : { sampleLabels: samples.map(sample => `${sample.label}: ${sample.field} = ${JSON.stringify(sample.value)}`) }),
-    });
-  }
+  const executeDryRun = (context: WriteSequencerContext): Promise<TransactionDryRunPreview> =>
+    executeTransactionPreview(deps, previewPorts, context);
 
   return Object.freeze({ executeTransaction, executeDryRun });
 }

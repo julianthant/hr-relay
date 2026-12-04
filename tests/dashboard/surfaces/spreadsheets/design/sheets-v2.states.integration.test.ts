@@ -65,7 +65,7 @@ it('shows an opening sheet\'s heading at once and a loading frame only where its
   const heading = [...host.querySelectorAll('h1')].find(node => node.textContent === 'Roster.xlsx');
   assert.ok(heading, 'the name is already known from the list');
   assert.equal(frame.contains(heading), false);
-  assert.ok(host.querySelector('button[aria-label="Versions, now v2"]'), 'the heading actions are the opened sheet\'s');
+  assert.ok(host.querySelector('button[aria-label="Unpin Roster.xlsx"]'), 'the heading actions are the opened sheet\'s');
   assert.ok(frame.querySelector('.ds-toolbar-row [data-slot="skeleton"]'), 'the search keeps its place');
   assert.ok(frame.querySelector('.sv2-card [data-slot="skeleton"]'));
 });
@@ -73,17 +73,17 @@ it('shows an opening sheet\'s heading at once and a loading frame only where its
 it('keeps the opened sheet\'s heading mounted, focus included, when its workbook arrives', async () => {
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  const versions = host.querySelector<HTMLButtonElement>('button[aria-label="Versions, now v2"]');
-  assert.ok(versions);
-  versions.focus();
+  const pin = host.querySelector<HTMLButtonElement>('button[aria-label="Unpin Roster.xlsx"]');
+  assert.ok(pin);
+  pin.focus();
   wiring.draft = { document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 2, hidden: [], headerRow: 1,
     columnBindings: [{ id: 'email', sourceColumn: 0, sourceHeader: 'Email', fieldId: 'email', basis: 'manual' }],
     rows: [{ id: 'header', cells: [{ value: 'Email' }, { value: 'Name' }] }, { id: 'sample', cells: [{ value: 'avery@example.test' }, { value: 'Example, Avery' }] }] }] } };
   await render();
   assert.equal(host.querySelector('[aria-label="Opening Roster.xlsx"]') === null, true);
   assert.ok(host.querySelector('section[aria-label="Preview"]'), 'the grid replaced the loading frame');
-  assert.equal(host.querySelector('button[aria-label="Versions, now v2"]') === versions, true, 'the same heading node');
-  assert.equal(document.activeElement === versions, true);
+  assert.equal(host.querySelector('button[aria-label="Unpin Roster.xlsx"]') === pin, true, 'the same heading node');
+  assert.equal(document.activeElement === pin, true);
 });
 
 const pick = async (name: string) => {

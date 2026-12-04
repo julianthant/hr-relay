@@ -1,12 +1,18 @@
-import { posix } from "node:path";
+import { posix, resolve } from "node:path";
 import ts from "typescript";
 
 export const SHAPE_ARM_RULES = {
   genericFileName: "shape/generic-file-name",
   valueExports: "shape/value-exports",
+  componentHooks: "shape/component-hooks",
+  componentProps: "shape/component-props",
 } as const;
 
 const VALUE_EXPORT_LIMIT = 15;
+const COMPONENT_HOOK_LIMIT = 8;
+const COMPONENT_PROP_LIMIT = 10;
+const REACT_WRAPPERS = new Set(["memo", "forwardRef"]);
+const JSX_RESULT_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
 export function hasGenericFileName(file: string): boolean {
   return /^(?:utils|helpers|common|misc|shared|types|constants)(?:\.|$)/u.test(posix.basename(file));
@@ -61,4 +67,142 @@ export function valueExportExcess(file: string, source: string): number {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
   const names = new Set(parsed.statements.flatMap(declaredValueNames));
   return Math.max(0, names.size - VALUE_EXPORT_LIMIT);
+}
+
+function wrapsExpression(node: ts.Node) {
+  return ts.isParenthesizedExpression(node) || ts.isAsExpression(node)
+    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node);
+}
+
+function unwrapExpression(expression: ts.Expression): ts.Expression {
+  return wrapsExpression(expression) ? unwrapExpression(expression.expression) : expression;
+}
+
+function calledName(expression: ts.Expression): string | undefined {
+  const target = unwrapExpression(expression);
+  if (ts.isIdentifier(target)) return target.text;
+  if (ts.isPropertyAccessExpression(target)) return target.name.text;
+  if (ts.isElementAccessExpression(target) && ts.isStringLiteral(target.argumentExpression)) {
+    return target.argumentExpression.text;
+  }
+  return undefined;
+}
+
+function componentName(node: ts.SignatureDeclaration): string | undefined {
+  let value: ts.Node = node;
+  while (wrapsExpression(value.parent) || (ts.isCallExpression(value.parent) && value.parent.arguments[0] === value
+    && REACT_WRAPPERS.has(calledName(value.parent.expression) ?? ""))) {
+    value = value.parent;
+  }
+  const name = ts.getNameOfDeclaration(node)
+    ?? (ts.isVariableDeclaration(value.parent) ? value.parent.name : undefined);
+  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
+}
+
+function constInitializer(expression: ts.Identifier, checker: ts.TypeChecker): ts.Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
+  if (declaration && ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const)) {
+    return declaration.initializer;
+  }
+  return undefined;
+}
+
+function returnsJsx(expression: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Expression>()): boolean {
+  const value = unwrapExpression(expression);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (ts.isJsxElement(value) || ts.isJsxSelfClosingElement(value) || ts.isJsxFragment(value)) return true;
+  if (ts.isConditionalExpression(value)) {
+    return returnsJsx(value.whenTrue, checker, seen) || returnsJsx(value.whenFalse, checker, seen);
+  }
+  if (ts.isBinaryExpression(value)) {
+    if (value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return returnsJsx(value.right, checker, seen);
+    return JSX_RESULT_OPERATORS.has(value.operatorToken.kind)
+      && (returnsJsx(value.left, checker, seen) || returnsJsx(value.right, checker, seen));
+  }
+  if (ts.isArrayLiteralExpression(value)) return value.elements.some(element => returnsJsx(element, checker, seen));
+  const initializer = ts.isIdentifier(value) ? constInitializer(value, checker) : undefined;
+  return initializer !== undefined && returnsJsx(initializer, checker, seen);
+}
+
+function componentHookCount(
+  body: ts.ConciseBody,
+  parameters: readonly ts.ParameterDeclaration[],
+  checker: ts.TypeChecker,
+): number | undefined {
+  let hooks = 0;
+  let returnsView = !ts.isBlock(body) && returnsJsx(body, checker);
+  function visit(node: ts.Node): void {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isCallExpression(node) && calledName(node.expression)?.startsWith("use")) hooks++;
+    if (ts.isReturnStatement(node) && node.expression) returnsView ||= returnsJsx(node.expression, checker);
+    ts.forEachChild(node, visit);
+  }
+  parameters.forEach(visit);
+  visit(body);
+  return returnsView ? hooks : undefined;
+}
+
+function componentPropCount(
+  parameter: ts.ParameterDeclaration | undefined,
+  checker: ts.TypeChecker,
+  program: ts.Program,
+): number {
+  if (!parameter) return 0;
+  const parameterType = checker.getTypeAtLocation(parameter);
+  const type = checker.getBaseConstraintOfType(parameterType) ?? parameterType;
+  const variants = type.isUnion() ? type.types : [type];
+  const properties = variants.flatMap(variant => checker.getPropertiesOfType(variant));
+  const relayProperties = properties.filter(property => property.declarations?.some(declaration => {
+    const source = declaration.getSourceFile();
+    return !program.isSourceFileFromExternalLibrary(source) && !program.isSourceFileDefaultLibrary(source);
+  }));
+  return new Set(relayProperties.map(property => property.getName())).size;
+}
+
+function countReactViolations(source: ts.SourceFile, program: ts.Program) {
+  const checker = program.getTypeChecker();
+  let hooks = 0;
+  let props = 0;
+  function visit(node: ts.Node): void {
+    if (ts.isFunctionLike(node) && "body" in node && node.body && /^[A-Z]/u.test(componentName(node) ?? "")) {
+      const hookCount = componentHookCount(node.body, node.parameters, checker);
+      if (hookCount !== undefined) {
+        if (hookCount > COMPONENT_HOOK_LIMIT) hooks++;
+        if (componentPropCount(node.parameters[0], checker, program) > COMPONENT_PROP_LIMIT) props++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { hooks, props };
+}
+
+export function reactComponentFindings(cwd: string, files: readonly string[]): Record<string, Record<string, number>> {
+  const hookFindings: Record<string, number> = {};
+  const propFindings: Record<string, number> = {};
+  const dashboard = files.filter(file => file.startsWith("src/dashboard/") && /\.[jt]sx$/u.test(file));
+  if (dashboard.length > 0) {
+    const program = ts.createProgram(dashboard.map(file => resolve(cwd, file)), {
+      allowJs: true,
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      paths: { "@/*": [resolve(cwd, "src/dashboard/*")] },
+      strict: true,
+      target: ts.ScriptTarget.ES2024,
+      types: [],
+    });
+    for (const file of dashboard) {
+      const source = program.getSourceFile(resolve(cwd, file));
+      if (!source) throw new Error(`Cannot scan Dashboard component source ${file}.`);
+      const { hooks, props } = countReactViolations(source, program);
+      if (hooks > 0) hookFindings[file] = hooks;
+      if (props > 0) propFindings[file] = props;
+    }
+  }
+  return {
+    [SHAPE_ARM_RULES.componentHooks]: hookFindings,
+    [SHAPE_ARM_RULES.componentProps]: propFindings,
+  };
 }
