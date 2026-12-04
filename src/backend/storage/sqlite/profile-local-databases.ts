@@ -21,7 +21,7 @@ import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebu
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
-import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 export function countUcsdLoginRows(path: string): number | "unreadable" | "absent" {
   const info = fileStatus(path, true);
@@ -636,15 +636,15 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
-function requireLogStateSchema(state: DatabaseSync): void {
+function requireLogStateSchema(state: DatabaseSync, stoppedUpgrade: boolean): void {
+  const version = pragmaInteger(state, "user_version");
+  const predecessor = stoppedUpgrade && isUpgradeableAuthoritySchemaVersion(version) && version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
   if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
-    || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION
-    || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-    throw new Error("log-database-state-schema-mismatch");
-  }
+    || (version !== CURRENT_AUTHORITY_SCHEMA_VERSION && !predecessor)
+    || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== version) throw new Error("log-database-state-schema-mismatch");
 }
 
-export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" = "existing") {
+export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" | "stopped-upgrade" = "existing") {
   const liveWriter = mode === "live";
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
@@ -660,7 +660,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
     if (errors.length) throw new AggregateError(errors, "log-database-close-failed");
   };
   try {
-    requireLogStateSchema(state);
+    requireLogStateSchema(state, mode === "stopped-upgrade");
     const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);

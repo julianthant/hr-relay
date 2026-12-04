@@ -26,7 +26,8 @@ const CopyRequestSchema = z.strictObject({ protocol: z.literal(COPY_PROTOCOL), s
   busyTimeoutMs: z.number().int().positive() });
 const LogBackupRequestSchema = z.discriminatedUnion("step", [
   z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("copy"), live: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
-  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("seal"), source: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("seal"), source: z.string().min(1), destination: z.string().min(1),
+    mode: z.union([z.boolean(), z.literal("stopped-upgrade")]) }),
 ]);
 const FailedReplySchema = z.strictObject({ kind: z.literal("failed"), name: z.string(), message: z.string(), code: z.string().optional() });
 const InspectionReplySchema = z.discriminatedUnion("kind", [
@@ -155,8 +156,10 @@ export function copyLiveLogsOffThread(live: string, destination: string, stopped
 }
 
 /** Reconciles the copied log files with the paired state snapshot and refuses a pair it cannot prove. */
-export function sealBackupLogsOffThread(source: string, destination: string, stopped: boolean, signal?: AbortSignal): Promise<void> {
-  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "seal", source, destination, stopped }, signal);
+export function sealBackupLogsOffThread(source: string, destination: string,
+  context: Readonly<{ stopped: boolean; upgrading: boolean }>, signal?: AbortSignal): Promise<void> {
+  const mode = context.stopped && context.upgrading ? "stopped-upgrade" : context.stopped;
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "seal", source, destination, mode }, signal);
 }
 
 async function runLogBackup(input: z.input<typeof LogBackupRequestSchema>, signal: AbortSignal | undefined): Promise<void> {
@@ -212,7 +215,7 @@ export function answerInspectionRequest(data: unknown): WorkerReply | Promise<Wo
     if (!request.success) return { kind: "failed", name: "Error", message: "log-backup-request-invalid" };
     const step = request.data;
     return (step.step === "copy" ? copyLiveLogDatabases(step.live, step.destination, step.stopped)
-      : Promise.resolve().then(() => sealBackupLogDatabases(step.source, step.destination, step.stopped)))
+      : Promise.resolve().then(() => sealBackupLogDatabases(step.source, step.destination, step.mode)))
       .then((): WorkerReply => ({ kind: "copied" }), failedReply);
   }
   return undefined;

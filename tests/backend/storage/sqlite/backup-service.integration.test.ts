@@ -413,7 +413,7 @@ describe("backup log copy and state snapshot order", () => {
     const manifests = readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json"));
     assert.equal(manifests.length, 1);
     const { manifest } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, manifests[0]));
-    assert.ok(manifest.logFiles);
+    assert.ok("logFiles" in manifest && manifest.logFiles);
     assert.equal(manifest.schemaVersion, predecessor);
   });
 
