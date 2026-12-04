@@ -101,8 +101,7 @@ import {
   type ReceiptWriteEvidence,
 } from "./receipt-persistence.js";
 
-export { LATEST_RECEIPT_COMPOSITION };
-export type { EnsureReceiptOutcome, EvidenceReceiptStore, ReceiptBuildInput, ReceiptComposition, ReceiptWriteEvidence };
+export type { EnsureReceiptOutcome, EvidenceReceiptStore, ReceiptBuildInput, ReceiptWriteEvidence };
 
 /* ── node helpers ────────────────────────────────────────────────────────── */
 
