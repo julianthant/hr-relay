@@ -333,9 +333,7 @@ describe("reviewed architecture guard manifest", () => {
   });
 
   it("pins independently activated coverage exclusions and ratified floors", () => {
-    const digest = createHash("sha256")
-      .update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS))
-      .digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
     const patterns = REBUILD_COVERAGE_EXCLUSIONS.map(({ pattern }) => pattern);
     assert.equal(new Set(patterns).size, patterns.length, "coverage exclusions must be unique");
@@ -432,11 +430,13 @@ describe("reviewed architecture guard manifest", () => {
       ...["transaction-probe", "transaction-task-steps", "write-commit",
         "write-failure", "write-sequencer-ports", "write-staging"]
         .map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
+      "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
       "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
       "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
       "src/backend/runs/projections/run-queue-projection/projection-types.ts",
+      "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts",
       "src/backend/storage/admission/installation/control-files.ts",
       "src/backend/storage/admission/installation/fixed-layout-publication.ts",
       "src/backend/storage/admission/installation/lease-custody.ts",
