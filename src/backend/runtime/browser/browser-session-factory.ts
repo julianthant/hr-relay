@@ -366,7 +366,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       if (hosted !== undefined) {
         const closeTab = input.exclusive || (reason !== "worker-stop" && reason !== "parked");
         await hosted.close(closeTab);
-        return { tabReleased: true, ...(closeTab ? { pagesClosed: true } : {}) } as const;
+        return closeTab ? { tabReleased: true, pagesClosed: true } as const : { tabReleased: true } as const;
       }
       await this.#closeWithProof(context, lifecycle, system, reason);
       this.#releaseProfile(profileDirectory);

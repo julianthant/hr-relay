@@ -7,6 +7,7 @@ import type { DuoCeremonyLeaseRepository } from "../../storage/sqlite/authority-
 import { hasUnprovedSourceClosure } from "../../storage/source-closure.js";
 import { isWorkerIpcChannelClosed, type IpcRouter } from "../workers/worker-ipc-router.js";
 import { createSharedBrowserHost } from "./shared-browser-host.js";
+import { BROWSER_SYSTEM_BINDINGS } from "./system-bindings.js";
 import { workflowChromium } from "./workflow-browser-chromium.js";
 import { BrowserHostRequest, BrowserHostResponse, WORKFLOW_BROWSER_PREFIX, type BrowserHostOperation } from "./workflow-browser-messages.js";
 
@@ -178,7 +179,8 @@ class WorkerBrowserPeer {
       for (const controller of this.#pending.values()) controller.abort();
       await Promise.allSettled(this.#work);
       const results = await Promise.allSettled([...this.#owned.keys()].map(id => this.#release(id, true)));
-      const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      const failures: unknown[] = [];
+      for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; failures.push(reason); }
       if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof");
     });
   }
@@ -222,7 +224,7 @@ async function releaseAttachment(entry: Attachment, closeTab: boolean): Promise<
   try {
     await stopCeremony(entry);
     await entry.connection.close();
-    await entry.lease.release({ closeTab: closeTab || entry.system === "onbase" });
+    await entry.lease.release({ closeTab: closeTab || BROWSER_SYSTEM_BINDINGS[entry.system]?.exclusive === true });
   } catch (error) {
     throw new BrowserSessionClosureUnprovedError([error], "Shared browser tab closure is unproved");
   }

@@ -63,7 +63,11 @@ class SharedBrowserHost<TabType extends Tab> {
     return new Promise((resolve, reject) => {
       const cleanup = () => { this.#waiters.delete(wake); signal.removeEventListener("abort", abort); };
       const wake = () => { cleanup(); resolve(); };
-      const abort = () => { cleanup(); reject(signal.reason); };
+      const abort = () => {
+        cleanup();
+        const reason: unknown = signal.reason;
+        reject(reason instanceof Error ? reason : new Error("Shared browser wait was cancelled", { cause: reason }));
+      };
       this.#waiters.add(wake);
       signal.addEventListener("abort", abort, { once: true });
     });

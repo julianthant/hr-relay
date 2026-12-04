@@ -1,4 +1,4 @@
-import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
+import { BrowserSessionClosureUnprovedError, closeProofComplete } from "../../../workflow-kit/session.js";
 import { WorkerControlRefusal, WorkerBrowserObservationSchema, type WorkerBrowserObservation } from "../../../models/run/worker-control.js";
 import { isOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 
@@ -1259,8 +1259,7 @@ export class WorkerSessionManager {
       if (proof.sessionId !== resource.sessionId || proof.system !== resource.system) {
         throw new Error(`${resource.system} close proof does not identify the resource that was closed`);
       }
-      const shared = this.#session(system).browser?.factory.sharedBrowserHost === true;
-      if (shared ? proof.tabReleased !== true || (exclusive && proof.pagesClosed !== true) : proof.pagesClosed !== true || proof.contextClosed !== true) {
+      if (!closeProofComplete(proof, this.#session(system).browser?.factory.sharedBrowserHost === true, exclusive)) {
         throw new Error(`${resource.system} close proof is missing page/context closure`);
       }
       if (resource.exclusive !== exclusive) {

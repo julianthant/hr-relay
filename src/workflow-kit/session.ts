@@ -25,6 +25,12 @@ export type BrowserSessionCloseProof = Readonly<{
 }> & (Readonly<{ pagesClosed: true; contextClosed: true; tabReleased?: never }>
   | Readonly<{ tabReleased: true; pagesClosed?: true; contextClosed?: never }>);
 
+/** A shared-host tab proves release, and page closure when the session is identity-exclusive. */
+export function closeProofComplete(proof: BrowserSessionCloseProof, shared: boolean, exclusive: boolean): boolean {
+  if (!shared) return proof.pagesClosed === true && proof.contextClosed === true;
+  return proof.tabReleased === true && (!exclusive || proof.pagesClosed === true);
+}
+
 export type BrowserSessionCloseReason =
   | "fresh-boundary"
   | "profile-reset"

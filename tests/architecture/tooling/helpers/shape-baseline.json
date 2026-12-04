@@ -1584,7 +1584,7 @@
     "src/backend/runs/start/step-selection.ts": 1,
     "src/backend/runs/workbook-references.ts": 1,
     "src/backend/runs/workbooks.ts": 1,
-    "src/backend/runtime/browser/browser-session-factory.ts": 3,
+    "src/backend/runtime/browser/browser-session-factory.ts": 2,
     "src/backend/runtime/browser/native-browser.ts": 1,
     "src/backend/runtime/browser/onboarding-duo-provider.ts": 1,
     "src/backend/runtime/execution/durable-child-executor.ts": 1,
