@@ -5,7 +5,6 @@ import { cpus, hostname, tmpdir, totalmem } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { createDebugEventWriter } from "../../src/backend/logs/debug-events.js";
 import { queryQueueSummaries } from "../../src/backend/runs/queries/queue-summaries.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { randomUUID } from "node:crypto";
@@ -14,7 +13,7 @@ import { testRunService } from "../support/fixtures/run-lifecycle-fixtures.js";
 import { claimRunning, fixtureWorker, terminalizeDone } from "./dashboard-fixture.js";
 import { personLookupDescriptor } from "../support/helpers/registered-workflows.js";
 import { IsoInstantSchema } from "../../src/rules/identity/ids.js";
-import { seedStorageReadFixture, STORAGE_READ_NOTES_PER_RUN, type StorageReadFixture } from "./storage-read-fixture.js";
+import { commitPeerHealthSample, seedStorageReadFixture, STORAGE_READ_NOTES_PER_RUN, type StorageReadFixture } from "./storage-read-fixture.js";
 import { assertStatementCounterObserves, traceSqliteStatements, type PreparedStatementTrace } from "./sqlite-statement-counter.js";
 
 export const STORAGE_READ_SIZES = Object.freeze([100, 1_000, 10_000] as const);
@@ -105,22 +104,22 @@ export interface ReadMeasurement {
 }
 
 /**
- * Each timed read follows one commit by the second connection, so `PRAGMA data_version` has moved: a debug event unless
+ * Each timed read follows one commit by the second connection, so `PRAGMA data_version` has moved: a notification-health write unless
  * `commit` names another. `commit` returns the commit to time; anything it does before returning is setup the reader absorbs.
  */
 export function measureStorageRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number, appendMs: number[],
   commit?: (index: number) => () => void): ReadMeasurement {
   const subject = STORAGE_READS[read];
-  const debugEvents = createDebugEventWriter({ repository: fixture.writer.authority.timelineEvents, clock: fixture.clock, build: "0.1.0" });
   const total: number[] = [], check: number[] = [], query: number[] = [], prepareShare: number[] = [], checkPrepareShare: number[] = [];
   const checkStatements = new Set<number>();
   let served = 0;
   for (let index = 0; index < iterations; index += 1) {
     if (commit === undefined) {
+      const before = fixture.reader.changeKey().dataVersion;
       const appendStarted = systemClock.monotonicMs();
-      const appended = debugEvents.emit({ category: "http", phase: "failed", correlationId: `storage-read-${read}-${String(index)}` });
+      commitPeerHealthSample(fixture);
       appendMs.push(systemClock.monotonicMs() - appendStarted);
-      if (appended.state !== "inserted") throw new Error(`the second connection's debug event was ${appended.state}, so nothing was committed`);
+      if (fixture.reader.changeKey().dataVersion === before) throw new Error("the second connection did not commit its health sample");
     } else {
       const timed = commit(index);
       subject.read(fixture);
@@ -308,7 +307,7 @@ export async function runStorageReadBenchmark(): Promise<void> {
     "", `## Storage read baseline — ${commit.slice(0, 8)}${trackedTreeClean ? "" : " + UNCOMMITTED CHANGES"}`, "",
     `Host ${report.machine.host} · ${report.machine.cpu} · ${String(report.machine.cores)} cores · ${String(report.machine.memoryGb)} GB · `
     + `disk ${report.machine.disk} · node ${report.machine.node}. ${String(iterations)} timed reads per row after one discarded warm-up; `
-    + "each read follows a debug event committed by a second connection.", "",
+    + "each read follows a durable notification-health write committed by a second connection.", "",
     "| Read | Runs | total ms median / p95 | check ms | query ms | prepare share (read / check) | check statements |",
     "|---|---|---|---|---|---|---|",
     ...measurements.map(entry => `| ${entry.read} | ${entry.runCount.toLocaleString("en-US")} | ${cell(entry.total)} | ${cell(entry.check)} | ${cell(entry.query)} `
@@ -322,7 +321,7 @@ export async function runStorageReadBenchmark(): Promise<void> {
     }),
     "", "| Commit before the read | Runs | check ms median / p95 | check statements |", "|---|---|---|---|",
     ...commits.map(entry => `| ${entry.kind} | ${entry.runCount.toLocaleString("en-US")} | ${cell(entry.check)} | ${entry.checkStatements.join(", ")} |`),
-    "", "| Debug event append | Runs | ms median / p95 |", "|---|---|---|",
+    "", "| Notification-health write | Runs | ms median / p95 |", "|---|---|---|",
     ...appends.map(entry => `| second connection | ${entry.runCount.toLocaleString("en-US")} | ${cell(entry.append)} |`),
     "", `Growth 100 → 10,000 runs (log-log slope of median total): ${Object.entries(growthByRead).map(([read, value]) => `${read} ${String(value.slope)} (${value.verdict})`).join(" · ")}`,
     `Seeded: ${seeds.map(seed => `${seed.runCount.toLocaleString("en-US")} runs in ${String(seed.seedMs)} ms`).join(" · ")}`, "",

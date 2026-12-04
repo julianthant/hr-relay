@@ -2,7 +2,7 @@
   "appId": "io.github.julianthant.hr-relay",
   "productName": "Relay",
   "artifactName": "Relay-${version}-mac-${arch}.${ext}",
-  "files": ["main.mjs", "package.json", "LICENSE"],
+  "files": ["main.mjs", "mac-installer.mjs", "package.json", "LICENSE"],
   "asar": true,
   "forceCodeSigning": true,
   "publish": null,

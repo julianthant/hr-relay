@@ -18,6 +18,7 @@ import { storageTree } from "../../support/helpers/integration/storage-recovery-
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { detachBoundFixtureWorkers } from "../../support/helpers/synthetic-database-admission.js";
+import { captureLogs } from "../../support/helpers/storage/captured-logs.js";
 import { releaseSeededWriteOwners } from "../../support/helpers/timeline-write-fixture.js";
 import { AuthorityDatabase, upgradeStorage } from "../../support/helpers/synthetic-storage-admission.js";
 
@@ -58,8 +59,11 @@ describe("cross-date search authority read", () => {
       assert.equal(database.getMeta().authorityGeneration,validGeneration);
       const admitted=database.authority.runStateFacts.admission(e.runId);assert.equal(admitted?.actorId,"local-operator");
       const debug=TimelineAppendSchema.parse({schemaVersion:1,eventId:randomUUID(),scope:{kind:"transport",connectionId:"synthetic-completed-request"},occurredAt:e.enqueuedAt,recordedAt:e.enqueuedAt,retentionDate:"2026-08-01",source:{kind:"native"},payload:{kind:"debug",event:{category:"http",phase:"settled",correlationId:"synthetic-completed-request",method:"GET",route:"/api/v1/health",status:200,build:"test",pid:4242}}});
-      database.authority.timelineEvents.append(debug);
-      assert.equal(database.authority.timelineEvents.pruneDebugBefore("2026-10-01"),1);
+      const logs=captureLogs(database);
+      assert.deepEqual(database.authority.timelineEvents.append(debug),{state:"queued"});
+      assert.deepEqual(logs.debug().map(record=>record.eventId),[debug.eventId]);
+      database.authority.timelineEvents.pruneLogs({debugBefore:"2026-10-01"});
+      assert.deepEqual(logs.prunes(),[{kind:"prune",debugBefore:"2026-10-01"}]);
       assert.equal(database.authority.timelineEvents.get(debug.eventId),undefined);
       assert.deepEqual(database.authority.runStateFacts.admission(e.runId),admitted);
       assert.deepEqual(database.authority.runs.search({q:e.runId,scope:"run",facets:{},limit:1}),before);
@@ -187,12 +191,17 @@ afterEach(_afterEachFixture0);
   it("preserves exact native multi-day events and immutable replay through stopped no-op upgrade", async () => {
     const f = await foundationFixture();
     try {
+      const { runId, workflow, attempt, traceId } = f.run.envelope;
       const inputs = ["2026-07-31", "2026-07-31", "2026-07-31", "2026-08-01"].map((day, i) =>
-        TimelineAppendSchema.parse({ schemaVersion: 1, eventId: randomUUID(), scope: { kind: "client", clientId: "upgrade-fixture" },
+        TimelineAppendSchema.parse({ schemaVersion: 1, eventId: randomUUID(), workflow, scope: { kind: "run", runId },
           occurredAt: `${day}T12:00:00.000Z`, recordedAt: `${day}T12:00:00.000Z`, retentionDate: day,
-          payload: { kind: "debug", event: { category: "client", phase: "settled", correlationId: `native-${String(i)}`,
-            build: "fixture", pid: process.pid } }, source: { kind: "native" } }));
-      const retained = inputs.map(input => f.db.authority.timelineEvents.append(input).record);
+          payload: { kind: "span", event: { t: "gate.opened", ts: `${day}T12:00:00.000Z`, workflow, pid: process.pid, runId, attempt,
+            traceId, spanPath: `${traceId}/searching#${String(i + 1)}`, gate: `native-${String(i)}` } }, source: { kind: "native" } }));
+      const retained = inputs.map(input => {
+        const appended = f.db.authority.timelineEvents.append(input);
+        assert.ok(appended.state !== "queued");
+        return appended.record;
+      });
       assert.equal(retained.length, 4); assert.equal(new Set(retained.map(event => event.eventId)).size, 4);
       assert.deepEqual(retained.map(event => event.retentionDate), ["2026-07-31", "2026-07-31", "2026-07-31", "2026-08-01"]);
       detachBoundFixtureWorkers(f.db); f.db.close(); const before = rows(f.path);
@@ -200,7 +209,7 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(rows(f.path), before);
       const db = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "native-timeline-replay" }, clock);
       try {
-        assert.deepEqual(db.authority.timelineEvents.debugPage({}), retained);
+        assert.deepEqual(retained.map(event => db.authority.timelineEvents.get(event.eventId)), retained);
         const generation = db.getMeta().authorityGeneration;
         for (const [i, input] of inputs.entries()) {
           assert.deepEqual(db.authority.timelineEvents.append(input), { state: "existing", record: retained[i] });

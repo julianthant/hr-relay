@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
@@ -27,13 +28,14 @@ const allSteps = projectStartSteps(descriptor).map(({ key }) => key);
 
 type Fixture = Awaited<ReturnType<typeof world.startWithSteps>>;
 
-function operatorDetail(f: Fixture) {
+function operatorDetail(f: Fixture, log: ReturnType<typeof bindFixtureLogFiles>["reader"]) {
   const { database, clock, resolve } = f;
+  const timeline = { ...database.authority.timelineEvents, ...log };
   const stateRoot = f.harness.authority.stateRoot, reader = f.canonical.lifecycle, descriptors = { resolve };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   projection.ingestFromTimeline();
-  return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+  return createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
 }
 
 function queueMemberStatuses(f: Fixture) {
@@ -65,7 +67,8 @@ it.each([
   assert.equal(f.filing.imports(), imports);
   assert.deepEqual(queueMemberStatuses(f), [["record", "done", "Done outside Relay"], ["record", "done", "Done outside Relay"]]);
 
-  const detail = operatorDetail(f);
+  using logFiles = bindFixtureLogFiles(database, f.harness.authority.profile, true);
+  const detail = operatorDetail(f, logFiles.reader);
   const children = f.children();
   assert.equal(children.length, 2);
   for (const { envelope: { runId } } of children) {
@@ -139,7 +142,8 @@ it.each([false, true])("stops before starting any members when reading existing 
   assert.equal(f.persistence.size, 0);
   assert.equal(f.filing.imports(), 0);
   assert.deepEqual(queueMemberStatuses(f), [["record", "cancelled", "Skipped"], ["record", "cancelled", "Skipped"]]);
-  const panel = await readRunPanel(operatorDetail(f), runId, signal);
+  using logFiles = bindFixtureLogFiles(database, f.harness.authority.profile, true);
+  const panel = await readRunPanel(operatorDetail(f, logFiles.reader), runId, signal);
   const logs = logPlainText(projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps);
   assert.match(logs, /Required evidence unavailable/u);
 

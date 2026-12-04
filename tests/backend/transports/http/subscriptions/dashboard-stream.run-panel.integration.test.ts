@@ -17,10 +17,10 @@ import type { TimelineEventRecord } from "../../../../../src/models/events/timel
 import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
+import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
 import {
   claimRunOf,
   DAY,
-  makeWorld,
   queuedEventOf,
   taskEventsOf,
   traceOf,
@@ -108,7 +108,7 @@ function manualTimers() {
 type Gap = ReturnType<typeof BackfillGapObservationSchema.parse>;
 
 async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnType<typeof heldReader> }> = {}) {
-  const w = await makeWorld({ profileFixture: profileFixtures.create });
+  const w = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
   worlds.push(w);
   const gaps: Gap[] = [];
   const reader = options.reader ?? heldReader();

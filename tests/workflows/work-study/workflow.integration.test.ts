@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createCommandKernel } from "../../../src/backend/runs/commands/command-kernel.js";
@@ -90,7 +91,8 @@ async function workStudyRun(options: Parameters<typeof deterministicPayPathOpera
     const date = clock.now().toISOString().slice(0, 10);
     return createTransactionHistory(database.authority).query({ from: date, to: date, runId }).rows;
   };
-  return { ...first, clock, database, execution, paypath, commits, history, stateRoot: h.authority.stateRoot, again: () => runOnce(false) };
+  return { ...first, clock, database, execution, paypath, commits, history, stateRoot: h.authority.stateRoot,
+    profile: h.authority.profile, again: () => runOnce(false) };
 }
 
 it("records the transaction as done outside Relay with no PayPath prepare or write intent", async () => {
@@ -102,12 +104,14 @@ it("records the transaction as done outside Relay with no PayPath prepare or wri
   assert.deepEqual(f.stored?.result.value, { state: "omitted", step: "transaction" });
 
   const { database, stateRoot, clock, runId } = f;
+  using logs = bindFixtureLogFiles(database, f.profile, true);
+  const timeline = { ...database.authority.timelineEvents, ...logs.reader };
   const reader = f.execution.lifecycle;
   const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+  const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
   const detail = buildRunDetail(deps, runId);
   const run = database.authority.runs.get(runId);
   assert.ok(run);

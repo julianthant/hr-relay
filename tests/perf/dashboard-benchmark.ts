@@ -108,7 +108,7 @@ function countSpanEventParses<Result>(work: () => Result): { readonly value: Res
 }
 
 function selfCheckSpanEventParseSpy(fixture: PerfFixture): void {
-  const record = readTimelineRecords(fixture.database.authority.timelineEvents).records.find((entry) => entry.payload.kind === "span");
+  const record = readTimelineRecords(fixture.runDetail.timeline).records.find((entry) => entry.payload.kind === "span");
   if (record?.payload.kind !== "span") throw new Error("the span parse spy needs one real fixture event");
   const event = record.payload.event;
   const probe = countSpanEventParses(() => SpanEventWireSchema.parse(event));
@@ -234,15 +234,15 @@ function gitFacts(): { commit: string; trackedTreeClean: boolean } {
 }
 
 function noteCorpus(fixture: PerfFixture): { files: number; lines: number; bytes: number } {
-  const records = readTimelineRecords(fixture.database.authority.timelineEvents).records.filter(record => record.payload.kind === "note");
+  const records = readTimelineRecords(fixture.runDetail.timeline).records.filter(record => record.payload.kind === "note");
   return { files: records.length === 0 ? 0 : 1, lines: records.length, bytes: records.reduce((sum, record) => sum + Buffer.byteLength(JSON.stringify(record)), 0) };
 }
 function noteScopeForMeasuredRun(fixture: PerfFixture, runId: string): { files: number; lines: number } {
-  const records = readTimelineRecords(fixture.database.authority.timelineEvents, 0, runId).records.filter(record => record.payload.kind === "note");
+  const records = readTimelineRecords(fixture.runDetail.timeline, 0, runId).records.filter(record => record.payload.kind === "note");
   return { files: records.length === 0 ? 0 : 1, lines: records.length };
 }
 function rejectedSpanScopeForMeasuredRun(fixture: PerfFixture, runId: string): { files: number; lines: number } {
-  const records = readTimelineRecords(fixture.database.authority.timelineEvents, 0, runId).records.filter(record => record.payload.kind === "span");
+  const records = readTimelineRecords(fixture.runDetail.timeline, 0, runId).records.filter(record => record.payload.kind === "span");
   return { files: records.length === 0 ? 0 : 1, lines: records.length };
 }
 

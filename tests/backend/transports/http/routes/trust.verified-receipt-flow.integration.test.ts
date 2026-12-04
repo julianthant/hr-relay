@@ -1,5 +1,6 @@
+import { bindFixtureLogFiles } from "../../../../support/helpers/storage/captured-logs.js";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
+import { boundProfileAdmission, createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
 
@@ -8,6 +9,8 @@ import { mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDiagnosticCaptureService } from "../../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { createDashboardBackgroundReader } from "../../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
+import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { DiagnosticAttachmentStorageRecordSchema } from "../../../../../src/backend/storage/sqlite/storage-records.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -458,16 +461,21 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       workflow: "fixture-graph", pid: 777, runId, attempt: 1, traceId,
       spanPath: `${traceId}/probe#1`, parentSpanPath: traceId,
     };
-    const workerDatabase = AuthorityDatabase.open({ path: join(h.stateRoot, "state.db"),
+    const path = join(h.stateRoot, "state.db"), admission = boundProfileAdmission(path);
+    const workerDatabase = AuthorityDatabase.open({ path,
       busyTimeoutMs: 1000, migrationOwner: "bff-worker-test" }, h.clock);
     try {
+      using _logs = bindFixtureLogFiles(workerDatabase, { path, stateRoot: h.stateRoot, admission });
       const workerSpans = createTimelineEmitter({ repository: workerDatabase.authority.timelineEvents, clock: h.clock, pid: 777 });
       workerSpans.emit({ ...base, t: "span.started", kind: "task", ts: h.clock.now().toISOString(), name: "probe" });
       workerSpans.emit({ ...base, t: "span.ended", kind: "task", ts: h.clock.now().toISOString(), outcome: "done" });
     } finally { workerDatabase.close(); }
 
-    // Production's poll tick, invoked directly.
-    h.projection.ingestFromTimeline();
+    const lanes = createDashboardReadHost({ admission, database: h.database, clock: h.clock, lanes: ["navigation"] });
+    try {
+      const reader = createDashboardBackgroundReader(lanes);
+      await h.projection.pollBackground(request => reader.read({ ...request, readLogFiles: true }), h.clock.nowMs());
+    } finally { await lanes.close(); }
 
     const detail = await json(await h.app.request(`/api/v1/runs/${runId}`));
     const timeline = detail.timeline as { events: { label: string; state: string }[] };

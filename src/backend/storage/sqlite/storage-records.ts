@@ -124,7 +124,7 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   notifications: NotificationRecordSchema,
   notification_states: NotificationHealthSchema,
   artifacts: z.union([ImportedArtifactSchema, StoredOcrExtractionSchema, GeneratedArtifactSchema]),
-  timeline_events: TimelineEventRecordSchema,
+  run_evidence: TimelineEventRecordSchema,
   diagnostic_snapshots: DiagnosticBundleSchema,
   diagnostic_files: DiagnosticAttachmentStorageRecordSchema,
   dryrun_results: DryRunScenarioResultSchema,
@@ -139,7 +139,6 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   workbook_library_actions: WorkbookLibraryActionRecordSchema,
   workbook_library_snapshots: WorkbookLibrarySnapshotSchema,
   workbook_payloads: EditableWorkbookWireSchema,
-  debug_events: TimelineEventRecordSchema,
 } satisfies Record<Exclude<AuthorityTableName, "database_states">, z.ZodType>);
 
 export type DiagnosticAttachmentStorageRecord = z.infer<typeof DiagnosticAttachmentStorageRecordSchema>;
