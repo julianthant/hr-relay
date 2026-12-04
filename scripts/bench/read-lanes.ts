@@ -150,13 +150,17 @@ function withG4Routes(shape: Shape, logPush: boolean) {
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
   const workerProcess = new URL("../../src/backend/app/composition/dashboard/worker-process.ts", import.meta.url).href;
   const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
+  const logHooks = new Map<string, (source: string) => string>(logPush ? [
+    [wiring, source => bindG4LogPush(source, probe)],
+    [workerProcess, withG4WorkerDiagnostics],
+  ] : []);
   return registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== target && url !== cli && !(logPush && (url === wiring || url === workerProcess))) return loaded;
+    const instrument = logHooks.get(url);
+    if (url !== target && url !== cli && instrument === undefined) return loaded;
     if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-loader-source-refused");
     const source = loaded.source;
-    if (url === wiring) return { ...loaded, source: bindG4LogPush(source, probe) };
-    if (url === workerProcess) return { ...loaded, source: withG4WorkerDiagnostics(source) };
+    if (instrument !== undefined) return { ...loaded, source: instrument(source) };
     if (url === cli) {
       // Finish the clone's normal quit backup with its own lifecycle lock, before the harness deletes it.
       const backup = /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u;
@@ -338,7 +342,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   ]);
   const startLoad = loadavg();
   const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs], {
-    execArgv: ["--import", "tsx"], env: workerBootstrapEnvironment({ ...process.env, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }), stdio: ["ignore", "ignore", "inherit", "ipc"],
+    execArgv: ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }, stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, signal) => resolve(code === 0 && signal === null));

@@ -94,7 +94,7 @@ it("installs worker exit diagnostics in the compiled G4 worker launch and bootst
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
-  expect(bootstrap).toContain("reportG4WorkerLogFailure(error);");
+  expect(bootstrap).toContain('globalThis[Symbol.for("relay.read-lanes.g4.worker-log")](error);');
   expect(() => transformSync(bootstrap, { loader: "js", format: "esm" })).not.toThrow();
 });
 

@@ -2,6 +2,8 @@ import { writeSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { serializeTokenedErrorCauses } from "../../src/models/failures/error-origins.js";
 
+const workerProbe = "relay.read-lanes.g4.worker-log";
+
 export function withG4WorkerDiagnostics(source: string): string {
   const workerLoader = /\.\.\.workerExecArgv\([^)]*\)\s*,/u;
   if (source.split(workerLoader).length !== 2) throw new Error("read-lanes-g4-worker-launch-seam-changed");
@@ -11,8 +13,7 @@ export function withG4WorkerDiagnostics(source: string): string {
 export function bindG4WorkerExitDiagnostics(source: string): string {
   const workerExit = /\bprocess\.stderr\.write\s*\(\s*`\$\{JSON\.stringify\s*\(\s*\{\s*code\s*:\s*"WORKER_EXIT_FAILED"/u;
   if (source.split(workerExit).length !== 2) throw new Error("read-lanes-g4-worker-exit-seam-changed");
-  return `import { reportG4WorkerLogFailure } from ${JSON.stringify(import.meta.url)};\n`
-    + source.replace(workerExit, found => `reportG4WorkerLogFailure(error);\n${found}`);
+  return source.replace(workerExit, found => `globalThis[Symbol.for(${JSON.stringify(workerProbe)})](error);\n${found}`);
 }
 
 export function g4WorkerLogFailure(error: unknown) {
@@ -21,12 +22,13 @@ export function g4WorkerLogFailure(error: unknown) {
   return { code: "G4_WORKER_LOG_CHANNEL_FAILED", causes: causes.map(({ name, code, reason, token }) => ({ name, code, reason, token })) };
 }
 
-export function reportG4WorkerLogFailure(error: unknown): void {
+function reportG4WorkerLogFailure(error: unknown): void {
   const report = g4WorkerLogFailure(error);
   if (report !== undefined) writeSync(process.stderr.fd, `${JSON.stringify(report)}\n`);
 }
 
 if (process.argv[2] === "cli" && process.argv[3] === "worker") {
+  Object.defineProperty(globalThis, Symbol.for(workerProbe), { value: reportG4WorkerLogFailure });
   const bootstrap = new URL("../../src/backend/app/bootstrap/secure-env-bootstrap.ts", import.meta.url).href;
   registerHooks({ load(url, context, next) {
     const loaded = next(url, context);

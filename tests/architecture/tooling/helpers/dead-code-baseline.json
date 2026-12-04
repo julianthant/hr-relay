@@ -2,7 +2,6 @@
   "exports": {
     "scripts/bench/read-lanes.ts": 1,
     "src/backend/app/composition/dashboard/compose.ts": 2,
-    "src/backend/app/composition/dashboard/worker-process.ts": 1,
     "src/backend/app/composition/runtime-composition.ts": 3,
     "src/backend/app/composition/worker/run-resources.ts": 1,
     "src/backend/app/registries/task-registry.ts": 1,

@@ -31,7 +31,7 @@ export function createG4LogProbe(measuring: () => boolean) {
       pushedNotes += matching.length;
       publishMaxMs = Math.max(publishMaxMs, durationMs);
     },
-    async emit(message: unknown) {
+    async emit(this: void, message: unknown) {
       try {
         if (!measuring() || append === undefined || request !== undefined) throw new Error("read-lanes-g4-log-push-unavailable");
         request = G4LogPushRequestSchema.parse(message);
@@ -96,7 +96,7 @@ async function captureG4LogPush({ path, token, expected, timeout, runId }: G4Pag
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   const stream = {
-    field(value: unknown, key: string): unknown { return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined; },
+    field(this: void, value: unknown, key: string): unknown { return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined; },
     async next(): Promise<unknown> {
       let end = buffer.indexOf("\n\n");
       while (end === -1) {

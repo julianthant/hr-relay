@@ -21,6 +21,7 @@ import type { DashboardDayWire } from "../../../../../src/models/dashboard/proje
 import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
+import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import {
 claimEventOf, claimRunOf,
 DAY,
@@ -595,7 +596,7 @@ describe("dashboard stream hub", () => {
     const { runId } = queuedEventOf(w, { seed: 1 });
     const cursor = w.projection.cursor();
     queuedEventOf(w, { seed: 2 });
-    const input = { day: DAY, run: runId, lastEventId: cursor, lastProjectionGeneration: w.projection.generation() };
+    const input = { day: DAY, run: RunIdSchema.parse(runId), lastEventId: cursor, lastProjectionGeneration: w.projection.generation() };
     const resumed = hub.connect(input);
     assert.equal(detected.mock.calls.length, 1);
     hub.close();
