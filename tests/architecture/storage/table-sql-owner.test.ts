@@ -70,7 +70,7 @@ const TABLE_OWNERS: Owners = {
   database_states: [MIGRATIONS],
   database_states_bound: [MIGRATIONS],
   database_upgrades: [MIGRATIONS],
-  debug_event_bytes: [`${SQLITE}timeline-repository.ts`],
+  debug_event_bytes: [`${SQLITE}profile-local-databases.ts`],
   debug_events: [`${SQLITE}profile-local-databases.ts`, `${SQLITE}timeline-repository.ts`],
   delegation_dependencies: [MIGRATIONS],
   deleted_runs: [MIGRATIONS],
@@ -79,10 +79,12 @@ const TABLE_OWNERS: Owners = {
   dryrun_results: [MIGRATIONS],
   evidence: [`${SQLITE}readonly-authority-snapshot.ts`],
   exclusive_session_leases: [`${SQLITE}exclusive-session-leases.ts`],
+  expired_run_evidence: [`${SQLITE}profile-local-databases.ts`],
   explorer_overrides: [MIGRATIONS],
   gate_results: [MIGRATIONS],
   history_command_order: [`${SQLITE}isolated-history-store.ts`],
   history_header: [`${SQLITE}isolated-history-store.ts`],
+  live_runs: [`${SQLITE}log-database-reconcile.ts`],
   log_owner: [`${SQLITE}profile-local-databases.ts`],
   log_position: [`${SQLITE}profile-local-databases.ts`],
   notification_states: [MIGRATIONS],
@@ -95,6 +97,7 @@ const TABLE_OWNERS: Owners = {
   run_batches: [MIGRATIONS],
   run_checkpoints: [MIGRATIONS],
   run_delegations: [MIGRATIONS],
+  run_evidence: [MIGRATIONS],
   run_failures: [MIGRATIONS],
   run_receipts: [MIGRATIONS],
   run_references: [CHANGE_LOG],
@@ -157,15 +160,23 @@ const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
     "writeCopyHistorySeed: BEGIN IMMEDIATE": "Replaces the copy seed and its indexed membership atomically.",
     "upgradeHistoryArchive: BEGIN IMMEDIATE": "Upgrades retained rows and the archive schema together.",
   },
+  [`${SQLITE}log-database-maintenance.ts`]: {
+    "adoptPredecessorLogs: BEGIN IMMEDIATE": "Proves and copies predecessor log rows into each sidecar atomically.",
+  },
+  [`${SQLITE}log-database-reconcile.ts`]: {
+    "replayRunEvidence: BEGIN": "Pins retained state evidence during replay.",
+    "replayRunEvidence: BEGIN IMMEDIATE": "Commits the replayed run evidence together.",
+    "reconcileHistory: BEGIN": "Pins the admitted history archive while rebuilding the timeline.",
+    "reconcileHistory: BEGIN IMMEDIATE": "Places native rows and the archive cursor in one log commit.",
+    "purgeDeletedRuns: BEGIN": "Pins the authority tombstones before each sidecar purge.",
+    "purgeDeletedRuns: BEGIN IMMEDIATE": "Purges a group of deleted runs from one sidecar atomically.",
+  },
   [`${SQLITE}profile-local-databases.ts`]: {
     "liveBindingScript/<module>: BEGIN": "Pins profile identity reads in the detached read-only observer.",
     "withReadSnapshot: BEGIN": "Pins a sidecar reader's cursor and log rows to one snapshot.",
     "openSidecar: BEGIN IMMEDIATE": "Creates the log schema and owner record together.",
-    "reconcile: BEGIN": "Reads a consistent state snapshot while reconciling sidecars.",
-    "reconcile: BEGIN IMMEDIATE": "Reconciles sidecar rows and their cursor in one write.",
     "apply: BEGIN": "Reads the committed state batch from one authority version.",
-    "apply: BEGIN IMMEDIATE": "Applies a log mutation batch and advances its cursor atomically.",
-    "commitDebug: BEGIN IMMEDIATE": "Records a dashboard log batch atomically on its authority connection.",
+    "writeBatch: BEGIN IMMEDIATE": "Applies a log mutation batch and advances its cursor atomically.",
   },
   [`${SQLITE}readonly-authority-snapshot.ts`]: {
     "withReadonlyAuthoritySnapshot: BEGIN": "Pins the isolated copy's rows and metadata while the reader runs.",
@@ -467,6 +478,7 @@ function auditSqlOwnership(
       : createHash("sha256").update(JSON.stringify(dynamic.map(use => use.site).sort())).digest("hex");
     if (fingerprint !== reviewed?.dynamic) {
       if (dynamic.length === 0) errors.push(`${path}: stale dynamic table exception`);
+      else errors.push(`${path}: dynamic table fingerprint is ${fingerprint}`);
       for (const use of dynamic) errors.push(`${path}:${use.line}: unreviewed dynamic table identifier ${use.name}`);
     }
     for (const [name, count] of Object.entries(reviewed?.tables ?? {})) {
@@ -551,6 +563,7 @@ describe("table-sql-owner", () => {
   it("checks the ownership of SQL throughout src", () => {
     const sources = gitVisibleFiles(["src"]).filter(path => /\.[cm]?[jt]sx?$/u.test(path))
       .map(path => ({ path, text: readFileSync(resolve(REPO_ROOT, path), "utf8") }));
-    expect(auditSqlOwnership(sources, TABLE_OWNERS, EXTRA_SQL, TRANSACTION_EXCEPTIONS)).toEqual([]);
+    const errors = auditSqlOwnership(sources, TABLE_OWNERS, EXTRA_SQL, TRANSACTION_EXCEPTIONS);
+    expect(errors, errors.map(error => `Error: ${error}`).join("\n")).toEqual([]);
   });
 });

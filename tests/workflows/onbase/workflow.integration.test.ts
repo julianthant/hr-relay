@@ -30,6 +30,7 @@ import { onbaseFilingFixture } from "../../support/helpers/backend/onbase-filing
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { fakeOnbasePage } from "../../support/helpers/browser/fake-onbase-page.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 type StartSelection = Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
@@ -83,7 +84,8 @@ async function runOnbase(mode: "dry-run" | "committed" | "lost-acknowledgement",
   if (dryRun) assert.deepEqual(database.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
   if (mode === "lost-acknowledgement") assert.equal(intents[0]?.status, "parked");
   if (mode === "committed") assert.ok(stored);
-  return { run, runId, intents, stored, sourceOpens, actions: page.actions, database, clock, stateRoot, resolve, reader: execution.lifecycle };
+  return { run, runId, intents, stored, sourceOpens, actions: page.actions, database, clock, stateRoot, resolve, reader: execution.lifecycle,
+    profile: harness.authority.profile };
 }
 
 function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<ReturnType<typeof runOnbase>>) {
@@ -117,11 +119,13 @@ it("records an import done outside Relay without preparing it or creating a writ
   omittedReceipt(onbaseModule.descriptor, fixture);
 
   assert.ok(run);
+  using logs = bindFixtureLogFiles(database, fixture.profile, true);
+  const timeline = { ...database.authority.timelineEvents, ...logs.reader };
   const descriptors = { resolve };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+  const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
   const detail = buildRunDetail(deps, runId);
   const section = buildRunLogsWhole(deps, runId, projection.runFold(runId), run);
   const projected = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });

@@ -22,6 +22,7 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 
 const world = createRunExecutorTestWorld();
@@ -46,9 +47,10 @@ async function fixture(workerCount = 1) {
     requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { expectedRevision: 1 },
     payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
   const workers: { connection: ReturnType<typeof AuthorityDatabase.open>; driver: ReturnType<typeof createWriteFixtureWorld>;
-    execution: ReturnType<typeof canonicalChildExecution>; workerId: string }[] = [];
+    execution: ReturnType<typeof canonicalChildExecution>; logs: ReturnType<typeof captureLogs>; workerId: string }[] = [];
   for (const poolIndex of Array.from({ length: workerCount }, (_, index) => index + 1)) {
     const connection = poolIndex === 1 ? database : AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "preview-worker-test" }, clock);
+    const logs = captureLogs(connection);
     const driver = createWriteFixtureWorld(), stores = buildWriteFixtureRegistry(driver), scheduler = new ManualScheduler(clock);
     const admitted = testAdmittedWorker(connection, clock, { path, workflow: root.descriptor.id, poolIndex, browserSystems: ["ucpath"] });
     const sessions = new WorkerSessionManager({ workerId: WorkerIdSchema.parse(admitted.workerId), workflowId: WorkflowIdSchema.parse(root.descriptor.id),
@@ -58,6 +60,7 @@ async function fixture(workerCount = 1) {
     sessions.bindRunConfigFingerprint(FingerprintSchema.parse(runtime.configFingerprint));
     cleanups.push(async () => {
       await sessions.closeAll("worker-stop");
+      logs.unbind();
       if (poolIndex !== 1) { stopSyntheticDatabaseWorkers({ database: connection, path }); connection.close(); }
     });
     const sequencer = createWriteSequencer({ ...h.deps, lifecycle: testRunLifecycle(connection, clock), stores, authority: connection,
@@ -73,7 +76,7 @@ async function fixture(workerCount = 1) {
         }
         return {};
       } });
-    workers.push({ connection, driver, execution, workerId: admitted.workerId });
+    workers.push({ connection, driver, execution, logs, workerId: admitted.workerId });
   }
   const [home] = workers; assert.ok(home);
   const run = home.execution.start(root.descriptor, { eid: WRITE_FIXTURE_EID }, { dryRun: true });
@@ -145,7 +148,8 @@ it("joins independent preview workers in manifest order after reversed settlemen
     assert.deepEqual(receipt.members.map(member => member.lifecycle), ["done", "done", "done"]);
     assert.equal(f.current().claimGeneration, 2);
     for (const worker of f.workers) assert.deepEqual(f.claimNext(worker), { state: "refused", refusal: { reason: "none-eligible" } });
-    const claims = f.database.authority.timelineEvents.page({ runId: f.run.envelope.runId }).filter(row => row.payload.kind === "span" && row.payload.event.t === "run.claimed");
+    const claims = f.workers.flatMap(worker => worker.logs.timeline()).filter(({ scope, payload }) =>
+      scope.kind === "run" && scope.runId === f.run.envelope.runId && payload.kind === "span" && payload.event.t === "run.claimed");
     assert.equal(claims.length, 2);
     assertPreviewOnly(f, [f.current(), ...f.database.authority.runs.listChildren(f.run.envelope.runId)]);
   } finally {

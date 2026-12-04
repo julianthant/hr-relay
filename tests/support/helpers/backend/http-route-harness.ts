@@ -2,6 +2,8 @@ import { createItemAttemptHistoryQuery } from "../../../../src/backend/runs/quer
 import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/queries/worker-command-result.js";
 import { createPreflightReportService } from "../../../../src/backend/runtime/preflight/report-service.js";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
+import type { TimelineAppend } from "../../../../src/models/events/timeline.js";
+import { debugRecords, openHarnessLogs, type DebugRecords } from "./http-route-logs.js";
 import { resolveWriteCommandTarget } from "../../../../src/backend/runs/commands/write-command-target.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
@@ -246,6 +248,7 @@ export async function harness(options: {
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "bff-flow-test" },
     clock,
   );
+  const { timelineLog, close: closeLogs } = openHarnessLogs(database, stateRoot);
   database.withAuthorityTransaction(repositories => {
     seedInitialSettingsRuntimeConfig(database, clock);
     repositories.configSnapshots.insert(CONFIG_SNAPSHOT);
@@ -268,6 +271,7 @@ export async function harness(options: {
     const readiness = await Promise.allSettled([artifacts.ready, artifactReader.ready]);
     const failures = readiness.filter(result => result.status === "rejected").map((result): unknown => result.reason);
     if (failures.length > 0) throw new AggregateError(failures, "artifact initialization failed");
+    closeLogs();
     database.close();
     await profile.close();
   });
@@ -314,7 +318,8 @@ export async function harness(options: {
   });
   const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
 
-  const runDetailDeps = { timeline: database.authority.timelineEvents, runReader: sqliteRunReader(database, clock),
+  const runDetailDeps = { timeline: { ...database.authority.timelineEvents, page: timelineLog.page, highWaterMark: timelineLog.highWaterMark,
+    withReadSnapshot: timelineLog.withReadSnapshot }, runReader: sqliteRunReader(database, clock),
     stateRoot,
     projection,
     authority: {
@@ -566,10 +571,11 @@ export const ASSISTANT_HISTORY_TABLES = Object.freeze(["assistant_conversations"
 export interface HistoryWrites { readonly tables: readonly string[]; readonly writes: number }
 const NO_HISTORY_WRITES: HistoryWrites = { tables: [], writes: 0 };
 
-export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot">, history: HistoryWrites = NO_HISTORY_WRITES) {
+// A world with its own log writer passes `debug` to read its dashboard log instead of the harness database's published rows.
+export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"> & Readonly<{ debug?: DebugRecords }>, history: HistoryWrites = NO_HISTORY_WRITES) {
   const raw = new DatabaseSync(join(h.stateRoot, "state.db"), { readOnly: true });
   try {
-    const tables = raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('database_states','timeline_events','debug_events') ORDER BY name").all()
+    const tables = raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('database_states','run_evidence') ORDER BY name").all()
       // The change log and run references are derived from the rows compared here, and log the permitted timeline writes too.
       .filter(row => typeof row.name !== "string" || (!history.tables.includes(row.name) && !AUTHORITY_DERIVED_TABLES.some(table => table === row.name)));
     const rows = tables.map(row => {
@@ -579,20 +585,20 @@ export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"
     return { rows, schema: raw.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all(),
       generation: h.database.getMeta().authorityGeneration,
       timeline: h.database.authority.timelineEvents.page({ limit: 500 }),
-      debug: h.database.authority.timelineEvents.debugPage({ limit: 500 }) };
+      debug: debugRecords(h) };
   } finally { raw.close(); }
 }
 
 type TimelinePage = ReturnType<Harness["database"]["authority"]["timelineEvents"]["page"]>;
 /** The dashboard's loop-delay monitor writes a stall diagnostic on its own clock; a slow host can land one inside any checked span. */
-const isLoopStall = (record: TimelinePage[number]) => record.payload.kind === "debug" && record.payload.event.category === "boot"
+const isLoopStall = (record: TimelineAppend) => record.payload.kind === "debug" && record.payload.event.category === "boot"
   && record.payload.event.area === "event-loop" && record.payload.event.reason === "event-loop-stall";
 
 /** Asserts a span wrote nothing to authority except loop-stall diagnostics; returns how many it wrote. */
 export function assertOnlyLoopStallWrites(database: Harness["database"],
-  before: Readonly<{ generation: number; timeline: TimelinePage; debug: TimelinePage }>): number {
+  before: Readonly<{ generation: number; timeline: TimelinePage; debug: readonly TimelineAppend[] }>, debugSource?: DebugRecords): number {
   assert.deepEqual(database.authority.timelineEvents.page({ limit: 500 }), before.timeline);
-  const debug = database.authority.timelineEvents.debugPage({ limit: 500 });
+  const debug = debugRecords({ database, ...(debugSource === undefined ? {} : { debug: debugSource }) });
   assert.deepEqual(debug.slice(0, before.debug.length), before.debug);
   const added = debug.slice(before.debug.length);
   assert.ok(added.every(isLoopStall), "the span wrote only loop-stall diagnostics");
@@ -603,7 +609,7 @@ export function assertOnlyLoopStallWrites(database: Harness["database"],
 /** Exact HTTP-fault timeline counts compose the dashboard with the event-loop monitor off. */
 export const exactHttpFaultLoopDelay = false;
 
-export function assertHttpFaultOnly(h: Pick<Harness, "database" | "stateRoot">, before: ReturnType<typeof faultAuthoritySnapshot>, expected: number,
+export function assertHttpFaultOnly(h: Pick<Harness, "database" | "stateRoot"> & Readonly<{ debug?: DebugRecords }>, before: ReturnType<typeof faultAuthoritySnapshot>, expected: number,
   history: HistoryWrites = NO_HISTORY_WRITES) {
   const after = faultAuthoritySnapshot(h, history);
   assert.deepEqual(after.schema, before.schema, "HTTP refusal changes no table, index or trigger");
