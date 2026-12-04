@@ -7,8 +7,7 @@ import { createNominatimWorkerAdapter } from "../../processing/providers/nominat
 import { createNominatimGeocodeAdapter } from "../../processing/providers/geocode-adapters.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
-import type { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
-import { CHATGPT_OCR_PROVIDER_POLICY } from "../../processing/providers/chatgpt-ocr-policy.js";
+import { runtimeProfile } from "../config/runtime-isolation.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
@@ -30,7 +29,8 @@ import { createWorkerChildControls } from "../../runtime/workers/worker-browser-
 import { checkParkedWrite, requireParkedWriteCheckTarget } from "../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
-import { createRunResourcesFactory, type BrowserProfileAuthority, type WorkerOcrAdapter } from "./worker/run-resources.js";
+import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
+import { composeWorkerOcr, createWorkerOcrModeReader } from "./worker/ocr-access.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
 import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
 import { createSlowOperationEvents } from "./storage-compose.js";
@@ -350,7 +350,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let bootRefusal: PreflightAdmissionRefusal | undefined;
   let setupRefusal: DuoSetupRefusal | DuoCredentialError | undefined;
   let resources: ReturnType<typeof createRunResourcesFactory> | undefined;
-  let ocrAccount: ReturnType<typeof createChatGptAccountService> | undefined;
+  let closeOcr: (() => Promise<void>) | undefined;
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
@@ -438,28 +438,17 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
 
-  let ocrAdapter: WorkerOcrAdapter | undefined;
-  const ocr = Object.freeze<WorkerOcrAdapter>({
-    capability: "ocr.extract",
-    policy: CHATGPT_OCR_PROVIDER_POLICY,
-    async invoke(request, options) {
-      options.signal.throwIfAborted();
-      if (ocrAdapter === undefined) {
-        const [{ createChatGptAccountService }, { createChatGptOcrAdapter, CHATGPT_OCR_MODEL }] = await Promise.all([
-          import("../../accounts/chatgpt-account-service.js"),
-          import("../../processing/providers/chatgpt-ocr-adapter.js"),
-        ]);
-        // The request can expire while its modules load.
-        options.signal.throwIfAborted();
-        assertCurrent();
-        ocrAccount ??= createChatGptAccountService({ admission, stateRoot, clock });
-        accountClosureProven = false;
-        ocrAccount.setDebugEvents(debugEvents);
-        ocrAdapter ??= createChatGptOcrAdapter({ account: ocrAccount, artifacts, clock, model: CHATGPT_OCR_MODEL, assertCurrent });
-      }
-      return await ocrAdapter.invoke(request, options);
+  let readMode: ReturnType<typeof createWorkerOcrModeReader> | undefined;
+  const { adapter: ocr, close } = composeWorkerOcr({ profile: runtimeProfile, artifacts, clock, assertCurrent,
+    readMode: async signal => readMode?.(signal),
+    createSubscription: factory => {
+      const account = factory({ admission, stateRoot, clock });
+      account.setDebugEvents(debugEvents);
+      return account;
     },
   });
+  closeOcr = close;
+  accountClosureProven = false;
   const workerNominatim = input.lifetimeLock instanceof RuntimeLifetimeLock ? undefined : createNominatimWorkerAdapter(clock);
   resources = createRunResourcesFactory({runReader:runRecordService,duo,ocr,nominatim:workerNominatim ?? createNominatimGeocodeAdapter({clock}),preflight:runtimePreflight,admission,database,authority:database.authority,artifacts,clock,ids,isolation:input.isolation,protectedSecrets,scheduler,environment:env,
     browserSessionsRequired: systems.size > 0,
@@ -546,6 +535,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         disconnect }, fail);
       const routed = router;
       workerNominatim?.attach(routed);
+      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(routed, (message, done) => { send(message, undefined, undefined, done); });
       const opened = createWorkerChildChannel({ send: message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); }, clock,
         handlers: createWorkerChildControls({
           sessions: () => { if (boundSessions === undefined) throw new WorkerControlRefusal("worker-sessions-unavailable"); return boundSessions; },
@@ -726,7 +716,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     } catch (loggingError) { cleanupErrors.push(loggingError); }
   } finally {
     try { await resources?.stop(); } catch (error) { cleanupErrors.push(error); }
-    try { if (ocrAccount !== undefined) await ocrAccount.close(); accountClosureProven = true; }
+    try { await closeOcr?.(); accountClosureProven = true; }
     catch (error) { cleanupErrors.push(error); }
     removeStopListeners?.();
   }

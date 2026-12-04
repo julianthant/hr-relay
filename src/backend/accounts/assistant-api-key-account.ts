@@ -8,21 +8,30 @@ import { ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_REQUEST_MAX_BYTES, Assista
   AssistantInferenceResultSchema, AssistantModelCatalogSchema, assistantInputMedia, assistantUserParts,
   type AssistantInferenceRequest, type AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import { AssistantCallUsageSchema } from "../../models/dashboard/assistant-usage.js";
-import type { AssistantAccessChangeSchema, AssistantAccessView } from "../../models/dashboard/chatgpt-account.js";
+import { chatGptConnectionCurrent, type AssistantAccessChangeSchema, type AssistantAccessView, type ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
+import { IsoInstantSchema } from "../../rules/identity/ids.js";
+import { systemClock, type Clock } from "../../rules/time/clock.js";
 import { noSymlinkAncestry, readPrivateFile } from "../storage/configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
-import { ChatGptAccountError, ChatGptDeliveryUncertainError, type ChatGptAccountAuthority,
-  type ChatGptAccountService } from "./chatgpt-account-service.js";
+import { ChatGptAccountError, ChatGptDeliveryUncertainError, ChatGptOcrRequestSchema, ChatGptResourceClosureUnprovedError, type ChatGptAccountAuthority,
+  type ChatGptAccountService, type ChatGptOcrRequest } from "./chatgpt-account-service.js";
 
 const API = "https://api.openai.com/v1";
 const PublicModelList = z.object({ data: z.array(z.object({ id: z.string() })) });
-const PublicResponse = z.object({ id: z.string(), model: z.string(), status: z.enum(["completed", "failed", "incomplete"]),
+const PublicResponse = z.object({ id: z.string().min(1).max(256), model: z.string(), status: z.enum(["completed", "failed", "incomplete"]),
   output: z.array(z.unknown()), usage: z.unknown().optional() });
+const PublicOcrOutput = z.array(z.discriminatedUnion("type", [
+  z.object({ type: z.literal("reasoning") }),
+  z.object({ type: z.literal("message"), role: z.literal("assistant"), status: z.literal("completed"),
+    content: z.tuple([z.object({ type: z.literal("output_text"), text: z.string().min(1) })]) }),
+])).min(1).max(32);
 const PublicUsage = z.object({ input_tokens: z.unknown(), output_tokens: z.unknown(), total_tokens: z.unknown() });
 const PublicError = z.object({ error: z.object({ code: z.string().nullish() }) });
 
 type AssistantAccount = Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
-type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch };
+type OcrAccount = Pick<ChatGptAccountService, "withOcrOperation" | "checkStatus" | "checkedModelAvailable">;
+type OcrOperation = Parameters<Parameters<OcrAccount["withOcrOperation"]>[0]>[0];
+type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch; clock?: Clock; retainOcrClosure?: (error: ChatGptResourceClosureUnprovedError) => void };
 type SubscriptionAccount = AssistantAccount & Pick<ChatGptAccountService, "prepareAssistantModelPreference">;
 
 function readKey(path: string): { state: "available"; key: string } | { state: "unavailable" } {
@@ -64,13 +73,18 @@ function publicUsage(usage: unknown) {
   return measured?.success ? measured.data : { state: "unavailable", reason: usage == null ? "missing" : "invalid" };
 }
 
-function completedInference(body: unknown, request: AssistantInferenceRequest, key: string) {
+function completedResponse(body: unknown, model: string) {
   const parsed = PublicResponse.safeParse(body);
   if (!parsed.success) throw new ChatGptDeliveryUncertainError("CHATGPT_OCR_INCOMPLETE");
   const response = parsed.data;
   if (response.status !== "completed") throw new ChatGptAccountError(response.status === "failed" ? "CHATGPT_OCR_FAILED" : "CHATGPT_OCR_INCOMPLETE");
-  const isSnapshot = response.model.startsWith(`${request.model}-`) && /^\d{4}-\d{2}-\d{2}$/u.test(response.model.slice(request.model.length + 1));
-  if (response.model !== request.model && !isSnapshot) throw new ChatGptAccountError("CHATGPT_OCR_INCOMPLETE");
+  const isSnapshot = response.model.startsWith(`${model}-`) && /^\d{4}-\d{2}-\d{2}$/u.test(response.model.slice(model.length + 1));
+  if (response.model !== model && !isSnapshot) throw new ChatGptAccountError("CHATGPT_OCR_INCOMPLETE");
+  return response;
+}
+
+function completedInference(body: unknown, request: AssistantInferenceRequest, key: string) {
+  const response = completedResponse(body, request.model);
   const result = AssistantInferenceResultSchema.safeParse({ responseId: response.id, model: request.model, output: response.output, usage: publicUsage(response.usage) });
   if (!result.success) throw new ChatGptAccountError("CHATGPT_OCR_INCOMPLETE");
   const answers = result.data.output.filter(item => item.type !== "reasoning");
@@ -132,20 +146,109 @@ function inferenceRequest(input: AssistantInferenceRequest, key: string) {
   return { body, request: parsed.data };
 }
 
-export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): AssistantAccount | undefined {
+function publicOcrRequest(input: ChatGptOcrRequest, key: string) {
+  const parsed = ChatGptOcrRequestSchema.safeParse(input);
+  if (!parsed.success) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  const document = parsed.data.input;
+  if (Buffer.from(document.base64, "base64").toString("base64") !== document.base64)
+    throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  const media = document.kind === "pdf"
+    ? { type: "input_file", filename: document.filename, file_data: `data:application/pdf;base64,${document.base64}`, detail: "high" }
+    : { type: "input_image", image_url: `data:${document.mediaType};base64,${document.base64}`, detail: "high" };
+  const body = JSON.stringify({ model: parsed.data.model, store: false,
+    input: [{ role: "user", content: [{ type: "input_text", text: parsed.data.instruction }, media] }] });
+  if (body.includes(key)) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  return { body, model: parsed.data.model };
+}
+
+function completedOcr(value: unknown, model: string, key: string) {
+  const response = completedResponse(value, model);
+  const output = PublicOcrOutput.safeParse(response.output);
+  if (!output.success) throw new ChatGptAccountError("CHATGPT_OCR_INCOMPLETE");
+  const messages = output.data.filter(item => item.type === "message");
+  const text = messages[0]?.content[0].text;
+  if (messages.length !== 1 || text === undefined) throw new ChatGptAccountError("CHATGPT_OCR_INCOMPLETE");
+  let extraction: unknown;
+  try { extraction = JSON.parse(text); }
+  catch { throw new ChatGptAccountError("CHATGPT_OCR_INVALID"); }
+  if (JSON.stringify(extraction).includes(key)) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  return { text, model, responseId: response.id };
+}
+
+function createApiKeyOcrStatus(publicModelSlugs: (signal?: AbortSignal) => Promise<string[]>, clock: Clock):
+  Pick<OcrAccount, "checkStatus" | "checkedModelAvailable"> {
+  let checked: { state: "unchecked" } | { state: "completed"; connection: ChatGptAccountStatus["connection"]; models: readonly string[] } = { state: "unchecked" };
+  return {
+    async checkStatus(signal, statusOptions) {
+      const models = await publicModelSlugs(signal).catch((error: unknown) => { checked = { state: "unchecked" }; throw error; });
+      const status: ChatGptAccountStatus = { account: { state: "signed-out" }, usage: { state: "available", resetAt: null },
+        connection: Object.freeze({ state: "completed", checkedAt: IsoInstantSchema.parse(clock.now().toISOString()), failureCode: null }) };
+      checked = { state: "completed", connection: status.connection, models };
+      return statusOptions?.ocrModel === undefined ? status : { ...status, ocrModelAvailable: models.includes(statusOptions.ocrModel) };
+    },
+    checkedModelAvailable(model) {
+      return checked.state === "completed" && chatGptConnectionCurrent(checked.connection, clock.nowMs()) && checked.models.includes(model);
+    },
+  };
+}
+
+function createApiKeyOcrOperation(send: ReturnType<typeof createApiRequest>, key: string,
+  retainOcrClosure: ApiKeyAccountOptions["retainOcrClosure"]): OcrAccount["withOcrOperation"] {
+  let ocrClosureFailure: ChatGptResourceClosureUnprovedError | undefined;
+  return async function withOcrOperation<T>(readPage: (operation: OcrOperation) => Promise<T>, signal?: AbortSignal, check?: () => void) {
+    let live = true, used = false;
+    const assertCurrent = () => {
+      if (ocrClosureFailure !== undefined) throw ocrClosureFailure;
+      if (!live || signal?.aborted === true) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED");
+      check?.();
+    };
+    assertCurrent();
+    try {
+      const result = await readPage(Object.freeze({
+        assertCurrent,
+        async extractText(input: ChatGptOcrRequest, requestSignal?: AbortSignal) {
+          assertCurrent();
+          if (used) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED");
+          used = true;
+          const request = publicOcrRequest(input, key);
+          const combined = signal === undefined || requestSignal === undefined ? requestSignal ?? signal : AbortSignal.any([signal, requestSignal]);
+          const value = await send("/responses", combined, request.body);
+          assertCurrent();
+          if (combined?.aborted === true) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED");
+          return completedOcr(value, request.model, key);
+        },
+      }));
+      assertCurrent();
+      return result;
+    } catch (error) {
+      if (error instanceof ChatGptResourceClosureUnprovedError && ocrClosureFailure === undefined) {
+        ocrClosureFailure = error;
+        retainOcrClosure?.(error);
+      }
+      throw error;
+    } finally { live = false; }
+  };
+}
+
+export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): (AssistantAccount & OcrAccount) | undefined {
   const credential = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
   if (credential.state === "unavailable") return undefined;
   const { key } = credential, send = createApiRequest(key, options.fetch ?? fetch);
   const authority: ChatGptAccountAuthority = Object.freeze({ revision: null, attemptGeneration: 0, availability: "available" });
   let catalog: AssistantModelCatalog | undefined;
 
-  return Object.freeze({
+  async function publicModelSlugs(signal?: AbortSignal): Promise<string[]> {
+    const body = PublicModelList.safeParse(await send("/models", signal));
+    if (!body.success) throw new ChatGptAccountError("CHATGPT_MODELS_UNAVAILABLE");
+    if (signal?.aborted === true) throw new ChatGptAccountError("CHATGPT_CONNECTION_CANCELLED");
+    return body.data.data.map(model => model.id);
+  }
+
+  return Object.freeze<AssistantAccount & OcrAccount>({
     readAuthority: async () => authority,
     revalidateAuthority: (captured: ChatGptAccountAuthority) => captured === authority,
     async listAssistantModels(signal?: AbortSignal) {
-      const body = PublicModelList.safeParse(await send("/models", signal));
-      if (!body.success) throw new ChatGptAccountError("CHATGPT_MODELS_UNAVAILABLE");
-      const slugs = [...new Set(body.data.data.map(model => model.id).filter(slug => AssistantModelSlugSchema.safeParse(slug).success))];
+      const slugs = [...new Set((await publicModelSlugs(signal)).filter(slug => AssistantModelSlugSchema.safeParse(slug).success))];
       const projected = AssistantModelCatalogSchema.safeParse({ models: slugs.map(slug => ({ slug, displayName: assistantModelLabel(slug) })) });
       if (!projected.success) throw new ChatGptAccountError("CHATGPT_MODELS_UNAVAILABLE");
       catalog = projected.data;
@@ -162,6 +265,8 @@ export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {})
       assertCurrent?.();
       return completedInference(value, request, key);
     },
+    ...createApiKeyOcrStatus(publicModelSlugs, options.clock ?? systemClock),
+    withOcrOperation: createApiKeyOcrOperation(send, key, options.retainOcrClosure),
   });
 }
 
@@ -214,6 +319,22 @@ async function prepareModelPreference(subscription: SubscriptionAccount, selecti
   };
 }
 
+function routeOcrAccount(select: () => { account: OcrAccount; assertCurrent(): true }): OcrAccount {
+  return {
+    async checkStatus(signal, options) {
+      const selection = select();
+      const status = await selection.account.checkStatus(signal, options);
+      selection.assertCurrent();
+      return status;
+    },
+    checkedModelAvailable: model => select().account.checkedModelAvailable(model),
+    withOcrOperation(readPage, signal, check) {
+      const selection = select();
+      return selection.account.withOcrOperation(readPage, signal, () => { check?.(); selection.assertCurrent(); });
+    },
+  };
+}
+
 export function createCopyAssistantAccess(profile: RuntimeProfile, assertCurrent: () => void,
   subscription: SubscriptionAccount, options?: ApiKeyAccountOptions) {
   if (profile !== "development" && profile !== "staging") return undefined;
@@ -244,6 +365,10 @@ export function createCopyAssistantAccess(profile: RuntimeProfile, assertCurrent
   const account = routeAssistantAccount(capture, assertCurrent);
   return {
     account, read, set,
+    ocrAccount: (subscriptionOcr: OcrAccount) => routeOcrAccount(() => {
+      const selection = capture();
+      return { account: selection.account === keyAccount ? keyAccount : subscriptionOcr, assertCurrent: selection.assertCurrent };
+    }),
     models: (signal?: AbortSignal) => mode === "subscription" ? account.readAssistantModels() : account.listAssistantModels(signal).then(({ catalog }) => catalog),
     prepareAssistantModelPreference: (choice: AssistantModelPreference, check: () => true) => prepareModelPreference(subscription, capture(), choice, check),
   };
