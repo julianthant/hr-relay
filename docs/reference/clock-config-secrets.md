@@ -515,9 +515,10 @@ separate from operator data. `rebuildRuntimeIsolation` defines the inner `.track
 its `artifacts`, `browsers`, and `locks` directories, backend port `3938`, lifetime lock port `3939`,
 frontend port `5174`, and browser session namespace `hrauto-rebuild`.
 
-`installation.ts` stores control under `.tracker/control`. Current `locator.json` schema 3 contains
-installation ID and generation zero; paths are derived from the admitted workspace. Ownership uses
-`.runtime-owner.json`, and `.runtime-source-fence.json` prevents reusing a departed source.
+Installation admission stores control under `.tracker/control`. Its private `locator-records.ts`
+reads the installation ID and generation zero from `locator.json` schema 3 and derives paths from
+the admitted workspace. `root-ownership.ts` checks the `.runtime-owner.json` markers and the
+`.runtime-source-fence.json` fence that prevents reuse of a departed source.
 Established missing, foreign, or malformed authority refuses without an empty replacement.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `admitProfile(profileId)`
@@ -688,9 +689,9 @@ atomic publication prefixes and conflicting installations refuse.
 `maintenance/fixed-layout.ts` owns strict journal schemas, tree membership, exact binding-prefix
 classification, and bounded person activation claims. The external `.tracker/fixed-layout.json`
 records source/target/install identities, file and directory identities, four binding rewrites, and
-verified per-person backup/configuration plans. Installation atomically moves the data directory,
-publishes the permanent source fence, moves control, then replaces only the recorded bindings.
-The lifetime owner consumes an issued installation publication proof and transfers the same held
+verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
+the data directory, publishes the permanent source fence, moves control, then replaces only the
+recorded bindings. The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
 
 Configuring startup issues only exact-person layout admissions. One SQLite transaction publishes the
