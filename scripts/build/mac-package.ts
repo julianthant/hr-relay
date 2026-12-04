@@ -84,7 +84,8 @@ async function packageMac(arch: MacArch): Promise<void> {
     writeFileSync(join(shell, "package.json"), JSON.stringify({ name: project.name, version: project.version,
       description: "Relay dashboard", main: "main.mjs", type: "module", license: project.license }));
     copyFileSync(join(root, "LICENSE"), join(shell, "LICENSE"));
-    await bundle({ entryPoints: [join(root, "electron", "main.ts")], outfile: join(shell, "main.mjs"), bundle: true,
+    await bundle({ entryPoints: { main: join(root, "electron", "main.ts"), "mac-installer": join(root, "electron", "update", "mac-installer-entry.ts") },
+      outdir: shell, outExtension: { ".js": ".mjs" }, bundle: true,
       platform: "node", format: "esm", target: "node24", external: ["electron"] });
     copyTrackedRuntime(runtime);
     await buildBackend(join(runtime, "dist", "backend"), undefined, undefined, undefined, runtime);
