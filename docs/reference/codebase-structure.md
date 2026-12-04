@@ -333,7 +333,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
-| `tests/architecture/logs/helpers/redaction-surface-audit/` | The redaction audit uses private schema, custody, settings, census and canary modules, with catalogs for Assistant, workbook and intake, and command-result surfaces. The Assistant plugin registry test uses the schema walker directly. |
+| `tests/architecture/logs/helpers/redaction-surface-audit/` | The redaction audit uses private schema, custody, settings, census and canary modules. Catalogs own Assistant, workbook and intake, command results, Run Detail, run start, and Queue and stream declarations. The Assistant plugin registry test uses the schema walker directly. |
 | `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. |
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
