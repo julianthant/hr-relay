@@ -333,9 +333,7 @@ describe("reviewed architecture guard manifest", () => {
   });
 
   it("pins independently activated coverage exclusions and ratified floors", () => {
-    const digest = createHash("sha256")
-      .update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS))
-      .digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
     const patterns = REBUILD_COVERAGE_EXCLUSIONS.map(({ pattern }) => pattern);
     assert.equal(new Set(patterns).size, patterns.length, "coverage exclusions must be unique");
