@@ -13,6 +13,7 @@ import { childExecutionModules, childExecutionRoot, childExecutionStores } from 
 import { childCrashWriteModules, childCrashWriteRoot } from "../fixtures/child-execution-write-workflow.js";
 import { absentProbeEvidence, createWriteFixtureWorld, writeFixtureSessions } from "../fixtures/write-sequencer-fixtures.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
+import { bindFixtureLogQueue } from "../helpers/storage/captured-logs.js";
 
 import { createWorkflowRegistry } from "../../../src/backend/app/registries/workflow-registry.js";
 
@@ -98,6 +99,7 @@ stage = "compose";
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
         },
       }, undefined, credentials);
+      bindFixtureLogQueue(database);
       return database;
     }, write: () => undefined,
   });

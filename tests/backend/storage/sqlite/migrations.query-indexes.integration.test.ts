@@ -40,7 +40,7 @@ function migrateTo36(database: DatabaseSync): void {
 describe("query index migration 37", () => {
   it("is schema version 37, under the current schema 56, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 56);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 57);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
