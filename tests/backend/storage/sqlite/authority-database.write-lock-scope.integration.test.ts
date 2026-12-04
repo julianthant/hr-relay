@@ -15,6 +15,10 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
 const WHOLE_STORE = /\b(?:settings_snapshots|command_audits|workbook_\w+)\b/u;
+const AUDIT_BY_RUN = /\bFROM run_references AS reference JOIN command_audits AS \w+ ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
+const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
+const scopedAudit = (sql: string) => AUDIT_BY_RUN.test(sql) || AUDIT_BY_CHANGED_RUNS.test(sql);
+const wholeStore = (sql: string) => WHOLE_STORE.test(sql) && !scopedAudit(sql);
 /** The reader's change cursor and its revalidation of the peer's durable evidence row. */
 const LOG_READ = /\bFROM authority_changes WHERE seq>\?/u;
 const PEER_ROW = /^SELECT \* FROM run_evidence WHERE cursor=\?$/u;
@@ -62,7 +66,7 @@ describe("authority write lock scope", () => {
     const f = await peers();
     try {
       const statements = traceSql(() => { appendEvidence(f.database, "traced"); });
-      assert.deepEqual(underWriteLock(statements).filter(sql => WHOLE_STORE.test(sql)), []);
+      assert.deepEqual(underWriteLock(statements).filter(wholeStore), []);
     } finally { await f.close(); }
   });
 
@@ -75,8 +79,8 @@ describe("authority write lock scope", () => {
       const begin = statements.indexOf("BEGIN IMMEDIATE"), logRead = statements.findIndex(sql => LOG_READ.test(sql));
       assert.ok(logRead >= 0 && logRead < begin, "the logged changes are read and validated before BEGIN IMMEDIATE");
       assert.ok(statements.slice(logRead, begin).some(sql => PEER_ROW.test(sql)), "the peer's logged row is re-validated before the lock");
-      assert.deepEqual(statements.filter(sql => WHOLE_STORE.test(sql)), []);
-      assert.deepEqual(underWriteLock(statements).filter(sql => LOG_READ.test(sql) || PEER_ROW.test(sql)), []);
+      assert.deepEqual(statements.filter(wholeStore), []);
+      assert.deepEqual(underWriteLock(statements).filter(sql => LOG_READ.test(sql) || PEER_ROW.test(sql) || scopedAudit(sql)), []);
     } finally { await f.close(); }
   });
 
@@ -86,7 +90,7 @@ describe("authority write lock scope", () => {
       const statements = traceSql(() => { f.database.authority.runs.search({ q: "", scope: "run", facets: {}, limit: 10 }); });
       assert.ok(statements.some(sql => LOG_READ.test(sql)));
       assert.ok(statements.some(sql => PEER_ROW.test(sql)));
-      assert.deepEqual(statements.filter(sql => WHOLE_STORE.test(sql)), []);
+      assert.deepEqual(statements.filter(wholeStore), []);
     } finally { await f.close(); }
   });
 

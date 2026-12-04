@@ -63,7 +63,8 @@ export function captureLogs(database: LogPublisherOwner, forward?: (mutation: Lo
   };
 }
 
-export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot, admission }: BoundProfileStorageFixture) {
+export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot, admission }: Pick<BoundProfileStorageFixture, "path" | "stateRoot" | "admission">,
+  replayBuffered = false) {
   const files = openLogDatabases(path, stateRoot);
   try {
     files.reconcile(true);
@@ -74,6 +75,7 @@ export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot
       if (mutation.kind === "append" ? mutation.record.payload.kind !== "debug" : mutation.kind === "purge-runs" || mutation.timelineBefore !== undefined) revision += 1;
     };
     try {
+      if (replayBuffered) for (const mutation of fixtureQueues.get(database) ?? []) publish(mutation);
       const unbind = database.bindLogPublisher(publish);
       const logs: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> = { ready: Promise.resolve(),
         committedRevision: () => revision, onTimelineCommitted: () => () => {} };

@@ -47,6 +47,8 @@ describe("notification health off the event loop", () => {
     const f = await fixture();
     try {
       seedLargeStore(f);
+      // Admit the fixture's bulk peer commit before timing the integrity inspection.
+      expect(f.reader.list({ disposition: "live", limit: 1 }).state).not.toBe("refused");
       let last = performance.now(), longestGap = 0;
       const ticks = setInterval(() => { const now = performance.now(); longestGap = Math.max(longestGap, now - last); last = now; }, 10);
       const started = performance.now();

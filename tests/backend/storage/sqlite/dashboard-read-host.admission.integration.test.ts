@@ -376,7 +376,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
     url.search = "mode=ro&immutable=1";
     connection.prepare("ATTACH DATABASE ? AS history").run(url.href);
     connection.exec("CREATE TEMP VIEW lane_probe AS SELECT 1 AS one");
-    for (const sql of ["INSERT INTO main.commands DEFAULT VALUES", "DELETE FROM main.timeline_events", "DELETE FROM history.timeline_events",
+    for (const sql of ["INSERT INTO main.commands DEFAULT VALUES", "DELETE FROM main.run_evidence", "DELETE FROM history.timeline_events",
       "CREATE TABLE main.lane_probe_table(x)", "CREATE TABLE history.lane_probe_table(x)"]) {
       assert.throws(() => connection.exec(sql), /readonly|read-only/u, sql);
     }
