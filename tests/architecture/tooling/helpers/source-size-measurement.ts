@@ -44,6 +44,49 @@ function declarationName(
   return "<anonymous>";
 }
 
+function measureDeclarations(
+  source: ts.SourceFile,
+  path: string,
+  measureFunctions: boolean,
+  measured: Measurements,
+): void {
+  const labels = new Map<string, number>();
+  let scope = "";
+  let parent: ts.Node = source;
+
+  function qualify(scope: string, name: string): string {
+    const key = scope ? `${scope}.${name}` : `${path}#${name}`;
+    const occurrence = (labels.get(key) ?? 0) + 1;
+    labels.set(key, occurrence);
+    return occurrence === 1 ? key : `${key}[${occurrence}]`;
+  }
+
+  function visit(node: ts.Node): void {
+    const enclosingScope = scope;
+    const enclosingNode = parent;
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      scope = qualify(scope, declarationName(node, parent, source));
+      const methods = new Set(node.members.filter(member => isMethod(member) || isCallableField(member))
+        .map(member => methodName(member, source)));
+      measured.classes.set(scope, methods.size);
+    } else if ((isMethod(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node)) && node.body) {
+      const name = isMethod(node) ? methodName(node, source) : declarationName(node, parent, source);
+      scope = qualify(scope, name);
+      if (measureFunctions) {
+        const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+        const last = source.getLineAndCharacterOfPosition(node.getEnd() - 1).line;
+        measured.functions.set(scope, last - first + 1);
+      }
+    }
+    parent = node;
+    ts.forEachChild(node, visit);
+    scope = enclosingScope;
+    parent = enclosingNode;
+  }
+  visit(source);
+}
+
 export function measureSizes(
   sources: Iterable<readonly [string, string]>,
   baseline?: FrozenDeclarations,
@@ -61,41 +104,7 @@ export function measureSizes(
     if (!canExceedFunctionBudget && !/\bclass\b/u.test(text) && !text.includes("\\u") &&
       !frozenDeclarations.some(key => key.startsWith(declarationPrefix))) continue;
     const source = parseSource(path, text, ts.ScriptTarget.Latest, false);
-    const labels = new Map<string, number>();
-    let scope = "";
-    let parent: ts.Node = source;
-
-    function qualify(scope: string, name: string): string {
-      const key = scope ? `${scope}.${name}` : `${path}#${name}`;
-      const occurrence = (labels.get(key) ?? 0) + 1;
-      labels.set(key, occurrence);
-      return occurrence === 1 ? key : `${key}[${occurrence}]`;
-    }
-
-    function visit(node: ts.Node): void {
-      const enclosingScope = scope;
-      const enclosingNode = parent;
-      if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-        scope = qualify(scope, declarationName(node, parent, source));
-        const methods = new Set(node.members.filter(member => isMethod(member) || isCallableField(member))
-          .map(member => methodName(member, source)));
-        measured.classes.set(scope, methods.size);
-      } else if ((isMethod(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node)) && node.body) {
-        const name = isMethod(node) ? methodName(node, source) : declarationName(node, parent, source);
-        scope = qualify(scope, name);
-        if (measureFunctions) {
-          const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
-          const last = source.getLineAndCharacterOfPosition(node.getEnd() - 1).line;
-          measured.functions.set(scope, last - first + 1);
-        }
-      }
-      parent = node;
-      ts.forEachChild(node, visit);
-      scope = enclosingScope;
-      parent = enclosingNode;
-    }
-    visit(source);
+    measureDeclarations(source, path, measureFunctions, measured);
   }
   return measured;
 }
