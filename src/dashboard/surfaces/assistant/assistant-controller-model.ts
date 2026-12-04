@@ -5,7 +5,7 @@ import { parseCommand } from '../../../rules/commands/parse-command.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
-import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
+import { ASSISTANT_API_KEY_UNAVAILABLE, ChatGptAccountContext, useAssistantAccess, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
@@ -395,9 +395,12 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { history, preferenceChanged, readModels = true, toast, onNavigation } = options ?? {};
   const accountPort = useContext(ChatGptAccountContext);
   const account = useChatGptAccount(accountPort);
-  const readChecking = () => accountPort.getChecking?.() ?? false;
+  const access = useAssistantAccess(accountPort);
+  const usingApiKey = access?.mode === 'api-key';
+  const accountBinding = usingApiKey ? access : account;
+  const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
   const checking = useSyncExternalStore(accountPort.subscribe, readChecking, readChecking);
-  const bindingAuthority = useMemo(() => ({ authority, account, shellMounted, commandScope: commands?.scope, commandExecutor: commands?.executor, commandFeedback: commands?.feedback }), [authority, account, shellMounted, commands?.scope, commands?.executor, commands?.feedback]);
+  const bindingAuthority = useMemo(() => ({ authority, account: accountBinding, shellMounted, commandScope: commands?.scope, commandExecutor: commands?.executor, commandFeedback: commands?.feedback }), [authority, accountBinding, shellMounted, commands?.scope, commands?.executor, commands?.feedback]);
   const sessions = useMemo(() => ({ client, history, controllers: new Map<string, ReturnType<typeof createAssistantController>>() }), [client, history]);
   const controllers = sessions.controllers;
   const controller = useMemo(() => {
@@ -464,27 +467,27 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
   // An unreadable usage meter is not a sign-in failure; a turn that gets no reply is the failure signal.
   const usageUnread = resource !== undefined && 'code' in resource && resource.code === 'CHATGPT_USAGE_UNAVAILABLE';
-  const accountAvailable = accountPort.mode === 'live' && !checking && (account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
+  const accountAvailable = accountPort.mode === 'live' && !checking && (usingApiKey ? access.apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
   const accountFailure = resource !== undefined && 'code' in resource ? resource.code === 'CHATGPT_AUTH_UNAVAILABLE' ? ACCOUNT_READ_FAILED : ERROR_CATALOG[resource.code].text : undefined;
   const accountReadFailed = account.state === 'unavailable' && accountPort.refresh !== undefined;
-  const [catalog, setCatalog] = useState<{ account: typeof account; models: AssistantModelCatalog['models'] }>();
+  const [catalog, setCatalog] = useState<{ account: typeof accountBinding; models: AssistantModelCatalog['models'] }>();
   // A list belongs to the account snapshot it was read for and is withdrawn while a check runs; the next account shows none until its own is read.
-  const models = !checking && catalog?.account === account ? catalog.models : undefined;
+  const models = !checking && catalog?.account === accountBinding ? catalog?.models : undefined;
   useEffect(() => {
     const client = sessions.client;
     if (!readModels || !accountAvailable || client.assistantModels === undefined) return;
     const request = new AbortController();
-    client.assistantModels(request.signal).then(({ models }) => { if (!request.signal.aborted) setCatalog({ account, models }); }, () => { if (!request.signal.aborted) setCatalog(undefined); });
+    client.assistantModels(request.signal).then(({ models }) => { if (!request.signal.aborted) setCatalog({ account: accountBinding, models }); }, () => { if (!request.signal.aborted) setCatalog(undefined); });
     return () => request.abort();
-  }, [readModels, accountAvailable, account, sessions.client]);
+  }, [readModels, accountAvailable, accountBinding, sessions.client]);
   const onAction = (action: AssistantAction) => {
     if (!readChecking() || action.type !== 'send' && action.type !== 'retry') controller.action(action);
   };
   return { state, canCompose: accountAvailable, models, chooseModel: (preference: AssistantModelPreference) => readChecking() ? Promise.resolve() : controller.choose(preference), authorityKey: bindingAuthority, forgetSession: (id: string) => { controllers.get(id)?.retire(); controllers.delete(id); }, onAction, stageAttachment: controller.stage, stop: controller.stop,
     queue: servedQueue ? { enqueue: controller.enqueue, editQueued: controller.editQueued, removeQueued: controller.removeQueued, stopTurn: controller.stopTurn } : undefined,
     accountAvailable,
-    accountAction: (checking || account.state === 'loading' ? undefined : accountReadFailed ? 'retry' : account.state === 'connected' || account.state === 'unavailable' || account.state === 'signing-in' ? 'settings' : 'sign-in'),
+    accountAction: (usingApiKey ? 'settings' : checking || account.state === 'loading' ? undefined : accountReadFailed ? 'retry' : account.state === 'connected' || account.state === 'unavailable' || account.state === 'signing-in' ? 'settings' : 'sign-in'),
     accountRetry: () => { void accountPort.refresh?.(); },
-    accountHeading: account.state === 'connected' ? 'ChatGPT plan usage unavailable' : 'ChatGPT connection unavailable',
-    accountNotice: accountFailure ?? (account.state === 'loading' ? 'Loading ChatGPT account…' : account.state === 'signing-in' ? 'Finish signing in to ChatGPT in your browser.' : account.state === 'connected' ? account.planUsage === 'limit-reached' ? ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT : ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED : account.state === 'signed-out' ? ACCOUNT_NOT_CONNECTED : account.state === 'unavailable' ? ACCOUNT_READ_FAILED : ASSISTANT_FAILURES.ASSISTANT_ACCOUNT_EXPIRED) };
+    accountHeading: usingApiKey ? 'Assistant API key unavailable' : account.state === 'connected' ? 'ChatGPT plan usage unavailable' : 'ChatGPT connection unavailable',
+    accountNotice: usingApiKey ? ASSISTANT_API_KEY_UNAVAILABLE : accountFailure ?? (account.state === 'loading' ? 'Loading ChatGPT account…' : account.state === 'signing-in' ? 'Finish signing in to ChatGPT in your browser.' : account.state === 'connected' ? account.planUsage === 'limit-reached' ? ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT : ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED : account.state === 'signed-out' ? ACCOUNT_NOT_CONNECTED : account.state === 'unavailable' ? ACCOUNT_READ_FAILED : ASSISTANT_FAILURES.ASSISTANT_ACCOUNT_EXPIRED) };
 }

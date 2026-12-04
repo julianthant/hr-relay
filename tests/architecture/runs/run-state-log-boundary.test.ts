@@ -8,6 +8,10 @@ import { REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 const timelineAccess = /\btimeline_events\b|\.timelineEvents\b|\breadTimelineRecords\b|#deps\.timeline\b|#foldState\b|#timelineCursor\b|\blastWorkerClaim\b|\bassertRunTimelineCompatible\b/u;
 const stateReaders = [
   "backend/runs/projections/run-state-presentation.ts",
+  "backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
+  "backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
+  "backend/runs/projections/run-queue-projection/projection-row-reads.ts",
+  "backend/runs/projections/run-queue-projection/projection-rows.ts",
   "backend/runs/projections/worker-cards.ts",
   "backend/storage/sqlite/run-state-facts.ts",
   "backend/storage/sqlite/run-summaries.ts",

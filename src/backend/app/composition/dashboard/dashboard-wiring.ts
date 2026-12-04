@@ -15,6 +15,7 @@ import { requireStoppedPool, WorkerPoolError, WorkerSetupRefusedError, type Work
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ChatGptAccountError } from "../../../accounts/chatgpt-account-service.js";
+import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { createChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
@@ -58,6 +59,7 @@ import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 
 import { composeActivity } from "./activity.js";
@@ -82,8 +84,6 @@ import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
-
-
 export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
   const workflowSources = parseDashboardWorkflowSources(configuredWorkflowSources, workflowId => DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true));
   const environment = prepareDashboardEnvironment(input, custody);
@@ -94,9 +94,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
-  const { settingsProcesses } = resources;
-  const { logWriter, stopLogWriter } = resources;
+  const { settingsProcesses, logWriter, stopLogWriter } = resources;
   const { requiredClosure, requireProducerClosure, dashboardPreflightRunners, env, clock, ids, machineAdmission, profile, assertCurrent, selected, stateRoot, appVersion, context, database, admission, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, preflightAuthority, readLanes } = resources;
+  const subscriptionAccount = { ...chatGptAccount, ...context.accountAuthority };
+  const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount);
   const history = database.dashboardHistory();
   // A copy profile serves its sample runs and Sessions cards from the history archive; production never attaches one.
   const samples = history === database ? undefined : createCopySamples({ stored: readCopySeedSamples(historyArchivePath(stateRoot), admission.profileBinding),
@@ -253,7 +254,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         }
         return true;
       };
-      const prepared = await chatGptAccount.prepareAssistantModelPreference(choice, assertSelectionCurrent);
+      const prepared = await (assistantAccess ?? chatGptAccount).prepareAssistantModelPreference(choice, assertSelectionCurrent);
       assertSelectionCurrent();
       return prepared;
     },
@@ -378,7 +379,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         },
       },
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
-    service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority }, activity: assistantActivity,
+    service: { debugEvents, account: assistantAccess?.account ?? subscriptionAccount, activity: assistantActivity,
       assertComposition: assertCurrent, actorId: resolved.config.actor.id, facts: assistantFacts,
       owner: () => { assertCurrent(); return { profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }; },
       runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
@@ -388,9 +389,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         return read.state === "present" && surface !== undefined ? { run: read.run, surface } : undefined; },
       clock },
   });
-  const assistant = composedAssistant.assistant;
-
-
+  const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };
   const intake = composeIntake({ database, artifacts, parser: intakeParser, projections: intakeProjections, descriptors, clock, ids });
   const workbookCommands = createCommandBrowserManager({ admission, leases: database.authority.duoCeremonyLeases,
     clock, scheduler: createTimeoutDeadlineScheduler(clock), recordEvidence: () => {
@@ -472,6 +471,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     debugEvents,
     debugReportRunReader: lifecycle,
     assistant,
+    ...(assistantAccess === undefined ? {} : { assistantAccess }),
     chatGptOcrModel: CHATGPT_OCR_MODEL,
     chatGptOcrTest,
     chatGptAccount: {

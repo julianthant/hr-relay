@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { LocalDateSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
+import { storedWorkflowView } from "./stored-run-read.js";
 
 export const FAILURE_PATTERN_GROUP_LIMIT = 10;
 export const FAILURE_PATTERN_EXAMPLE_LIMIT = 3;
@@ -31,20 +31,20 @@ export function* queryFailurePatterns(database: PatternPageReader, input: Failur
   for (;;) {
     const { rows, next } = database.readFailurePatternPage(through, after);
     for (const row of rows) {
-      if (input.workflow !== null && row.workflow !== input.workflow) continue;
       const at = Date.parse(row.failedAt);
       if (at > nowMs || searchPartitionDay(new Date(at)) < since) continue;
-      const { runId, day, number, version, workflow, dry: mode, node } = row, dryRun = mode === 1;
+      const view = storedWorkflowView(resolve, row.workflow);
+      if (input.workflow !== null && view.workflowId !== input.workflow) continue;
+      const { runId, day, number, version, dry: mode, node } = row, dryRun = mode === 1;
       if (dryRun) dry++;
       else live++;
-      const descriptor = resolve(workflow);
-      const category = node === null ? undefined : descriptor?.timeline.find(step => step.nodes.some(candidate => candidate.id === node));
+      const category = view.state !== "registered" || node === null ? undefined : view.descriptor.timeline.find(step => step.nodes.some(candidate => candidate.id === node));
       const registered = ErrorCatalogCodeSchema.safeParse(row.code);
       const code = registered.success ? registered.data : "ERROR_CATALOG_CODE_UNREGISTERED";
-      const key = JSON.stringify([workflow, category?.key ?? null, code, mode]);
+      const key = JSON.stringify([view.workflowId, category?.key ?? null, code, mode]);
       let entry = groups.get(key);
       if (entry === undefined) {
-        entry = { group: { workflow, workflowLabel: descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, step: category?.label ?? "Step unavailable",
+        entry = { group: { workflow: WorkflowIdSchema.parse(view.workflowId), workflowLabel: view.state === "registered" ? view.descriptor.label : view.label, step: category?.label ?? "Step unavailable",
           code, dryRun, count: 0, runs: [] }, examples: [] };
         groups.set(key, entry);
       }

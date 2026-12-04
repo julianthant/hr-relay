@@ -7,7 +7,7 @@
     "src/backend/assistant/typed-proposals.ts": 852,
     "src/backend/profiles/profile-session.ts": 1430,
     "src/backend/runs/lifecycle/run-record-service.ts": 1228,
-    "src/backend/runs/projections/run-queue-projection.ts": 2122,
+    "src/backend/runs/projections/run-queue-projection.ts": 1370,
     "src/backend/runs/provenance/evidence-receipt.ts": 1906,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1026,
     "src/backend/runs/workbooks.ts": 940,
@@ -34,7 +34,7 @@
     "src/workflow-kit/workflow-definition.ts": 1620,
   "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
-    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 1328,
+    "tests/architecture/logs/helpers/redaction-surface-audit.ts": 1069,
     "tests/architecture/runs/control-command-single-path.test.ts": 1026,
     "tests/architecture/tooling/helpers/runner-invocation-audit.ts": 881,
     "tests/backend/app/composition/dashboard/compose.assistant.integration.test.ts": 1314,
@@ -168,7 +168,7 @@
   },
   "classes": {
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
-    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 82,
+    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 53,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
     "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 195
   }
