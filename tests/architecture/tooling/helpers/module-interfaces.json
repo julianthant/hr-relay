@@ -11,6 +11,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/copy-verifier.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
