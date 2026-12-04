@@ -50,6 +50,7 @@ import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityF
 import { TimelineRecordError } from "./timeline-repository.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
+import { visitTimelineLogSpans } from "./profile-local-databases.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -341,18 +342,7 @@ function immutableSpanRoot(root: MutableSpanAuthorityRoot): SpanAuthorityRunRoot
   });
 }
 
-type SpanAuthorityCorpus = Readonly<
-  | { state: "present"; roots: readonly SpanAuthorityRunRoot[] }
-  | { state: "missing"; roots: readonly [] }
->;
-
-function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number, includeRecoveryEvidence = false): SpanAuthorityCorpus & Readonly<{
-  authorityGeneration: number; authorityContentFingerprint: string;
-  databaseBytes: number;
-  recoveryEvidence: ReturnType<typeof AuthorityDatabase.inspectTimelineReadOnly>["recoveryEvidence"];
-}> {
-  const file = fileStatus(authorityPath);
-  if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
+function spanAuthorityFold(sidecar = false) {
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
@@ -403,21 +393,38 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
     if (lastPrior !== undefined) {
       if (event.repair !== undefined) {
         const repair = event.repair;
-        if (repair.kind === "timeline-authority-reconstruction" && lastPrior > repair.priorCursor) {
+        if (!sidecar && repair.kind === "timeline-authority-reconstruction" && lastPrior > repair.priorCursor) {
           addStreamIssue(root, "timeline repair does not cover the preceding event cursor");
         }
         earlier(event.runId, row.cursor, (entry) => validate(root, entry));
       } else addStreamIssue(root, "run.queued appears after prior run event(s) without authority-reconstruction repair");
     }
   };
-  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, visit, busyTimeoutMs, includeRecoveryEvidence);
+  return { visit, roots: () => roots.map(immutableSpanRoot) };
+}
+
+function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number,
+  includeRecoveryEvidence: boolean, includeLogDiagnostics: boolean) {
+  const file = fileStatus(authorityPath);
+  if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
+  const authority = spanAuthorityFold();
+  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
-  // Retention may remove an ordinary queued root while retaining later events.
-  // The canonical reconciliation reports that missing root without inventing it.
-  return { state: "present", roots: roots.map(immutableSpanRoot),
-    authorityGeneration: snapshot.authorityGeneration, authorityContentFingerprint: snapshot.authorityContentFingerprint,
-    databaseBytes: privateFileNumber(file.size), recoveryEvidence: snapshot.recoveryEvidence };
+  let roots = authority.roots();
+  if (includeLogDiagnostics) {
+    const diagnostics = spanAuthorityFold(true);
+    visitTimelineLogSpans(".", admission.profileBinding, busyTimeoutMs, diagnostics.visit);
+    const byRun = new Map(diagnostics.roots().map(root => [root.runId, root]));
+    roots = roots.map(root => {
+      const log = byRun.get(root.runId);
+      if (log === undefined) return root;
+      const issues = log.traceId === root.traceId && log.workflow === root.workflow ? log.streamIssues
+        : ["timeline log root identity disagrees with durable run evidence"];
+      return { ...root, streamIssues: [...new Set([...root.streamIssues, ...issues])] };
+    });
+  }
+  return { roots, ...snapshot, databaseBytes: privateFileNumber(file.size) };
 }
 
 /** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
@@ -503,6 +510,7 @@ function reconcileSpanAuthority(
   stateRoot: string,
   authorityPath: string,
   busyTimeoutMs: number,
+  includeLogDiagnostics: boolean,
 ): Readonly<{
   reconciliation: z.infer<typeof SpanAuthorityReconciliationSchema>;
   tombstoneOrdinalFindings?: SpanAuthorityReadSnapshot["tombstoneOrdinalFindings"];
@@ -516,7 +524,7 @@ function reconcileSpanAuthority(
       if (authorityName !== basename(authorityName) || authorityName === "." || authorityName === "..") {
         throw new SafeSpanCorpusError("timeline authority must be a direct state-root file");
       }
-      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, existsSync(join("backups", "suspects")));
+      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, existsSync(join("backups", "suspects")), includeLogDiagnostics);
       displaced = displacedAuthorityProblems(admission, current, busyTimeoutMs);
       return current;
     });
@@ -564,23 +572,6 @@ function reconcileSpanAuthority(
     return { reconciliation: SpanAuthorityReconciliationSchema.parse({ state: "unavailable",
       cause: { code: "span-authority-unavailable", summary: "timeline and run authority changed between read snapshots; inspect again" },
     }) };
-  }
-  if (corpus.state === "missing" && snapshot.malformedRecords.length === 0
-    && snapshot.liveRunCount > 0) {
-    return {
-      reconciliation: SpanAuthorityReconciliationSchema.parse({
-        state: "unavailable",
-        cause: {
-          code: "span-stream-invalid",
-          summary: "span corpus directory spans is missing while authority holds "
-            + `${String(snapshot.liveRunCount)} live run(s)`,
-        },
-      }),
-      authorityIdentity: {
-        authorityGeneration: snapshot.authorityGeneration,
-        authorityContentFingerprint: snapshot.authorityContentFingerprint,
-      },
-    };
   }
   const resolutions = snapshot.resolutions;
   const liveRunCount = resolutions.filter(({ state }) => state === "live").length;
@@ -884,6 +875,7 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       stateRoot,
       authorityPath,
       options.busyTimeoutMs,
+      !readiness,
     );
     const spanAuthority = spanAuthorityRead.reconciliation;
     const spanAuthorityBecameIdentifiable = initialAuthorityIdentity === undefined

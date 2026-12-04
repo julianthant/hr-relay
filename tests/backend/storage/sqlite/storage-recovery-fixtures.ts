@@ -22,7 +22,9 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
-import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
+import { isRunEvidence } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/index.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import {
@@ -341,16 +343,24 @@ function backupDirectory(root: string): string {
 function createImportedTimelineFixtureWriter(input: { stateRoot: string; clock: typeof CLOCK; pid: number }) {
   return { emit(value: unknown): void {
     const event = SpanEventWireSchema.parse({ ...(value as Record<string, unknown>), pid: input.pid });
-    const path = timelineFixturePaths.get(resolve(input.stateRoot));
+    const root = resolve(input.stateRoot), path = timelineFixturePaths.get(root);
     if (path === undefined) throw new Error("timeline fixture authority path was not registered");
+    const append = TimelineAppendSchema.parse({ schemaVersion: 1, eventId: randomUUID(), workflow: event.workflow,
+      scope: "runId" in event ? { kind: "run", runId: event.runId } : { kind: "worker", workerId: event.workerId },
+      occurredAt: event.ts, recordedAt: input.clock.now().toISOString(), retentionDate: "2026-07-31",
+      source: { kind: "native" }, payload: { kind: "span", event } });
+    if (!isRunEvidence(append)) {
+      const owner = timelineFixtureOwners.get(root);
+      assert.ok(owner);
+      using logs = bindFixtureLogFiles(owner, fixtureFor(path));
+      logs.publish({ kind: "append", record: append });
+      return;
+    }
     const raw = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     try {
-      const cursor = Number(raw.prepare("SELECT COALESCE(MAX(cursor),0)+1 AS cursor FROM timeline_events").get()?.cursor);
-      const record = TimelineEventRecordSchema.parse({ cursor, schemaVersion: 1, eventId: randomUUID(), workflow: event.workflow,
-        scope: "runId" in event ? { kind: "run", runId: event.runId } : { kind: "worker", workerId: event.workerId },
-        occurredAt: event.ts, recordedAt: input.clock.now().toISOString(), retentionDate: "2026-07-31",
-        source: { kind: "native" }, payload: { kind: "span", event } });
-      raw.prepare(`INSERT INTO timeline_events(cursor,id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,
+      const cursor = Number(raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='run_evidence'").get()?.seq ?? 0) + 1;
+      const record = { ...append, cursor };
+      raw.prepare(`INSERT INTO run_evidence(cursor,id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,
         retention_date,retention_class,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(cursor,record.eventId,
         record.workflow ?? null,"runId" in event ? event.runId : null,"workerId" in event ? event.workerId ?? null : null,
         event.t,event.ts,record.recordedAt,record.retentionDate,

@@ -22,6 +22,7 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
 import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import type { EarlierRunEvents } from "./authority-repositories.js";
 export function countUcsdLoginRows(path: string): number | "unreadable" | "absent" {
   const info = fileStatus(path, true);
   if (info === undefined) return "absent";
@@ -479,6 +480,25 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
 }
 
 const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
+
+export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBinding, timeout: number,
+  visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): void {
+  const log = openTimelineLogReader(root, binding, timeout);
+  const spanTypes: z.input<typeof TimelinePageRequestSchema>["spanTypes"] = ["run.queued", "run.claimed", "run.requeued",
+    "span.started", "span.ended", "gate.opened", "gate.resolved", "transaction.previewed", "transaction.fenced", "data.observed"];
+  const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
+    for (let after = 0;;) {
+      const page = log.page({ after, through, spanTypes, runId });
+      for (const record of page) each(record);
+      const last = page.at(-1);
+      if (last === undefined || last.cursor === through) return;
+      after = last.cursor;
+    }
+  };
+  const earlier: EarlierRunEvents = (runId, before, each) => scan(before - 1, each, runId);
+  try { log.withReadSnapshot(() => scan(log.highWaterMark(), record => visit(record, earlier))); }
+  finally { log.close(); }
+}
 
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
   const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
