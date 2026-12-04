@@ -43,6 +43,32 @@ it("consumes the startup publication once on the original listener", async () =>
   } finally { transfer.mockRestore(); }
 });
 
+it("refuses a different live listener before consuming the startup publication", async () => {
+  const { source, target, sourceTracker, targetTracker, lifetime } = await stoppedLayout();
+  const foreign = await runtimeLifetimeLock();
+  foreign.initializeWorkspace(source, () => {});
+  const originalTransfer = lifetime.transferFixedLayout.bind(lifetime);
+  const transfer = vi.spyOn(lifetime, "transferFixedLayout").mockImplementationOnce(async proof => {
+    const sourceData = join(sourceTracker, "data");
+    const original = statSync(sourceData);
+    await assert.rejects(foreign.transferFixedLayout(proof), /fixed-layout-publication-unissued/u);
+    foreign.assertWorkspace(source);
+    const retained = statSync(sourceData);
+    assert.deepEqual([retained.dev, retained.ino], [original.dev, original.ino]);
+    assert.equal(existsSync(join(sourceTracker, "control")), true);
+    assert.equal(existsSync(join(targetTracker, "data")), false);
+    assert.equal(existsSync(join(targetTracker, "control")), false);
+    assert.equal(readFixedLayoutIntent(target)?.phase, "moving");
+    await originalTransfer(proof);
+  });
+  try {
+    await prepareApplicationDataWorkspace(source, target, lifetime, hostFacts);
+    assert.equal(transfer.mock.calls.length, 1);
+    lifetime.assertWorkspace(target);
+    assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
+  } finally { transfer.mockRestore(); }
+});
+
 it("recovers after the data rename and fences the former source against fresh admission", async () => {
   const { source, target, sourceTracker, targetTracker, lifetime, installationId } = await stoppedLayout();
   const sourceData = join(sourceTracker, "data"), targetData = join(targetTracker, "data");
