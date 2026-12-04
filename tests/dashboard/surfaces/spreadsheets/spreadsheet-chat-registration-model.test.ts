@@ -98,7 +98,7 @@ describe('chat spreadsheet registration', () => {
     const { port, versions, client } = world();
     await port.register({ operationId: 'create', status: 'Attached', workbook: newEditableWorkbook() });
     assert.equal((await port.register({ operationId: 'stale', status: 'Updated', base: { libraryId: 'library-id', version: 9 }, workbook: versions[0].workbook })).state, 'conflict');
-    await assert.rejects(port.open({ libraryId: 'library-id', version: 9, name: 'Untitled.xlsx', status: 'Updated' }), /REVISION_UNAVAILABLE/);
+    await assert.rejects(port.open({ libraryId: 'library-id', version: 9, name: 'Untitled.xlsx', status: 'Updated' }), /SPREADSHEET_CHANGED_SINCE_SAVED/);
     assert.equal(client.workbookSave.mock.calls.length, 0);
   });
 });
