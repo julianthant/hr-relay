@@ -55,7 +55,7 @@ import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-s
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE, crmDocumentWorkbookFixture } from "../../support/fixtures/crm-doc-download.js";
 
-async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-failed" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
+async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -67,6 +67,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: f.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
     } });
     const manualOmission = mode === "manual-package" || mode === "manual-reference";
+    const ambiguous = mode === "ambiguous" || mode === "stale-choice";
     using files = manualOmission ? bindFixtureLogFiles(f.db, f.profile) : undefined;
     using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
@@ -92,7 +93,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       libraryId = first.libraryId;
       workbookReferences = [reference(first.libraryId), reference(second.libraryId)];
     } else {
-      const workbook = crmDocumentWorkbookFixture(mode === "ambiguous");
+      const workbook = crmDocumentWorkbookFixture(ambiguous);
       const selectedSheet = workbook.sheets[0], secondSheet = workbook.sheets[1]; assert.ok(selectedSheet && secondSheet);
       if (mode === "split-blank") {
         const first = selectedSheet.rows[1]; assert.ok(first);
@@ -101,7 +102,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       } else {
         selectedSheet.rows.push(...structuredClone(secondSheet.rows.slice(1)));
       }
-      if (mode === "ambiguous") {
+      if (ambiguous) {
         const first = selectedSheet.rows.find(row => row.id === "duplicate"), second = secondSheet.rows[1]; assert.ok(first && second);
         first.cells[1] = { value: "Different" };
         const conflict = { ...structuredClone(second), id: "duplicate-two" };
@@ -361,7 +362,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
       return;
     }
-    if (mode === "ambiguous") {
+    if (ambiguous) {
       assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
       const parked = f.db.authority.runs.get(runId); assert.ok(parked);
       const choices = buildRunWorkbookSection(f.db.authority, parked).referenceChoices; assert.equal(choices?.length, 2); assert.ok(choices);
@@ -378,12 +379,27 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
       assert.equal(h.kernel.execute({ commandId: world.nextCommandId(), family: "gate", type: "resolve-gate", source: "dashboard", requestedBy: "local-operator",
         requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: parked.version, gateId: "document-row-choice" },
         payload: { result: { schemaHash: deriveSchemaHash(CrmDocumentRowChoiceSchema, "output"), value: attempted } } }).state, "rejected");
+      const commandFor = (choice: (typeof choices)[number]) => {
+        assert.ok(choice.resolution.state === "available");
+        const candidate = choice.resolution.candidates[0]; assert.ok(candidate);
+        return CommandRequestSchema.parse({ commandId: world.nextCommandId(), family: "run", type: "resolve-workbook-reference-row",
+          source: "run-detail", requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: choice.resolution.target,
+          payload: { sheetId: candidate.sheetId, rowId: candidate.rowId } });
+      };
+      if (mode === "stale-choice") {
+        const command = commandFor(choices[0]);
+        const current = library.read(libraryId);
+        library.save(libraryId, current.version, { ...current.workbook, name: "Changed roster" });
+        assert.deepEqual(buildRunWorkbookSection(f.db.authority, parked).referenceChoices?.map(choice => choice.resolution.state), ["unavailable", "unavailable"]);
+        assert.equal(h.kernel.execute(command).state, "rejected");
+        assert.equal(f.db.authority.gateResults.get(`${runId}:document-row-choice`), undefined);
+        assert.equal(f.db.authority.runs.get(runId)?.lifecycle.state, "parked-gate");
+        return;
+      }
       for (const [index, choice] of choices.entries()) {
         assert.equal(choice.resolution.state, "available"); if (choice.resolution.state !== "available") throw new Error("row choice unavailable");
         const candidate = choice.resolution.candidates[0]; assert.ok(candidate);
-        const command = CommandRequestSchema.parse({ commandId: world.nextCommandId(), family: "run", type: "resolve-workbook-reference-row",
-          source: "run-detail", requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: choice.resolution.target,
-          payload: { sheetId: candidate.sheetId, rowId: candidate.rowId } });
+        const command = commandFor(choice);
         assert.equal(h.kernel.execute({ ...command, commandId: world.nextCommandId(), payload: { sheetId: "foreign", rowId: candidate.rowId } }).state, "rejected");
         assert.equal(h.kernel.execute({ ...command, commandId: world.nextCommandId(), target: { ...choice.resolution.target, expectedVersion: parked.version - 1 } }).state, "rejected");
         assert.equal(h.kernel.execute({ ...command, commandId: world.nextCommandId(), target: { ...choice.resolution.target, referenceDigest: "b".repeat(64) } }).state, "rejected");
@@ -490,6 +506,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
 
 it("crm-doc-download/worksheet-archives — reads two selected sheets, collapses agreeing rows and puts both PDFs in one worksheet ZIP", () => runCrm("complete"));
 it("retains multiple operator row choices and resumes the same batch to publish both exact PDFs in one worksheet archive", () => runCrm("ambiguous"));
+it("refuses a displayed worksheet choice after the spreadsheet revision changes", () => runCrm("stale-choice"));
 it("reads two General CSVs that share csv/row-1, records the chosen source, and publishes both archives", () => runCrm("split"));
 it("keeps the gate open after a blank first-sheet name and publishes the second worksheet archive", () => runCrm("split-blank"));
 it("publishes nothing and logs Done outside Relay when worksheet packaging is off", () => runCrm("manual-package"));

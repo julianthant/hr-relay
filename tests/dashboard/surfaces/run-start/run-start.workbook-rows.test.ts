@@ -213,7 +213,7 @@ it("preselects the historical worksheet and plans the revised content only on co
     submitStartPlan: async input => { const plan = StartPlanRequestSchema.parse(input); plans.push(plan); return proposal(plan); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
   await h.settle();
-  assert.deepEqual(plans, []);
+  assert.equal(plans.length, 0);
   await dialog.press("2 Start"); await dialog.press("Start live run");
   assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { parseCurrentRunWorkbookReference, parseRunWorkbookReference, type RunWorkbookReference } from "../../models/dashboard/workbooks.js";
 import type { WorkbookReferenceRowCandidateWireSchema } from "../../models/dashboard/run-detail.js";
 import type { TimelineEventRecord } from "../../models/events/timeline.js";
-import { ReadWorkbookReference, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
+import { decodeWorkbookReference, ReadWorkbookReference, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../models/processing/workbooks/reference-choice.js";
 import { CompareReferenceFields, REFERENCE_CHECK_ID, type ReadReferenceFieldsRequestSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -27,6 +27,7 @@ import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { readRunCheckpoint } from "../storage/sqlite/run-continuation.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
+import { readRetainedWorkbookReference } from "../workbooks/workbook-library-service.js";
 
 export type Reference = RunWorkbookReference;
 
@@ -212,12 +213,25 @@ function i9EvidenceMatches(sources: ReturnType<typeof referencesFor>, read: z.ou
   return sources.length === read.sources.length && sources.every(({ digest, value }, index) => {
     const proof = read.sources[index];
     const captured = value.snapshot;
+    const keys = new Map(captured.rows.map(row => [row.key, canonicalJsonStringify(row)]));
     return proof?.referenceDigest === digest && proof.reference.snapshot.libraryId === captured.libraryId
       && proof.reference.snapshot.version === captured.version
       && canonicalJsonStringify(proof.reference.snapshot.worksheets) === canonicalJsonStringify(captured.worksheets)
       && canonicalJsonStringify(proof.reference.snapshot.type) === canonicalJsonStringify(captured.type)
-      && canonicalJsonStringify(proof.reference.request.fields) === canonicalJsonStringify(value.request.fields);
+      && canonicalJsonStringify(proof.reference.request.fields) === canonicalJsonStringify(value.request.fields)
+      && decodeWorkbookReference(proof.reference).snapshot.rows.every(row => !keys.has(row.key) || keys.get(row.key) === canonicalJsonStringify(row));
   });
+}
+
+function assertCurrentI9Evidence(repositories: AuthorityRepositories, sources: ReturnType<typeof referencesFor>,
+  read: z.output<typeof WorkbookReferenceReadSchema>) {
+  if (sources.some(({ value }) => repositories.workbooks.read(value.snapshot.libraryId)?.version !== value.snapshot.version)) return;
+  const request = { typeId: I9_CHECK_REFERENCE.typeId, keys: read.reference.request.keys };
+  const current = sources.map(({ bound }) => {
+    const { referenceDigest, reference } = readRetainedWorkbookReference(repositories.workbooks, bound, request);
+    return { referenceDigest, reference };
+  });
+  if (canonicalJsonStringify(current) !== canonicalJsonStringify(read.sources)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
 }
 
 export function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
@@ -237,6 +251,7 @@ export function batchReferenceRows(repositories: AuthorityRepositories, run: Run
     if (pending.length === 0) return undefined;
     if (!i9EvidenceMatches(sources, read))
       throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    if (!retained && !historical) assertCurrentI9Evidence(repositories, sources, read);
     return worksheetBatchRows({ typeId: I9_CHECK_REFERENCE.typeId, sources, pending, sourceAttempt: checkpoint.attempt,
       checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)),
       choiceRefusal: (key, candidate) => {

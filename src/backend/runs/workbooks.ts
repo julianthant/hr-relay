@@ -532,7 +532,7 @@ function resolveBatchReference(repositories: AuthorityRepositories, run: RunReco
   const candidate = pending?.candidates.find(candidate => candidate.referenceDigest === source.digest
     && candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
   if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet.");
-  if (liveBatchCandidates(repositories, data, [candidate]) === undefined)
+  if (liveBatchCandidates(repositories, data, [candidate]).state === "unavailable")
     rejectCommandRequest(command, "invalid-state", "The spreadsheet changed after the run captured it.");
   const refusal = data.choiceRefusal?.(command.target.key, candidate);
   if (refusal !== undefined) rejectCommandRequest(command, "invalid-state", refusal);
