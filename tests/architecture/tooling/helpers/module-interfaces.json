@@ -8,6 +8,59 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/control-files.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/root-ownership.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/fixed-layout-publication.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/lease-custody.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/locator-records.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/root-ownership.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+        "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/locator-records.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-timeline-fold.ts"],

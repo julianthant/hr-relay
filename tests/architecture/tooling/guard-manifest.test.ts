@@ -435,6 +435,11 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/writes/write-sequencer/write-failure.ts",
       "src/backend/runtime/writes/write-sequencer/write-sequencer-ports.ts",
       "src/backend/runtime/writes/write-sequencer/write-staging.ts",
+      "src/backend/storage/admission/installation/control-files.ts",
+      "src/backend/storage/admission/installation/fixed-layout-publication.ts",
+      "src/backend/storage/admission/installation/lease-custody.ts",
+      "src/backend/storage/admission/installation/locator-records.ts",
+      "src/backend/storage/admission/installation/root-ownership.ts",
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);

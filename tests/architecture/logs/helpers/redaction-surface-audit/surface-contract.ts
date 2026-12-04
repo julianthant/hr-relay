@@ -1,20 +1,18 @@
 import { z } from "zod";
 
-export const SurfaceEgressSchema = z.enum([
+export type SurfaceEgress =
   /** Served over the loopback dashboard to the one authorized operator. */
-  "operator-loopback",
+  | "operator-loopback"
   /** A row in the authority database, re-served and retained. */
-  "durable-authority",
+  | "durable-authority"
   /** Bytes written to a file under the state root and never pruned. */
-  "durable-file",
+  | "durable-file"
   /** Bytes handed to a third party — today, an AI provider. */
-  "process-egress",
+  | "process-egress"
   /** Text the operating system renders, possibly on a locked screen. */
-  "os-notification",
-]);
-export type SurfaceEgress = z.infer<typeof SurfaceEgressSchema>;
+  | "os-notification";
 
-export const LeafOriginSchema = z.enum([
+const LeafOriginSchema = z.enum([
   "repository-authored",
   "operator-authored",
   "declared-redacted",
