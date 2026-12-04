@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { WorkbookIdSchema } from "../../../models/dashboard/workbooks.js";
+import { EditableWorkbookWireSchema, WorkbookIdSchema } from "../../../models/dashboard/workbooks.js";
 import { AssistantAcceptedTurnSchema, AssistantValueSourceSchema } from "../../../models/dashboard/assistant.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -33,7 +33,10 @@ const EditDetailsSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("cell"), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, column: z.number().int().nonnegative() }),
   ]), command: z.enum(["rename", "metadata", "link", "use-version", "rename-version", "create-version", "delete-version", "save"]),
     ownerRevision: WorkbookRevision, prior: JsonValueSchema, next: JsonValueSchema,
-    attachment: z.strictObject({ id: z.uuid(), sha256: FingerprintSchema, priorSelectedVersionId: WorkbookIdSchema.optional() }).optional() }),
+    attachment: z.strictObject({ id: z.uuid(), sha256: FingerprintSchema, priorSelectedVersionId: WorkbookIdSchema.optional(),
+      priorWorkbook: EditableWorkbookWireSchema.optional() }).optional() }).refine(edit => edit.attachment?.priorWorkbook === undefined
+        || edit.command === "save" && edit.location.kind === "workbook" && edit.attachment.priorSelectedVersionId === undefined
+        && edit.attachment.priorWorkbook.libraryId === edit.libraryId),
 ]);
 export type AssistantEditDetails = z.infer<typeof EditDetailsSchema>;
 

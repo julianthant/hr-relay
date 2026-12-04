@@ -56,7 +56,7 @@ function targetNames(edit: AssistantAppliedEdit, notificationTitle: (edit: Assis
     return title === undefined ? ["notification"] : ["notification", title, `notification ${title}`];
   }
   const names = details.command === "rename" ? [z.string().parse(details.prior), z.string().parse(details.next)]
-    : [label.replace(/^Changed (?:the (?:type of|link for|version of|saved revision of) )?|^(?:Renamed|Named) a version of /u, "")
+    : [label.replace(/^Changed (?:the (?:type of|link for|version of|saved revision of|contents of) )?|^(?:Renamed|Named) a version of /u, "")
       .replace(/, worksheet \d+, row \d+, column \d+$/u, "")];
   const named = details.command === "create-version" ? NamedVersionRecord.safeParse(details.next) : undefined;
   return ["spreadsheet", "workbook", ...names, ...(names.some(name => /\btracker$/iu.test(name)) ? ["tracker"] : []),
@@ -211,15 +211,33 @@ function reverseCreatedVersion(details: SheetEdit, current: WorkbookLibraryEntry
     before: removed.name, after: "Removed" };
 }
 
+function localEntry(library: ReturnType<UndoDeps["workbooks"]>, libraryId: string): WorkbookLibraryEntry {
+  const row = library.catalog().find(item => item.libraryId === libraryId);
+  if (row === undefined || row.state.removed || row.state.origin.kind !== "local") return stale();
+  return row;
+}
+
+function restorePriorWorkbook(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
+  const { libraryId, next, location } = details, priorWorkbook = details.attachment?.priorWorkbook, current = localEntry(library, libraryId);
+  if (priorWorkbook === undefined || location.kind !== "workbook" || next !== current.version || priorWorkbook.libraryId !== libraryId) return stale();
+  const write = edits.workbooks().operatorOperation(libraryId, owner.id, { kind: "save", expectedVersion: current.version, workbook: priorWorkbook });
+  if (write.state !== "applied") return refused();
+  const saved = localEntry(library, libraryId);
+  const readback = encodeEditableWorkbook(library.read(libraryId).workbook);
+  restored(saved.version === write.version && canonicalJsonStringify(readback) === canonicalJsonStringify(priorWorkbook));
+  return { details: { kind: "spreadsheets", command: "save", libraryId, location,
+    ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: current.version, next: saved.version },
+    before: "Attachment contents", after: "Previous contents" };
+}
+
 function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
   const { libraryId, prior, next, location } = details;
-  const entry = () => {
-    const row = library.catalog().find(item => item.libraryId === libraryId);
-    if (row === undefined || row.state.removed || row.state.origin.kind !== "local") return stale();
-    return row;
-  };
+  const entry = () => localEntry(library, libraryId);
   const current = entry();
   if (current.version !== details.ownerRevision.version || current.state.revision !== details.ownerRevision.revision) return stale();
+  if (details.command === "save" && details.attachment?.priorWorkbook !== undefined) {
+    return restorePriorWorkbook(details, library, edits, owner);
+  }
   if (details.command === "create-version" || (details.command === "save" && details.attachment !== undefined)) {
     return reverseCreatedVersion(details, current, entry, edits, owner);
   }

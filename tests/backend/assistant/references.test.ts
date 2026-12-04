@@ -92,8 +92,8 @@ it("pins a version on a reference separately from the unpinned reference to the 
 
 
 it("splits strict current reference segments without treating model wording as markup", () => {
-  const table = createAssistantReferenceTable(8), token = table.issue("V", "value", "Value");
+  const table = createAssistantReferenceTable(8), token = table.issue("T", "value", "Value");
   assert.deepEqual(table.segments(`**literal** ${token} and ${token}`), [{ kind: "text", text: "**literal** " },
-    { kind: "reference", token, entry: table.resolve(token, ["V"]) }, { kind: "text", text: " and " }, { kind: "reference", token, entry: table.resolve(token, ["V"]) }]);
-  for (const text of ["[[V1.g7]]", "[[V8.g8]]", "[[X1.g8]]"]) assert.throws(() => table.segments(text), AssistantReferenceError);
+    { kind: "reference", token, entry: table.resolve(token, ["T"]) }, { kind: "text", text: " and " }, { kind: "reference", token, entry: table.resolve(token, ["T"]) }]);
+  for (const text of ["[[T1.g7]]", "[[T8.g8]]", "[[X1.g8]]"]) assert.throws(() => table.segments(text), AssistantReferenceError);
 });
