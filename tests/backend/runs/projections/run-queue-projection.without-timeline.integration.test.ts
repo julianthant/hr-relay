@@ -49,7 +49,7 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
     const binding = database.getMeta();
     assert.ok(binding.installationId && binding.profileId);
     const mirrored = openLogDatabases(f.path, f.root);
-    try { mirrored.reconcile(); } finally { mirrored.close(); }
+    try { mirrored.reconcile(true); } finally { mirrored.close(); }
     const logs = openTimelineLogReader(f.root, { installationId: binding.installationId, profileId: binding.profileId }, 250);
     try {
       assert.ok(logs.page({ runId }).length > 0);

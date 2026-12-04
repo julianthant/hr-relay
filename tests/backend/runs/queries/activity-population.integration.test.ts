@@ -29,6 +29,7 @@ import { deriveRunStatus } from "../../../../src/rules/runs/run-status.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -182,11 +183,12 @@ describe("selected Analytics population", () => {
       try {
         await barrier.started();
         const before = timing.highWaterMark();
+        const captured = captureLogs(f.database);
         createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }).emitNote({
           workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" },
           level: "step", message: "Unrelated continuation note",
         });
-        logs.reconcile();
+        logs.apply(captured.mutations);
         expect(timing.highWaterMark()).toBeGreaterThan(before);
         barrier.release();
         const actual = z.strictObject({ state: z.literal("served"), body: ActivityPopulationSelectionSchema })

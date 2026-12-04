@@ -19,10 +19,17 @@ it("preserves orphaned attempts and parked runs even when their intent row is ab
   assert.equal(source.tables.find(table => table.name === "write_attempts")?.rows.length, 1);
 });
 
-it("preserves standalone external-write spans and refuses unreadable fence metadata", () => {
-  const source = readRestoreWriteFences(reader({ timeline_events: [{ operation_id: null, payload_json: JSON.stringify({ kind: "span", event: { t: "transaction.fenced" } }) }] }));
-  assert.equal(source.tables.find(table => table.name === "timeline_events")?.rows.length, 1);
+const fencedSpan = { operation_id: null, payload_json: JSON.stringify({ kind: "span", event: { t: "transaction.fenced" } }) };
+
+it("preserves standalone external-write spans in run evidence and refuses unreadable fence metadata", () => {
+  const source = readRestoreWriteFences(reader({ sqlite_schema: [{ name: "run_evidence" }], run_evidence: [fencedSpan] }));
+  assert.equal(source.tables.find(table => table.name === "run_evidence")?.rows.length, 1);
   assert.throws(() => readRestoreWriteFences(reader({ runs: [{ state: "terminal", lifecycle_json: "unreadable" }] })));
+});
+
+it("preserves standalone external-write spans in a predecessor store's timeline", () => {
+  const source = readRestoreWriteFences(reader({ timeline_events: [fencedSpan] }));
+  assert.equal(source.tables.find(table => table.name === "timeline_events")?.rows.length, 1);
 });
 
 it("refuses a status column that hides an unresolved intent payload", () => {

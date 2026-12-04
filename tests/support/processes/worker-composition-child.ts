@@ -48,8 +48,11 @@ try {
   assert.equal((await run)[0], "run");
   const { composeWorkerRuntime } = await import("../../../src/backend/app/composition/worker-compose.js");
   entered = true;
+  const slot = database.authority.workerSlots.active("person-lookup").find(candidate => candidate.poolIndex === poolIndex);
+  assert.ok(slot);
   const report = await composeWorkerRuntime({ lifetimeLock, stopSignal: controller.signal, admission: machine, repoRoot: root, isolation: rebuildRuntimeIsolation, env: {}, clock,
-    args: ["person-lookup", "--pool-index", String(poolIndex), "--drain"], ids: { uuid: randomUUID },
+    args: ["person-lookup", "--pool-index", String(poolIndex), "--drain", "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal),
+      "--launch-command-id", randomUUID(), "--profile-id", selected.profileId, "--session-generation", String(machine.readProfileRegistry().sessionGeneration)], ids: { uuid: randomUUID },
     preflightRunnerFactory: healthyRuntimePreflightRunners, sessionFactory: happySessionHarness().factory,
     duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)),
     heartbeatIntervalMs: 600_000,

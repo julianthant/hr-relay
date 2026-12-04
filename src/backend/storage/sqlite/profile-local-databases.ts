@@ -1,14 +1,14 @@
-import { TimelineDiagnosticBudgetError, TimelinePageRequestSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
+import { TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { assertSameClientDebugReport, DebugAppendRefusalSchema, isLiveRunNote, LOG_BATCH_SIZE, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
-import { createTimelineRepository, debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
-import { configureWritableConnection, existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
+import { assertSameClientDebugReport, LogAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type LogAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
+import { debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
+import { existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
 import { fileModified, fileChanged, fileStatus, sameDirectory } from "../file-identity.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 import { posixPrivatePathRejects, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
-import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { closeSync, lstatSync, openSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -17,10 +17,12 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
+import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
 import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import type { EarlierRunEvents } from "./authority-repositories.js";
 export function countUcsdLoginRows(path: string): number | "unreadable" | "absent" {
   const info = fileStatus(path, true);
   if (info === undefined) return "absent";
@@ -283,8 +285,7 @@ export function assertLiveProfileDatabaseBinding(path: string, expected: Profile
   if (`${identity(after)}:${after.size}:${after.mtimeNs}` === proofWitness) proof?.slots.set(proofKey, proofWitness);
 }
 
-const bindingSchema = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() });
-const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
+export const bindingSchema = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() });
 const pragmaInteger = (db: DatabaseSync, name: "application_id" | "user_version" | "synchronous" | "secure_delete") =>
   z.object({ [name]: z.number().int() }).parse(db.prepare(`PRAGMA ${name}`).get())[name];
 const journalMode = (db: DatabaseSync, set = false) => z.strictObject({ journal_mode: z.string() })
@@ -319,7 +320,7 @@ const timelineNoteIndex = `
 const activityTimingPredicate = (row: "event" | "NEW" | "OLD") =>
   `(${row}.kind='run.queued' OR (${row}.kind='span.ended' AND json_extract(${row}.payload_json,'$.payload.event.kind')='run'))`;
 
-const timeline = {
+export const timeline = {
   file: "timeline.db", table: "timeline_events", applicationId: 0x524c544c, read: timelineEventFromRow,
   migrations: [`
     CREATE TABLE timeline_events (${commonColumns},
@@ -358,10 +359,15 @@ const timeline = {
     ALTER TABLE log_position ADD COLUMN removal_revision INTEGER NOT NULL DEFAULT 0 CHECK(removal_revision>=0);
     CREATE TRIGGER timeline_events_removal AFTER DELETE ON timeline_events
     BEGIN UPDATE log_position SET removal_revision=removal_revision+1 WHERE id=1; END;
+  `, `
+    ALTER TABLE log_position ADD COLUMN history_through INTEGER NOT NULL DEFAULT 0 CHECK(history_through>=0);
+  `, `
+    CREATE TABLE expired_run_evidence (id TEXT PRIMARY KEY, run_id TEXT) STRICT;
+    CREATE INDEX expired_run_evidence_run_idx ON expired_run_evidence(run_id);
   `],
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
-const dashboard = {
+export const dashboard = {
   file: "dashboard.db", table: "debug_events", applicationId: 0x524c444c, read: debugEventFromRow,
   migrations: [`
     CREATE TABLE debug_events (${commonColumns}, pinned INTEGER NOT NULL CHECK(pinned IN (0,1))) STRICT;
@@ -380,26 +386,13 @@ const dashboard = {
   },
 };
 
-function validateFile(path: string, required: boolean): boolean {
+export function validateFile(path: string, required: boolean): boolean {
   const stat = fileStatus(path, true);
   if (stat === undefined && !required) return false;
   if (!stat?.isFile() || BigInt(stat.nlink) !== 1n || privatePathRejects(path, stat, "owner")) {
     throw new Error("log-database-file-unsafe");
   }
   return true;
-}
-
-function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
-  db.exec(begin);
-  try {
-    const result = work();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    try { db.exec("ROLLBACK"); }
-    catch (rollback) { throw new AggregateError([error, rollback], "log-database-rollback-failed", { cause: rollback }); }
-    throw error;
-  }
 }
 
 function assertLogOwner(db: DatabaseSync, binding: z.infer<typeof bindingSchema>): void {
@@ -410,7 +403,36 @@ function assertLogOwner(db: DatabaseSync, binding: z.infer<typeof bindingSchema>
   }
 }
 
-function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: typeof timeline | typeof dashboard, timeout: number) {
+type LogSpec = typeof timeline | typeof dashboard;
+const createLogOwner = "CREATE TABLE log_owner (installation_id TEXT NOT NULL, profile_id TEXT NOT NULL) STRICT";
+const logSchemas = new Map<string, readonly string[]>();
+const readLogSchema = (db: DatabaseSync) => db.prepare("SELECT sql FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY name").all()
+  .map(row => z.string().parse(row.sql).replace(/\s+/gu, " ").trim());
+
+function assertLogIdentity(db: DatabaseSync, spec: LogSpec, binding: z.infer<typeof bindingSchema>, migrating: boolean): number {
+  const version = pragmaInteger(db, "user_version");
+  if (pragmaInteger(db, "application_id") !== spec.applicationId || version < 1 || version > spec.migrations.length) {
+    throw new Error("log-database-version-mismatch");
+  }
+  assertLogOwner(db, binding);
+  if (!migrating && version !== spec.migrations.length) throw new Error("log-database-version-mismatch");
+  const key = `${spec.file}:${String(version)}`;
+  let expected = logSchemas.get(key);
+  if (expected === undefined) {
+    using schema = new DatabaseSync(":memory:");
+    schema.exec(createLogOwner);
+    for (const migration of spec.migrations.slice(0, version)) schema.exec(migration);
+    expected = readLogSchema(schema);
+    logSchemas.set(key, expected);
+  }
+  const actual = readLogSchema(db);
+  if (actual.length !== expected.length || expected.some((sql, index) => actual[index] !== sql)) throw new Error("log-database-schema-mismatch");
+  if (version >= 2) LogStateSchema.parse(db.prepare("SELECT cursor,history FROM log_position WHERE id=1").get());
+  return version;
+}
+
+function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: LogSpec,
+  { timeout, readImage }: Readonly<{ timeout: number; readImage?: DatabaseSync }>) {
   const path = join(root, spec.file);
   const assertPrivateFiles = () => {
     validateFile(path, true);
@@ -422,13 +444,10 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
   const assertSource = () => {
     if (!sameDirectory(admitted, assertPrivateFiles())) throw new Error("log-database-source-changed");
   };
-  const db = openReadOnlyDatabase(path, timeout);
+  const db = readImage ?? openReadOnlyDatabase(path, timeout);
   try {
-    if (pragmaInteger(db, "application_id") !== spec.applicationId || pragmaInteger(db, "user_version") !== spec.migrations.length) {
-      throw new Error("log-database-version-mismatch");
-    }
+    assertLogIdentity(db, spec, { installation_id: binding.installationId, profile_id: binding.profileId }, false);
     if (journalMode(db) !== "wal") throw new Error("log-database-wal-unavailable");
-    assertLogOwner(db, { installation_id: binding.installationId, profile_id: binding.profileId });
     assertSource();
     const position = db.prepare("SELECT cursor FROM log_position WHERE id=1");
     const withReadSnapshot = <T>(read: () => T): T => {
@@ -456,16 +475,36 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
         return withReadSnapshot(() => db.prepare(`SELECT * FROM ${spec.table} WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
           .all(...args, request.limit).map(spec.read));
       },
-      close: () => db.close(), inTransaction: () => db.isTransaction,
+      close: () => { if (readImage === undefined) db.close(); }, inTransaction: () => db.isTransaction,
     };
-  } catch (error) { db.close(); throw error; }
+  } catch (error) { if (readImage === undefined) db.close(); throw error; }
 }
 
-const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
 
+export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBinding, timeout: number,
+  visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): void {
+  const spanTypes: z.input<typeof TimelinePageRequestSchema>["spanTypes"] = ["run.queued", "run.claimed", "run.requeued",
+    "span.started", "span.ended", "gate.opened", "gate.resolved", "transaction.previewed", "transaction.fenced", "data.observed"];
+  // Opening the stopped log directly lets SQLite create journal companions in the inspected profile.
+  withReadonlyAuthoritySnapshot(join(root, timeline.file), image => {
+    const log = openLogReader(root, binding, timeline, { timeout, readImage: image });
+    const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
+      for (let after = 0;;) {
+        const page = log.page({ after, through, spanTypes, runId });
+        for (const record of page) each(record);
+        const last = page.at(-1);
+        if (last === undefined || last.cursor === through) return;
+        after = last.cursor;
+      }
+    };
+    const earlier: EarlierRunEvents = (runId, before, each) => scan(before - 1, each, runId);
+    scan(log.highWaterMark(), record => visit(record, earlier));
+  }, timeout);
+}
+
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
-  const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
+  const { db, ...reader } = openLogReader(root, binding, timeline, { timeout });
   return { ...reader,
     revision: () => reader.withReadSnapshot(() => ({
       dataVersion: readIntPragma(db, "data_version"),
@@ -501,36 +540,40 @@ export function openTimelineLogReader(root: string, binding: ProfileDatabaseBind
 }
 
 export function openDashboardLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
-  const { db: _db, ...reader } = openLogReader(root, binding, dashboard, timeout);
+  const { db: _db, ...reader } = openLogReader(root, binding, dashboard, { timeout });
   return reader;
 }
 
-function openSidecar(root: string, spec: typeof timeline | typeof dashboard, binding: z.infer<typeof bindingSchema>) {
+export function assertExistingLogPair(root: string, binding: ProfileDatabaseBinding, mode: "live" | "stopped" = "live"): void {
+  for (const spec of [timeline, dashboard]) {
+    if (mode === "stopped") withReadonlyAuthoritySnapshot(join(root, spec.file), readImage => openLogReader(root, binding, spec, { timeout: 5000, readImage }).close(), 5000);
+    else openLogReader(root, binding, spec, { timeout: 5000 }).close();
+  }
+}
+
+export function openSidecar(root: string, spec: LogSpec, binding: z.infer<typeof bindingSchema>, mode: "existing" | "initialize" | "migrate") {
   const path = join(root, spec.file);
-  const present = validateFile(path, false);
-  for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
+  const present = validateFile(path, mode === "existing");
+  if (present && mode === "initialize") throw new Error("log-database-initialization-already-exists");
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (validateFile(path + suffix, false) && !present) throw new Error("log-database-companion-without-file");
+  }
   let version = 0;
-  let empty = true;
   if (present) {
     using existing = openReadOnlyDatabase(path, 5000);
-    const applicationId = pragmaInteger(existing, "application_id");
-    version = pragmaInteger(existing, "user_version");
-    empty = version === 0 && applicationId === 0
-      && existing.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get() === undefined;
-    if ((!empty && (applicationId !== spec.applicationId || version < 1)) || version > spec.migrations.length) {
-      throw new Error("log-database-version-mismatch");
-    }
-    if (!empty) assertLogOwner(existing, binding);
+    version = assertLogIdentity(existing, spec, binding, mode === "migrate");
   } else closeSync(openSync(path, "wx", 0o600));
   const db = new DatabaseSync(existingDatabaseLocation(path), { timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false });
   try {
+    if (present && assertLogIdentity(db, spec, binding, mode === "migrate") !== version) {
+      throw new Error("log-database-source-changed");
+    }
     if (journalMode(db, true) !== "wal") throw new Error("log-database-wal-unavailable");
     db.exec("PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON");
     if (version < spec.migrations.length) {
       inTransaction(db, "BEGIN IMMEDIATE", () => {
-        if (empty) {
-          db.exec(`PRAGMA application_id=${spec.applicationId};
-            CREATE TABLE log_owner (installation_id TEXT NOT NULL, profile_id TEXT NOT NULL) STRICT`);
+        if (!present) {
+          db.exec(`PRAGMA application_id=${spec.applicationId}; ${createLogOwner}`);
           db.prepare("INSERT INTO log_owner VALUES (?,?)").run(binding.installation_id, binding.profile_id);
         }
         for (const [index, sql] of spec.migrations.entries()) {
@@ -541,7 +584,6 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
       });
     }
     const selectKey = db.prepare(`SELECT cursor,id,payload_json FROM ${spec.table} WHERE cursor=?`);
-    const remove = db.prepare(`DELETE FROM ${spec.table} WHERE cursor=?`);
     const removeRun = db.prepare(`DELETE FROM ${spec.table} WHERE run_id=?`);
     const table = spec.table;
     let insert: ReturnType<DatabaseSync["prepare"]> | undefined;
@@ -559,11 +601,10 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
       insert ??= db.prepare(`INSERT INTO ${table}(${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`);
       insert.run(...Object.values(values));
     };
-    return { db, table, append, remove, removeRun, read: spec.read,
-      keys: db.prepare(`SELECT cursor,id,payload_json FROM ${table} ORDER BY cursor`),
+    return { db, table, append, removeRun, read: spec.read,
+      byId: db.prepare(`SELECT * FROM ${table} WHERE id=?`),
       clear: db.prepare(`DELETE FROM ${table}`),
       position: db.prepare("SELECT cursor,history FROM log_position WHERE id=1"),
-      reset: db.prepare("UPDATE log_position SET cursor=0,history=? WHERE id=1"),
       advance: db.prepare("UPDATE log_position SET cursor=max(cursor,?) WHERE id=1"),
     };
   } catch (error) {
@@ -572,15 +613,45 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
   }
 }
 
-export function openLogDatabases(statePath: string, root: string, liveWriter = false) {
+const DataVersionSchema = z.object({ data_version: z.number().int() });
+const DebugBytesRowSchema = z.object({ bytes: z.number().int(), data_version: z.number().int() }).optional();
+const DebugBytesSchema = z.strictObject({ bytes: z.number().int().nonnegative() });
+const DEBUG_BYTE_BUDGET = 250 * 1024 * 1024;
+
+export type Sidecar = ReturnType<typeof openSidecar>;
+
+function unpinnedDebugBytes(db: DatabaseSync): number {
+  db.exec(`CREATE TEMP TABLE IF NOT EXISTS debug_event_bytes(
+    id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL, data_version INTEGER NOT NULL);
+    CREATE TEMP TRIGGER IF NOT EXISTS debug_event_bytes_insert AFTER INSERT ON main.debug_events WHEN NEW.pinned=0 BEGIN
+      UPDATE debug_event_bytes SET bytes=bytes+length(CAST(NEW.payload_json AS BLOB)) WHERE id=1; END;
+    CREATE TEMP TRIGGER IF NOT EXISTS debug_event_bytes_delete AFTER DELETE ON main.debug_events WHEN OLD.pinned=0 BEGIN
+      UPDATE debug_event_bytes SET bytes=bytes-length(CAST(OLD.payload_json AS BLOB)) WHERE id=1; END;`);
+  const version = DataVersionSchema.parse(db.prepare("PRAGMA data_version").get()).data_version;
+  const row = DebugBytesRowSchema.parse(db.prepare("SELECT bytes,data_version FROM debug_event_bytes WHERE id=1").get());
+  if (row !== undefined && row.data_version === version) return row.bytes;
+  const { bytes } = DebugBytesSchema.parse(db.prepare(
+    "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes FROM debug_events WHERE pinned=0").get());
+  db.prepare("INSERT INTO debug_event_bytes(id,bytes,data_version) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,data_version=excluded.data_version").run(bytes, version);
+  return bytes;
+}
+
+function requireLogStateSchema(state: DatabaseSync): void {
+  if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
+    || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION
+    || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+    throw new Error("log-database-state-schema-mismatch");
+  }
+}
+
+export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" = "existing") {
+  const liveWriter = mode === "live";
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
   if (!directory.isDirectory() || privatePathRejects(root, directory, "owner")) throw new Error("log-database-root-unsafe");
   validateFile(statePath, true);
-  const state = liveWriter
-    ? new DatabaseSync(existingDatabaseLocation(statePath), { timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false, defensive: true })
-    : openReadOnlyDatabase(statePath, 5000);
-  const opened: ReturnType<typeof openSidecar>[] = [];
+  const state = openReadOnlyDatabase(statePath, 5000);
+  const opened: Sidecar[] = [];
   const close = () => {
     const errors: unknown[] = [];
     for (const db of [state, ...opened.map(entry => entry.db)]) {
@@ -589,119 +660,106 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     if (errors.length) throw new AggregateError(errors, "log-database-close-failed");
   };
   try {
+    requireLogStateSchema(state);
     const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
-    if (liveWriter) {
-      if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-        throw new Error("debug-log-writer-state-schema-mismatch");
-      }
-      configureWritableConnection(state, 5000);
-    }
-    const debugRepository = liveWriter ? createTimelineRepository({
-      database: state, read: work => work(), mutate: work => work().result,
-      assertOwner(record) {
-        if (record.scope.kind !== "run") return;
-        const row = state.prepare("SELECT * FROM main.runs WHERE id=?").get(record.scope.runId);
-        requireTimelineRunOwner(record.workflow, row === undefined ? undefined : runRecordFromRow(row), Error);
-      },
-    }) : undefined;
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);
     const archiveIdentity = archive === undefined ? "" : `${archive.dev}:${archive.ino}:${fileModified(archive)}:${archive.size}`;
-    const offset = archive === undefined ? 0 : attachHistoryArchive(state, archivePath,
-      { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
-    opened.push(openSidecar(root, timeline, binding));
-    opened.push(openSidecar(root, dashboard, binding));
-    const tables = opened.map(sidecar => {
-      const isTimeline = sidecar.table === "timeline_events";
-      const source = isTimeline && archive !== undefined ? "temp.timeline_events" : `main.${sidecar.table}`;
-      const predicate = isTimeline ? "kind<>'operation-confirmed'" : "1";
-      return { ...sidecar, cursorOffset: isTimeline ? offset : 0, history: isTimeline ? archiveIdentity : "",
-        sourceRow: state.prepare(`SELECT * FROM ${source} WHERE cursor=? AND ${predicate}`),
-        sourceRows: state.prepare(`SELECT * FROM ${source} WHERE ${predicate} ORDER BY cursor`),
-        sourceRange: state.prepare(`SELECT * FROM ${source} WHERE cursor>? AND cursor<=? AND ${predicate} ORDER BY cursor`),
-        sourcePosition: state.prepare("SELECT coalesce((SELECT seq FROM main.sqlite_sequence WHERE name=?),0) AS cursor"),
-      };
-    });
+    if (archive !== undefined) attachHistoryArchive(state, archivePath, { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
+    const sidecarMode = mode === "initialize" ? "initialize" : "existing";
+    for (const spec of [timeline, dashboard]) opened.push(openSidecar(root, spec, binding, sidecarMode));
+    const [timelineLog, dashboardLog] = opened;
+    if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
+    const runOwner = state.prepare("SELECT * FROM main.runs WHERE id=?");
+
+    const appendDebug = (record: DebugTimelineAppend): Readonly<{ state: "inserted" | "existing" }> | "budget-full" => {
+      if (record.scope.kind === "run") {
+        const row = runOwner.get(record.scope.runId);
+        requireTimelineRunOwner(record.workflow, row === undefined ? undefined : runRecordFromRow(row), Error);
+      }
+      const existing = dashboardLog.byId.get(record.eventId);
+      if (existing !== undefined) {
+        const stored = debugEventFromRow(existing);
+        if (record.payload.event.category === "client") assertSameClientDebugReport(record, stored);
+        else if (timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("timeline-event-identity-conflict");
+        return { state: "existing" };
+      }
+      if (!record.payload.event.pinned) {
+        const { cursor } = LogStateSchema.parse(dashboardLog.position.get());
+        const bytes = Buffer.byteLength(canonicalJsonStringify({ ...record, cursor: cursor + 1 }), "utf8");
+        if (unpinnedDebugBytes(dashboardLog.db) + bytes > DEBUG_BYTE_BUDGET) return "budget-full";
+      }
+      return appendNext(dashboardLog, record);
+    };
     return {
       stateVersion: () => readIntPragma(state, "data_version"),
-      pragmas: () => tables.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
+      pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (restoring = false) => inTransaction(state, "BEGIN", () => {
-        for (const entry of tables) {
-          const { db, keys, sourceRow, sourceRows, append, read, remove } = entry;
-          inTransaction(db, "BEGIN IMMEDIATE", () => {
-            const previous = LogPositionSchema.extend({ history: z.string() }).parse(entry.position.get());
-            if (previous.history !== entry.history || restoring) {
-              entry.clear.run();
-              entry.reset.run(entry.history);
-            }
-            const stale: number[] = [];
-            for (const raw of keys.iterate()) {
-              const { cursor, id, payload_json: payload } = rowKeySchema.parse(raw);
-              const source = sourceRow.get(cursor);
-              if (source === undefined) stale.push(cursor);
-              else if (source.id !== id || source.payload_json !== payload) {
-                throw new Error("log-database-source-mismatch");
-              }
-            }
-            for (const cursor of stale) remove.run(cursor);
-            for (const row of sourceRows.iterate()) append(read(row), row.payload_json);
-            entry.advance.run(LogPositionSchema.parse(entry.sourcePosition.get(entry.table)).cursor + entry.cursorOffset);
-          });
+      /** `replay` also suits a stopped backup's private copy: no writer holds evidence in transit. */
+      reconcile: (replay = liveWriter) => {
+        reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
+        purgeDeletedRuns(state, opened);
+        if (replay) replayRunEvidence(state, timelineLog);
+      },
+      assertBackupBoundary: () => {
+        for (const sidecar of opened) {
+          for (const row of sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL`).iterate()) {
+            if (runOwner.get(z.object({ run_id: z.string() }).parse(row).run_id) === undefined) throw new Error("backup-log-boundary-unproved");
+          }
         }
-      }),
-      apply: (mutations: readonly LogMutation[]) => inTransaction(state, "BEGIN", () => {
+        // Committed evidence can be durable in state before its IPC append reaches the paused writer.
+        for (const evidence of loggedRunEvidence(state, timelineLog)) {
+          const logged = timelineLog.byId.get(evidence.eventId);
+          if (logged === undefined || timelineAppendContent(timelineLog.read(logged)) !== canonicalJsonStringify(evidence)) {
+            throw new Error("backup-log-boundary-unproved");
+          }
+        }
+      },
+      apply: (mutations: readonly LogMutation[]) => {
         const notes: TimelineEventRecord[] = [];
-        for (const { db, table, sourceRow, sourceRange, append, read, remove, removeRun, position, advance, cursorOffset } of tables) {
-          const relevant = mutations.filter(mutation => mutation.kind === "purge-runs"
-            || (mutation.kind === "remove" ? mutation.table === table : (mutation.row.payload.kind === "debug") === (table === "debug_events")));
-          if (!relevant.length) continue;
-          const publishesNotes = table === "timeline_events" && relevant.every(mutation => mutation.kind === "append");
-          inTransaction(db, "BEGIN IMMEDIATE", () => {
-            const { cursor: after } = LogPositionSchema.extend({ history: z.string() }).parse(position.get());
-            const through = relevant.reduce((cursor, mutation) => mutation.kind === "append" ? Math.max(cursor, mutation.row.cursor + cursorOffset) : cursor, after);
-            // Different workers can publish their SQLite cursors out of order. Close the range before advancing the tail.
-            if (through > after) {
-              for (const row of sourceRange.iterate(after, through)) {
-                const record = read(row);
-                append(record, row.payload_json);
-                if (publishesNotes && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(record)) notes.push(record);
-              }
-              advance.run(through);
-            }
-            for (const mutation of relevant) {
-              if (mutation.kind === "remove") for (const cursor of mutation.cursors) remove.run(cursor + cursorOffset);
-              else if (mutation.kind === "purge-runs") for (const runId of mutation.runIds) removeRun.run(runId);
-              else {
-                const cursor = mutation.row.cursor + cursorOffset;
-                const source = sourceRow.get(cursor);
-                if (source === undefined) continue;
-                const committed = read(source);
-                if (canonicalJsonStringify({ ...mutation.row, cursor }) !== canonicalJsonStringify(committed)) throw new Error("log-database-source-mismatch");
-              }
-            }
-          });
-        }
-        return notes.length <= LOG_BATCH_SIZE ? notes : [];
-      }),
-      commitDebug(records: readonly DebugTimelineAppend[]): readonly { result: DebugAppendResult; row?: TimelineEventRecord }[] {
-        if (debugRepository === undefined) throw new Error("debug-log-writer-thread-required");
-        return inTransaction(state, "BEGIN IMMEDIATE", () => records.map(record => {
-          try {
-            const existing = record.payload.event.category === "client" ? debugRepository.get(record.eventId) : undefined;
-            if (existing !== undefined) {
-              assertSameClientDebugReport(record, existing);
-              return { result: "existing", row: existing };
-            }
-            const { state: result, record: row } = debugRepository.append(record);
-            return { result, row };
-          } catch (error) {
-            if (error instanceof TimelineDiagnosticBudgetError) return { result: "budget-full" };
-            const refusal = DebugAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
-            if (refusal.success) return { result: refusal.data };
+        const results: (LogAppendResult | undefined)[] = [];
+        const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
+        const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
+        const writeBatch = (sidecar: Sidecar, write: () => void) => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write);
+        const outcome = (append: () => LogAppendResult): LogAppendResult => {
+          try { return append(); }
+          catch (error) {
+            const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
+            if (refusal.success) return refusal.data;
             throw error;
           }
-        }));
+        };
+        inTransaction(state, "BEGIN", () => {
+          if (timelineEntries.length > 0) writeBatch(timelineLog, () => {
+            for (const [index, mutation] of timelineEntries) {
+              if (mutation.kind === "append") results[index] = outcome(() => {
+                const { scope } = mutation.record;
+                if (scope.kind === "run") {
+                  const row = runOwner.get(scope.runId);
+                  requireTimelineRunOwner(mutation.record.workflow, row === undefined ? undefined : runRecordFromRow(row), Error);
+                }
+                const appended = appendNext(timelineLog, mutation.record);
+                if (appended.state === "inserted" && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(appended.record)) notes.push(appended.record);
+                return appended.state;
+              });
+              else if (mutation.kind === "prune") {
+                if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore);
+              } else purgeLogRuns(timelineLog, mutation.runIds);
+            }
+          });
+          if (debugEntries.length > 0) writeBatch(dashboardLog, () => {
+            for (const [index, mutation] of debugEntries) {
+              if (mutation.kind === "append") results[index] = outcome(() => {
+                const appended = appendDebug(DebugTimelineAppendSchema.parse(mutation.record));
+                return appended === "budget-full" ? appended : appended.state;
+              });
+              else if (mutation.kind === "prune") {
+                if (mutation.debugBefore !== undefined) pruneDebug(state, dashboardLog, mutation.debugBefore);
+              } else for (const runId of mutation.runIds) dashboardLog.removeRun.run(runId);
+            }
+          });
+        });
+        return { notes: notes.length <= LOG_BATCH_SIZE ? notes : [], results };
       },
       close,
     };
@@ -710,13 +768,4 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     catch (failure) { throw new AggregateError([error, failure], "log-database-open-failed", { cause: failure }); }
     throw error;
   }
-}
-
-export function restoreLogDatabases(statePath: string, root: string): void {
-  const snapshot = createReadonlyAuthoritySnapshot(statePath);
-  try {
-    const logs = openLogDatabases(snapshot.path, root);
-    try { logs.reconcile(true); }
-    finally { logs.close(); }
-  } finally { snapshot.dispose(); }
 }

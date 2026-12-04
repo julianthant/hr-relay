@@ -1,3 +1,4 @@
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";
 import { createProfileFixtureSet, type BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { afterAll } from "vitest";
@@ -60,6 +61,7 @@ function reopen(stateRoot: string, clock: TestClock): AuthorityDatabase {
     clock,
   );
   openDatabases.push(database);
+  bindFixtureLogQueue(database);
   return database;
 }
 

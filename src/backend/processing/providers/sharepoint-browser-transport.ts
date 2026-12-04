@@ -23,10 +23,13 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
     if (!allowed.includes(media)) throw new Error("media");
     const pending = new Uint8Array(64 * 1024);
     let used = 0, total = 0, prefix = "";
-    const emit = () => {
-      let binary = "";
-      for (let index = 0; index < used; index++) binary += String.fromCharCode(pending[index]);
-      chunks.push(btoa(binary)); used = 0;
+    // An object method keeps tsx's name helper out of the browser transport.
+    const output = {
+      emit() {
+        let binary = "";
+        for (let index = 0; index < used; index++) binary += String.fromCharCode(pending[index]);
+        chunks.push(btoa(binary)); used = 0;
+      },
     };
     while (true) {
       const part = await reader.read();
@@ -38,11 +41,11 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
       while (offset < part.value.length) {
         const count = Math.min(pending.length - used, part.value.length - offset);
         pending.set(part.value.subarray(offset, offset + count), used); used += count; offset += count;
-        if (used === pending.length) emit();
+        if (used === pending.length) output.emit();
       }
     }
     if (total === 0 || /^\s*<(?:!doctype\s+html|html|form)(?:\s|>)/iu.test(prefix)) throw new Error("body");
-    if (used > 0) emit();
+    if (used > 0) output.emit();
   } catch { refusal = { state: "transfer-refused" }; }
   finally {
     if (reader !== undefined) {

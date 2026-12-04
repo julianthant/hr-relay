@@ -1,3 +1,6 @@
+import { statSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import { timeline } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -22,8 +25,18 @@ function journalWrite(f: Fixture): void {
     summary: "Concurrent fixture write", links: [{ kind: "run", runId: UUID_1 }], count: 1, lastSeenAt: NOW, version: 1, createdAt: NOW, updatedAt: NOW });
 }
 
-/** Counts read-only snapshot databases the doctor opens; while snapshot `raceAt` is being read, checkpoints the live WAL.
- * A checkpoint rewrites the live files without changing the authority identity, like the concurrent writers a busy dashboard has. */
+function changeSnapshotSource(f: Fixture, applicationId: unknown): void {
+  if (applicationId === timeline.applicationId) {
+    const path = join(f.options.stateRoot, timeline.file);
+    const { atime, mtimeMs } = statSync(path);
+    utimesSync(path, atime, new Date(mtimeMs + 1_000));
+  } else {
+    const live = new DatabaseSync(f.options.authorityPath);
+    try { live.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { live.close(); }
+  }
+}
+
+/** Changes the source of snapshot `raceAt` during inspection. A state WAL checkpoint changes file proofs without advancing authority. */
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
   const state = { snapshots: 0, raced: false };
@@ -35,8 +48,8 @@ function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
       seen.add(this);
       state.snapshots += 1;
       if (state.snapshots === raceAt) {
-        const live = new DatabaseSync(f.options.authorityPath);
-        try { live.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { live.close(); }
+        const id = prepare.apply(this, ["PRAGMA application_id"]).get()?.application_id;
+        changeSnapshotSource(f, id);
         state.raced = true;
       }
     }
@@ -70,9 +83,9 @@ it("maps a copy race into the preflight observation refusal at the authority.hea
   const f = await fixture();
   journalWrite(f);
   const census = checkpointDuringSnapshotRead(f);
-  await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
-  vi.restoreAllMocks();
   const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore);
+  assert.equal((await runner.run(context)).state, "healthy");
+  vi.restoreAllMocks();
   for (let raceAt = 1; raceAt <= census.snapshots; raceAt += 1) {
     journalWrite(f);
     checkpointDuringSnapshotRead(f, raceAt);

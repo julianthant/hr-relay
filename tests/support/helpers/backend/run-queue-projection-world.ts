@@ -28,6 +28,7 @@ export function createRunQueueProjectionTestWorld(profileFixture: () => Promise<
   function otherConnection(w: DashboardWorld, pid = 777) {
     const database = AuthorityDatabase.open({ path: join(w.stateRoot, "state.db"),
       busyTimeoutMs: 500, migrationOwner: "projection-peer-fixture" }, w.clock);
+    database.bindLogPublisher(w.publishLog);
     return { database, writer: createTimelineEmitter({ repository: database.authority.timelineEvents, clock: w.clock, pid }) };
   }
 

@@ -440,9 +440,9 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
-  it("keeps six entry and reusable workflows", () => {
+  it("keeps the expected entry and reusable workflows", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
-      "checks.yml", "development.yml", "full.yml", "pr.yml", "production.yml", "staging.yml",
+      "checks.yml", "development.yml", "full.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
     ]);
     const stagingTrigger = staging.split("\npermissions:\n")[0];
     const productionTrigger = production.split("\npermissions:\n")[0];
