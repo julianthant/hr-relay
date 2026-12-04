@@ -1,12 +1,11 @@
 import { AuthorityEvidenceSchemaUpgradeRecordSchema } from "../../../models/config/authority.js";
 import type { inspectProtectedSettingsSource } from "../configuration/protected-settings-upgrade.js";
-import { fileModified, fileChanged, fileStatus, descriptorStatus } from "../file-identity.js";
+import { fileModified, fileChanged, fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { createHash,createHmac,timingSafeEqual,randomUUID } from "node:crypto";
-import { closeSync,constants,existsSync,lstatSync,openSync,read,readdirSync,readSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
+import { existsSync,lstatSync,readdirSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename,dirname,isAbsolute,join,parse,relative,resolve } from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { DuoCredentialRecordSchema } from "../../../models/config/duo-credential-store.js";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
@@ -34,6 +33,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, i
 import { assertCanonicalProfileBinding,assertLiveProfileDatabaseBinding,assertProfileRestoreDatabaseBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { registerRuntimeAdmission,requireRuntimeAdmission } from "./admission-identity.js";
+import { prepareVerifiedReadOnlyCopy } from "./copy-verifier.js";
 import { acquireInstallation,acquireStoppedProfileControlUpgrade,assertInstallationLease,assertStoppedMachineMaintenance,AuthorityRestoreInputSchema,fixedLayoutBindings,prepareFixedLayoutPublication,PROFILE_CUSTODY_PROOF,readProfilePublicationRegistry,requireStoppedControlProfileInventory,type AuthorityRestoreInput,type AuthorityRestoreVerifier,type ExclusiveInstallationLease,type ExistingAuthorityEvidence,type FixedLayoutPublication,type FreshInitializationWitness,type InstallationLease,type ProfilePublicationRead,type ProfileRestoreContext,type RuntimeLocator,type RuntimePair,type StoppedControlProfileInventory,type StoppedProfileControlUpgradeAdmission } from "./installation.js";
 import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "./process-root.js";
@@ -1597,15 +1597,15 @@ export class RuntimeAdmission {
   }
   async verifiedReadOnlyCopyAsync(path: string, expectedSha256: string): Promise<RuntimeAdmission> {
     if (this.#pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
-    const copy = await this.withDashboardReadProof(() => this.#prepareVerifiedReadOnlyCopy(path, expectedSha256));
+    const copy = await this.withDashboardReadProof(() => this.#prepareCopyAdmission(path, expectedSha256));
     const witness = await this.withDashboardReadProof(copy.readWitness);
     return this.withDashboardReadProof(() => copy.issue(() => copy.verifyBytes(witness)));
   }
   #verifiedReadOnlyCopy(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>): RuntimeAdmission {
-    const copy = this.#prepareVerifiedReadOnlyCopy(path, expectedSha256, snapshot);
+    const copy = this.#prepareCopyAdmission(path, expectedSha256, snapshot);
     return copy.issue(copy.verifyBytes);
   }
-  #prepareVerifiedReadOnlyCopy(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
+  #prepareCopyAdmission(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
     this.assertReadable();
     if (snapshot !== undefined) {
       this.assertPendingLogoutSettlementDatabase(join(this.#stateRoot, "state.db"));
@@ -1624,97 +1624,8 @@ export class RuntimeAdmission {
     const checked = resolve(path);
     if (this.#scope === "stopped-control-inventory" && !within(this.#stateRoot, checked) && !this.#stoppedControlBackupPath(checked)) throw new Error("profile-control-upgrade-copy-path-refused");
     if (snapshot === undefined && !within(this.#stateRoot, checked) && !this.#stoppedControlBackupPath(checked)) this.assertExclusive();
-    const canonical = realpathSync(checked);
-    const temp = resolve(tmpdir());
-    if (canonical !== checked && !(within(temp, checked)
-      && canonical === join(realpathSync(tmpdir()), relative(temp, checked)))) {
-      throw new Error("runtime-admission: inspected copy path contains symlink");
-    }
-    let component = parse(canonical).root;
-    for (const part of relative(component, canonical).split(/[\\/]/u)) {
-      if (part === "") continue;
-      component = join(component, part);
-      const info = fileStatus(component);
-      if (info.isSymbolicLink()) throw new Error("runtime-admission: inspected copy contains symlink");
-    }
-    let digest = expectedSha256;
-    const unsafeShape = (status: Stats | BigIntStats) => !status.isFile() || status.isSymbolicLink()
-      || (status.nlink !== 1 && status.nlink !== 1n) || privatePathRejects(canonical, status, "group-write");
-    const sameMetadata = (a: Stats | BigIntStats, b: Stats | BigIntStats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size
-      && a.mode === b.mode && a.uid === b.uid && a.nlink === b.nlink;
-    const sameVersion = (a: Stats | BigIntStats, b: Stats | BigIntStats) =>
-      sameMetadata(a, b) && fileModified(a) === fileModified(b) && fileChanged(a) === fileChanged(b);
-    const observe = () => {
-      this.assertReadable(); snapshot?.assertUnchanged();
-      const file = fileStatus(canonical);
-      if (unsafeShape(file)) {
-        throw new Error("runtime-admission: inspected copy has unsafe shape");
-      }
-      return file;
-    };
-    const openFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-    const checkOpened = (opened: Stats | BigIntStats, file: Stats | BigIntStats) => {
-      if (!sameMetadata(opened, file) || unsafeShape(opened)) throw new Error("runtime-admission: inspected copy changed during open");
-    };
-    const checkDigest = (descriptor: number, opened: Stats | BigIntStats, content: { bytes: number; digest: string } | undefined) => {
-      const final = descriptorStatus(descriptor), live = fileStatus(canonical);
-      if (!sameVersion(final, opened) || !sameVersion(live, final) || unsafeShape(live)
-        || content !== undefined && (BigInt(content.bytes) !== BigInt(opened.size) || digest !== undefined && content.digest !== digest)) {
-        throw new Error("runtime-admission: inspected copy digest changed");
-      }
-      digest ??= content?.digest;
-      return final;
-    };
-    const close = (descriptor: number, identity: Stats | BigIntStats, primary: { error: unknown } | undefined) => {
-      try { closeSync(descriptor); }
-      catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
-        { descriptor: { descriptor, identity } }); }
-      if (primary !== undefined) throw primary.error;
-      this.assertReadable(); snapshot?.assertUnchanged();
-    };
-    const verifyBytes = (witness?: Stats | BigIntStats) => {
-      const file = observe();
-      const descriptor = openSync(canonical, openFlags);
-      let primary: { error: unknown } | undefined;
-      let descriptorIdentity = file;
-      try {
-        const opened = descriptorStatus(descriptor); descriptorIdentity = opened;
-        checkOpened(opened, file);
-        if (witness !== undefined) {
-          if (!sameVersion(opened, witness)) throw new Error("runtime-admission: inspected copy digest changed");
-          checkDigest(descriptor, opened, undefined);
-        } else {
-          const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
-          let count: number, bytes = 0;
-          while ((count = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
-            hash.update(buffer.subarray(0, count)); bytes += count;
-          }
-          checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
-        }
-      } catch (error) { primary = { error }; }
-      close(descriptor, descriptorIdentity, primary);
-    };
-    const readWitness = async () => {
-      const file = observe();
-      const descriptor = openSync(canonical, openFlags);
-      let descriptorIdentity = file, witness: Stats | BigIntStats | undefined;
-      let primary: { error: unknown } | undefined;
-      try {
-        const opened = descriptorStatus(descriptor); descriptorIdentity = opened;
-        checkOpened(opened, file);
-        const readChunk = promisify(read), hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
-        let bytes = 0;
-        for (;;) {
-          const { bytesRead } = await readChunk(descriptor, buffer, 0, buffer.length, null);
-          if (bytesRead === 0) break;
-          hash.update(buffer.subarray(0, bytesRead)); bytes += bytesRead;
-        }
-        witness = checkDigest(descriptor, opened, { bytes, digest: hash.digest("hex") });
-      } catch (error) { primary = { error }; }
-      close(descriptor, descriptorIdentity, primary);
-      if (witness === undefined) throw new Error("runtime-admission: inspected copy digest unproved");
-      return witness;
-    };
+    const verification = prepareVerifiedReadOnlyCopy(checked, expectedSha256, () => this.assertReadable(),
+      snapshot === undefined ? undefined : () => snapshot.assertUnchanged(), within);
     const issue = (assertHeld: () => void) => {
       assertHeld();
       if (this.#scope === "stopped-control-inventory") return new RuntimeAdmission(issuanceToken,
@@ -1730,7 +1641,7 @@ export class RuntimeAdmission {
         this.#pendingLogout === undefined ? undefined : { ...this.#pendingLogout, copyPath: checked },
         this.#readyUpgrade === undefined ? undefined : { ...this.#readyUpgrade, copyPath: checked });
     };
-    return { verifyBytes, readWitness, issue };
+    return { ...verification, issue };
   }
 
   resumeProfileAuthorityRestore(operationId: string, restore: OfflineMaintenanceOperation): RuntimeAdmission {
