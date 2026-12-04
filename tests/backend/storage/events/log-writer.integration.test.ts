@@ -81,7 +81,7 @@ it("fails pending reconciliation when a replacement writer never becomes ready",
     assert.equal(createWorker.mock.calls.length, 2);
     await vi.advanceTimersByTimeAsync(29_999);
     replacement.emit("message", { kind: "reconciling" });
-    assert.deepEqual(faults, []);
+    assert.deepEqual([...faults], []);
 
     await vi.advanceTimersByTimeAsync(1);
     assert.equal(faults.length, 1);

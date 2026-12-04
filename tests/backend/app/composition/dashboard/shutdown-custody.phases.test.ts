@@ -93,7 +93,7 @@ it("keeps the store open and reports uncertain custody when the read lanes fail 
 it("retains custody through application stop when worker exit reconciliation fails", async () => {
   const failure = new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED");
   const dashboard = dashboardShutdown(async () => { events.push("lanes.close"); }, async () => { throw failure; });
-  const stop = applicationStop(manualClock(new Date("2026-11-11T09:00:00.000Z")), dashboard.detach);
+  const stop = applicationStop(manualClock(new Date("2026-11-11T09:00:00.000Z")), onStopFailure => dashboard.detach(onStopFailure));
 
   await assert.rejects(stop(), (error: unknown) => {
     assert.ok(error instanceof RuntimeCustodyUncertainError);
