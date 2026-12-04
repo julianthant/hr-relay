@@ -3,6 +3,7 @@ import { DeclaredActionIdentitySchema } from "./operation-action-identity.js";
 import { z } from "zod";
 import { DataObservationOriginsSchema, observationLeafPaths } from "../events/data-observation-origin.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
+import { TransactionOutcomeSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import type { FreshnessPolicy } from "../task/task-contract.js";
 import {
@@ -13,6 +14,7 @@ import {
   PositiveIntSchema,
   RunIdSchema,
   WorkflowIdSchema,
+  WriteIntentIdSchema,
 } from "../../rules/identity/ids.js";
 import type { NodeId } from "../../rules/identity/ids.js";
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
@@ -49,12 +51,18 @@ export const RunCheckpointRecordSchema = z.strictObject({
   writtenAt: IsoInstantSchema,
   operationSources: z.array(z.strictObject({ path: ContractFieldPathSchema, identity: DeclaredActionIdentitySchema })).optional(),
   observationOrigins: DataObservationOriginsSchema.optional(),
+  reusedWrite: z.strictObject({ writeIntentId: WriteIntentIdSchema, publicationEventId: z.uuid() }).optional(),
     // Operator assertions replay only under the same omission; they never substitute for live observations.
   assertion: z.strictObject({
     step: z.string().min(1),
     assertedAt: IsoInstantSchema,
   }).optional(),
 }).superRefine((record, context) => {
+  if (record.reusedWrite !== undefined) {
+    const outcome = TransactionOutcomeSchema.safeParse(record.output.value);
+    if (!outcome.success || outcome.data.disposition !== "already-present" || outcome.data.proofSource !== "durable-intent"
+      || record.assertion !== undefined) context.addIssue({ code: "custom", path: ["reusedWrite"], message: "a reused write link requires an already-present durable intent outcome" });
+  }
   if (record.observationOrigins !== undefined) {
     const expected = new Set(observationLeafPaths(record.output.value).map(path => JSON.stringify(path)));
     const actual = new Set(record.observationOrigins.map(entry => JSON.stringify(entry.path)));
