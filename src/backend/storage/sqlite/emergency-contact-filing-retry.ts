@@ -3,28 +3,28 @@ import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { ocrReviewDigest, ocrSnapshotDigest } from "../../../models/ocr/review.js";
 import { EmergencyContactMemberInputSchema } from "../../../models/workflows/emergency-contact-member/input.js";
-import { EmergencyContactMemberResultSchema } from "../../../models/workflows/emergency-contact/result.js";
 import { OcrWorkflowResultSchema } from "../../../models/workflows/ocr/result.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
-import { onbaseImportKey } from "../../../models/systems/onbase/import-document.js";
-import { UcpathSaveEmergencyContact } from "../../../models/systems/ucpath/save-emergency-contact.js";
-import { approvedEmergencyContact, contactEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact } from "../../../rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { deriveIdempotencyKeyDigest, TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { systemClock } from "../../../rules/time/clock.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
+import { createNoteTimelineWriter } from "../events/note-timeline-writer.js";
 import { assertCanonicalRunCommandScope } from "./command-record-row.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { DelegationRetryRequestSchema, DelegationSettlementRequestSchema, FinishedEmergencyContactFilingScopeSchema } from "./delegation-contracts.js";
 import { authenticateRootRun } from "./delegation-root-authority.js";
-import { continuationEvidenceDigest, RunContinuationRefusedError, validateRunContinuation } from "./run-continuation.js";
+import { RunContinuationRefusedError } from "./run-continuation.js";
+import { proveRetainedContactSave, requireFilingUnwritten } from "./emergency-contact-filing-retry-writes.js";
 import { CancellationSourceSchema } from "./run-store-contracts.js";
 
 type Repositories = AuthorityRepositories;
 type Scope = z.infer<typeof FinishedEmergencyContactFilingScopeSchema>;
 type Selected = ReturnType<Repositories["dependencies"]["groups"]>[number];
-type Filing = { manifest: Selected["manifest"]; invocation: Selected["group"]["invocation"]; history: readonly string[]; dependencyId: string };
+type Filing = { manifest: Selected["manifest"]; invocation: Selected["group"]["invocation"]; history: readonly string[];
+  dependencyId: string; settledDependencyVersion: number };
 type Settlement = { run: RunRecord; result: RunResultRecord };
 
 const ROOT_V2 = "9b1042199adedad49ab933e1b5e776342ed7df21f3d8822032525b75151bc78d";
@@ -157,30 +157,6 @@ function proveApprovedInput(repositories: Repositories, root: RunRecord, member:
   return { contact, recordId: record.recordId };
 }
 
-function proveSave(repositories: Repositories, { run, result }: Settlement, contact: ReturnType<typeof approvedEmergencyContact>) {
-  const { runId, attempt, itemId, workflow, contractFingerprint, descriptorVersion } = run.envelope;
-  const checkpoint = repositories.runCheckpoints.listByAttempt(workflow, itemId, "contact-preview", attempt)
-    .filter(row => row.runId === runId).at(-1);
-  const intents = repositories.writeIntents.listByRun(runId).filter(intent => intent.taskId === UcpathSaveEmergencyContact.id);
-  const [intent] = intents;
-  if (checkpoint === undefined || intent?.status !== "committed" || !same([checkpoint.contractFingerprint,
-    checkpoint.descriptorVersion, checkpoint.assertion ?? null, checkpoint.output.reusedWrite ?? null], [contractFingerprint, descriptorVersion, null, null])
-    || !same([intents.length, intent.runId, intent.runAttempt, intent.itemId, intent.workflowId, intent.system], [1, runId, attempt, itemId, workflow, "ucpath"])) refuse("save-unproved");
-  const verified = TransactionOutcomeSchema.parse(checkpoint.output.value), completed = repositories.writeAttempts.get(intent.currentAttemptId);
-  const proof = UcpathSaveEmergencyContact.writeSafety.completion.proofSchema.parse(intent.completionProof.value);
-  if (verified.disposition !== "committed" || completed?.outcome.state !== "committed" || !same(
-    [completed.runId, completed.runAttempt, completed.writeIntentId, completed.generation, completed.bindingProofDigest,
-      completed.outcome.confirmedAt, completed.outcome.completionProof, verified.proof, verified.confirmedAt, proof.emplId, proof.effect],
-    [runId, attempt, intent.writeIntentId, intent.generation, intent.bindingProofDigest, intent.confirmedAt, intent.completionProof,
-      intent.completionProof, intent.confirmedAt, contact.emplId, contactEffect(contact)]))
-    refuse("save-binding-mismatch");
-  if (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
-    && !same(EmergencyContactMemberResultSchema.parse(result.result.value), { disposition: "committed", proof })) refuse("save-result-mismatch");
-  return { checkpoint: { runId, workflowId: workflow, itemId, nodeId: checkpoint.nodeId, attempt,
-    claimGeneration: checkpoint.claimGeneration, digest: continuationEvidenceDigest(checkpoint) },
-    intentId: intent.writeIntentId, attemptId: completed.writeAttemptId, bindingDigest: intent.bindingProofDigest };
-}
-
 function failedFilingState(repositories: Repositories, { result, run }: Settlement, seenFailure: boolean) {
   const evidence = terminalEvidenceResult(result);
   const state = evidence?.kind === "failed-evidence" ? "failed" : evidence?.kind === "lifecycle-evidence" ? evidence.outcome : undefined;
@@ -193,17 +169,27 @@ function failedFilingState(repositories: Repositories, { result, run }: Settleme
 }
 function proveFailedHistory(repositories: Repositories, filing: Filing, ancestors: { member: RunRecord; root: RunRecord }) {
   let first: Settlement | undefined, source: Settlement | undefined;
+  let expectedVersion = 1;
+  const { dependencyId } = filing;
   for (const [index, runId] of filing.history.entries()) {
     const run = repositories.runs.get(runId) ?? refuse("filing-history-unavailable");
     source = settlement(repositories, run);
     const state = failedFilingState(repositories, source, first !== undefined);
     if (state === "failed") first ??= source;
     else stopReference(repositories, run, [ancestors.root, ancestors.member, run]);
-    const { resultDigest } = source.result, childAttempt = run.envelope.attempt, { dependencyId } = filing;
+    const { resultDigest } = source.result, childAttempt = run.envelope.attempt;
     const id = lifecycleCommandId("delegation-settlement", { dependencyId, childRunId: runId, childAttempt, resultDigest });
     const stored = DelegationSettlementRequestSchema.parse(nativeAudit(repositories, id, "delegation-settlement", runId).command.request);
     if (!same([stored.expectedVersion, stored.dependencyId, stored.resultDigest, stored.runId, stored.childAttempt, stored.state],
-      [1 + 2 * index, dependencyId, resultDigest, runId, childAttempt, state])) refuse("filing-settlement-mismatch");
+      [expectedVersion, dependencyId, resultDigest, runId, childAttempt, state])) refuse("filing-settlement-mismatch");
+    const replacementRunId = filing.history[index + 1];
+    const settledVersion = stored.expectedVersion + 1;
+    if (replacementRunId === undefined && settledVersion !== filing.settledDependencyVersion) refuse("filing-settlement-mismatch");
+    if (replacementRunId === undefined) break;
+    const retryId = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: runId });
+    const retry = DelegationRetryRequestSchema.parse(nativeAudit(repositories, retryId, "delegation-retry", replacementRunId).command.request);
+    if (settledVersion !== retry.expectedVersion) refuse("filing-settlement-mismatch");
+    expectedVersion = retry.expectedVersion + 1;
   }
   if (first === undefined || source === undefined) refuse("filing-history-unproved");
   return { first, source };
@@ -231,18 +217,8 @@ function proveScope(repositories: Repositories, run: RunRecord, filing: Filing):
   return FinishedEmergencyContactFilingScopeSchema.parse({
     kind: "finishedEmergencyContactFiling", root: anchor(repositories, rootSettlement, [root]),
     member: anchor(repositories, memberSettlement, [root, member]), originalFailure: anchor(repositories, history.first, []),
-    source: anchor(repositories, history.source, [root, member, run]), save: proveSave(repositories, memberSettlement, input.contact),
+    source: anchor(repositories, history.source, [root, member, run]), save: proveRetainedContactSave(repositories, memberSettlement, input.contact),
   });
-}
-
-function requireUnwritten(repositories: Repositories, run: RunRecord, replacementRunId?: string) {
-  const { workflow, itemId } = run.envelope, key = onbaseImportKey(OnbaseWorkflowCanonicalInputSchema.parse(run.input.parsed.value));
-  const attempts = repositories.runs.listByItem({ workflow, itemId });
-  if (attempts.some(attempt => attempt.lifecycle.state !== "terminal" && attempt.envelope.runId !== replacementRunId)) refuse("item-active");
-  if (repositories.writeIntents.listByBusinessKey("onbase", deriveIdempotencyKeyDigest("onbase", key)).length !== 0
-    || repositories.runCheckpoints.listByItem(workflow, itemId).some(row => row.nodeId === "import-document")
-    || [...attempts, ...validateRunContinuation(repositories, run.envelope)]
-      .some(attempt => repositories.writeIntents.listByRun(attempt.envelope.runId).length !== 0)) refuse("import-already-issued");
 }
 
 export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repositories, run: RunRecord,
@@ -258,8 +234,9 @@ export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repos
     const { manifest, invocation, member } = selection(repositories, ancestors.member, run, "onbase-filing");
     if (member.child.envelope.runId !== run.envelope.runId || member.dependency.settlement !== undefined
       || !["failed", "cancelled"].includes(member.dependency.state)) refuse("slot-changed");
-    const scope = proveScope(repositories, run, { manifest, invocation, history: member.history, dependencyId: member.dependency.dependencyId });
-    requireUnwritten(repositories, run, admission?.replacementRunId);
+    const scope = proveScope(repositories, run, { manifest, invocation, history: member.history,
+      dependencyId: member.dependency.dependencyId, settledDependencyVersion: member.dependency.version });
+    requireFilingUnwritten(repositories, run, admission?.replacementRunId);
     return scope;
   } catch (cause) {
     if (cause instanceof RunContinuationRefusedError) throw cause;
@@ -279,7 +256,7 @@ function appliedFilingRetryScope(repositories: AuthorityRepositories, candidate:
     || previous.version !== sourceAudit.request.target.expectedVersion || sourceAudit.result.state !== "applied"
     || !sourceAudit.result.affectedTargets.some(target => target.family === "run" && target.runId === candidate.envelope.runId))
     throw new RunContinuationRefusedError("finished-emergency-contact-filing-retry-scope-unproved");
-  return retry.scope;
+  return { scope: retry.scope, settledDependencyVersion: retry.expectedVersion };
 }
 
 export function authenticateFinishedEmergencyContactFilingRetry(repositories: Repositories, candidate: RunRecord): Scope | undefined {
@@ -291,8 +268,33 @@ export function authenticateFinishedEmergencyContactFilingRetry(repositories: Re
   if (member.child.envelope.runId !== candidate.envelope.runId) refuse("slot-changed");
   const { dependencyId } = member.dependency, previous = repositories.runs.get(candidate.envelope.retryOf);
   if (previous === undefined) refuse("filing-history-unavailable");
-  const scope = appliedFilingRetryScope(repositories, candidate, previous, dependencyId);
-  const proved = proveScope(repositories, previous, { manifest, invocation, dependencyId, history: member.history.slice(0, -1) });
+  const { scope, settledDependencyVersion } = appliedFilingRetryScope(repositories, candidate, previous, dependencyId);
+  const proved = proveScope(repositories, previous, { manifest, invocation, dependencyId, settledDependencyVersion, history: member.history.slice(0, -1) });
   if (!same(proved, scope)) refuse("retry-scope-drifted");
   return proved;
+}
+
+const reportedClaimRefusals = new WeakMap<Repositories, Map<string, string>>();
+
+function logFilingClaimRefusal(repositories: Repositories, candidate: RunRecord, reason: string): void {
+  const { runId, attempt, traceId, workflow } = candidate.envelope;
+  const seen = reportedClaimRefusals.get(repositories) ?? new Map<string, string>();
+  if (seen.get(runId) === reason) return;
+  createNoteTimelineWriter({ repository: repositories.timelineEvents, clock: systemClock }).emitNote({
+    workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: `Filing Retry refused: ${reason}`,
+  });
+  seen.set(runId, reason);
+  const oldest = seen.keys().next();
+  if (seen.size > 256 && !oldest.done) seen.delete(oldest.value);
+  reportedClaimRefusals.set(repositories, seen);
+}
+
+export function finishedEmergencyContactFilingClaim(repositories: Repositories, candidate: RunRecord): "proved" | "refused" | undefined {
+  try {
+    return authenticateFinishedEmergencyContactFilingRetry(repositories, candidate) === undefined ? undefined : "proved";
+  } catch (error) {
+    if (!(error instanceof RunContinuationRefusedError)) throw error;
+    if (candidate.lifecycle.state === "queued") logFilingClaimRefusal(repositories, candidate, error.message);
+    return "refused";
+  }
 }
