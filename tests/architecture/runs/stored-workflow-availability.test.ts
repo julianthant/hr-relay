@@ -22,6 +22,7 @@ const storedRunReader = "src/backend/runs/queries/stored-run-read.ts";
 const activityReader = "src/backend/runs/queries/activity-summaries.ts";
 const timelineCompatibility = "src/backend/runs/queries/run-timeline-compatibility.ts";
 const queueProjection = "src/backend/runs/projections/run-queue-projection.ts";
+const queueLogs = "src/backend/runs/projections/run-queue-projection/projection-logs.ts";
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
@@ -66,7 +67,7 @@ const gatePortWiring = [
   "src/backend/app/composition/dashboard/run-detail.ts",
 ];
 const payloadOwners = new Map<string, readonly string[]>([
-  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueProjection]], // Compatibility and Queue fold native timeline identity.
+  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueLogs]], // Compatibility and the Queue Logs fold native timeline identity.
   ["runLogSnapshot", [storedRunReader, queueProjection]],
   ["searchStepNotes", [storedRunReader]],
   ["projectNoteForOperator", []],
