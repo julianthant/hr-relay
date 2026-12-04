@@ -89,6 +89,8 @@ export const RunWorkbookSelectedRowReferenceSchema = z.strictObject({ request: W
 });
 export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
   .refine(historicalKeyedMatches);
+const hasExactFields = (values: Record<string, unknown>, fields: readonly string[]) =>
+  Object.keys(values).length === fields.length && fields.every(field => Object.hasOwn(values, field));
 export const RunWorkbookAllRowsReferenceSchema = z.strictObject({ request: WorkbookAllRowsRequestSchema, snapshot: WorkbookReferenceSnapshotSchema }).superRefine(({ request, snapshot }, ctx) => {
   const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId)), rows = new Set<string>();
   if (request.typeId !== snapshot.type.id || request.libraryId !== snapshot.libraryId || request.expectedVersion !== snapshot.version
@@ -97,8 +99,7 @@ export const RunWorkbookAllRowsReferenceSchema = z.strictObject({ request: Workb
       const identity = JSON.stringify([match.sheetId, match.rowId]);
       if (rows.has(identity)) return true;
       rows.add(identity);
-      return !sheets.has(match.sheetId) || Object.keys(match.values).length !== request.fields.length
-        || request.fields.some(field => !Object.hasOwn(match.values, field));
+      return !sheets.has(match.sheetId) || !hasExactFields(match.values, request.fields);
     }))) ctx.addIssue({ code: "custom", message: "Full workbook reference must retain its exact version, fields and row identities" });
 });
 const WorkbookNamedReferenceSnapshotSchema = WorkbookReferenceSnapshotSchema.extend({ versionId: WorkbookIdSchema, versionName: NameSchema });
