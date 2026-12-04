@@ -123,7 +123,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/commands/command-refusal.ts` | Shared command rejection construction; runtime recovery imports it directly. |
 | `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. It alone imports `run-recovery.ts` and `run-terminalization.ts`, which parse each command at entry and pass typed requests inward. `run-lifecycle-outcome.ts` supplies their shared refusal and journal helpers. |
 | `runs/projections/` | Import `run-queue-projection.ts` for the day fold and served queue rows. |
-| `runs/provenance/` | Import `evidence-receipt.ts` for receipts and `task-provenance.ts` for task evidence. |
+| `runs/provenance/` | Import `evidence-receipt.ts` for receipts and `task-provenance.ts` for task evidence. Only `evidence-receipt.ts` imports `receipt-persistence.ts`, which reads retained evidence and inserts the derived receipt. |
 | `runs/queries/` | Import the read owner for each resource, such as `run-detail.ts` for detail or `canonical-runs.ts` for admitted run reads. |
 | `runs/start/` | Import `plan.ts`, `rerun.ts`, or `recovery-plan.ts` to build the corresponding start candidate. |
 | `runs/trust/` | Canonical run readers and receipt services. |

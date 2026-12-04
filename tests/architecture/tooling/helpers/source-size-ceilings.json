@@ -8,7 +8,7 @@
     "src/backend/profiles/profile-session.ts": 1430,
     "src/backend/runs/lifecycle/run-record-service.ts": 1228,
     "src/backend/runs/projections/run-queue-projection.ts": 2338,
-    "src/backend/runs/provenance/evidence-receipt.ts": 1990,
+    "src/backend/runs/provenance/evidence-receipt.ts": 1907,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1026,
     "src/backend/runs/workbooks.ts": 940,
     "src/backend/runtime/browser/browser-session-factory.ts": 885,

@@ -1,10 +1,9 @@
-import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { publicTransactionKeyDigest,retainedRunProtectedBindings,valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
 
 import { z } from "zod";
-import { OcrApprovedSnapshotSchema,ocrSnapshotDigest,type OcrApprovedSnapshot } from "../../../models/ocr/review.js";
+import { OcrApprovedSnapshotSchema,ocrSnapshotDigest } from "../../../models/ocr/review.js";
 import { RunRecordSchema,type RunRecord } from "../../../models/run/record.js";
 import {
 DelegationTerminalEvidenceSchema,
@@ -55,7 +54,7 @@ RunCheckpointRecordSchema,checkpointRecordKey,
 type FactProvenance,
 type RunCheckpointRecord,
 } from "../../../models/workflow/checkpoint.js";
-import { GateResultRecordSchema,type GateResultRecord,type OperatorGateResultRecord } from "../../../models/workflow/gates.js";
+import { GateResultRecordSchema,type GateResultRecord } from "../../../models/workflow/gates.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { stepOmissionFactsSchema } from "../../../models/workflow/step-omission.js";
@@ -75,7 +74,6 @@ import {
 TransactionOutcomeSchema,
 WriteAttemptRecordSchema,
 WriteIntentRecordSchema,
-type WriteAttemptRecord,
 type WriteIntentRecord,
 } from "../../../rules/write-safety/write-safety.js";
 import {
@@ -92,37 +90,19 @@ evaluateReceiptDerivationBinding,
 evaluateReceiptRederivation,
 type ReceiptBindingCheckResult,
 } from "../../runtime/writes/receipt-derivation-binding.js";
+import {
+  LATEST_RECEIPT_COMPOSITION,
+  ensureReceiptFromStore,
+  type EnsureReceiptOutcome,
+  type EvidenceReceiptStore,
+  type ReadConfirmedWrite,
+  type ReceiptBuildInput,
+  type ReceiptComposition,
+  type ReceiptWriteEvidence,
+} from "./receipt-persistence.js";
 
-/* ── inputs ──────────────────────────────────────────────────────────────── */
-
-export interface ReceiptWriteEvidence {
-  readonly intent: WriteIntentRecord;
-  readonly attempts: readonly WriteAttemptRecord[];
-}
-
-type ReadConfirmedWrite = (writeIntentId: string) => Pick<ConfirmationPublication, "checkpoint" | "ledger"> | undefined;
-
-export interface ReceiptBuildInput {
-  readonly readConfirmedWrite?: ReadConfirmedWrite;
-  readonly schemaReader?: EvidenceSchemaReader;
-  readonly settlementVersion?: number;
-  readonly descriptor: AnyWorkflowDescriptor;
-  /** The TERMINAL run record. A non-terminal run has no settled verdict. */
-  readonly run: unknown;
-  /** Present exactly when the run ended `done`. */
-  readonly result?: unknown;
-  /** Present exactly when the run ended `failed`. */
-  readonly failure?: unknown;
-  /** Every checkpoint row for the run's logical item, any attempt. */
-  readonly checkpoints: readonly unknown[];
-  /** Every write intent this run fenced, with its attempt rows. */
-  readonly writes?: readonly ReceiptWriteEvidence[];
-
-  readonly gateResults?: readonly unknown[];
-  readonly continuedGateResults?: readonly unknown[];
-  readonly delegations?: readonly unknown[];
-  readonly authenticateSnapshotApproval?: (gate: OperatorGateResultRecord) => OcrApprovedSnapshot;
-}
+export { LATEST_RECEIPT_COMPOSITION };
+export type { EnsureReceiptOutcome, EvidenceReceiptStore, ReceiptBuildInput, ReceiptComposition, ReceiptWriteEvidence };
 
 /* ── node helpers ────────────────────────────────────────────────────────── */
 
@@ -253,9 +233,6 @@ function pickCheckpoint(
     || (row.attempt === envelope.attempt && row.runId === envelope.runId))
     .sort((left, right) => right.attempt - left.attempt || right.claimGeneration - left.claimGeneration)[0];
 }
-
-export type ReceiptComposition = RunEvidenceReceipt["composition"];
-export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
 
 /** The one sentence a receipt says about each closed not-run reason; a new reason must be authored here, never inherited. */
 const NOT_RUN_SENTENCE: Record<TerminalNotRunReason, (id: string) => string> = {
@@ -1388,73 +1365,13 @@ function assertHistoricalNotRun(receipt: RunEvidenceReceipt, result: RunResultRe
   }
 }
 
-/* ── persistence ─────────────────────────────────────────────────────────── */
-
-/** What the ensure step needs from authority. Reads only, plus the one insert. */
-export interface EvidenceReceiptStore {
-  readonly readConfirmedWrite?: ReadConfirmedWrite;
-  readonly schemaReader?: EvidenceSchemaReader;
-  refreshedSettlementVersion?(runId: string): number | undefined;
-  getRun(runId: string): unknown;
-  getResult(runId: string): unknown;
-  getFailure(failureId: string): unknown;
-  listCheckpointsByRun(runId: string): readonly unknown[];
-  listWritesByRun(runId: string): readonly ReceiptWriteEvidence[];
-
-  listGateResultsByRun(runId: string): readonly unknown[];
-  listContinuedGateResultsByRun?(runId: string): readonly unknown[];
-  readonly listDelegationsByRun?: (runId: string, retained?: RunResultRecord) => readonly unknown[];
-  readonly authenticateSnapshotApproval?: ReceiptBuildInput["authenticateSnapshotApproval"];
-  findReceiptByRun(runId: string): unknown;
-  insertReceipt(receipt: unknown): Readonly<{ state: "inserted" | "existing"; record: RunEvidenceReceipt }>;
-}
-
-export type EnsureReceiptOutcome = Readonly<{
-  state: "derived" | "existing";
-  receipt: RunEvidenceReceipt;
-}>;
-
 export function ensureRunEvidenceReceipt(
   store: EvidenceReceiptStore,
   descriptor: AnyWorkflowDescriptor,
   runId: string,
 ): EnsureReceiptOutcome {
-  const run = RunRecordSchema.parse(store.getRun(runId));
-  const { lifecycle } = run;
-  if (lifecycle.state !== "terminal") {
-    throw new Error(`run ${runId} is ${lifecycle.state}; only a terminal run has a receipt`);
-  }
-  if (lifecycle.outcome === "interrupted") throw new Error(`run ${runId} ended interrupted; recovery has not admitted a final receipt`);
-  const existingRaw: unknown = store.findReceiptByRun(runId);
-  const existing = existingRaw === undefined || existingRaw === null
-    ? undefined
-    : RunEvidenceReceiptSchema.parse(existingRaw);
-  const result = store.getResult(runId);
-  const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
-  const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
-  const { receipt: derived } = deriveReceipt({
-    ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
-    ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
-    descriptor,
-    run,
-    result,
-    ...(store.refreshedSettlementVersion === undefined ? {} : { settlementVersion: store.refreshedSettlementVersion(runId) }),
-    ...(lifecycle.failureId === undefined ? {} : { failure: store.getFailure(lifecycle.failureId) }),
-    checkpoints: store.listCheckpointsByRun(runId),
-    writes: store.listWritesByRun(runId),
-    gateResults: store.listGateResultsByRun(runId),
-    continuedGateResults: store.listContinuedGateResultsByRun?.(runId),
-    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, citeDelegations ? RunResultRecordSchema.parse(result) : undefined) }),
-    ...(store.authenticateSnapshotApproval === undefined ? {} : { authenticateSnapshotApproval: store.authenticateSnapshotApproval }),
-  }, composition, existing);
-  const stored = store.insertReceipt(derived);
-  return Object.freeze({
-    state: stored.state === "inserted" ? "derived" : "existing",
-    receipt: stored.record,
-  });
+  return ensureReceiptFromStore(store, descriptor, runId, deriveReceipt);
 }
-
-
 
 interface GateEvidenceInput {
   readonly stored: GateResultRecord;
