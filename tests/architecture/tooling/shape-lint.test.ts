@@ -132,6 +132,50 @@ describe("shape lint", () => {
     }
   });
 
+  it("enforces the React shape rules only in the Dashboard", () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
+    const hooks = "useState(); ";
+    const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
+    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
+    const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
+    const fixtures = {
+      "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,
+      "prop-contract.ts": `export interface PropContract { ${props} }`,
+      "prop-budget.tsx": `import type { PropContract } from "./prop-contract.js";
+        export const Panel = (props: PropContract & { k: string }) => <div />;`,
+      "inherited-library-props.tsx": `import type { LibraryProps } from "fixture-lib";
+        import type { PropContract } from "./prop-contract.js";
+        type Props = PropContract & LibraryProps;
+        export const Panel = (props: Props) => <div />;`,
+      "jsx-depth.tsx": `export const Panel = () => ${view(7)};`,
+      "nested-component.tsx": "export function Parent() { function Child() { return <div />; } return <Child />; }",
+      "constant-export.tsx": "export const value = 1; export const Panel = () => <div />;",
+      "at-limit.tsx": `export function Panel(props: { ${props} }) { ${hooks.repeat(8)}return ${view(6)}; }`,
+      "other-functions.tsx": `function BuildCallback() { ${hooks.repeat(9)}return () => <div />; }
+        export function Panel() { const callback = () => { ${hooks.repeat(9)} }; return <button onClick={callback} />; }`,
+    };
+    try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
+      const library = join(root, "node_modules", "fixture-lib");
+      mkdirSync(library, { recursive: true });
+      writeFileSync(join(library, "index.d.ts"), "export interface LibraryProps { libraryOnly: string }");
+      for (const folder of ["src/dashboard", "src/dashboard-other", "scripts", "tests", "electron"]) {
+        mkdirSync(join(root, folder), { recursive: true });
+        for (const [file, source] of Object.entries(fixtures)) writeFileSync(join(root, folder, file), source);
+      }
+      assert.deepEqual(auditShapeBaseline(runShapeLint(root), {}), [
+        "react/jsx-max-depth: src/dashboard/jsx-depth.tsx has no baseline entry (found 1).",
+        "react/no-unstable-nested-components: src/dashboard/nested-component.tsx has no baseline entry (found 1).",
+        "react/only-export-components: src/dashboard/constant-export.tsx has no baseline entry (found 1).",
+        "shape/component-hooks: src/dashboard/hook-budget.tsx has no baseline entry (found 1).",
+        "shape/component-props: src/dashboard/prop-budget.tsx has no baseline entry (found 1).",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("requires every frozen count to match and tells the author how to fix stale entries", () => {
     const baseline = { [RULE]: { [FILE]: 2 } };
     assert.deepEqual(auditShapeBaseline({ [RULE]: { [FILE]: 3 } }, baseline), [
