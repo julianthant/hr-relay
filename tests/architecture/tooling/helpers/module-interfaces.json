@@ -213,6 +213,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/workflow-definition.ts"],
+      "private": ["src/workflow-kit/workflow-review-validation.ts"],
+      "privateImporters": ["src/workflow-kit/workflow-definition.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/run-detail.ts"],
       "private": ["src/models/dashboard/run-detail/*.ts"],

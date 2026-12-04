@@ -19,9 +19,6 @@ import type { PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixt
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 
-const abortedRead = (runId: string) => new RegExp(String.raw`^requestfailed: http://127\.0\.0\.1:\d+/api/v1/runs/${runId}(?:/[a-z-]+)? net::ERR_ABORTED$`, "u");
-const ABORTED_READ_REASON = "The panel abandons a read of the run in flight when the run's next state arrives, and reads again.";
-
 const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
 const teardownTest = test.extend({
   page: async ({ page }, use) => {
@@ -58,7 +55,6 @@ test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Fo
   await dashboard.openWorkflow("Work-Study");
 
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -111,7 +107,6 @@ test("Work-Study: a failed step shows Failed on the row and writes nothing", asy
   await dashboard.openWorkflow("Work-Study");
   const written = seeded.scripted.writes().length;
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812346");
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -142,7 +137,6 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect(row).toHaveCount(1);
   const runId = await row.getAttribute("data-demo-row-id");
   if (runId === null) throw new Error("the started run has no row");
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const run = await seeded.scripted.drive(runId);
   expect(await run.finish()).toMatchObject({ state: "done" });
   await expect(row).toContainText("Done");
@@ -162,7 +156,6 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   failures.allow(new RegExp(String.raw`^(?:http 500: GET |console: Failed to load resource: the server responded with a status of 500 \(Internal Server Error\) )http://127\.0\.0\.1:\d+/api/v1/runs/${runId}/logs$`, "u"),
     "The seeded Person Lookup run's logs cannot resolve a data origin for its UCPath search, so the panel's Logs read fails; Rerun does not need it.");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
@@ -197,7 +190,6 @@ test("Work-Study: Rerun after a failed step opens the dialog and writes once", a
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812345");
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const failed = await seeded.scripted.drive(runId);
@@ -220,7 +212,6 @@ test("Work-Study: Rerun after a failed step opens the dialog and writes once", a
   expect(queuedByRetry).toHaveLength(1);
   const [retried] = queuedByRetry;
   if (retried === undefined) throw new Error("the Rerun queued no run");
-  failures.allow(abortedRead(retried), ABORTED_READ_REASON);
   const again = await seeded.scripted.drive(retried);
   await expect(page.locator(`[data-demo-row-id="${retried}"]`)).toContainText("Running");
   expect(await again.finish()).toMatchObject({ state: "done" });
@@ -234,7 +225,6 @@ test("Work-Study: a write whose answer is lost parks the run and is asked for on
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812345");
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -245,7 +235,6 @@ test("Work-Study: a write whose answer is lost parks the run and is asked for on
   await expect.poll(async () => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status, { message: "the parked write is not Done" }).toBe("blocked");
   await expect(row).toContainText("Write parked");
   await expect(row).not.toContainText("Running");
-  failures.allowSettingsCancellationOnReload();
   await dashboard.reloadRun(runId);
   await expect(row).toContainText("Write parked");
   expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "save-transaction", eid: "10812345" }]);
@@ -257,7 +246,6 @@ test("Work-Study: Cancel on a run parked at its gate ends it as Cancelled and wr
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -284,7 +272,6 @@ test("Work-Study: a slow step keeps the run Running and its duration is recorded
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10812345");
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -303,7 +290,6 @@ test("Person Lookup: start, each step held, done, and nothing written", async ({
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
   const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -332,7 +318,6 @@ test("CRM Document Download: started through the API, each step held, done in th
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000001"), "Legal", "Fixture"]]);
   const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", roster, CRM_DOC_DOWNLOAD_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -352,7 +337,6 @@ test("CRM Document Download: a failed download shows Failed in the run panel and
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000002"), "Legal", "Fixture"]]);
   const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", roster, CRM_DOC_DOWNLOAD_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -369,7 +353,6 @@ async function startEmergencyContact(seeded: SeededServer, failures: { allow(pat
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const submission = await seeded.scripted.submission(EMERGENCY_CONTACT_SCRIPT, people);
   const runId = await startScriptedRun(request, SEEDED_NOW, people, seeded.scripted.ocrRosterReference(), EMERGENCY_CONTACT_SCRIPT, submission);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   return { request, runId };
 }
 
@@ -461,7 +444,6 @@ test("I-9 Check Start: start, both PDF reviews approved, each person checked, do
   await dashboard.open();
   await dashboard.openWorkflow("I-9 Check");
   const runId = await startI9ToReview(seeded, request);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -492,7 +474,6 @@ test("I-9 Check Start: a failed person check fails the run and saves no workbook
   await dashboard.open();
   await dashboard.openWorkflow("I-9 Check");
   const runId = await startI9ToReview(seeded, request);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await seeded.scripted.approveOcrReviews(request, SEEDED_NOW, runId);
@@ -512,7 +493,6 @@ test("Separations: start, each step held, done, and one write to UCPath and one 
   await dashboard.open();
   await dashboard.openWorkflow("Separations");
   const runId = await startScriptedRun(request, SEEDED_NOW, "4501", undefined, SEPARATIONS_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -545,7 +525,6 @@ const onboardingStarted = async ({ dashboard, seeded, page, failures }: { dashbo
   await dashboard.openWorkflow("Onboarding");
   const roster = seeded.scripted.onboardingRosterReference([[ONBOARDING_EMAIL, "Fixture Hire"]]);
   const runId = await startScriptedRun(request, SEEDED_NOW, ONBOARDING_EMAIL, roster, ONBOARDING_SCRIPT);
-  failures.allow(abortedRead(runId), ABORTED_READ_REASON);
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   return { request, runId, row };
@@ -593,7 +572,6 @@ for (const [step, writesBefore] of [["resolve-action", 0], ["document", 0], ["na
     await dashboard.open();
     await dashboard.openWorkflow("Separations");
     const runId = await startScriptedRun(request, SEEDED_NOW, "4502", undefined, SEPARATIONS_SCRIPT);
-    failures.allow(abortedRead(runId), ABORTED_READ_REASON);
     const row = page.locator(`[data-demo-row-id="${runId}"]`);
     await expect(row).toBeVisible();
     const run = await seeded.scripted.drive(runId);

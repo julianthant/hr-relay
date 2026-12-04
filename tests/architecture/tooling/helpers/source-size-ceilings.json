@@ -31,7 +31,7 @@
     "src/dashboard/app/loaded-app.tsx": 1176,
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 889,
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 506,
-    "src/workflow-kit/workflow-definition.ts": 1769,
+    "src/workflow-kit/workflow-definition.ts": 1620,
   "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
     "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2114,
@@ -162,7 +162,6 @@
     "src/models/intake/validate.ts#validateIntakeRows": 218,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
     "src/workflow-kit/workflow-definition.ts#workflowAuthor": 215,
-    "src/workflow-kit/workflow-definition.ts#compileWorkflow": 246,
     "src/workflow-kit/workflow.ts#defineWorkflowDescriptor": 570,
     "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308,
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
