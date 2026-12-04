@@ -37,20 +37,21 @@ export function selectTransactions(database: DatabaseSync, input: unknown) {
   const selection = TransactionHistorySelectionSchema.parse(input);
   const [first, end] = confirmationTimeBounds(selection.from, selection.to);
   const where: string[] = [], params: string[] = [];
-  if (first !== undefined) { where.push("confirmed_at >= ?"); params.push(first); }
-  if (end !== undefined) { where.push("confirmed_at < ?"); params.push(end); }
+  if (first !== undefined) { where.push("confirmed_instant >= julianday(?)"); params.push(first); }
+  if (end !== undefined) { where.push("confirmed_instant < julianday(?)"); params.push(end); }
   if (selection.runId !== undefined) { where.push("run_id = ?"); params.push(selection.runId); }
   if (selection.system !== undefined) { where.push("system = ?"); params.push(selection.system); }
   const rows = database.prepare(`WITH sources AS (
-      SELECT id,run_id,confirmed_at,system,payload_json FROM timeline_events WHERE retention_class='confirmed-operation'
+      SELECT id,run_id,confirmed_at,system,payload_json,julianday(confirmed_at) AS confirmed_instant
+      FROM run_evidence WHERE retention_class='confirmed-operation'
       UNION ALL
       SELECT json_extract(publication_json,'$.timeline.eventId') AS id,run_id,
         json_extract(publication_json,'$.ledger.confirmedAt') AS confirmed_at,system,
-        json_extract(publication_json,'$.timeline') AS payload_json FROM write_intents
+        json_extract(publication_json,'$.timeline') AS payload_json,${ACTIVITY_CONFIRMATION_TIME_SQL} AS confirmed_instant FROM write_intents
       WHERE status='committed' AND NOT EXISTS (
-        SELECT 1 FROM timeline_events WHERE id=json_extract(write_intents.publication_json,'$.timeline.eventId'))
+        SELECT 1 FROM run_evidence WHERE id=json_extract(write_intents.publication_json,'$.timeline.eventId'))
     ) SELECT id,run_id,confirmed_at,system,payload_json FROM sources
-    ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`} ORDER BY confirmed_at,id LIMIT 10001`).all(...params);
+    ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`} ORDER BY confirmed_instant,id LIMIT 10001`).all(...params);
   if (rows.length > 10000) throw new Error("transaction-history-selection-too-broad");
   return rows.map(raw => {
     const row = z.strictObject({ id:z.string(),run_id:z.string(),confirmed_at:z.string(),system:z.string(),payload_json:z.string() }).parse(raw);

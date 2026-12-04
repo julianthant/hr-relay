@@ -42,12 +42,12 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
 
   async function core() {
     return current(() => page.evaluate((r) => {
-      const text = (selector: string): string => {
+      const read = { text(selector: string): string {
         const elements = document.querySelectorAll(selector);
         if (elements.length !== 1) throw new Error("contact display is missing or ambiguous");
         return elements[0]?.textContent?.trim() ?? "";
-      };
-      const field = (key: keyof typeof r.rowFields, index: number): HTMLInputElement | HTMLSelectElement => {
+      },
+      field(key: keyof typeof r.rowFields, index: number): HTMLInputElement | HTMLSelectElement {
         const checkbox = key === "primary" || key === "sameAddressAsEmployee";
         const nodes = document.querySelectorAll(`[id="${r.rowFields[key]}$${String(index)}"]${checkbox ? '[type="checkbox"]' : ""}`);
         const element = nodes[0];
@@ -55,13 +55,13 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
           throw new Error("contact row field is missing or ambiguous");
         }
         return element;
-      };
-      const checked = (key: "primary" | "sameAddressAsEmployee", index: number): boolean => {
-        const element = field(key, index);
+      },
+      checked(key: "primary" | "sameAddressAsEmployee", index: number): boolean {
+        const element = read.field(key, index);
         if (!(element instanceof HTMLInputElement) || element.type !== "checkbox") throw new Error("contact checkbox is unreadable");
         return element.checked;
-      };
-      const counter = text(r.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
+      } };
+      const counter = read.text(r.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
       if (counter?.[1] === undefined) throw new Error("contact row count is unreadable");
       const toggles = [...document.querySelectorAll(r.viewToggle)].filter(node => /^View\s/iu.test(node.textContent?.trim() ?? ""));
       if (toggles.length > 1) throw new Error("contact view state is ambiguous");
@@ -71,21 +71,21 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       const canExpand = toggle instanceof HTMLAnchorElement && toggle.hasAttribute("href")
         && toggle.getAttribute("aria-disabled") !== "true" && toggleText?.toLowerCase() === "view all";
       return {
-        displayedEid: text(r.displayedEid), displayedName: text(r.displayedName),
+        displayedEid: read.text(r.displayedEid), displayedName: read.text(r.displayedName),
         view: canExpand ? "paged" as const : "all" as const,
         totalRows: Number(counter[1]),
         rows: [...document.querySelectorAll(r.names)].map((node) => {
           const index = Number(node.id.slice(node.id.lastIndexOf("$") + 1));
           if (!Number.isSafeInteger(index) || index < 0) throw new Error("contact index is unreadable");
-          const relation = field("relationship", index);
+          const relation = read.field("relationship", index);
           if (!(relation instanceof HTMLSelectElement) || relation.selectedOptions.length !== 1) throw new Error("contact relationship is unreadable");
-          const name = field("name", index).value;
-          const phone = field("phone", index).value;
+          const name = read.field("name", index).value;
+          const phone = read.field("phone", index).value;
           const label = relation.selectedOptions[0]?.label.trim() ?? "";
           return {
             rowIndex: index, name, phone,
             relationship: name.trim() === "" && phone.trim() === "" && label === "(Invalid Value)" ? "" : label,
-            primary: checked("primary", index), sameAddressAsEmployee: checked("sameAddressAsEmployee", index),
+            primary: read.checked("primary", index), sameAddressAsEmployee: read.checked("sameAddressAsEmployee", index),
           };
         }),
       };

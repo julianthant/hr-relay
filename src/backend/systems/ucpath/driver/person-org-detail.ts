@@ -29,17 +29,16 @@ export async function readPersonOrgEmploymentInstances(
         Array.from(row.cells, cell => cell.textContent?.trim() ?? ""));
       const instance = grid.closest(employmentInstance);
       if (instance === null) throw new Error("Person Org assignment grid has no enclosing employment instance");
-      const readDate = (field: keyof typeof employmentDateIds) => {
+      const dates = { startDate: "", terminationDate: "", terminationReason: "" };
+      for (const field of ["startDate", "terminationDate", "terminationReason"] as const) {
         const [value, ...duplicates] = Array.from(instance.querySelectorAll(`[id^="${employmentDateIds[field]}"]`));
         const text = value?.textContent?.trim();
         if (text === undefined || duplicates.length !== 0) {
           throw new Error(`Person Org employment instance requires exactly one ${field} field`);
         }
-        return text === "Active" ? "" : text;
-      };
-      return { cells, dates: {
-        startDate: readDate("startDate"), terminationDate: readDate("terminationDate"), terminationReason: readDate("terminationReason"),
-      } };
+        dates[field] = text === "Active" ? "" : text;
+      }
+      return { cells, dates };
     }), { employmentInstance, employmentDateIds });
   assertCurrent();
   return rows;

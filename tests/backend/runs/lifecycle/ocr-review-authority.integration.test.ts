@@ -225,7 +225,7 @@ it("reads an original-schema produced review and approval after reopening, and r
     const publicationId = deriveStableUuid("timeline-checkpoint-recorded", checkpointRecordKey(checkpoint));
     const publication = f.database.authority.timelineEvents.get(publicationId); assert.ok(publication);
     assert.throws(() => f.database.withAuthorityTransaction(repositories => {
-      repositories.timelineEvents.pruneBefore("2099-01-01");
+      repositories.timelineEvents.pruneLogs({ timelineBefore: "2099-01-01" });
       assert.deepEqual(repositories.timelineEvents.get(publicationId), publication);
       throw new Error("restore-ordinary-gate-evidence");
     }), /restore-ordinary-gate-evidence/u);

@@ -2,19 +2,23 @@ import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract
 import { createChatGptCredentialRepository } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { afterAll, afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { pdf } from "pdf-to-img";
 import * as pdfReader from "pdf-to-img";
 import { createChatGptAccountService } from "../../../../src/backend/accounts/chatgpt-account-service.js";
+import { createCopyAssistantAccess } from "../../../../src/backend/accounts/assistant-api-key-account.js";
 import { createBoundProfileFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { join } from "node:path";
 import { chatGptFixture, completedOcrStream } from "../../../support/helpers/chatgpt-account-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
-import { createChatGptOcrAdapter } from "../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
+import { CHATGPT_OCR_MODEL, createChatGptOcrAdapter } from "../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
+import { createOcrStartReadiness } from "../../../../src/backend/runs/start/ocr-readiness.js";
 import { createProviderClient } from "../../../../src/backend/processing/providers/provider-client.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { extractFormPageTask } from "../../../../src/backend/processing/ocr/tasks/extract-form-page.js";
@@ -57,6 +61,66 @@ function adapterFor(f: Awaited<ReturnType<typeof chatGptFixture>>, body = bytes)
 function request() { return { capability: "ocr.extract" as const, payload: { schemaHash: OCR_EXTRACTION_REQUEST_HASH,
   value: { formType: "oath", sourcePage: 4, page, instruction: buildExtractionInstruction("oath") } } }; }
 function options() { return { signal: new AbortController().signal, requestId: randomUUID(), deadlineMonotonicMs: 120_000 }; }
+
+it("checks and executes copy OCR with the selected API key, and switches back to Subscription", async () => {
+  const f = await chatGptFixture(undefined, profiles.create);
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-ocr-key-"));
+  const key = "synthetic-ocr-bearer-fixture", keyFile = join(directory, "openai-api-key.env");
+  const calls: { path: string | undefined; authenticated: boolean; body: string }[] = [];
+  const server = createServer(async (incoming, response) => {
+    incoming.setEncoding("utf8");
+    let body = "";
+    for await (const chunk of incoming) body += String(chunk);
+    calls.push({ path: incoming.url, authenticated: incoming.headers.authorization === `Bearer ${key}`, body });
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify(incoming.url === "/v1/models" ? { data: [{ id: CHATGPT_OCR_MODEL }] } : {
+      id: "public-ocr-response", model: CHATGPT_OCR_MODEL, status: "completed",
+      output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(submission(f.clock.now().toISOString())) }] }],
+    }));
+  });
+  try {
+    writeFileSync(keyFile, `OPENAI_API_KEY=${key}\n`, { mode: 0o600 });
+    await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
+    const address = server.address();
+    assert.ok(address !== null && typeof address !== "string");
+    const assertCurrent = () => f.admission.assertProfileRuntime();
+    const access = createCopyAssistantAccess("development", assertCurrent, f.service, { keyFile, clock: f.clock, fetch: (url, init) => {
+      const target = new URL(url instanceof Request ? url.url : url);
+      assert.equal(target.origin, "https://api.openai.com");
+      return fetch(`http://127.0.0.1:${address.port}${target.pathname}`, init);
+    } });
+    assert.ok(access);
+    const account = access.ocrAccount(f.service);
+    const readiness = createOcrStartReadiness(account, CHATGPT_OCR_MODEL);
+    const adapter = createChatGptOcrAdapter({ account, assertCurrent, clock: f.clock,
+      model: CHATGPT_OCR_MODEL, artifacts: { open: async () => Readable.from([bytes]) } });
+    assert.equal(readiness.ocrProviderAvailable(), false);
+    await readiness.prepareOcrProvider(options().signal);
+    assert.equal(readiness.ocrProviderAvailable(), true);
+    const extracted = await adapter.invoke(request(), options());
+    assert.equal(extracted.response.state, "produced");
+    assert.equal(extracted.evidence.providerRequestId, "public-ocr-response");
+    assert.deepEqual(calls.map(({ path, authenticated }) => [path, authenticated]), [["/v1/models", true], ["/v1/responses", true]]);
+    assert.match(calls[1]?.body ?? "", /"store":false/u);
+    assert.ok(calls[1]?.body.includes(bytes.toString("base64")));
+    assert.equal(JSON.stringify({ extracted, calls }).includes(key), false);
+    assert.equal(f.calls.length, 0);
+
+    assert.equal(access.set({ mode: "subscription", expectedMode: "api-key" })?.mode, "subscription");
+    assert.equal(readiness.ocrProviderAvailable(), false);
+    await assert.rejects(readiness.prepareOcrProvider(options().signal));
+    assert.equal((await adapter.invoke(request(), options())).response.state, "unavailable");
+    assert.equal(calls.length, 2);
+    await f.connected();
+    f.setSse(completedOcrStream(JSON.stringify(submission(f.clock.now().toISOString()))));
+    assert.equal((await adapter.invoke(request(), options())).response.state, "produced");
+    assert.equal(f.calls.filter(call => call.url.endsWith("/responses")).length, 1);
+  } finally {
+    if (server.listening) await new Promise<void>((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve(); }); });
+    rmSync(directory, { recursive: true, force: true });
+    await f.cleanup();
+  }
+});
 
 for (const [formType, pageKind, control] of [
   ["oath", "oath", "valid"],

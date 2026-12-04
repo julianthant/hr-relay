@@ -3,7 +3,7 @@ import { releaseSeededWriteOwners } from "./timeline-write-fixture.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "./admission-fixture.js";
 import assert from "node:assert/strict";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
-import { readTimelineRecords } from "../../../src/backend/storage/events/timeline-reader.js";
+import { fixtureLogPosition, readFixtureTimeline } from "./storage/captured-logs.js";
 import { ExecutorSpanEventSchema } from "../../../src/backend/logs/span-emitter.js";
 import type { ProtectedInputBinding } from "../../../src/models/write-safety/protected-input.js";
 
@@ -179,9 +179,10 @@ export function recordingEmitter(): RecordingEmitter {
 export function recordingTimelineEmitter(database: AuthorityDatabase, clock: TestClock): RecordingEmitter {
   const repository = database.authority.timelineEvents;
   const after = repository.highWaterMark();
+  const logPosition = fixtureLogPosition(database);
   return {
     emitter: createTimelineEmitter({ repository, clock }),
-    events: () => Object.freeze(readTimelineRecords(repository, after).records.flatMap((record) => {
+    events: () => Object.freeze(readFixtureTimeline(database, after, logPosition).flatMap((record) => {
       if (record.payload.kind !== "span") return [];
       const { pid: _pid, ...event } = record.payload.event;
       return [ExecutorSpanEventSchema.parse(event)];

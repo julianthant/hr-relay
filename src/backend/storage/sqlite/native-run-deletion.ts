@@ -15,7 +15,7 @@ import { type PredecessorRunRecord } from "../../../models/run/record.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorRunRecordFromRow, runRecordFromRow } from "./run-record-row.js";
-import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
 import { commandFromRow, convertPredecessorCommandRowState } from "./command-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorCommandFromRow, predecessorCustodyRunRow } from "./worker-custody-predecessor.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -68,6 +68,8 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   // Below the command-row schema, a command row is read as the image migration 33 gives it.
   // Migrations before 39 delete runs from stores whose timeline still holds debug rows.
   const readTimeline = schemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow;
+  // Run evidence moved to its own table at the log cutover; a predecessor store still keeps it among its timeline rows.
+  const evidenceTable = runEvidenceTable(database);
   const commandRow = (raw: unknown) => schemaVersion < COMMAND_ROW_STATE_SCHEMA_VERSION ? convertPredecessorCommandRowState("commands", raw) : raw;
   const readCommand = (raw: unknown) => (predecessorCustody ? predecessorCommandFromRow : commandFromRow)(commandRow(raw));
   const isHistory = (raw: unknown) => predecessorCustody && isPredecessorWorkerHistory(raw);
@@ -120,7 +122,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   if (!history) for (const raw of database.prepare("SELECT * FROM runs").iterate()) {
     if (!currentCascade.has(z.string().parse(raw.id))) checkRetained(readRun(raw));
   }
-  for (const raw of database.prepare("SELECT * FROM timeline_events").iterate()) {
+  for (const raw of database.prepare(`SELECT * FROM ${evidenceTable}`).iterate()) {
     const event = readTimeline(raw);
     if (event.scope.kind !== "run" || !cascade.has(event.scope.runId)) checkRetained(event);
   }
@@ -167,7 +169,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
     {table:"run_results",key:"id",where:"run_id=?"},
     {table:"run_failures",key:"id",where:"run_id=?"},
     ...(schemaVersion >= RUN_STATE_FACTS_SCHEMA_VERSION ? [{table:"run_state_facts",key:"cursor",where:"run_id=?"} as const] : []),
-    {table:"timeline_events",key:"cursor",where:"run_id=?"},
+    {table:evidenceTable,key:"cursor",where:"run_id=?"},
     {table:"gate_results",key:"id",where:"run_id=?"},
     {table:"run_checkpoints",key:"id",where:"run_id=?"},
     {table:"dryrun_results",key:"id",where:"run_id=?"},
@@ -177,7 +179,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   const candidates = new Map<string, ArtifactRef>();
   const plan = steps.map(step => ({...step,keys:database.prepare(`SELECT * FROM ${step.table} WHERE ${step.where}`).all(runId).map(raw => {
     if (step.table === "runs") readRun(raw);
-    else if (step.table === "timeline_events") readTimeline(raw);
+    else if (step.table === "run_evidence" || step.table === "timeline_events") readTimeline(raw);
     else if (step.table === "run_state_facts") assertRunStateFactOwner(run, runStateFactFromRow(raw));
     else if (step.table === "run_search") runSearchIndexFromRow(raw, run, false);
     else nativeOrdinaryRecordFromRow(step.table, raw, schemaVersion);
@@ -192,7 +194,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   })}));
   const retainedDigests = new Set<string>(), referencesIn = deletionArtifactReferenceMatcher(candidates.values());
   for (const { name: table } of AUTHORITY_TABLE_REGISTRY) {
-    if (table === "deleted_runs" || table === "debug_events" || table === "run_state_facts" || candidates.size === 0) continue;
+    if (table === "deleted_runs" || table === "run_state_facts" || candidates.size === 0) continue;
     const step = steps.find(step => step.table === table);
     const removedKeys = new Set(step === undefined ? [] : [...cascade].flatMap(id => database.prepare(`SELECT ${step.key} AS deletion_key FROM ${step.table} WHERE ${step.where}`).all(id)
       .map(row => z.union([z.string(), z.number()]).parse(row.deletion_key))));
