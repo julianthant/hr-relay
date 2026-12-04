@@ -1,9 +1,10 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, Skeleton, dsIcon } from "../../../ds/ui.js";
+import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, Select, Skeleton, dsIcon } from "../../../ds/ui.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { CHATGPT_USAGE_URL, ChatGptAccountContext, useChatGptAccount, type ChatGptAccountPort } from "./chatgpt-account-model.js";
+import { AssistantAccessModeSchema, type AssistantAccessView } from "../../../../models/dashboard/assistant/shared.js";
+import { ASSISTANT_API_KEY_UNAVAILABLE, CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort } from "./chatgpt-account-model.js";
 
 const FIT = "[&_.ds-result-row-value]:max-w-full [&_.ds-result-row-value]:min-w-0 [&_.ds-result-row-side]:max-w-full";
 
@@ -12,6 +13,9 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
   const contextPort = useContext(ChatGptAccountContext);
   const port = override ?? contextPort;
   const account = useChatGptAccount(port);
+  const access = useAssistantAccess(port);
+  const [accessDraft, setAccessDraft] = useState<AssistantAccessView["mode"]>();
+  const [accessError, setAccessError] = useState(false);
   const [pending, setPending] = useState<"sign-in" | "cancel" | "sign-out">();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
@@ -118,12 +122,26 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
             {(connected && account.state === "connected" || expired && renewalRefused) && <Button variant="secondary" data-destructive disabled={pending !== undefined} loading={pending === "sign-out"} onClick={() => setConfirming(true)}>Disconnect</Button>}
             {!signingIn && !erroring && !renewalRefused && (expired || !held && (!connected || plan === "disabled")) && <Button variant="secondary" disabled={pending !== undefined} loading={pending === "sign-in"} onClick={() => { void perform("sign-in"); }}>{expired ? "Reconnect" : signInExpired ? "Sign in" : "Connect"}</Button>}
           </div>} />;
-  const dialog = <ConfirmDialog open={confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?" description="Assistant and OCR stop until you sign in." confirmLabel="Disconnect" destructive onConfirm={() => { void disconnect(); }} />;
+  const accessRow = access === undefined ? null : <ResultRow label="Assistant access"
+    description={<>{!access.apiKeyAvailable && ASSISTANT_API_KEY_UNAVAILABLE}{accessError && <span role="alert" className="block">Couldn’t confirm the change.</span>}</>}
+    value={<Select aria-label="Assistant access" value={accessDraft ?? access.mode} disabled={accessDraft !== undefined} onChange={event => {
+      const choice = AssistantAccessModeSchema.parse(event.target.value);
+      if (choice === access.mode || accessDraft !== undefined || port.chooseAssistantAccess === undefined) return;
+      setAccessDraft(choice);
+      setAccessError(false);
+      void port.chooseAssistantAccess(choice).catch(() => {
+        if (mounted.current) { setAccessError(true); void port.refresh?.(); }
+      }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
+    }}>
+      <option value="subscription">Subscription</option>
+      <option value="api-key" disabled={!access.apiKeyAvailable}>API key</option>
+    </Select>} />;
+  const dialog = <ConfirmDialog open={confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?" description={access?.mode === "api-key" ? "OCR stops until you sign in." : "Assistant and OCR stop until you sign in."} confirmLabel="Disconnect" destructive onConfirm={() => { void disconnect(); }} />;
   const content = <>
     <div ref={region} data-settings-path="chatgpt.account" onFocusCapture={event => { if (event.target instanceof HTMLElement) actionFocus.current = event.target; }}>
-      {grouped ? row : <FormGroup label="ChatGPT">{row}</FormGroup>}
+      {grouped ? <>{accessRow}{row}</> : <FormGroup label="ChatGPT">{accessRow}{row}</FormGroup>}
     </div>
     {dialog}
   </>;
-  return grouped ? content : <BodySection title="ChatGPT" description="Account the assistant signs in with.">{content}</BodySection>;
+  return grouped ? content : <BodySection title="ChatGPT" description={access === undefined ? "Account the assistant signs in with." : undefined}>{content}</BodySection>;
 }

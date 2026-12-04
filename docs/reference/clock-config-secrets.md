@@ -222,6 +222,12 @@ mismatch, not a requirement on every ordinary save.
 
 ### Assistant model choice
 
+On development and staging copies, **Settings › ChatGPT › Assistant access** saves Subscription or
+API key for the active profile. The dashboard reads `OPENAI_API_KEY` once at startup from the
+operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
+Restart the copy after adding or rotating the key. Relay stores only the access choice and keeps
+the key in dashboard process memory. Production and OCR use the ChatGPT account service.
+
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a
 history-free absence resolves the canonical default model and effort at revision zero. Missing,

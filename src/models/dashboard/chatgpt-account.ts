@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
+import { AssistantAccessViewSchema } from "./assistant/shared.js";
 
 export const ChatGptAccountCodeSchema = ErrorCatalogCodeSchema.refine(code => code.startsWith("CHATGPT_"));
 const FailureSchema = z.strictObject({ code: ChatGptAccountCodeSchema, message: z.string() })
@@ -65,6 +66,7 @@ export const ChatGptUsageStatusSchema = z.discriminatedUnion("state", [
 ]);
 export const ChatGptAccountStatusSchema = z.strictObject({
   account: ChatGptAccountViewSchema, connection: ChatGptConnectionStatusSchema, usage: ChatGptUsageStatusSchema,
+  assistantAccess: AssistantAccessViewSchema.optional(),
   /** Model evidence from a check that asked for OCR readiness. */
   ocrModelAvailable: z.boolean().optional(),
 });
