@@ -22,10 +22,15 @@
         "src/backend/storage/admission/installation/installation-types.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
         "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/machine-registry.ts",
+        "src/backend/storage/admission/installation/profile-account-deletion.ts",
         "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts",
         "src/backend/storage/admission/installation/profile-registry-evidence.ts",
         "src/backend/storage/admission/installation/profile-registry-proof.ts",
         "src/backend/storage/admission/installation/registry-file-witness.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts",
         "src/backend/storage/admission/installation/root-ownership.ts"
       ],
       "frozenImports": []
@@ -63,10 +68,15 @@
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
         "src/backend/storage/admission/installation/locator-records.ts",
+        "src/backend/storage/admission/installation/machine-registry.ts",
+        "src/backend/storage/admission/installation/profile-account-deletion.ts",
         "src/backend/storage/admission/installation/profile-control-formats.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts",
         "src/backend/storage/admission/installation/profile-registry-evidence.ts",
         "src/backend/storage/admission/installation/profile-registry-proof.ts",
         "src/backend/storage/admission/installation/registry-file-witness.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts",
         "src/backend/storage/admission/installation/root-ownership.ts"
       ],
       "frozenImports": []
@@ -77,7 +87,8 @@
       "private": ["src/backend/storage/admission/installation/control-upgrade-files.ts"],
       "privateImporters": [
         "src/backend/storage/admission/installation.ts",
-        "src/backend/storage/admission/installation/control-upgrade-source.ts"
+        "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts"
       ],
       "frozenImports": []
     },
@@ -115,7 +126,10 @@
         "src/backend/storage/admission/installation/authority-restore-lease.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
-        "src/backend/storage/admission/installation/profile-registry-proof.ts"
+        "src/backend/storage/admission/installation/profile-account-deletion.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-registry-proof.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts"
       ],
       "frozenImports": []
     },
@@ -141,10 +155,32 @@
         "src/backend/storage/admission/installation/control-upgrade-source.ts",
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/lease-custody.ts",
+        "src/backend/storage/admission/installation/machine-registry.ts",
+        "src/backend/storage/admission/installation/profile-account-deletion.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts",
         "src/backend/storage/admission/installation/profile-registry-evidence.ts",
         "src/backend/storage/admission/installation/profile-registry-proof.ts",
-        "src/backend/storage/admission/installation/registry-file-witness.ts"
+        "src/backend/storage/admission/installation/registry-file-witness.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/machine-registry.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-account-deletion.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
       "frozenImports": []
     },
     {
@@ -157,8 +193,25 @@
         "src/backend/storage/admission/installation/authority-restore-lease.ts",
         "src/backend/storage/admission/installation/control-upgrade-receipt.ts",
         "src/backend/storage/admission/installation/control-upgrade-source.ts",
-        "src/backend/storage/admission/installation/profile-registry-evidence.ts"
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts",
+        "src/backend/storage/admission/installation/profile-registry-evidence.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-draft.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/profile-onboarding-finish.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation.ts"],
       "frozenImports": []
     },
     {
@@ -169,8 +222,13 @@
         "src/backend/storage/admission/installation.ts",
         "src/backend/storage/admission/installation/authority-restore-lease.ts",
         "src/backend/storage/admission/installation/control-upgrade-source.ts",
+        "src/backend/storage/admission/installation/machine-registry.ts",
+        "src/backend/storage/admission/installation/profile-account-deletion.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts",
         "src/backend/storage/admission/installation/profile-registry-proof.ts",
-        "src/backend/storage/admission/installation/registry-file-witness.ts"
+        "src/backend/storage/admission/installation/registry-file-witness.ts",
+        "src/backend/storage/admission/installation/registry-publication.ts"
       ],
       "frozenImports": []
     },
@@ -178,7 +236,10 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/installation/profile-registry-proof.ts"],
-      "privateImporters": ["src/backend/storage/admission/installation.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/profile-account-deletion.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -189,6 +250,17 @@
         "src/backend/storage/admission/installation.ts",
         "src/backend/storage/admission/installation/control-upgrade-files.ts",
         "src/backend/storage/admission/installation/profile-registry-proof.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/installation/registry-publication.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation/profile-draft.ts",
+        "src/backend/storage/admission/installation/profile-onboarding-finish.ts"
       ],
       "frozenImports": []
     },

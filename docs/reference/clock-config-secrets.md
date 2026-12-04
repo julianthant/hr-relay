@@ -559,10 +559,12 @@ serving it. It verifies an existing native database read-only; initial authority
 path-bound initialization capability while adoption remains pending. An established installation
 with a missing database does not become fresh merely because owner markers survive.
 
-The controller publishes machine registry and profile-operation changes synchronously through their
-atomic files and journals. Worker machine-control admission is read-only: it checks current locator,
-registry continuity, operations and erasure evidence, and refuses pending publication that needs
-controller repair. Browser factory, login, and driver operations recheck their required `assertCurrent`
+The controller's private `registry-publication.ts` publishes registry and profile operations
+synchronously through their atomic files and journals. `machine-registry.ts` routes replay and
+supplies the operation-bound nonrecovering reads. Onboarding Finish, incomplete drafts, and
+account deletion have dedicated owners in the same installation folder. Worker machine-control
+admission is read-only: it checks current locator, registry continuity, operations and erasure
+evidence, and refuses pending publication that needs controller repair. Browser factory, login, and driver operations recheck their required `assertCurrent`
 callback around actions, awaits, and results. Session close and capture restoration can still use their
 owned resources after revocation. Releasing a parent admission revokes its derived profile children.
 
