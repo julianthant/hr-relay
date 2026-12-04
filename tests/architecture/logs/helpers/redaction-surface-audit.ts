@@ -47,25 +47,13 @@ import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { decidableLeaves } from "./redaction-surface-audit/schema-leaves.js";
 import { SurfaceLeafOriginSchema, type LeafOrigin, type RedactionSurface, type SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";
 
-export { auditSurfaceOrigins, originRule } from "./redaction-surface-audit/origin-audit.js";
-export {
-  auditRedactedProducers, redactedProducerSites, REDACTED_NAME_WAIVERS, RedactedNameWaiverSchema,
-  RedactedProducerSiteSchema, type RedactedNameWaiver, type RedactedProducerSite,
-} from "./redaction-surface-audit/redacted-name-audit.js";
-export { decidableLeaves, surfaceLeaves, SurfaceLeafKindSchema, type SurfaceLeaf, type SurfaceLeafKind } from "./redaction-surface-audit/schema-leaves.js";
-export { LeafOriginSchema, SurfaceEgressSchema, SurfaceLeafOriginSchema, type LeafOrigin, type RedactionSurface, type SurfaceEgress, type SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";
-export {
-  ALL_CANARY_NAMES, canariesIn, REDACTION_CANARIES, UNIVERSAL_CANARY_NAMES, type CanaryName,
-} from "./redaction-surface-audit/redaction-canaries.js";
-export {
-  auditD331ServedLeafDispositions, D331_SERVED_LEAF_DISPOSITIONS, D331ServedLeafDispositionSchema,
-  D331ServedSurfaceSchema, D331ServedValueClassSchema,
-  type D331ServedLeafDisposition, type D331ServedSurface, type D331ServedValueClass,
-} from "./redaction-surface-audit/served-settings-audit.js";
-export {
-  EXTRA_SURFACE_MODULES, scannedSurfaceModules, SURFACE_MODULE_DISPOSITIONS, SURFACE_MODULE_ROOTS,
-  SurfaceModuleDispositionSchema, type SurfaceModuleDisposition,
-} from "./redaction-surface-audit/surface-module-inventory.js";
+export { auditSurfaceOrigins } from "./redaction-surface-audit/origin-audit.js";
+export { auditRedactedProducers, redactedProducerSites, REDACTED_NAME_WAIVERS } from "./redaction-surface-audit/redacted-name-audit.js";
+export { decidableLeaves, surfaceLeaves } from "./redaction-surface-audit/schema-leaves.js";
+export type { RedactionSurface, SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";
+export { ALL_CANARY_NAMES, canariesIn, REDACTION_CANARIES, UNIVERSAL_CANARY_NAMES } from "./redaction-surface-audit/redaction-canaries.js";
+export { auditD331ServedLeafDispositions, D331_SERVED_LEAF_DISPOSITIONS } from "./redaction-surface-audit/served-settings-audit.js";
+export { scannedSurfaceModules, SURFACE_MODULE_DISPOSITIONS } from "./redaction-surface-audit/surface-module-inventory.js";
 
 export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   { id: "durable/editable-workbook", egress: "durable-authority", module: "src/models/dashboard/workbooks.ts", schema: EditableWorkbookSchema },

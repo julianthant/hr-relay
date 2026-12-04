@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const SurfaceEgressSchema = z.enum([
+const SurfaceEgressSchema = z.enum([
   /** Served over the loopback dashboard to the one authorized operator. */
   "operator-loopback",
   /** A row in the authority database, re-served and retained. */
@@ -14,7 +14,7 @@ export const SurfaceEgressSchema = z.enum([
 ]);
 export type SurfaceEgress = z.infer<typeof SurfaceEgressSchema>;
 
-export const LeafOriginSchema = z.enum([
+const LeafOriginSchema = z.enum([
   "repository-authored",
   "operator-authored",
   "declared-redacted",
