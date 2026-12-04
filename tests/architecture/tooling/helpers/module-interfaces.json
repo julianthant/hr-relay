@@ -56,7 +56,25 @@
     {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
-      "private": ["src/backend/runtime/writes/write-sequencer/write-commit.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/**"],
+      "privateImporters": [
+        "src/backend/runtime/writes/idempotency-probe.ts",
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+        "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": [
+        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
+        "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
+      ],
       "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []
     },
@@ -64,7 +82,11 @@
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"],
-      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
+        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -73,7 +95,21 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-failure.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-sequencer-ports.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/idempotency-probe.ts",
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+        "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
       "frozenImports": []
     },
@@ -85,7 +121,8 @@
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/recovery-activity.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
-        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"
+        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
       "frozenImports": []
     },
@@ -96,7 +133,8 @@
       "privateImporters": [
         "src/backend/runtime/writes/recovery-activity.ts",
         "src/backend/runtime/writes/write-recovery.ts",
-        "src/backend/runtime/writes/write-sequencer.ts"
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts"
       ],
       "frozenImports": []
     },
