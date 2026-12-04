@@ -1598,12 +1598,12 @@ export class RuntimeAdmission {
   async verifiedReadOnlyCopyAsync(path: string, expectedSha256: string): Promise<RuntimeAdmission> {
     if (this.#pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
     const copy = await this.withDashboardReadProof(() => this.#prepareCopyAdmission(path, expectedSha256));
-    const witness = await this.withDashboardReadProof(copy.readWitness);
-    return this.withDashboardReadProof(() => copy.issue(() => copy.verifyBytes(witness)));
+    const assertHeld = await this.withDashboardReadProof(copy.verifyAsync);
+    return this.withDashboardReadProof(() => copy.issue(assertHeld));
   }
   #verifiedReadOnlyCopy(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>): RuntimeAdmission {
     const copy = this.#prepareCopyAdmission(path, expectedSha256, snapshot);
-    return copy.issue(copy.verifyBytes);
+    return copy.issue(copy.verifySync);
   }
   #prepareCopyAdmission(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
     this.assertReadable();

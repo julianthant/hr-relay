@@ -84,7 +84,7 @@ export function prepareVerifiedReadOnlyCopy(
     } catch (error) { primary = { error }; }
     close(descriptor, descriptorIdentity, primary);
   };
-  const readWitness = async () => {
+  const verifyAsync = async () => {
     const file = observe();
     const descriptor = openSync(canonical, openFlags);
     let descriptorIdentity = file, witness: Stats | BigIntStats | undefined;
@@ -103,7 +103,7 @@ export function prepareVerifiedReadOnlyCopy(
     } catch (error) { primary = { error }; }
     close(descriptor, descriptorIdentity, primary);
     if (witness === undefined) throw new Error("runtime-admission: inspected copy digest unproved");
-    return witness;
+    return () => verifyBytes(witness);
   };
-  return { verifyBytes, readWitness };
+  return { verifySync: () => verifyBytes(), verifyAsync };
 }
