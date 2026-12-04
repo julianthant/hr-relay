@@ -53,10 +53,10 @@ it('lists the row menu with Pin or Unpin first and no tag items', async () => {
 
 it('opens spreadsheets from the library without offering named versions', async () => {
   await render();
-  assert.equal(host.querySelector('button[aria-label^="Versions"]'), null);
-  assert.equal(byText('.sv2-head > div', 'Version'), undefined);
+  assert.ok(host.querySelector('button[aria-label^="Versions"]') === null);
+  assert.ok(byText('.sv2-head > div', 'Version') === undefined);
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
-  assert.equal(host.querySelector('button[aria-label^="Versions"]'), null);
+  assert.ok(host.querySelector('button[aria-label^="Versions"]') === null);
   await openMenu('Keys.xlsx');
   assert.deepEqual(items(), ['Pin', 'Link to SharePoint…', 'Clone', 'Rename', 'Delete']);
 });

@@ -20,7 +20,7 @@ it("shows the spreadsheet name and keeps worksheet selection and removal availab
     worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }],
     picked: ["first"], mode: "one", busy: false, worksheetsReady: true, onWorksheets, onRemove }))));
   assert.match(host.textContent ?? "", /Roster/u);
-  assert.equal(host.querySelector('button[aria-label="Roster version"]'), null);
+  assert.ok(host.querySelector('button[aria-label="Roster version"]') === null);
   const worksheet = host.querySelector<HTMLButtonElement>('button[aria-label="Roster worksheet, First"]');
   assert.ok(worksheet);
   await act(async () => worksheet.click());
