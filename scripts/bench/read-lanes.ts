@@ -1,10 +1,8 @@
 import { execFileSync, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -13,10 +11,9 @@ import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closu
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
-import { sanitizeDebugText } from "../../src/rules/redaction/redaction.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { bindG4LogPush, createG4LogProbe, G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
-import { withG4WorkerDiagnostics } from "./read-lanes-worker-diagnostics.js";
+import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
+import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
 
 /** G2: each shape passes on its own when every run is ready within this time and adds at most this RSS. */
 const READY_LIMIT_MS = 5_000;
@@ -108,13 +105,6 @@ const G4_TIMEOUT_MS = 30_000;
 const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20 };
 const G4_LOG_PUSH_LIMITS = { deliveryMs: 500, publishMaxMs: 20 };
 const G4_COMPANIONS = ["search", "calendar", "settings", "sse"] as const;
-const G4ProbeSchema = z.strictObject({
-  stallMs: z.number().nonnegative(),
-  stallSamples: z.int().positive(),
-  scans: z.array(z.strictObject({ start: z.number(), end: z.number(), cached: z.boolean() })),
-  scanFailures: z.int().nonnegative(),
-  logPush: z.strictObject({ notes: z.int().positive(), publishMaxMs: z.number().nonnegative() }).optional(),
-});
 const G2EvidenceSchema = z.object({
   gate: z.literal("G2"),
   commit: z.string().regex(/^[a-f0-9]{40}$/u),
@@ -134,8 +124,6 @@ export function admitG2Evidence(input: unknown, commit: string, profile: CopyPro
   return evidence;
 }
 
-const g4Probe = Symbol.for("relay.read-lanes.g4");
-type G4Probe = z.infer<typeof G4ProbeSchema>;
 type Span = Readonly<{ start: number; end: number }>;
 const elapsed = (span: Span) => span.end - span.start;
 const overlaps = (left: Span, right: Span) => Math.max(left.start, right.start) < Math.min(left.end, right.end);
@@ -143,96 +131,6 @@ const percentile = (values: readonly number[], fraction: number) => {
   if (values.length === 0) throw new Error("read-lanes-g4-no-samples");
   return [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
 };
-
-function withG4Routes(shape: Shape, logPush: boolean) {
-  const target = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
-  const cli = new URL("../../src/cli.ts", import.meta.url).href;
-  const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
-  const workerProcess = new URL("worker-process.ts", wiring).href;
-  const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
-  const logHooks = new Map<string, (source: string) => string>(logPush ? [
-    [wiring, source => bindG4LogPush(source, probe)],
-    [workerProcess, withG4WorkerDiagnostics],
-  ] : []);
-  return registerHooks({ load(url, context, next) {
-    const loaded = next(url, context);
-    const instrument = logHooks.get(url);
-    if (url !== target && url !== cli && instrument === undefined) return loaded;
-    if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-loader-source-refused");
-    const source = loaded.source;
-    if (instrument !== undefined) return { ...loaded, source: instrument(source) };
-    if (url === cli) {
-      // Finish the clone's normal quit backup with its own lifecycle lock, before the harness deletes it.
-      const backup = /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u;
-      const backupImport = /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u;
-      if (source.split(backup).length !== 2 || source.split(backupImport).length !== 2) throw new Error("read-lanes-g4-shutdown-seam-changed");
-      return { ...loaded, source: source.replace(backupImport, "import { backupRegisteredPeopleAtCleanShutdown")
-        .replace(backup, "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };
-    }
-    const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
-    if (source.split(route).length !== 2) throw new Error("read-lanes-bench-route-seam-changed");
-    const routed = shape === "A" ? source : source.replace(route, `input.lanes ?? ${JSON.stringify(LANES[shape])}`);
-    const notify = "else lane.held.push(request);";
-    const key = /key:\s*canonicalJsonStringify\(\{\s*lane:\s*lane\.name,\s*read:\s*registered\.id,\s*args:\s*parsed\s*\}\)/u;
-    if (routed.split(notify).length !== 2 || routed.split(key).length !== 2) {
-      throw new Error("read-lanes-g4-probe-seam-changed");
-    }
-    return { ...loaded, source: routed
-      .replace(notify, `${notify}\nif (registered.name === "notification-source-scan") ${probe}?.observe(request.settle.promise);`)
-      .replace(key, found => `${found} + (registered.name === "notification-source-scan" ? ${probe}?.scanKey() ?? "" : "")`) };
-  } });
-}
-
-async function serveG4(shape: Shape, workspace: string, logPush: boolean) {
-  if (process.send === undefined) throw new Error("read-lanes-g4-ipc-required");
-  const { Entry } = await import("@napi-rs/keyring");
-  const refuse = (): never => { throw new Error("read-lanes-g4-keychain-write-refused"); };
-  Entry.prototype.setPassword = refuse;
-  Entry.prototype.deletePassword = refuse;
-  const histogram = monitorEventLoopDelay({ resolution: 1 });
-  let scans: G4Probe["scans"] = [], scanFailures = 0, measuring = false, scanNumber = 0;
-  const { emit, result, ...logProbe } = createG4LogProbe(() => measuring && logPush);
-  Object.defineProperty(globalThis, g4Probe, { configurable: true, value: {
-    ...logProbe,
-    // The real poll drives a full scan during contention while baseline polls keep their normal cache key.
-    scanKey: () => measuring ? `:g4:${String(++scanNumber)}` : "",
-    observe(reply: Promise<{ cached: boolean }>) {
-      if (!measuring) return;
-      const start = systemClock.nowMs();
-      void reply.then(({ cached }) => scans.push({ start, end: systemClock.nowMs(), cached }), () => { scanFailures++; });
-    },
-  } });
-  const hook = withG4Routes(shape, logPush);
-  process.on("message", (message: unknown) => {
-    if (message === "g4-start") {
-      scans = []; scanFailures = 0; measuring = true;
-      histogram.reset(); histogram.enable();
-      process.send?.({ type: "g4-started" });
-    } else if (message === "g4-finish") {
-      measuring = false;
-      histogram.disable();
-      process.send?.({ type: "g4-finished", metrics: { stallMs: histogram.max / 1e6, stallSamples: histogram.count, scans, scanFailures, logPush: result() } });
-    } else if (typeof message === "object" && message !== null && "type" in message && message.type === "g4-log-push") {
-      void emit(message).then(reply => { process.send?.(reply); });
-    }
-  });
-  process.channel?.unref();
-  try {
-    const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
-    if (applicationDataWorkspace() !== workspace) throw new Error("read-lanes-g4-clone-binding-unproved");
-    const { runSecureEnvironmentEntrypoint } = await import("../dev/secure-env-bootstrap.js");
-    await runSecureEnvironmentEntrypoint(["cli", "dashboard", "--prod"]);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    writeSync(process.stderr.fd, `G4 backend failed: ${sanitizeDebugText(message)}\n`);
-    throw error;
-  } finally {
-    histogram.disable();
-    hook.deregister();
-    Reflect.deleteProperty(globalThis, g4Probe);
-    if (process.connected) process.disconnect?.();
-  }
-}
 
 async function admitG4Copy(profile: CopyProfile, workspace: string) {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }, { AuthorityDatabase },
@@ -718,7 +616,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
     if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-fresh-copy-required");
-    await serveG4(ShapeSchema.parse(g4Backend), clonedWorkspace, values["g4-log-push-backend"] === true);
+    await serveG4(LANES[ShapeSchema.parse(g4Backend)], clonedWorkspace, values["g4-log-push-backend"] === true);
   } else {
     const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
     const workspace = applicationDataWorkspace(undefined, profile);

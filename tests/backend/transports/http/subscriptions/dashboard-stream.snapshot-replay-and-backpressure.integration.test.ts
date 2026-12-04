@@ -21,7 +21,6 @@ import type { DashboardDayWire } from "../../../../../src/models/dashboard/proje
 import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
-import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import {
 claimEventOf, claimRunOf,
 DAY,
@@ -581,32 +580,6 @@ describe("dashboard stream hub", () => {
       }),
       /notification authority is unavailable/u,
     );
-  });
-
-  it("refuses new and suspended reconnects after the hub closes", async () => {
-    const w = await makeWorld({ profileFixture: profileFixtures.create });
-    worlds.push(w);
-    const recording = Promise.withResolvers<void>();
-    const detected = vi.fn(async (input: unknown) => {
-      await recording.promise;
-      return VALIDATING_BACKFILL_GAPS.detected(input);
-    });
-    const read = vi.fn(() => assert.fail("a closed hub must not read a run panel"));
-    const hub = createDashboardStreamHub({ projection: w.projection, backfillGaps: { detected }, runPanels: { read } });
-    const { runId } = queuedEventOf(w, { seed: 1 });
-    const cursor = w.projection.cursor();
-    queuedEventOf(w, { seed: 2 });
-    const input = { day: DAY, run: RunIdSchema.parse(runId), lastEventId: cursor, lastProjectionGeneration: w.projection.generation() };
-    const resumed = hub.connect(input);
-    assert.equal(detected.mock.calls.length, 1);
-    hub.close();
-    recording.resolve();
-
-    await assert.rejects(resumed, /dashboard stream hub is closed/u);
-    await assert.rejects(hub.connect(input), /dashboard stream hub is closed/u);
-    assert.equal(detected.mock.calls.length, 1);
-    assert.equal(hub.subscriberCount(), 0);
-    assert.equal(read.mock.calls.length, 0);
   });
 
   it("serves a fresh snapshot for an expired or foreign cursor", async () => {

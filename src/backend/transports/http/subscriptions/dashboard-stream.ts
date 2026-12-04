@@ -200,9 +200,7 @@ export class DashboardStreamHub {
   }
 
   #health(state: "live" | "degraded"): OutboxEntry {
-    const envelope = DashboardStreamEnvelopeSchema.parse({ type: "health", state });
-    if (envelope.type !== "health") throw new Error("dashboard stream health parsed as another envelope");
-    return { kind: "ready", envelope };
+    return { kind: "ready", envelope: { type: "health", state } };
   }
 
   #unstamped(input: Omit<UnstampedChange, "type" | "topic">): UnstampedChange {
