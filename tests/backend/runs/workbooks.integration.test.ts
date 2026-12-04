@@ -357,6 +357,14 @@ it("executes the registered workbook task through its real provider using the ca
   expect(f.library.read(f.id)).toEqual(beforeNext);
 });
 
+it("refuses a run write when the spreadsheet moved past the captured revision", async () => {
+  const f = await fixture(), run = f.running(f.start());
+  f.edit(workbook => { workbook.sheets[0].rows[1].cells[1].value = "Saved after capture"; });
+  const moved = f.library.read(f.id);
+  expect(f.runs.write(run, patch)).toMatchObject({ state: "resolve-required", reason: "version-conflict" });
+  expect(f.library.read(f.id)).toEqual(moved);
+});
+
 it("refuses an ambiguous reference without an authenticated row choice", async () => {
   const f = await fixture(true), run = f.running(f.start()), before = f.library.read(f.id);
   expect(() => f.runs.write(run, patch)).toThrow(expect.objectContaining({ code: "WORKBOOK_INVALID" }));
