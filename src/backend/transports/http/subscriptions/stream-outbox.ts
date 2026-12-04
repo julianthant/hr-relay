@@ -160,6 +160,8 @@ export class StreamOutbox {
   #handedBasis: QueuePatchBasis | undefined;
   #handedRunPanel = false;
   readonly #handedSyncRows = new Map<SyncRowModel, StreamRow>();
+  /** Leading outbox entries a resume replays: they wait for demand outside the live bound. */
+  #held = 0;
   /** Settles when a handoff's first snapshot is framed or its place is released. */
   framed?: PromiseWithResolvers<void>;
 
@@ -170,31 +172,25 @@ export class StreamOutbox {
     this.#handedCursor = deps.currentCursor();
   }
 
-  get isOpen(): boolean {
-    return this.#phase.state === "open";
-  }
+  get isOpen(): boolean { return this.#phase.state === "open"; }
+  get isClosed(): boolean { return this.#phase.state === "closed"; }
 
-  get isClosed(): boolean {
-    return this.#phase.state === "closed";
-  }
-
-  get entries(): readonly OutboxEntry[] | undefined {
-    return this.#phase.state === "open" ? this.#phase.outbox : undefined;
-  }
+  get entries(): readonly OutboxEntry[] | undefined { return this.#phase.state === "open" ? this.#phase.outbox : undefined; }
 
   /** Seeds the initial handoff with the baseline the reconnecting client already holds. */
   replay(cursor: ProjectionCursor, entries: readonly OutboxEntry[]): void {
     this.#handedCursor = cursor;
     this.#phase = { state: "open", outbox: entries };
+    this.#held = entries.length;
   }
 
-  /** Ready handoff envelopes are sent before live demand begins. */
+  /** Up to `maxPending` ready handoff envelopes are sent before live demand begins. */
   drainInitial(initial: DashboardStreamEnvelope[]): void {
     const phase = this.#phase;
     if (phase.state !== "open") return;
     let ready = 0;
     for (const entry of phase.outbox) {
-      if (!entryReady(entry)) break;
+      if (ready === this.#deps.maxPending || !entryReady(entry)) break;
       initial.push(this.#handOut(entry));
       ready += 1;
     }
@@ -216,6 +212,7 @@ export class StreamOutbox {
     if (entries === undefined) return;
     this.release(entries);
     if (envelope.reason === "generation-changed") this.#handedRunPanel = false;
+    this.#held = 0;
     this.replace([]);
     this.push({ kind: "ready", envelope });
   }
@@ -252,6 +249,7 @@ export class StreamOutbox {
 
   /** Stamps an entry with this connection's `after` and its rows at handout and records what the connection now holds. */
   #handOut(entry: OutboxEntry): DashboardStreamEnvelope {
+    if (this.#held > 0) this.#held -= 1;
     if (entry.kind === "ready") {
       if (entry.envelope.type === "reset-required") {
         this.#handedSyncRows.clear();
@@ -340,9 +338,10 @@ export class StreamOutbox {
         // Notes leave the day cursor alone and can pass an unfinished full panel read after the initial panel.
         const waitAt = this.#handedRunPanel && entry.kind === "ready" && entry.envelope.type === "run-notes"
           ? phase.outbox.findIndex(queued => !entryReady(queued)) : -1;
+        if (waitAt !== -1 && waitAt < this.#held) this.#held += 1;
         const outbox = waitAt === -1 ? [...phase.outbox, entry]
           : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
-        if (outbox.length > this.#deps.maxPending) {
+        if (outbox.length - this.#held > this.#deps.maxPending) {
           this.#overflow(phase, outbox);
           return;
         }
@@ -363,6 +362,7 @@ export class StreamOutbox {
     this.#handedSyncRows.clear();
     this.#handedBasis = undefined;
     this.#handedRunPanel = false;
+    this.#held = 0;
     if (phase.waiter === undefined) {
       this.#phase = { state: "reset-pending" };
       return;
