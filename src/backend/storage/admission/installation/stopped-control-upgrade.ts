@@ -154,8 +154,8 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
     },
     recordProfileInventory: inventory.recordProfileInventory,
     run(plan: boolean) {
-      return runControlUpgrade({ ...ports, inventory, readRegistry, invalidateRetainedEvidence: retainedEvidence.invalidate }, this, plan);
+      return runControlUpgrade({ ...ports, inventory, readRegistry, invalidateRetainedEvidence: () => retainedEvidence.invalidate() }, this, plan);
     },
-    release() { releaseUpgrade(upgrade, inventory, retainedEvidence.release); },
+    release() { releaseUpgrade(upgrade, inventory, () => retainedEvidence.release()); },
   });
 }

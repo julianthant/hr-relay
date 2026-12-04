@@ -99,8 +99,8 @@ function planBrowserInventory(ports: BrowserPlanPorts, prior: Prior, claims: rea
   publishBrowserInventory(ports, prior, browsers);
 }
 
-export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPorts, receiver: BrowserPlanReceiver, plan: boolean, createProbe: BrowserProfileProbeFactory): Promise<void> {
-  const { held, validateControl, controlEvidence, intentPath, controlPath, registryPath, lease, restore } = ports;
+function readBrowserPreparation({ held, validateControl, controlEvidence, intentPath, controlPath, registryPath }: BrowserPlanPorts,
+  receiver: BrowserPlanReceiver, plan: boolean) {
   held();
   if (receiver.machineControlCurrent() && !receiver.upgradeIntentPresent()) return;
   assertMaintenanceCustodyAvailable("schema-upgrade");
@@ -114,6 +114,14 @@ export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPo
   const priorDocument = pending?.priorDocument ?? readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema);
   const sourceEvidence = controlEvidence(prior, priorDocument, pending?.credentials, pending?.browsers);
   const claims = priorDocument.profiles.map(profile => receiver.profileInventory(profile.profileId));
+  return { pending, prior, priorDocument, sourceEvidence, claims };
+}
+
+export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPorts, receiver: BrowserPlanReceiver, plan: boolean, createProbe: BrowserProfileProbeFactory): Promise<void> {
+  const { lease, restore } = ports;
+  const prepared = readBrowserPreparation(ports, receiver, plan);
+  if (prepared === undefined) return;
+  const { pending, prior, priorDocument, sourceEvidence, claims } = prepared;
   const { assertStoppedCredentialSourceFormat } = await import("../../configuration/credential-conversion.js");
   const { RuntimeAdmission } = await import("../admission.js");
   const admissions = claims.map(claim => RuntimeAdmission.forStoppedControlInventory(claim));
