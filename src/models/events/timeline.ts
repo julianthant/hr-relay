@@ -255,11 +255,8 @@ export class TimelineDiagnosticBudgetError extends Error {
 }
 
 /** A log row has no `state.db` copy: the log writer commits it after the call returns. */
-export const TimelineAppendResultSchema = z.union([
-  z.strictObject({ state: z.enum(["inserted", "existing"]), record: TimelineEventRecordSchema }).readonly(),
-  z.strictObject({ state: z.literal("queued") }).readonly(),
-]);
-export type TimelineAppendResult = z.infer<typeof TimelineAppendResultSchema>;
+type TimelineAppendResult = Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }>
+  | Readonly<{ state: "queued" }>;
 
 /** Run evidence in `state.db`; appends of other kinds go to the log files. */
 export interface TimelineRepository {

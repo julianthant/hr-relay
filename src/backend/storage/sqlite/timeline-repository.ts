@@ -94,12 +94,12 @@ export function debugEventFromRow(raw: unknown): TimelineEventRecord {
 }
 
 /** Kinds that decide run or step state stay in `state.db` as run evidence; every other kind is a log row only. */
-export const RUN_EVIDENCE_PAYLOAD_KINDS = [
+const RUN_EVIDENCE_PAYLOAD_KINDS = [
   "operation-confirmed", "recovery-activity-started", "recovery-activity-ended", "checkpoint-recorded", "checkpoint-replayed",
   "write-parked", "workbook-write-recorded", "workbook-reference-row-selected", "failure-resolution",
 ] as const;
-export const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
-export const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
+const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
+const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
 /** A row of run evidence, as SQL over a timeline row's columns: the evidence kinds, and the run's own span end (one per attempt). */
 /** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
