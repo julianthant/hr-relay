@@ -1,7 +1,41 @@
 /** Shell smoke: every sidebar destination, the collapsed sidebar, search, notifications and browser history on the seeded backend. */
-import type { Page, Request } from "@playwright/test";
+import { test as browserTest, type Page, type Request } from "@playwright/test";
 import { DATA_PAGE_LABELS, DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { expect, SEEDED_PREFERENCE_WRITE, test, watchPageDiagnostics } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+
+browserTest("navigating away from a pending read produces no page diagnostic", async ({ page }) => {
+  const seen = watchPageDiagnostics(page);
+  const origin = "http://smoke.test";
+  const readUrl = `${origin}/pending-read`;
+  await page.route(`${origin}/page-*`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
+  // Leave the read pending so replacing the document has to cancel it.
+  await page.route(readUrl, () => undefined);
+  await page.goto(`${origin}/page-before`);
+  const started = page.waitForRequest(readUrl);
+  const failed = page.waitForEvent("requestfailed", request => request.url() === readUrl);
+  await page.evaluate(url => { void fetch(url).catch(() => undefined); }, readUrl);
+  await started;
+  await page.goto(`${origin}/page-after`);
+  expect((await failed).failure()?.errorText).toBe("net::ERR_ABORTED");
+  expect(seen).toEqual([]);
+});
+
+browserTest("HTTP 500 and connection failures on reads produce page diagnostics", async ({ page }) => {
+  const seen = watchPageDiagnostics(page);
+  const origin = "http://smoke.test";
+  const readUrl = `${origin}/failed-read`;
+  const resetUrl = `${origin}/reset-read`;
+  await page.route(`${origin}/`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
+  await page.route(readUrl, route => route.fulfill({ status: 500 }));
+  await page.route(resetUrl, route => route.abort("connectionreset"));
+  await page.goto(`${origin}/`);
+  expect(await page.evaluate(async url => (await fetch(url)).status, readUrl)).toBe(500);
+  expect(seen).toContain(`http 500: GET ${readUrl}`);
+  const failed = page.waitForEvent("requestfailed", request => request.url() === resetUrl);
+  await page.evaluate(url => { void fetch(url).catch(() => undefined); }, resetUrl);
+  await failed;
+  expect(seen).toContain(`requestfailed: ${resetUrl} net::ERR_CONNECTION_RESET`);
+});
 
 /** Search reads each query after a pause, and closing or retyping cancels the read still open; a step waits for the read it started. */
 function nextSearchRead(page: Page): Promise<Request> {
