@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { CONFIG_SNAPSHOT, NOW, UUID_2, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const { ATOMIC_WRITE_COMMIT, cleanup, databasePaths, CLOCK, BULK_COMMAND_ACCEPTANCE, OPERATOR_XLSX_EXPORT, FAILURE_RECORD, DIAGNOSTIC_BUNDLE, RUN_CHECKPOINT, COMMAND_AUDIT, OBSERVED_PRESENT_WRITE_INTENT, databasePath, openDatabase, claimedWorkerId, prepareWorkerSlot, prepareRunning, prepareDelegationOwners, terminalizeForTrust, terminalFailureRequest, terminalSuccessRequest, INTAKE_MANIFEST, OCR_EXTRACTION, DRY_RUN_SCENARIO_RESULT } = createAuthorityAccountingTestWorld();
@@ -103,8 +103,9 @@ describe("authority generation accounting", () => {
   const declarations = SQLITE_MIGRATIONS.flatMap(({ statements }) => statements.flatMap(statement =>
       [...statement.matchAll(/CREATE TRIGGER\s+([a-z0-9_]+)\s+BEFORE DELETE ON "?([a-z0-9_]+)"?[\s\S]*?BEGIN SELECT RAISE\(ABORT,'([^']+)'\); END;?/gu)]
         .map(match => ({ name: match[1], tableName: match[2], message: match[3] }))));
+  const currentTables: ReadonlySet<string> = new Set(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION));
   const expected = [...new Map(declarations.map(trigger => [trigger.name, trigger])).values()]
-    .filter(({ tableName }) => tableName !== "timeline_events" && tableName !== "debug_events");
+    .filter(({ tableName }) => currentTables.has(tableName));
   it("#16 enumerates every current deletion guard and each aborts without an admitted owner deletion", async () => {
     assert.ok(expected.length > 0, "deletion guard census must not be empty");
     const profile = await profiles.create(); heldProfiles.push(profile);

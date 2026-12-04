@@ -72,7 +72,11 @@ describe("failure note removal migration 34", () => {
       seed(database);
       assert.throws(() => commandFromRow(row(database, "commands", UUID_1)), /unrecognized_keys|Unrecognized key/u);
       const unchanged = [row(database, "commands", UUID_4), row(database, "commands", UUID_6), row(database, "command_audits", UUID_7)];
-      const untouchedTables = migrationTableNames(33).filter(table => table !== "commands" && table !== "command_audits" && table !== "timeline_events");
+      const currentTables = new Set(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION));
+      const untouchedTables = migrationTableNames(33).filter(table => currentTables.has(table) && table !== "commands" && table !== "command_audits");
+      for (const table of migrationTableNames(33).filter(table => !currentTables.has(table))) {
+        assert.deepEqual(database.prepare(`SELECT * FROM ${table}`).all(), []);
+      }
       const snapshot = () => untouchedTables.map(table => ({ table, rows: database.prepare(`SELECT * FROM ${table}`).all() }));
       const others = snapshot();
       assert.deepEqual(database.prepare("SELECT * FROM timeline_events").all(), []);

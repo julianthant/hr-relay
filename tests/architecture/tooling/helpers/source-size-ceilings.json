@@ -252,7 +252,7 @@
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 450,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 648,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 566,
-    "tests/architecture/logs/redaction-surface-scan.test.ts": 761,
+    "tests/architecture/logs/redaction-surface-scan.test.ts": 760,
     "tests/architecture/runs/command-result-exhaustive.test.ts": 531,
     "tests/architecture/runs/control-command-single-path.test.ts": 1026,
     "tests/architecture/runtime/helpers/environment-read-audit.ts": 477,

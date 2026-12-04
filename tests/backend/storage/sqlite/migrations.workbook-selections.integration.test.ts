@@ -1,7 +1,7 @@
 import { HistoricalCapturedWorkbookWriteSourceSchema } from '../../../../src/models/dashboard/workbooks-historical.js';
 import { applyOlderBuildStatements } from '../../../support/fixtures/storage/older-build-authority.js';
 import { installRetainedMergeFixture } from '../../../support/fixtures/storage/retained-workbook-merge.js';
-import { withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
+import { removeSchema30WorkbookPinTags, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -70,6 +70,7 @@ it('adds an empty selection authority at 25 and preserves prior mappings, metada
         change: { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } } });
     });
     installRetainedMergeFixture(f.database);
+    removeSchema30WorkbookPinTags(f.database);
     const authorityReason = { version: 1, code: 'post-click-verifier-unknown', evidence: { kind: 'probe', digest: 'a'.repeat(64) } };
     const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: 'parked', parkedCode: 'unknown', message: 'fixture unresolved submit', authorityReason });
     if (intent.status !== 'parked') throw new Error('parked fixture required');

@@ -495,7 +495,6 @@
     "src/backend/transports/http/routes/verified-byte-response.ts": 1,
     "src/backend/transports/http/static-bundle.ts": 1,
     "src/backend/transports/http/subscriptions/dashboard-stream.ts": 1,
-    "src/backend/workbooks/master-changes.ts": 1,
     "src/dashboard/app/commands/bulk-dispatch.ts": 1,
     "src/dashboard/app/navigation/url-state.ts": 1,
     "src/dashboard/app/workflow-sources.ts": 1,

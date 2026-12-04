@@ -413,7 +413,6 @@ describe("redaction surface scan — the declaration audit", () => {
       ["durable/editable-workbook", ""], ["wire/editable-workbook", ""],
       ["durable/saved-workbook", "workbook."], ["wire/saved-workbook", "workbook."],
       ["request/workbook-create", "workbook."], ["request/workbook-save", "workbook."],
-      ["[].workbook."],
     ] as const) {
       for (const path of sensitivePaths) {
         assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === `${prefix}${path}`)?.origin, "captured-hr-value", `${surface}|${prefix}${path}`);

@@ -54,7 +54,7 @@ function readback(database: DatabaseSync): string {
 function retainCopiesForSchema38(database: DatabaseSync) {
   const creation = encodeSavedWorkbook({ libraryId: "roster", version: 1, createdAt: CREATED, savedAt: CREATED, workbook: roster("Active") });
   const pending = encodeSavedWorkbook({ ...creation, version: 2, savedAt: SAVED, workbook: roster("On leave") });
-  database.prepare("INSERT INTO workbook_library_history VALUES (?,?,?,?,?,?)")
+  database.prepare("INSERT INTO workbook_library_history(workbook_id,name,provenance,version,created_at,saved_at,payload_json) VALUES (?,?,?,?,?,?,?)")
     .run("roster", "Reviewed", "operator", 1, CREATED, CREATED, JSON.stringify(creation));
   for (const [id, record] of [["original", creation], ["saved", pending]] as const) {
     database.prepare("INSERT INTO workbook_library_snapshots VALUES (?,?,?)").run(id, "roster", JSON.stringify({ id, libraryId: "roster", workbook: record.workbook }));
@@ -241,6 +241,7 @@ describe("workbook payload migration 38", () => {
         seed(database);
         before = readback(database);
         restoreSchema37WorkbookPayloads(database);
+        retainCopiesForSchema38(database);
         assert.equal(inspectNativeAuthority(database, 37).schemaVersion, 37);
       } finally { database.close(); }
       const sizeBefore = statSync(f.path).size;

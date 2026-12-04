@@ -364,7 +364,7 @@ export function removeSchema31ChangeLog(database: DatabaseSync): void {
 }
 
 /** Removes schema 30's pin and tags from every library state and recorded action result; the schema version is left to the caller. */
-function removeSchema30WorkbookPinTags(database: DatabaseSync): void {
+export function removeSchema30WorkbookPinTags(database: DatabaseSync): void {
   const guard = SQLITE_MIGRATIONS.find(migration => migration.version === 30)?.statements
     .find(statement => statement.startsWith("CREATE TRIGGER workbook_library_actions_update"));
   assert.ok(guard);

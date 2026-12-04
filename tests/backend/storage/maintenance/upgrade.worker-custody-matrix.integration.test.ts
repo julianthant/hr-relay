@@ -248,8 +248,8 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual([selections, conversations, messages, attachments, proposals, proposalRows, sessionClaims], [[], [], [], [], [], [], []]);
   // Schema 29 drops the empty grant table.
   // Schema 57 drops `debug_events` from state.db and keeps the run evidence as `run_evidence`; timeline rows of other kinds moved to the log files.
-  const { assistant_grants: grants, ...keptBefore } = before.kept;
-  assert.deepEqual(grants, []);
+  const { assistant_grants: grants, workbook_library_history: history, workbook_library_snapshots: snapshots, ...keptBefore } = before.kept;
+  assert.deepEqual([grants, history, snapshots], [[], [], []]);
   assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], assistant_applied_edits: [],
     assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
   assert.ok(Array.isArray(evidence));
@@ -262,7 +262,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");
   // These predecessor triggers are rewritten or retired by the completion, custody, grant and log-cutover migrations.
   const preserved = before.triggers.filter(({ name }) => (version > 20 || name !== "runs_completion_immutable")
-    && name !== "assistant_grants_revision" && !/^(worker|browser|timeline_events|debug_events)_/u.test(String(name)));
+    && name !== "assistant_grants_revision" && !/^(worker|browser|timeline_events|debug_events|workbook_library_history|workbook_library_snapshots)_/u.test(String(name)));
   const preservedNames = new Set(preserved.map(row => row.name));
   assert.deepEqual(after.triggers.filter(row => preservedNames.has(row.name)), preserved, "untouched predecessor triggers retain their SQL");
   assert.ok(after.triggers.some(row => row.name === "runs_completion_immutable"));
