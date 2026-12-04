@@ -66,10 +66,11 @@ it("leaves the original app launchable when the stage vanishes before the swap",
   await once(exitedParent, "exit");
   const token = randomUUID();
   const marker = macUpdateMarkerPath(root);
-  await writeMacUpdateMarker(root, { token, helperPid: process.pid });
+  const update = { installedBundle, directory, version: "2.0.0" };
+  await writeMacUpdateMarker(root, { token, helperPid: process.pid, update });
   await rm(directory, { recursive: true });
 
-  await expect(runMacInstaller({ update: { installedBundle, directory, version: "2.0.0" }, userData: root,
+  await expect(runMacInstaller({ update, userData: root,
     parentPid, installedIdentity: await macBundleIdentity(installedBundle), args: [], token })).rejects.toThrow(/ENOENT/u);
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(readFile(join(installedBundle, "version"), "utf8")).resolves.toBe("old");

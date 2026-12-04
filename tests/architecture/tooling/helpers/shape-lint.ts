@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { auditRatchet, git } from "./development-ratchet.js";
-import { hasGenericFileName, isValueExportFile, SHAPE_ARM_RULES, valueExportExcess } from "./shape-arms.js";
+import { hasGenericFileName, isValueExportFile, reactComponentFindings, SHAPE_ARM_RULES, valueExportExcess } from "./shape-arms.js";
 
 export const SHAPE_LINT_CONFIG = ".oxlintrc.shape.json";
 const ROOTS = ["src", "scripts", "tests", "electron"];
@@ -70,6 +70,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   }
   return {
     ...measured,
+    ...reactComponentFindings(cwd, files),
     [SHAPE_ARM_RULES.genericFileName]: genericFileNames,
     [SHAPE_ARM_RULES.valueExports]: valueExports,
   };
@@ -81,6 +82,8 @@ export function measureDevelopmentShape(commit: string): Baseline {
     const archive = git(["archive", "--format=tar", commit, "--", ...ROOTS]);
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(cwd, SHAPE_LINT_CONFIG));
+    // Resolve dependency prop types in the archive using the installed CI dependencies.
+    symlinkSync(join(REPO_ROOT, "node_modules"), join(cwd, "node_modules"), "junction");
     const files = git(["ls-tree", "-r", "--name-only", "-z", commit]).toString("utf8").split("\0").filter(Boolean);
     return runShapeLint(cwd, files);
   } finally {
