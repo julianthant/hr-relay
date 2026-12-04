@@ -14,7 +14,7 @@
     "src/backend/app/composition/dashboard/profile-session-routes.ts": 668,
     "src/backend/app/composition/dashboard/queue.ts": 268,
     "src/backend/app/composition/dashboard/runtime-resources.ts": 323,
-    "src/backend/app/composition/dashboard/worker-process.ts": 350,
+    "src/backend/app/composition/dashboard/worker-process.ts": 349,
     "src/backend/app/composition/explain-compose.ts": 260,
     "src/backend/app/composition/profile-credential-inventory.ts": 330,
     "src/backend/app/composition/runtime-composition.ts": 348,

@@ -16,8 +16,8 @@ import type { WorkerPoolRuntimeAdoption } from "../../../../src/backend/runs/com
 
 export function createDelegationExecutionWorld(defaults: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] }) {
   const world = createRunExecutorTestWorld();
-  async function fixture(stores = childExecutionStores, mode: "ok" | "fail" = "ok", workflows: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] } = defaults, text = "parallel",
-    workerRuntime?: (authority: AuthorityHarness, lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption) {
+  async function fixture(stores = childExecutionStores, mode: "ok" | "fail" = "ok", workflows: { root: { descriptor: AnyWorkflowDescriptor }; modules: readonly { descriptor: AnyWorkflowDescriptor }[] } = defaults,
+    { text = "parallel", workerRuntime }: { text?: string; workerRuntime?: (authority: AuthorityHarness, lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption } = {}) {
     const { root, modules } = workflows;
     bindWorkflowDelegationTargets(modules.map(module => module.descriptor));
     const h = await world.executorHarness({ descriptor: root.descriptor, stores });

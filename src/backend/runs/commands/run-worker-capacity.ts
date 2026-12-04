@@ -34,6 +34,13 @@ function fail(detail: string, state: RunWorkerStartupFailure["state"], cause?: u
 
 type CapacitySource = Pick<CommandRequest, "commandId" | "requestedAt" | "requestedBy" | "source">;
 
+function continuationRun(authority: AuthorityRepositories, runId: string, includeCancelledParents: boolean): RunRecord | undefined {
+  const run = authority.runs.get(runId);
+  if (includeCancelledParents && run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"
+    && run.envelope.parent !== undefined) return authority.runs.get(run.envelope.parent.runId);
+  return run;
+}
+
 /** Plans durable slots for queued work before asking the runtime to fill them. */
 export function createRunWorkerCapacity(deps: {
   kernel: CommandKernel;
@@ -74,15 +81,11 @@ export function createRunWorkerCapacity(deps: {
   };
   const queuedWorkflows = (result: CommandResult, includeCancelledParents = false): readonly string[] => {
     if (result.state !== "applied" && result.state !== "already-applied") return [];
-    const { runs, dependencies } = deps.authority;
+    const { dependencies } = deps.authority;
     const workflows = new Set<string>();
     for (const target of result.affectedTargets) {
       if (target.family !== "run") continue;
-      let run = runs.get(target.runId);
-      if (includeCancelledParents && run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"
-        && run.envelope.parent !== undefined) {
-        run = runs.get(run.envelope.parent.runId);
-      }
+      const run = continuationRun(deps.authority, target.runId, includeCancelledParents);
       if (run?.lifecycle.state !== "queued" || run.pause !== undefined) continue;
       const home = homeWorkflow(run);
       if (authenticateDescendantHome(deps.authority, run, home)

@@ -89,10 +89,10 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
 
 async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail", maxWorkers = 1) {
   const owner: { cold?: ReturnType<typeof coldPool> } = {};
-  const f = await delegationWorld.fixture(undefined, mode, workflows, "parallel", (authority, lifecycle) => {
+  const f = await delegationWorld.fixture(undefined, mode, workflows, { workerRuntime: (authority, lifecycle) => {
     owner.cold = coldPool(authority, lifecycle, maxWorkers);
     return { pool: owner.cold.workers.seam };
-  });
+  } });
   const { cold } = owner; assert.ok(cold);
   const { database, execution, run } = f, home = run.envelope.workflow;
   assert.equal((await execution.step(run, delegationWorld.SIGNAL)).outcome.state, "yielded-delegation");
@@ -115,229 +115,233 @@ async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, 
   return { ...f, ...cold, cold, slot, commands, middle, leaf, expire, claim };
 }
 
+async function stopWorker(): Promise<void> {
+  const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok", 2);
+  const home = f.run.envelope.workflow, leafId = f.leaf.envelope.runId;
+  const member = () => {
+    const current = f.workers.pool.snapshot().find(view => view.member.workerId === f.slot.workerId); assert.ok(current);
+    return { workflowId: home, workerId: f.slot.workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
+  };
+  try {
+    const roster = f.database.authority.workerPools.get(home); assert.ok(roster);
+    assert.equal((await f.execution.kernel.executeWorkerPool({ ...f.envelope(), family: "worker-browser", type: "plan-worker-count",
+      target: { workflowId: home, expectedVersion: roster.version }, payload: { desiredWorkers: 2 } }, true)).state, "applied");
+    const slots = f.database.authority.workerSlots.active(home);
+    const other = slots.find(slot => slot.workerId !== f.slot.workerId); assert.ok(other);
+    await f.workers.seam.start(workerPoolMember(f.slot));
+    const first = f.children.find(child => child.workerId === f.slot.workerId); assert.ok(first);
+    const claimed = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: home, workerId: f.slot.workerId,
+      runtimeConfig: selectRunRuntime(f.database.authority) });
+    assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === leafId);
+    first.emit({ kind: "worker-activity", activity: { state: "busy", runId: leafId } });
+    assert.equal((await f.commands.submit({ ...f.envelope(), family: "worker-browser", type: "pause-worker", target: member() })).state, "applied");
+    assert.equal(f.execution.lifecycle.acknowledgePause({ commandId: randomUUID(), runId: leafId,
+      claim: { workerId: f.slot.workerId, claimGeneration: claimed.run.claimGeneration } }).state, "applied");
+    first.emit({ kind: "worker-activity", activity: { state: "paused" } });
+    await f.cold.expire([f.slot]);
+    const result = await f.commands.submit({ ...f.envelope(), family: "worker-browser", type: "stop-worker", target: member() });
+    assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === leafId), JSON.stringify(result));
+    const leaf = f.database.authority.runs.get(leafId); assert.ok(leaf?.lifecycle.state === "terminal");
+    assert.equal(leaf.lifecycle.outcome, "cancelled");
+    assert.equal(f.database.authority.workerSlots.get(f.slot.workerId)?.paused, true);
+    const parent = f.middle.envelope.runId;
+    assert.equal(f.database.authority.dependencies.readiness(parent, "join").state, "ready");
+    await vi.waitFor(() => assert.ok(f.workers.pool.snapshot().some(view => view.member.workerId === other.workerId && view.state === "running")));
+    assert.equal(f.children.filter(child => child.workerId === other.workerId).length, 1);
+    f.cold.claim(other, parent);
+  } finally { await f.close(); }
+}
+
+async function resolveGate(): Promise<void> {
+  const workflows = childWaitModules("gate"), f = await delegatedFixture(workflows, "ok");
+  try {
+    assert.equal((await f.execution.step(f.run, delegationWorld.SIGNAL)).outcome.state, "parked-gate");
+    const leaf = f.database.authority.runs.get(f.leaf.envelope.runId); assert.ok(leaf?.lifecycle.state === "parked-gate");
+    await f.expire();
+    const gate = descriptorRuntimeNodes(workflows.leaf.descriptor).find(node => node.kind === "gate"); assert.ok(gate?.kind === "gate");
+    const result = await f.commands.submit({ ...f.envelope(), family: "gate", type,
+      target: { runId: leaf.envelope.runId, expectedVersion: leaf.version, gateId: leaf.lifecycle.gateId },
+      payload: { result: { schemaHash: deriveSchemaHash(gate.result, "output"), value: { approved: true } } } });
+    assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === leaf.envelope.runId), JSON.stringify(result));
+    await vi.waitFor(() => assert.equal(f.children.length, 2));
+    f.claim(leaf.envelope.runId);
+  } finally { await f.close(); }
+}
+
+async function cancelRun(): Promise<void> {
+  const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok");
+  try {
+    const target = { runId: f.leaf.envelope.runId, expectedVersion: f.leaf.version };
+    assert.equal((await f.commands.submit({ ...f.envelope(), family: "run", type: "pause", target })).state, "applied");
+    await f.expire();
+    const leaf = f.database.authority.runs.get(target.runId); assert.ok(leaf);
+    const result = await f.commands.submit({ ...f.envelope(), family: "run", type: "cancel", target: { ...target, expectedVersion: leaf.version } });
+    assert.equal(result.state, "applied", JSON.stringify(result));
+    assert.equal(f.database.authority.dependencies.readiness(f.middle.envelope.runId, "join").state, "ready");
+    await vi.waitFor(() => assert.equal(f.children.length, 2));
+    f.claim(f.middle.envelope.runId);
+  } finally { await f.close(); }
+}
+
+async function resolveWorkbookReference(): Promise<void> {
+  const f = await onboarding.fixture("duplicate", { dryRun: true });
+  const parked = f.park(f.start()), runId = parked.envelope.runId;
+  const [slot] = f.database.authority.workerSlots.active(parked.envelope.workflow); assert.ok(slot);
+  const cold = coldPool(f, testRunService(f.database, f.clock));
+  try {
+    await cold.workers.seam.start(workerPoolMember(slot));
+    await cold.expire([slot]);
+    const result = await cold.service(f.kernel).submit(f.choice(parked));
+    assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === runId), JSON.stringify(result));
+    await vi.waitFor(() => assert.equal(cold.workers.pool.snapshot()[0]?.state, "running"));
+    assert.deepEqual(cold.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
+    cold.claim(slot, runId);
+  } finally { await cold.close(); }
+}
+
+async function enqueueIntake(): Promise<void> {
+  const sheet = "Reviewed intake";
+  const intakeParser = { parse: () => deriveIntakeParse({ state: "parsed", sheets: [sheet], sheet,
+    grid: [["Employee ID#", "Effective Date"], ["10456712", "07/01/2026"]] }, 0) };
+  const h = await openControlHarness({}, undefined, { maxWorkers: 1, intake: { intakeParser,
+    intakeProjections: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureProjection : undefined },
+    descriptors: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureDescriptor : undefined } } });
+  const [slot] = await planWorkers(h, 1, INTAKE_FIXTURE_WORKFLOW_ID); assert.ok(slot);
+  const commands = launchCommands(h);
+  const { authority } = h.database, now = h.clock.now().toISOString();
+  const intakeSessionId = randomUUID(), sourceName = "Synthetic intake.csv";
+  const session = IntakeSessionSchema.parse({ intakeSessionId, actorId: "local-operator", workflow: INTAKE_FIXTURE_WORKFLOW_ID,
+    artifact: { id: randomUUID(), sha256: "a".repeat(64), bytes: 4096, mediaType: "text/csv" }, sourceName, sheet, headerRowIndex: 0,
+    bindings: [], constants: [], corrections: [], exclusions: [], state: "mapping", validation: { state: "none" },
+    reservedManifestId: randomUUID(), version: 1, createdAt: now, updatedAt: now });
+  h.database.withAuthorityTransaction(repositories => repositories.intakeSessions.create(session));
+  const current = () => { const session = authority.intakeSessions.get(intakeSessionId); assert.ok(session); return session; };
+  const send = (type: string, payload?: unknown) => commands.submit({ ...envelope(h), family: "intake", type,
+    target: { intakeSessionId, expectedVersion: current().version }, ...(payload === undefined ? {} : { payload }) });
+  const layout = intakeParser.parse();
+  assert.ok(layout.state === "parsed" && layout.layout !== null);
+  const columns = layout.layout.columns, fingerprint = headerFingerprint(columns);
+  for (const [index, targetFieldId] of ["emplId", "effectiveDate"].entries()) {
+    const column = columns[index]; assert.ok(column);
+    assert.equal((await send("confirm-intake-mapping", { targetFieldId, sourceColumnId: column.sourceColumnId, headerFingerprint: fingerprint })).state, "applied");
+  }
+  assert.equal((await send("validate-intake")).state, "applied");
+  const reviewBinding = reviewedIntakeFixture({ session: current(), parser: intakeParser, projection: intakeFixtureProjection,
+    descriptor: intakeFixtureDescriptor, manifests: authority.intakeManifests }); assert.ok(reviewBinding);
+  await expireWorker(h, slot.workerId);
+  const result = await send(type, { dryRun: false, reviewBinding });
+  assert.ok(result.state === "applied", JSON.stringify(result));
+  const target = result.affectedTargets.find(target => target.family === "run"); assert.ok(target?.family === "run");
+  assert.equal(current().state, "enqueued");
+  assert.equal(authority.runs.get(target.runId)?.lifecycle.state, "queued");
+  await vi.waitFor(() => assert.equal(view(h, slot.workerId).state, "running"));
+  assert.deepEqual(h.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
+  const claimed = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: INTAKE_FIXTURE_WORKFLOW_ID, workerId: slot.workerId,
+    runtimeConfig: selectRunRuntime(authority) });
+  assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === target.runId, JSON.stringify(claimed));
+  assert.deepEqual(h.detachedStartupFailures, []);
+}
+
+async function resolveParkedWrite(type: "recheck-write" | "resolve-write-absent" | "fail-read-back"): Promise<void> {
+  const markFailed = type === "fail-read-back";
+  const descriptor = markFailed ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
+  const f = await writes.roundTrip(descriptor, undefined, descriptor);
+  const { clock, database, kernel, park, world } = f;
+  if (markFailed) world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+  await park(!markFailed);
+  const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  const [slot] = database.authority.workerSlots.active(WRITE_FIXTURE_WORKFLOW_ID);
+  assert.ok(run?.lifecycle.state === "parked-write" && slot);
+  const intent = writes.parkedIntent(database), lifecycle = testRunService(database, clock);
+  const request = writes.resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  const cold = coldPool(f, lifecycle);
+  try {
+    await cold.workers.seam.start(workerPoolMember(slot));
+    await cold.expire([slot]);
+    assert.equal((await cold.service(kernel).submit(request)).state, "applied");
+    assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+    await vi.waitFor(() => assert.equal(cold.workers.pool.snapshot()[0]?.state, "running"));
+    assert.deepEqual(cold.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
+    cold.claim(slot, run.envelope.runId);
+  } finally { await cold.close(); }
+}
+
+async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "resume" | "retry" | "resume-worker"): Promise<void> {
+  const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
+  await planWorkers(h, 1);
+  await vi.waitFor(() => assert.equal(view(h).state, "running"));
+  const runCommand = (type: "pause" | "cancel" | "resume" | "retry", runId: string) => ({
+    ...envelope(h), family: "run", type, target: { runId, expectedVersion: h.database.authority.runs.get(runId)?.version },
+  });
+  let source: string | undefined;
+  if (type !== "start-run") {
+    const result = await h.kernel.executeStart(dashboardLaunch(h).request);
+    assert.ok(result.state === "applied", JSON.stringify(result));
+    const target = result.affectedTargets.find(target => target.family === "run");
+    assert.ok(target?.family === "run");
+    source = target.runId;
+    if (type === "resume-worker") {
+      const worker = h.children[0]; assert.ok(worker);
+      const claim = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: WORKFLOW, workerId: WORKER_1,
+        runtimeConfig: selectRunRuntime(h.database.authority) });
+      assert.ok(claim.state === "applied");
+      worker.emit({ kind: "worker-activity", activity: { state: "busy", runId: source } });
+      assert.equal((await h.kernel.executeWorkerPool({ ...envelope(h), type: "pause-worker", target: memberTarget(h) })).state, "applied");
+      assert.equal(h.lifecycle.acknowledgePause({ commandId: nextCommandId(), runId: source,
+        claim: { workerId: WORKER_1, claimGeneration: claim.run.claimGeneration } }).state, "applied");
+      worker.emit({ kind: "worker-activity", activity: { state: "paused" } });
+    } else {
+      assert.equal(h.kernel.execute(runCommand(type === "resume" ? "pause" : "cancel", source)).state, "applied");
+    }
+  }
+  await expireWorker(h);
+
+  const commands = launchCommands(h);
+  const result = await (async () => {
+    if (type === "start-run") return commands.submit(dashboardLaunch(h).request);
+    if (type === "resume-worker") return commands.submit({ ...envelope(h), type, target: memberTarget(h) });
+    assert.ok(source);
+    if (type === "resume" || type === "retry") return commands.submit(runCommand(type, source));
+    const prior = h.database.authority.runs.get(source); assert.ok(prior);
+    const target = { runId: source, expectedVersion: prior.version };
+    const legacy = { ...envelope(h), family: "run", type: "recover-run", target };
+    await assert.rejects(commands.submit(legacy), /Open Rerun/u);
+    assert.equal(h.database.authority.commands.get(legacy.commandId), undefined);
+    assert.equal(h.children.length, 1);
+    const descriptor = DESCRIPTORS.find(candidate => candidate.id === WORKFLOW); assert.ok(descriptor);
+    const rerunSource = RerunSourceSchema.parse({ ...target, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) });
+    return commands.submit(dashboardLaunch(h, undefined, { rerunSource }).request);
+  })();
+  assert.ok(result.state === "applied", JSON.stringify(result));
+  const run = result.affectedTargets.find(target => target.family === "run");
+  assert.ok(run?.family === "run");
+  const runId = type === "retry" ? result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : [])
+    .find(id => h.database.authority.runs.get(id)?.envelope.retryOf === source) : run.runId;
+  assert.ok(runId);
+  const queued = h.database.authority.runs.get(runId);
+  assert.equal(queued?.lifecycle.state, "queued");
+  if (type === "start-run (Rerun)") assert.equal(queued?.envelope.retryOf, source);
+  await vi.waitFor(() => assert.equal(view(h).state, "running"));
+  assert.deepEqual(h.children.map(child => child.workerId), [WORKER_1, WORKER_1]);
+  const claimed = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: WORKFLOW, workerId: WORKER_1,
+    runtimeConfig: selectRunRuntime(h.database.authority) });
+  assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === runId, JSON.stringify(claimed));
+  assert.deepEqual(h.detachedStartupFailures, []);
+}
+
 describe("cold capacity after a command commits", () => {
   const arms = ["start-run", "start-run (Rerun)", "resume", "retry", "resume-worker", "stop-worker", "cancel", "resolve-gate",
     "resolve-workbook-reference-row", "enqueue-intake-manifest", "recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 
   it.each(arms)("%s wakes an expired worker and allows its durable claim", async type => {
-    if (type === "stop-worker") {
-      const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok", 2);
-      const home = f.run.envelope.workflow, leafId = f.leaf.envelope.runId;
-      const member = () => {
-        const current = f.workers.pool.snapshot().find(view => view.member.workerId === f.slot.workerId); assert.ok(current);
-        return { workflowId: home, workerId: f.slot.workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
-      };
-      try {
-        const roster = f.database.authority.workerPools.get(home); assert.ok(roster);
-        assert.equal((await f.execution.kernel.executeWorkerPool({ ...f.envelope(), family: "worker-browser", type: "plan-worker-count",
-          target: { workflowId: home, expectedVersion: roster.version }, payload: { desiredWorkers: 2 } }, true)).state, "applied");
-        const slots = f.database.authority.workerSlots.active(home);
-        const other = slots.find(slot => slot.workerId !== f.slot.workerId); assert.ok(other);
-        await f.workers.seam.start(workerPoolMember(f.slot));
-        const first = f.children.find(child => child.workerId === f.slot.workerId); assert.ok(first);
-        const claimed = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: home, workerId: f.slot.workerId,
-          runtimeConfig: selectRunRuntime(f.database.authority) });
-        assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === leafId);
-        first.emit({ kind: "worker-activity", activity: { state: "busy", runId: leafId } });
-        assert.equal((await f.commands.submit({ ...f.envelope(), family: "worker-browser", type: "pause-worker", target: member() })).state, "applied");
-        assert.equal(f.execution.lifecycle.acknowledgePause({ commandId: randomUUID(), runId: leafId,
-          claim: { workerId: f.slot.workerId, claimGeneration: claimed.run.claimGeneration } }).state, "applied");
-        first.emit({ kind: "worker-activity", activity: { state: "paused" } });
-        await f.cold.expire([f.slot]);
-        const result = await f.commands.submit({ ...f.envelope(), family: "worker-browser", type: "stop-worker", target: member() });
-        assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === leafId), JSON.stringify(result));
-        const leaf = f.database.authority.runs.get(leafId); assert.ok(leaf?.lifecycle.state === "terminal");
-        assert.equal(leaf.lifecycle.outcome, "cancelled");
-        assert.equal(f.database.authority.workerSlots.get(f.slot.workerId)?.paused, true);
-        const parent = f.middle.envelope.runId;
-        assert.equal(f.database.authority.dependencies.readiness(parent, "join").state, "ready");
-        await vi.waitFor(() => assert.ok(f.workers.pool.snapshot().some(view => view.member.workerId === other.workerId && view.state === "running")));
-        assert.equal(f.children.filter(child => child.workerId === other.workerId).length, 1);
-        f.cold.claim(other, parent);
-      } finally { await f.close(); }
-      return;
-    }
-
-    if (type === "resolve-gate") {
-      const workflows = childWaitModules("gate"), f = await delegatedFixture(workflows, "ok");
-      try {
-        assert.equal((await f.execution.step(f.run, delegationWorld.SIGNAL)).outcome.state, "parked-gate");
-        const leaf = f.database.authority.runs.get(f.leaf.envelope.runId); assert.ok(leaf?.lifecycle.state === "parked-gate");
-        await f.expire();
-        const gate = descriptorRuntimeNodes(workflows.leaf.descriptor).find(node => node.kind === "gate"); assert.ok(gate?.kind === "gate");
-        const result = await f.commands.submit({ ...f.envelope(), family: "gate", type,
-          target: { runId: leaf.envelope.runId, expectedVersion: leaf.version, gateId: leaf.lifecycle.gateId },
-          payload: { result: { schemaHash: deriveSchemaHash(gate.result, "output"), value: { approved: true } } } });
-        assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === leaf.envelope.runId), JSON.stringify(result));
-        await vi.waitFor(() => assert.equal(f.children.length, 2));
-        f.claim(leaf.envelope.runId);
-      } finally { await f.close(); }
-      return;
-    }
-
-    if (type === "cancel") {
-      const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok");
-      try {
-        const target = { runId: f.leaf.envelope.runId, expectedVersion: f.leaf.version };
-        assert.equal((await f.commands.submit({ ...f.envelope(), family: "run", type: "pause", target })).state, "applied");
-        await f.expire();
-        const leaf = f.database.authority.runs.get(target.runId); assert.ok(leaf);
-        const result = await f.commands.submit({ ...f.envelope(), family: "run", type: "cancel", target: { ...target, expectedVersion: leaf.version } });
-        assert.equal(result.state, "applied", JSON.stringify(result));
-        assert.equal(f.database.authority.dependencies.readiness(f.middle.envelope.runId, "join").state, "ready");
-        await vi.waitFor(() => assert.equal(f.children.length, 2));
-        f.claim(f.middle.envelope.runId);
-      } finally { await f.close(); }
-      return;
-    }
-
-    if (type === "resolve-workbook-reference-row") {
-      const f = await onboarding.fixture("duplicate", { dryRun: true });
-      const parked = f.park(f.start()), runId = parked.envelope.runId;
-      const [slot] = f.database.authority.workerSlots.active(parked.envelope.workflow); assert.ok(slot);
-      const cold = coldPool(f, testRunService(f.database, f.clock));
-      try {
-        await cold.workers.seam.start(workerPoolMember(slot));
-        await cold.expire([slot]);
-        const result = await cold.service(f.kernel).submit(f.choice(parked));
-        assert.ok(result.state === "applied" && result.affectedTargets.some(target => target.family === "run" && target.runId === runId), JSON.stringify(result));
-        await vi.waitFor(() => assert.equal(cold.workers.pool.snapshot()[0]?.state, "running"));
-        assert.deepEqual(cold.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
-        cold.claim(slot, runId);
-      } finally { await cold.close(); }
-      return;
-    }
-
-    if (type === "enqueue-intake-manifest") {
-      const sheet = "Reviewed intake";
-      const intakeParser = { parse: () => deriveIntakeParse({ state: "parsed", sheets: [sheet], sheet,
-        grid: [["Employee ID#", "Effective Date"], ["10456712", "07/01/2026"]] }, 0) };
-      const h = await openControlHarness({}, undefined, { maxWorkers: 1, intake: { intakeParser,
-        intakeProjections: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureProjection : undefined },
-        descriptors: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureDescriptor : undefined } } });
-      const [slot] = await planWorkers(h, 1, INTAKE_FIXTURE_WORKFLOW_ID); assert.ok(slot);
-      const commands = launchCommands(h);
-      const { authority } = h.database, now = h.clock.now().toISOString();
-      const intakeSessionId = randomUUID(), sourceName = "Synthetic intake.csv";
-      const session = IntakeSessionSchema.parse({ intakeSessionId, actorId: "local-operator", workflow: INTAKE_FIXTURE_WORKFLOW_ID,
-        artifact: { id: randomUUID(), sha256: "a".repeat(64), bytes: 4096, mediaType: "text/csv" }, sourceName, sheet, headerRowIndex: 0,
-        bindings: [], constants: [], corrections: [], exclusions: [], state: "mapping", validation: { state: "none" },
-        reservedManifestId: randomUUID(), version: 1, createdAt: now, updatedAt: now });
-      h.database.withAuthorityTransaction(repositories => repositories.intakeSessions.create(session));
-      const current = () => { const session = authority.intakeSessions.get(intakeSessionId); assert.ok(session); return session; };
-      const send = (type: string, payload?: unknown) => commands.submit({ ...envelope(h), family: "intake", type,
-        target: { intakeSessionId, expectedVersion: current().version }, ...(payload === undefined ? {} : { payload }) });
-      const layout = intakeParser.parse();
-      assert.ok(layout.state === "parsed" && layout.layout !== null);
-      const columns = layout.layout.columns, fingerprint = headerFingerprint(columns);
-      for (const [index, targetFieldId] of ["emplId", "effectiveDate"].entries()) {
-        const column = columns[index]; assert.ok(column);
-        assert.equal((await send("confirm-intake-mapping", { targetFieldId, sourceColumnId: column.sourceColumnId, headerFingerprint: fingerprint })).state, "applied");
-      }
-      assert.equal((await send("validate-intake")).state, "applied");
-      const reviewBinding = reviewedIntakeFixture({ session: current(), parser: intakeParser, projection: intakeFixtureProjection,
-        descriptor: intakeFixtureDescriptor, manifests: authority.intakeManifests }); assert.ok(reviewBinding);
-      await expireWorker(h, slot.workerId);
-      const result = await send(type, { dryRun: false, reviewBinding });
-      assert.ok(result.state === "applied", JSON.stringify(result));
-      const target = result.affectedTargets.find(target => target.family === "run"); assert.ok(target?.family === "run");
-      assert.equal(current().state, "enqueued");
-      assert.equal(authority.runs.get(target.runId)?.lifecycle.state, "queued");
-      await vi.waitFor(() => assert.equal(view(h, slot.workerId).state, "running"));
-      assert.deepEqual(h.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
-      const claimed = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: INTAKE_FIXTURE_WORKFLOW_ID, workerId: slot.workerId,
-        runtimeConfig: selectRunRuntime(authority) });
-      assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === target.runId, JSON.stringify(claimed));
-      assert.deepEqual(h.detachedStartupFailures, []);
-      return;
-    }
-
-    if (type === "recheck-write" || type === "resolve-write-absent" || type === "fail-read-back") {
-      const markFailed = type === "fail-read-back";
-      const descriptor = markFailed ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
-      const f = await writes.roundTrip(descriptor, undefined, descriptor);
-      const { clock, database, kernel, park, world } = f;
-      if (markFailed) world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
-      await park(!markFailed);
-      const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-      const [slot] = database.authority.workerSlots.active(WRITE_FIXTURE_WORKFLOW_ID);
-      assert.ok(run?.lifecycle.state === "parked-write" && slot);
-      const intent = writes.parkedIntent(database), lifecycle = testRunService(database, clock);
-      const request = writes.resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
-        writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
-      const cold = coldPool(f, lifecycle);
-      try {
-        await cold.workers.seam.start(workerPoolMember(slot));
-        await cold.expire([slot]);
-        assert.equal((await cold.service(kernel).submit(request)).state, "applied");
-        assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
-        await vi.waitFor(() => assert.equal(cold.workers.pool.snapshot()[0]?.state, "running"));
-        assert.deepEqual(cold.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
-        cold.claim(slot, run.envelope.runId);
-      } finally { await cold.close(); }
-      return;
-    }
-
-    const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
-    await planWorkers(h, 1);
-    await vi.waitFor(() => assert.equal(view(h).state, "running"));
-    const runCommand = (type: "pause" | "cancel" | "resume" | "retry", runId: string) => ({
-      ...envelope(h), family: "run", type, target: { runId, expectedVersion: h.database.authority.runs.get(runId)?.version },
-    });
-    let source: string | undefined;
-    if (type !== "start-run") {
-      const result = await h.kernel.executeStart(dashboardLaunch(h).request);
-      assert.ok(result.state === "applied", JSON.stringify(result));
-      const target = result.affectedTargets.find(target => target.family === "run");
-      assert.ok(target?.family === "run");
-      source = target.runId;
-      if (type === "resume-worker") {
-        const worker = h.children[0]; assert.ok(worker);
-        const claim = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: WORKFLOW, workerId: WORKER_1,
-          runtimeConfig: selectRunRuntime(h.database.authority) });
-        assert.ok(claim.state === "applied");
-        worker.emit({ kind: "worker-activity", activity: { state: "busy", runId: source } });
-        assert.equal((await h.kernel.executeWorkerPool({ ...envelope(h), type: "pause-worker", target: memberTarget(h) })).state, "applied");
-        assert.equal(h.lifecycle.acknowledgePause({ commandId: nextCommandId(), runId: source,
-          claim: { workerId: WORKER_1, claimGeneration: claim.run.claimGeneration } }).state, "applied");
-        worker.emit({ kind: "worker-activity", activity: { state: "paused" } });
-      } else {
-        assert.equal(h.kernel.execute(runCommand(type === "resume" ? "pause" : "cancel", source)).state, "applied");
-      }
-    }
-    await expireWorker(h);
-
-    const commands = launchCommands(h);
-    const result = await (async () => {
-      if (type === "start-run") return commands.submit(dashboardLaunch(h).request);
-      if (type === "resume-worker") return commands.submit({ ...envelope(h), type, target: memberTarget(h) });
-      assert.ok(source);
-      if (type === "resume" || type === "retry") return commands.submit(runCommand(type, source));
-      const prior = h.database.authority.runs.get(source); assert.ok(prior);
-      const target = { runId: source, expectedVersion: prior.version };
-      const legacy = { ...envelope(h), family: "run", type: "recover-run", target };
-      await assert.rejects(commands.submit(legacy), /Open Rerun/u);
-      assert.equal(h.database.authority.commands.get(legacy.commandId), undefined);
-      assert.equal(h.children.length, 1);
-      const descriptor = DESCRIPTORS.find(candidate => candidate.id === WORKFLOW); assert.ok(descriptor);
-      const rerunSource = RerunSourceSchema.parse({ ...target, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) });
-      return commands.submit(dashboardLaunch(h, undefined, { rerunSource }).request);
-    })();
-    assert.ok(result.state === "applied", JSON.stringify(result));
-    const run = result.affectedTargets.find(target => target.family === "run");
-    assert.ok(run?.family === "run");
-    const runId = type === "retry" ? result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : [])
-      .find(id => h.database.authority.runs.get(id)?.envelope.retryOf === source) : run.runId;
-    assert.ok(runId);
-    const queued = h.database.authority.runs.get(runId);
-    assert.equal(queued?.lifecycle.state, "queued");
-    if (type === "start-run (Rerun)") assert.equal(queued?.envelope.retryOf, source);
-    await vi.waitFor(() => assert.equal(view(h).state, "running"));
-    assert.deepEqual(h.children.map(child => child.workerId), [WORKER_1, WORKER_1]);
-    const claimed = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: WORKFLOW, workerId: WORKER_1,
-      runtimeConfig: selectRunRuntime(h.database.authority) });
-    assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === runId, JSON.stringify(claimed));
-    assert.deepEqual(h.detachedStartupFailures, []);
+    if (type === "stop-worker") return stopWorker();
+    if (type === "resolve-gate") return resolveGate();
+    if (type === "cancel") return cancelRun();
+    if (type === "resolve-workbook-reference-row") return resolveWorkbookReference();
+    if (type === "enqueue-intake-manifest") return enqueueIntake();
+    if (type === "recheck-write" || type === "resolve-write-absent" || type === "fail-read-back") return resolveParkedWrite(type);
+    return ordinaryContinuation(type);
   }, 15_000);
 });
 

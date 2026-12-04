@@ -168,7 +168,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   const at = () => IsoInstantSchema.parse(deps.clock.now().toISOString());
   const after = (ms: number, run: () => void): MonotonicDeadlineHandle => deps.scheduler.schedule(deps.clock.monotonicMs() + ms, run);
   const refreshIdle = (workflowId: string) => refreshIdleTimers({ ...deps, records, stop: record => stopRecord(record, "idle") }, workflowId);
-
   const changed = (record: MemberRecord): void => {
     record.version += 1;
     try { deps.onChange?.(view(record)); }
@@ -277,7 +276,24 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     if (immediate && record.stopping !== undefined && record.state !== "exited") { kill(record, "SIGKILL"); observeExit(record); return; }
     void escalate(record, "fault", immediate);
   };
-
+  const receiveReady = (record: MemberRecord, message: Extract<ReturnType<typeof WorkerChildMessageSchema.parse>, { kind: "worker-ready" }>): void => {
+    const field = record.state !== "starting" || record.setupRefusal !== undefined ? "state" : message.workerId !== record.member.workerId ? "workerId"
+      : message.pid !== record.port.pid ? "pid" : message.profileId !== deps.profileId ? "profileId"
+        : message.sessionGeneration !== deps.sessionGeneration ? "sessionGeneration" : undefined;
+    if (field !== undefined) {
+      const error = new WorkerPoolError("WORKER_IDENTITY_MISMATCH", { detail: { ...(record.port.pid === undefined ? {} : { pid: record.port.pid }), field } });
+      record.ready?.(error); record.ready = undefined;
+      fault(record, error);
+      return;
+    }
+    record.activity = message.activity;
+    record.browserSystems = Object.freeze(message.browserSystems);
+    record.directive = message.activity.state === "paused" ? "pause" : "run";
+    record.state = "running";
+    cancelTimers(record); changed(record);
+    refreshIdle(record.member.workflowId);
+    record.ready?.(undefined); record.ready = undefined;
+  };
   const receive = (record: MemberRecord, raw: unknown): void => {
     if (record.state === "exited") return;
     const parsed = WorkerChildMessageSchema.safeParse(raw);
@@ -288,22 +304,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     }
     const message = parsed.data;
     if (message.kind === "worker-ready") {
-      const field = record.state !== "starting" || record.setupRefusal !== undefined ? "state" : message.workerId !== record.member.workerId ? "workerId"
-        : message.pid !== record.port.pid ? "pid" : message.profileId !== deps.profileId ? "profileId"
-          : message.sessionGeneration !== deps.sessionGeneration ? "sessionGeneration" : undefined;
-      if (field !== undefined) {
-        const error = new WorkerPoolError("WORKER_IDENTITY_MISMATCH", { detail: { ...(record.port.pid === undefined ? {} : { pid: record.port.pid }), field } });
-        record.ready?.(error); record.ready = undefined;
-        fault(record, error);
-        return;
-      }
-      record.activity = message.activity;
-      record.browserSystems = Object.freeze(message.browserSystems);
-      record.directive = message.activity.state === "paused" ? "pause" : "run";
-      record.state = "running";
-      cancelTimers(record); changed(record);
-      refreshIdle(record.member.workflowId);
-      record.ready?.(undefined); record.ready = undefined;
+      receiveReady(record, message);
     } else if (message.kind === "worker-activity") {
       record.activity = message.activity; changed(record);
       refreshIdle(record.member.workflowId);
@@ -446,7 +447,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       await record.settled;
       throw failure;
     },
-
     async stop(target: WorkerTarget, reason: WorkerStopReason): Promise<WorkerExitFact> { return await stopRecord(current(target), reason); },
 
     waitForIdleStop(workerId: string): Promise<void> | undefined {

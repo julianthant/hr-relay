@@ -110,17 +110,16 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     if (!respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
-    const idleStop = view.exit.outcome === "stopped" && view.exit.reason === "idle";
+    const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId, workerId } = view.member;
-    if (idleStop && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
-    if (view.exit.outcome === "setup-refused" || view.exit.outcome === "crashed") waiting.delete(workflowId);
-    if (view.exit.outcome === "stopped" && (view.exit.reason === "operator" || view.exit.reason === "remove")) waiting.delete(workflowId);
-    if (view.exit.outcome === "crashed" && !respawned.has(workerId) && queuedWork(workflowId)) {
+    if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
+    if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
+    if (reason === "crashed" && !respawned.has(workerId) && queuedWork(workflowId)) {
       respawned.add(workerId);
       own(pool.start(view.member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
     }
     // Reset retains its capacity for the replacement started by the command.
-    if (view.exit.outcome !== "stopped" || view.exit.reason !== "reset") serviceWaiting();
+    if (reason !== "reset") serviceWaiting();
   };
   const pool: WorkerPool = createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
@@ -244,7 +243,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
         { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS);
     },
   };
-  const demand = createWorkerDemand({ database: input.database, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: seam.ensure });
+  const demand = createWorkerDemand({ database: input.database, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: member => seam.ensure(member) });
   const own = (work: Promise<void>): void => {
     owned.add(work);
     void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });

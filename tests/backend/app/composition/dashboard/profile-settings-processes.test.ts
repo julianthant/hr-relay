@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { it, vi } from "vitest";
 import { createProfileSettingsProcesses } from "../../../../../src/backend/app/composition/dashboard/profile-settings-processes.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
-import { SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
+import { SettingsCommandRequestSchema, type CommandResult } from "../../../../../src/rules/commands/commands.js";
 
 vi.mock("node:child_process", async original => ({
   ...await original<typeof import("node:child_process")>(), fork: vi.fn(),
@@ -56,14 +56,16 @@ it("keeps an active settings save alive and waits for an idle stop before the ne
   };
   try {
     assert.equal(vi.mocked(fork).mock.calls.length, 0);
-    const first = command(), result = f.settings.execute(first);
+    const first = command(), settled = Promise.withResolvers<CommandResult>();
+    const deadline = assert.rejects(f.settings.execute(first, settled.resolve), /settings-save-reply-unsettled/);
     await setImmediate();
     f.child.emit("message", { kind: "ready" });
     await setImmediate();
     await vi.advanceTimersByTimeAsync(300_000);
+    await deadline;
     assert.equal(f.send.mock.calls.length, 1);
     respond(f, first);
-    assert.equal((await result).state, "applied");
+    assert.equal((await settled.promise).state, "applied");
     await vi.advanceTimersByTimeAsync(299_999);
     assert.equal(f.send.mock.calls.length, 1);
     await vi.advanceTimersByTimeAsync(1);
