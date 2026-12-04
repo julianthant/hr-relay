@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { vi } from "vitest";
 import { createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
@@ -146,6 +147,14 @@ export function createDashboardPoolTestWorld() {
     return found;
   }
 
+  function waitForWorkerExit(h: ControlHarness, workerId: string = WORKER_1) {
+    return vi.waitFor(() => {
+      const worker = view(h, workerId);
+      assert.equal(worker.state, "exited");
+      assert.equal(worker.exit?.settlement, "settled", "worker exit did not settle");
+    }, { timeout: 5_000 });
+  }
+
   function memberTarget(harness: ControlHarness, workerId: string = WORKER_1) {
     const current = view(harness, workerId);
     return { workflowId: WORKFLOW, workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
@@ -188,5 +197,5 @@ export function createDashboardPoolTestWorld() {
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { failures.push(error); } }
     if (failures.length > 0) throw new AggregateError(failures, "pool fixture cleanup failed");
   };
-  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness, nextCommandId, envelope, settleMicrotasks, view, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
+  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness, nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
 }

@@ -451,7 +451,6 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   const sourceRun = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
   source.database.authority.runs.enqueue(sourceRun);
   const timeline = source.database.authority.timelineEvents;
-  // The source's note reaches its timeline.db, which the backup copies.
   const captured = captureLogs(source.database);
   createTimelineEmitter({ repository: timeline, clock }).emit(runQueuedSpanEvent({ run: sourceRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic import" }));
   const { runId, traceId, attempt } = sourceRun.envelope;
@@ -477,10 +476,8 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   source.database.authority.runs.enqueue(runRecordOf({ seed: 598, enqueuedAt: clock.now().toISOString() }));
   await expect(refresh()).rejects.toThrow("isolated-history-local-id-collision: runs");
   const lifecycle = new RunRecordService({ database: copy.database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
-  expect(lifecycle.pause({ commandId: randomUUID(), runId: local.envelope.runId, expectedVersion: local.version }))
-    .toMatchObject({ state: "applied", run: { pause: { state: "paused" } } });
+  expect(lifecycle.pause({ commandId: randomUUID(), runId: local.envelope.runId, expectedVersion: local.version })).toMatchObject({ state: "applied", run: { pause: { state: "paused" } } });
   copy.closeDatabase();
-  // Restore the schema-39, format-1 layout and let dashboard startup upgrade it.
   const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite");
   const archive = new DatabaseSync(archivePath);
   let indexes: string[];

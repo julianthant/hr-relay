@@ -2,128 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createWorkerChildChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
-import { createWorkerPool, requireStoppedPool, WorkerPoolError, type WorkerExitFact, type WorkerMemberView, type WorkerPoolDependencies, type WorkerPoolMember, type WorkerProcessPort } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import type { WorkerParentMessage } from "../../../../src/backend/runtime/workers/worker-messages.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { requireStoppedPool, WorkerPoolError, type WorkerMemberView } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { BrowserSessionIdSchema } from "../../../../src/rules/identity/ids.js";
 
-const PROFILE = "6b0e0c36-6a8b-4f6b-9a39-0b6d2b9a1e11";
-const member: WorkerPoolMember = { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 };
-const flush = () => new Promise<void>(resolve => { setImmediate(resolve); });
-
-function fakePort(pid: number | undefined) {
-  const sent: WorkerParentMessage[] = [], kills: (string | undefined)[] = [];
-  let exitListener: ((code: number | null, signal: string | null) => void) | undefined;
-  let errorListener: ((error: Error) => void) | undefined;
-  let disconnectListener: (() => void) | undefined;
-  let messageListener: ((message: unknown) => void) | undefined;
-  const state = { killResult: true, disconnected: false, sendError: null as Error | null };
-  const port: WorkerProcessPort = {
-    pid,
-    send(message, callback) { sent.push(message); callback(state.sendError); },
-    kill(signal) { kills.push(signal); return state.killResult; },
-    disconnect() { state.disconnected = true; },
-    onDisconnect(listener) { disconnectListener = listener; },
-    onExit(listener) { exitListener = listener; },
-    onError(listener) { errorListener = listener; },
-    onWorkerMessage(listener) { messageListener = listener; },
-  };
-  return { port, sent, kills, state,
-    exit(code: number | null = 0, signal: string | null = null) { exitListener?.(code, signal); },
-    disconnect() { disconnectListener?.(); },
-    error(error: Error) { errorListener?.(error); },
-    message(message: unknown) { messageListener?.(message); },
-    ready(overrides: Record<string, unknown> = {}) {
-      messageListener?.({ kind: "worker-ready", workerId: member.workerId, pid, profileId: PROFILE, sessionGeneration: 3,
-        browserSystems: [], activity: { state: "idle" }, ...overrides });
-    } };
-}
-
-function world(options: Partial<Pick<WorkerPoolDependencies, "platform" | "onChange">> & { settle?: (exit: WorkerExitFact) => void | Promise<void> } = {}) {
-  const clock = manualClock(new Date("2026-11-06T12:00:00.000Z"));
-  const timers: { at: number; run: () => void; cancelled: boolean }[] = [];
-  const ports: ReturnType<typeof fakePort>[] = [];
-  const settled: WorkerExitFact[] = [];
-  const faults: unknown[] = [];
-  const faultOrigins: (Readonly<{ workerId: string; pid?: number }>)[] = [];
-  const closedStops: unknown[] = [];
-  let nextPid: number | undefined = 4242;
-  const pool = createWorkerPool({ profileId: PROFILE, sessionGeneration: 3, clock, platform: options.platform ?? "darwin", ids: { uuid: randomUUID },
-    timeouts: { readyMs: 1_000, gracefulMs: 2_000, sigtermMs: 3_000, exitObservationMs: 500 },
-    scheduler: { schedule(at, run) { const timer = { at, run, cancelled: false }; timers.push(timer); return { cancel() { timer.cancelled = true; } }; } },
-    spawn: () => { const port = fakePort(nextPid); ports.push(port); return port.port; },
-    settleExit: async (_member, exit) => { settled.push(exit); await options.settle?.(exit); },
-    onFault: (faulted, error, pid) => { faults.push(error); faultOrigins.push({ workerId: faulted.workerId, ...(pid === undefined ? {} : { pid }) }); }, onStopChannelClosed: (_member, error) => { closedStops.push(error); }, onChange: view => { options.onChange?.(view); } });
-  return { pool, ports, settled, faults, faultOrigins, closedStops, clock,
-    set nextPid(value: number | undefined) { nextPid = value; },
-    async advance(ms: number) {
-      clock.advanceMonotonic(ms);
-      for (const timer of timers.filter(entry => !entry.cancelled && entry.at <= clock.monotonicMs()).sort((a, b) => a.at - b.at)) {
-        if (timer.cancelled) continue;
-        timer.cancelled = true; timer.run();
-      }
-      await flush();
-    } };
-}
-
-async function running(w: ReturnType<typeof world>, worker = member) {
-  const started = w.pool.start(worker); await flush();
-  const port = w.ports.at(-1); assert.ok(port);
-  port.ready({ workerId: worker.workerId });
-  const view = await started;
-  return { port, view, target: { workerId: worker.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version } };
-}
+import { flush, member, running, world } from "../../../support/helpers/backend/worker-pool-world.js";
 
 describe("worker pool", () => {
-  it("reuses a worker inside the idle window and settles its exit five minutes after the last run", async () => {
-    const w = world();
-    assert.deepEqual(w.pool.snapshot(), []);
-    const { port, view } = await running(w);
-    const runId = "00000000-0000-4000-8000-000000000001";
-    port.message({ kind: "worker-activity", activity: { state: "busy", runId } });
-    port.message({ kind: "worker-activity", activity: { state: "idle" } });
-    await w.advance(299_999);
-    w.pool.wakeForWork(member.workflowId);
-    await flush();
-    await w.advance(1);
-    assert.deepEqual(port.sent, [{ kind: "worker-work-available" }]);
-    assert.equal(w.pool.snapshot()[0]?.lifetimeId, view.lifetimeId);
-    port.message({ kind: "worker-activity", activity: { state: "busy", runId } });
-    await w.advance(360_000);
-    port.message({ kind: "worker-activity", activity: { state: "idle" } });
-    await w.advance(299_999);
-    assert.equal(w.pool.snapshot()[0]?.state, "running");
-    await w.advance(1);
-    assert.deepEqual(port.sent.at(-1), { kind: "worker-stop", reason: "idle", mode: "after-run" });
-    assert.equal(w.pool.snapshot()[0]?.state, "stopping");
-    assert.deepEqual(w.settled, []);
-    port.exit();
-    await w.advance(60_000);
-    assert.equal(w.pool.snapshot()[0]?.exit?.settlement, "settled");
-    assert.equal(w.settled.length, 1);
-  });
-
   it("starts on a ready message bound to this person and sign-in", async () => {
     const w = world(), { view } = await running(w);
     assert.equal(view.state, "running"); assert.equal(view.pid, 4242); assert.deepEqual(view.activity, { state: "idle" });
-  });
-
-  it("keeps a single warm worker per workflow one minute after a burst", async () => {
-    const w = world();
-    const { port: first } = await running(w);
-    const { port: second } = await running(w, { ...member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 });
-    const { port: otherWorkflow } = await running(w, { ...member, workflowId: "onboarding", workerId: "onboarding-worker-1", ordinal: 3 });
-    for (const port of [first, second]) port.message({ kind: "worker-activity", activity: { state: "busy", runId: randomUUID() } });
-    await w.advance(60_000);
-    assert.deepEqual([first.sent.length, second.sent.length, otherWorkflow.sent.length], [0, 0, 0]);
-    first.message({ kind: "worker-activity", activity: { state: "idle" } });
-    await w.advance(1_000);
-    second.message({ kind: "worker-activity", activity: { state: "idle" } });
-    await w.advance(30_000);
-    assert.deepEqual(first.sent, [{ kind: "worker-stop", reason: "idle", mode: "after-run" }]);
-    first.exit();
-    await w.advance(30_000);
-    assert.deepEqual(w.pool.snapshot().filter(view => view.state !== "exited").map(view => view.member.workerId), ["person-lookup-worker-2", "onboarding-worker-1"]);
   });
 
   it("kills a child that reports another person or sign-in, and admits it only after its exit", async () => {

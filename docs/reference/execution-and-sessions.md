@@ -544,8 +544,12 @@ acknowledging startup.
 
 Mutating controls require this supervisor's live child with matching member, PID, and lease start.
 External leases grant no control or adoption. Restart does not reconstruct ownership from PIDs.
-Dashboard boot starts retained active members. A settled crash can trigger one supervised
-replacement while that workflow has queued work.
+Dashboard boot restores capacity only for runnable queued work. A settled crash can trigger one
+supervised replacement while the home workflow has runnable work. A run waiting on a join or
+held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
+and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
+the ordinary stop and exit settlement path. The settings editor and ordinary command process also
+close after five idle minutes, and a new request waits for the prior process to close before restarting it.
 
 A scale-down plan stops excess members before applying the new count. `composeWorkerPool`
 settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster
@@ -674,8 +678,9 @@ excludes run binding during controls and retains failed or uncertain health.
 ### 11.3 Capacity for a submitted start
 
 Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts` plans
-one member if the workflow has no standing slots. Otherwise the supervisor ensures the standing
-members are running. Preview plans and plans with no items request no capacity.
+applies the roster needed for runnable work and reuses a free worker before starting a new one.
+`concurrency.defaultWorkers` caps the live worker processes. Preview plans and plans with no
+items request no capacity.
 
 Start replies once its enqueue commits; its capacity step runs after the reply, so the response
 never waits for preflight or a member's ready handshake. A startup that then fails leaves the
@@ -686,12 +691,14 @@ its queued rows carry no no-worker flag, so the notice appears only once startup
 The worker pool owns the detached step: stopping the pool for shutdown or logout closes starts, aborting a
 pending worker preflight and refusing any later member start, and waits for the step to settle before
 it returns.
-Resume, Retry and Recover, single or bulk, still wait for capacity. Their response remains `applied` or
+Resume and Retry, single or bulk, wait for capacity. Their response remains `applied` or
 `already-applied` with the queued run targets when startup fails, and `workerStartup` carries
 `RUN_QUEUED_WORKER_UNAVAILABLE`, a detail message, and a distinct `refused`
 or `unknown` startup state. Replaying the command asks for capacity again through the current pool.
 `src/backend/runs/commands/command-service.ts` runs one capacity step at a time per workflow and
-admits one Start at a time per workflow, in separate lanes.
+admits one Start at a time per workflow, in separate lanes. Other committed commands that release
+a runnable run, including gate and parked-write resolutions, request capacity in its authenticated
+home workflow.
 
 ## Not built yet
 

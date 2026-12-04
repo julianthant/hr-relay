@@ -1,11 +1,10 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { z } from "zod";
-import { HostConfigFactsSchema, type HostConfigFacts } from "../../../../models/config/host-display.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../../../../models/config/protected-settings.js";
+import type { z } from "zod";
+import type { HostConfigFacts } from "../../../../models/config/host-display.js";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
-import { CommandResultSchema, SettingsCommandRequestSchema, type CommandResult } from "../../../../rules/commands/commands.js";
+import type { SettingsCommandRequestSchema, CommandResult } from "../../../../rules/commands/commands.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createSettingsApplicationExecutor } from "../../../runs/commands/settings-service.js";
@@ -22,32 +21,13 @@ import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../host/ba
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { copySigninFixtureWorkspace, useCopySigninFixtureWorkspace } from "../../config/runtime-isolation.js";
 import { assertProfileBrowserRoot } from "../profile-credential-inventory.js";
+import { FactsSchema, LaunchSchema, ReplySchema, RequestSchema, type SettingsProcessRole, type WorkerReply, type WorkerRequest } from "./profile-settings-protocol.js";
 
-const RoleSchema = z.enum(["editor", "ordinary-command"]);
-const LaunchSchema = z.tuple([z.coerce.number().int().positive().max(65535), z.uuid(),
-  z.coerce.number().int().nonnegative(), RoleSchema, z.literal("fixture").optional()]);
-const RequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("read"), id: z.uuid() }),
-  z.strictObject({ kind: z.literal("apply"), id: z.uuid(), command: SettingsCommandRequestSchema, hostFacts: HostConfigFactsSchema }),
-  z.strictObject({ kind: z.literal("stop") }),
-]);
-type Request = Exclude<z.infer<typeof RequestSchema>, { kind: "stop" }>;
-type WorkerRequest = Omit<Extract<Request, { kind: "read" }>, "id"> | Omit<Extract<Request, { kind: "apply" }>, "id">;
-const FactsSchema = z.strictObject({ protectedSchemaHash: z.literal(PROTECTED_SETTINGS_SCHEMA_HASH), readback: ProtectedSettingsReadbackSchema,
-  record: z.strictObject({ entries: ProtectedStoreEntriesSchema }) });
-const ReplySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("ready") }),
-  z.strictObject({ kind: z.literal("read"), id: z.uuid(), facts: FactsSchema }),
-  z.strictObject({ kind: z.literal("command"), id: z.uuid(), result: CommandResultSchema, committed: z.boolean() }),
-  z.strictObject({ kind: z.literal("unavailable"), id: z.uuid() }),
-]);
-type WorkerReply = Extract<z.infer<typeof ReplySchema>, { kind: "read" | "command" }>;
 type ProcessLifetime = Pick<RuntimeLifetimeLock, "port" | "share" | "observeOwnedChildClosure" | "assertOwnedChildClosed">;
 const STOP_TIMEOUT_MS = 10_000;
 const SAVE_REPLY_TIMEOUT_MS = 10_000;
 const unavailable = () => new Error("profile-settings-worker-unavailable");
 const commandClosureUnproved = () => new Error("settings-command-worker-close-unproved");
-
 /** Separate profile-bound processes read editor facts and apply ordinary commands. */
 export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission, "profileBinding">, lifetime: ProcessLifetime, profileEpoch: number, hostFacts: HostConfigFacts, assertCurrent: () => void) {
   const { profileId } = admission.profileBinding;
@@ -79,7 +59,7 @@ export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission,
   };
 }
 
-function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, profileEpoch: number, role: z.infer<typeof RoleSchema>, assertCurrent?: () => void) {
+function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, profileEpoch: number, role: SettingsProcessRole, assertCurrent?: () => void) {
   const fixture = copySigninFixtureWorkspace() !== undefined;
   let worker: ReturnType<typeof spawn> | undefined;
   let closing: Promise<void> | undefined;
@@ -87,7 +67,6 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
   let closureFailure: Error | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let activeRequests = 0;
-
   function spawn() {
     const child = fork(fileURLToPath(backendEntry(import.meta.url)), [String(lifetime.port), profileId, String(profileEpoch), role, ...(fixture ? ["fixture"] : [])], {
       execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],

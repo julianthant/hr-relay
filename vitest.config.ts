@@ -123,6 +123,7 @@ const sharedConfig = defineConfig({
         "src/backend/runs/commands/settings-command.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/start-command.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/worker-pool-commands.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runtime/workers/worker-pool-idle.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/write-resolution-command.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/provenance/evidence-receipt.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/provenance/receipt-persistence.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,

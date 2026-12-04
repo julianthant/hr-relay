@@ -336,8 +336,7 @@ for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start r
     const service = createDashboardCommandService({ kernel,
       projection: { ingestAuthority: () => { throw new Error("refused Start must not project"); }, refreshRun: () => { throw new Error("unexpected projection"); } },
       startWorkerCapacity: { workflowOf: () => h.ingress.workflowId, ensure: async () => { capacity++; },
-        queuedWorkflows: () => [], ensureContinuation: async () => { throw new Error("unexpected continuation capacity"); },
-        detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });
+        queuedWorkflows: () => [], ensureContinuation: async () => { throw new Error("unexpected continuation capacity"); }, detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });
     await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress), command = h.command(plan);
     armed = true;
     const operation = service.submit(command).catch((error: unknown) => error); completed = operation;

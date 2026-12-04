@@ -1,0 +1,103 @@
+import type { RunRecord } from "../../../../models/run/record.js";
+import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
+import { workerPoolMember } from "../../../../models/run/worker-slot.js";
+import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js";
+import type { WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool } from "../../../runtime/workers/worker-pool.js";
+import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
+
+interface DemandInput {
+  readonly database: AuthorityDatabase;
+  readonly maxWorkers: number;
+  readonly pool: WorkerPool;
+  readonly waiting: Set<string>;
+  readonly preflight: () => Promise<void>;
+  readonly ensure: WorkerPoolRuntimeSeam["ensure"];
+}
+
+export function openWorkerSlots(maxWorkers: number, views: readonly WorkerMemberView[]): number {
+  return maxWorkers - views.filter(view => view.state !== "exited" || view.exit === undefined).length;
+}
+
+function isRunnable(authority: AuthorityDatabase["authority"], run: RunRecord, workflowId: string): boolean {
+  return run.lifecycle.state === "queued" && run.pause === undefined
+    && authenticateDescendantHome(authority, run, workflowId)
+    && authority.dependencies.readiness(run.envelope.runId, run.cancelRequested === true ? "cancel" : "join").state === "ready";
+}
+
+function available(input: DemandInput, workflowId: string) {
+  const authority = input.database.authority;
+  const slots = authority.workerSlots.active(workflowId);
+  const snapshot = input.pool.snapshot();
+  const views = new Map(snapshot.map(view => [view.member.workerId, view]));
+  const candidates = slots.filter(slot => !slot.paused);
+  const free = candidates.filter(slot => {
+    const view = views.get(slot.workerId);
+    return view?.state === "starting" || view?.state === "running" && view.directive === "run"
+      && view.activity?.state === "idle" && authority.runs.listByWorker(slot.workerId).length === 0;
+  }).length;
+  const stopped = candidates.filter(slot => {
+    const view = views.get(slot.workerId);
+    // Removal closes the process before retiring its slot.
+    return view === undefined || view.state === "exited" && view.exit !== undefined
+      && !(view.exit.outcome === "stopped" && view.exit.reason === "remove");
+  });
+  const closing = candidates.filter(slot => {
+    const view = views.get(slot.workerId);
+    return view?.state === "exited" && view.exit === undefined
+      || view?.state === "stopping" && input.pool.waitForIdleStop(slot.workerId) !== undefined;
+  }).length;
+  const demand = input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => isRunnable(authority, run, workflowId)).length);
+  return { size: slots.length, shortfall: Math.max(0, demand - free), stopped, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
+}
+
+function running(input: DemandInput, workflowId: string): boolean {
+  return input.pool.snapshot().some(view => view.member.workflowId === workflowId && (view.state === "starting" || view.state === "running"));
+}
+
+function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusalCode | undefined {
+  const views = input.pool.snapshot();
+  for (const slot of input.database.authority.workerSlots.active(workflowId)) {
+    const exit = views.find(view => view.member.workerId === slot.workerId)?.exit;
+    if (exit?.outcome === "setup-refused" && exit.settlement === "settled") return exit.failureCode;
+  }
+  return undefined;
+}
+
+async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
+  input.pool.wakeForWork(workflowId);
+  let capacity = available(input, workflowId);
+  if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
+    await input.preflight();
+    capacity = available(input, workflowId);
+  }
+  const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));
+  const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
+  if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
+  const outcomes = await Promise.allSettled(members.map(slot => input.ensure(workerPoolMember(slot))));
+  if (deferred || capacity.shortfall === 0 || running(input, workflowId)) return;
+  const failed = outcomes.find(result => result.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+  const refusal = setupRefusal(input, workflowId);
+  if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
+  throw new WorkerControlRefusal("worker-start-failed");
+}
+
+export function createWorkerDemand(input: DemandInput) {
+  return {
+    running: (workflowId: string) => running(input, workflowId),
+    setupRefusal: (workflowId: string) => setupRefusal(input, workflowId),
+    ensureRunning: (workflowId: string) => ensureRunning(input, workflowId),
+    queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {
+      const authority = input.database.authority;
+      const runs = authority.runs.listNonTerminal();
+      return workflowIds.filter(workflowId => runs.some(run => isRunnable(authority, run, workflowId)));
+    }),
+    nextRosterSize: (workflowId: string) => {
+      const { size, shortfall, stopped, closing } = available(input, workflowId);
+      const limit = Math.min(input.maxWorkers, PlannedWorkerCountSchema.maxValue ?? input.maxWorkers);
+      return Math.max(size, Math.min(limit, size + shortfall - stopped.length - closing));
+    },
+  };
+}
