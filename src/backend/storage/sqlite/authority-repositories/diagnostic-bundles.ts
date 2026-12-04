@@ -8,7 +8,12 @@ import { sqliteChanges } from "../authority-connection.js";
 import { type AuthorityRepositories, DiagnosticPurgeDispositionSchema } from "../authority-repositories.js";
 import type { AuthorityConnection } from "./connection.js";
 
-export function createDiagnosticBundleRepository(connection: AuthorityConnection): AuthorityRepositories["diagnosticBundles"] {
+type DiagnosticBundleConnection = Pick<
+  AuthorityConnection,
+  "admission" | "afterAuthorityCommit" | "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord"
+>;
+
+export function createDiagnosticBundleRepository(connection: DiagnosticBundleConnection): AuthorityRepositories["diagnosticBundles"] {
   const readAttachments = (sql: string, parameter: string): readonly DiagnosticAttachmentStorageRecord[] => {
     const rows = connection.prepare(sql).all(parameter);
     return Object.freeze(rows.map((row) => connection.parseNativeRow("diagnostic_files",row,DiagnosticAttachmentStorageRecordSchema)));
