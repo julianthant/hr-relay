@@ -224,7 +224,7 @@ export const WorkbookLibraryOriginSchema = z.discriminatedUnion("kind", [
     rowCount: z.number().int().nonnegative(), rowSubject: z.enum(["person", "record"]) }),
   z.strictObject({ kind: z.literal("unavailable"), code: z.literal("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE") }),
 ]);
-export const WorkbookLibraryVersionSchema = z.strictObject({
+const WorkbookLibraryVersionSchema = z.strictObject({
   id: WorkbookIdSchema, name: NameSchema, version: WorkbookRevisionSchema,
   snapshotId: WorkbookIdSchema,
   savedAt: IsoInstantSchema, source: z.enum(["import", "operator", "sharepoint", "retained", "workflow"]),

@@ -680,7 +680,7 @@ afterEach(_afterEachFixture0);
     for (const report of [missing.report, ready.report]) {
       for (const [, value] of entries) {
         const leaves = typeof value === "string" ? [value] : Object.values(value);
-        for (const leaf of leaves) if (typeof leaf === "string") assert.equal(JSON.stringify(report).includes(leaf), false, "private value leaked");
+        for (const leaf of leaves.filter((item): item is string => typeof item === "string")) assert.equal(JSON.stringify(report).includes(leaf), false, "private value leaked");
       }
       assert.equal(JSON.stringify(report).includes("d0000000-0000-4000-8000-000000000001"), false, "private source id leaked");
     }
