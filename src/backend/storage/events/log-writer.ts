@@ -169,7 +169,8 @@ export function startLogWriter(input: LogWriterOptions) {
         if (reply.kind === "reconciling") {
           if (phase !== "starting") throw new Error("log-writer-unexpected-reconciling");
           phase = "reconciling";
-          clearTimeout(replyDeadline);
+          // Initial boot can reconcile slowly. A replacement still owes replies to existing callers.
+          if (epoch === 1) clearTimeout(replyDeadline);
           return;
         }
         if (reply.kind === "ready") {

@@ -29,9 +29,13 @@ function ssePair() {
   }));
 }
 
-function stalledWriter() {
-  const thread = new Worker(`const { parentPort } = require("node:worker_threads");
+function stalledThread() {
+  return new Worker(`const { parentPort } = require("node:worker_threads");
     parentPort.on("message", request => { if (request === "fixture-exit") parentPort.close(); });`, { eval: true, execArgv: [] });
+}
+
+function stalledWriter() {
+  const thread = stalledThread();
   const exit = thread.terminate.bind(thread);
   const terminate = vi.spyOn(thread, "terminate").mockResolvedValue(1);
   const faults: Error[] = [];
@@ -59,6 +63,31 @@ it("lets startup finish slow reconciliation before timing pending commits", asyn
     await closing;
   } finally {
     try { await exit(); } finally { vi.useRealTimers(); }
+  }
+});
+
+it("fails pending reconciliation when a replacement writer never becomes ready", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, exit, createWorker, faults } = stalledWriter();
+  const replacement = stalledThread();
+  try {
+    createWorker.mockReturnValueOnce(replacement);
+    thread.emit("message", { kind: "ready" });
+    const reconciliation = writer.reconcile().catch((error: unknown) => error);
+    await exit();
+    assert.equal(createWorker.mock.calls.length, 2);
+    await vi.advanceTimersByTimeAsync(29_999);
+    replacement.emit("message", { kind: "reconciling" });
+    assert.deepEqual(faults, []);
+
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(faults.length, 1);
+    assert.equal(faults[0].message, "log-writer-startup-timeout");
+    assert.equal(await reconciliation, faults[0]);
+    await assert.rejects(writer.close(), error => error === faults[0]);
+    assert.equal(createWorker.mock.calls.length, 2);
+  } finally {
+    try { await Promise.all([exit(), replacement.terminate()]); } finally { vi.useRealTimers(); }
   }
 });
 
