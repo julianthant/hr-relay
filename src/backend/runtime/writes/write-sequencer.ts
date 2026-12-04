@@ -618,18 +618,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     );
   }
 
-  function awaitFencedTask(invocation: BoundedTaskInvocation, taskId: TaskId) {
-    return invocation.bounded.catch(async (boundedFailure: unknown) => {
-      // Cancellation cannot prove the callback stopped using the transaction driver.
-      const settlement = await invocation.settlement;
-      if (settlement.state === "rejected" && settlement.error !== boundedFailure) {
-        throw aggregateSecondaryFailure(settlement.error, boundedFailure,
-          `${taskId} task failed after its bounded invocation also failed`);
-      }
-      throw boundedFailure;
-    });
-  }
-
   /** Emit the failed (or, before the fence under a pending pause or stop, cancelled) terminal beat without replacing the task's primary failure. */
   function preserveTaskFailure(
     context: WriteSequencerContext,
@@ -1176,7 +1164,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       const verifyInput: unknown = verifyTask.contract.input.parse(input.commitInput);
       const step = bufferTaskStep(input.context, "verify");
       verifyStep = step;
-      const invocation = beginBoundedTask(deps, completion.verify.taskId, input.signal,
+      const invocation = beginBoundedTask(
+        deps, completion.verify.taskId, input.signal,
         (innerSignal, recordData) => {
           const run = RunnableTaskSchema.parse(verifyTask.impl.run);
           return run({
@@ -1186,7 +1175,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         },
         batch => step.observe(completion.verify.taskId, batch),
       );
-      const { raw } = await awaitFencedTask(invocation, completion.verify.taskId);
+      // The verifier can keep using the driver after its deadline fires.
+      const { raw } = await invocation.bounded.finally(() => invocation.settlement);
       await input.captureScreenshot();
       verdict = probeVerdictSchema(completion.proofSchema).parse(verifyTask.contract.output.parse(raw));
     } catch (error) {
@@ -1809,10 +1799,20 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           throw error;
         }
         try {
-          const { raw } = await awaitFencedTask(commitInvocation, commitContract.id);
+          const { raw } = await commitInvocation.bounded;
           commitSettlement = { state: "done", raw };
-        } catch (error) {
-          commitSettlement = { state: "failed", error };
+        } catch (boundedFailure) {
+          // Cancellation cannot prove a fenced callback stopped; retain intent and lease until it settles or crash recovery takes custody.
+          const operationSettlement = await commitInvocation.settlement;
+          const failure = operationSettlement.state === "rejected"
+            && operationSettlement.error !== boundedFailure
+            ? aggregateSecondaryFailure(
+              operationSettlement.error,
+              boundedFailure,
+              `${commitContract.id} task failed after its bounded invocation also failed`,
+            )
+            : boundedFailure;
+          commitSettlement = { state: "failed", error: failure };
         }
 
         commitEnd = recordCommitFinish(commitSettlement.state);
