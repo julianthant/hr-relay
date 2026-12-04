@@ -70,7 +70,7 @@ import {
   projectFailureForOperator,
   type FailureRecord,
 } from "../../../models/trust/failure.js";
-import { SpanEventWireSchema, SpanNotRunReasonSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/types.js";
+import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunSessionRecord } from "../../../models/run/session.js";
 import type { WorkerPoolRecord } from "../../../models/run/worker-pool.js";
@@ -85,45 +85,9 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { deriveRunStatus, foldCategoryState, panelKindOf, taskStateOf, type TaskExecutionState } from "../../../rules/runs/run-status.js";
 import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
+import { RunTimelineFold, type ProjectedRunLogSnapshot, type RunFoldRecord } from "./run-timeline-fold.js";
 
-/* ── the in-memory evidence fold shape ─ */
-
-const TaskSpanFoldSchema = z.strictObject({
-  nativeEventId: z.uuid().optional(),
-  // Include the attempt in span identity; retries share node IDs but not executions.
-  attempt: z.number().int().positive(),
-  spanPath: z.string().min(1),
-  name: z.string().min(1),
-  startedAt: z.iso.datetime({ offset: true }).optional(),
-  endedAt: z.iso.datetime({ offset: true }).optional(),
-  outcome: z.enum(["done", "failed", "cancelled", "discarded", "skipped", "interrupted", "superseded"]).optional(),
-
-  notRunReason: SpanNotRunReasonSchema.optional(),
-});
-
-const RunFoldRecordSchema = z.strictObject({
-  queued: z.custom<RunQueuedWire>((value) => SpanEventWireSchema.parse(value) !== undefined),
-  attempt: z.number().int().positive(),
-  claimedBy: z.string().min(1).optional(),
-  requeues: z.number().int().nonnegative(),
-  taskSpans: z.array(TaskSpanFoldSchema),
-  openGates: z.array(z.strictObject({ gate: z.string().min(1), openedAt: z.iso.datetime({ offset: true }) })),
-  resolvedGates: z.array(z.strictObject({
-    gate: z.string().min(1),
-    resolutionKey: z.string().min(1),
-    resultHash: z.string().min(1),
-    resolvedAt: z.iso.datetime({ offset: true }),
-  })),
-  ended: z.strictObject({
-    outcome: z.enum(["done", "failed", "cancelled", "discarded", "interrupted", "superseded"]),
-    endedAt: z.iso.datetime({ offset: true }),
-    failureId: z.string().min(1).optional(),
-  }).optional(),
-  memberRunIds: z.array(z.string().min(1)),
-  lastEventAt: z.iso.datetime({ offset: true }),
-  eventCount: z.number().int().positive(),
-});
-export type RunFoldRecord = z.infer<typeof RunFoldRecordSchema>;
+export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
   if (descriptor === undefined) return false;
@@ -350,21 +314,6 @@ export interface RunQueueProjectionHealth {
   readonly lastError?: string;
 }
 
-type ProjectedRunLogEvent = Extract<SpanEventWire, { t: "data.observed" | "transaction.fenced" }>;
-
-export interface ProjectedRunLogEntry {
-  readonly line: TimelineLine;
-  readonly event: ProjectedRunLogEvent;
-  /** Append-fold revision within this projection generation. */
-  readonly revision: number;
-}
-
-export interface ProjectedRunLogSnapshot {
-  readonly projectionGeneration: number;
-  readonly snapshotRevision: number;
-  readonly entries: readonly ProjectedRunLogEntry[];
-}
-
 interface CanonicalProjectionSnapshot {
   readonly runs: readonly RunRecord[];
   readonly byId: ReadonlyMap<string, RunRecord>;
@@ -437,11 +386,6 @@ interface BackgroundWorkerFacts {
   leases: Map<string, { system: BrowserSystemId; since: IsoInstant }[]>;
 }
 
-class TimelineFoldState {
-  readonly rows = new Map<string, RunFoldRecord>();
-  readonly runLogs = new Map<string, ProjectedRunLogEntry[]>();
-}
-
 const BACKGROUND_PAGE_SIZE = 32;
 type ProjectionEvent = ReturnType<typeof projectionEvents>[number];
 function compareEvents(left: ProjectionEvent, right: ProjectionEvent): number {
@@ -466,7 +410,7 @@ type LinkedRunView = QueueSurfaceWire["linkedRuns"][number];
 
 export class RunQueueProjection {
   readonly #deps: RunQueueProjectionDeps;
-  #foldState = new TimelineFoldState();
+  #foldState = new RunTimelineFold();
   readonly #listeners = new Set<(change: RunQueueProjectionChange) => void>();
   readonly #notifiedRows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
   readonly #dayCache = new Map<string, CachedQueueDay>();
@@ -543,28 +487,22 @@ export class RunQueueProjection {
   }
 
   runFold(runId: string): RunFoldRecord | undefined {
-    return this.#foldState.rows.get(runId);
+    return this.#foldState.read(runId);
   }
 
-  // Index logs by durable ingestion order, never by run-instant file partitions.
   runLogSnapshot(runId: string): ProjectedRunLogSnapshot {
     if (this.#logHealth.state === "degraded") {
       throw new ProjectionDegradedError(
         `the log projection is degraded and refuses to serve observed logs: ${this.#logHealth.lastError ?? "unknown"}`,
       );
     }
-    const entries = this.#foldState.runLogs.get(runId) ?? [];
-    return Object.freeze({
-      projectionGeneration: this.#logGeneration,
-      snapshotRevision: entries.at(-1)?.revision ?? 0,
-      entries: Object.freeze([...entries]),
-    });
+    return this.#foldState.logSnapshot(runId, this.#logGeneration);
   }
 
 
   apply(event: SpanEventWire, line?: TimelineLine): void {
     try {
-      this.#foldEvent(event, line);
+      this.#foldState.apply(event, line);
     } catch (error) {
       this.#logHealth = { state: "degraded", lastError: `projection apply failed for ${event.t}: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -628,7 +566,7 @@ export class RunQueueProjection {
     const touched = new Set<RunId>();
     for (const record of tail.records) if (record.scope.kind === "run") touched.add(record.scope.runId);
     const events = projectionEvents(tail.records.filter(isProjectionSpan));
-    for (const { event, line } of events) this.#foldEvent(event, line);
+    for (const { event, line } of events) this.#foldState.apply(event, line);
     if (touched.size > 0) this.#emit({ kind: "runs", runIds: [...touched], position: this.#authorityPosition });
   }
 
@@ -680,13 +618,13 @@ export class RunQueueProjection {
       const workerCursor = moreWorkerFacts ? page.workers.next : null;
       page = await read({ ...request, after: page.cursor, through, ...(workerCursor === null ? {} : { workerCursor }) });
     }
-    const rebuilt = rebuilding ? new TimelineFoldState() : undefined;
+    const rebuilt = rebuilding ? new RunTimelineFold() : undefined;
     if (rebuilt !== undefined) {
       const ordered = replay.reduce<IterableIterator<ProjectionEvent> | undefined>((left, right) =>
         left === undefined ? right : right === undefined ? left : mergeReplayPages(left, right), undefined);
       let count = 0;
       for (const { event, line } of ordered ?? []) {
-        this.#foldEvent(event, line, rebuilt);
+        rebuilt.apply(event, line);
         if (++count % BACKGROUND_PAGE_SIZE === 0) {
           await yieldTurn();
           if (!current()) return undefined;
@@ -775,22 +713,13 @@ export class RunQueueProjection {
   }
 
 
-  #foldEvent(event: SpanEventWire, line?: TimelineLine, state = this.#foldState) {
-    this.#fold(event, line, state);
-    if (line !== undefined && (event.t === "data.observed" || event.t === "transaction.fenced")) {
-      const entries = state.runLogs.get(event.runId) ?? [];
-      if (entries.length === 0) state.runLogs.set(event.runId, entries);
-      entries.push(Object.freeze({ event, line, revision: entries.length + 1 }));
-    }
-  }
-
   /** Rebuild log presentation from its own retained events. */
   rebuildFromTimeline(): void {
     try {
       const whole = readTimelineRecords(this.#deps.timeline, 0, undefined, PROJECTION_SPAN_TYPES);
       const events = projectionEvents(whole.records).sort(compareEvents);
-      this.#foldState = new TimelineFoldState();
-      for (const { event, line } of events) this.#foldEvent(event, line);
+      this.#foldState = new RunTimelineFold();
+      for (const { event, line } of events) this.#foldState.apply(event, line);
       this.#finishLogRebuild(whole.cursor);
     } catch (error) {
       this.#logHealth = {
@@ -905,151 +834,6 @@ export class RunQueueProjection {
   #canonicalSnapshot(): CanonicalProjectionSnapshot {
     const runs = listCanonicalRuns(this.#deps.reader, "live");
     return { runs, byId: new Map(runs.map((run) => [run.envelope.runId, run])), children: canonicalRunChildren(runs) };
-  }
-
-  /* ── folding ───────────────────────────────────────────────────────────── */
-
-  #row(runId: string, eventType: string, state: TimelineFoldState): RunFoldRecord {
-    const row = state.rows.get(runId);
-    if (row === undefined) {
-      throw new Error(`${eventType} names run ${runId}, which has no run.queued span in the fold`);
-    }
-    return row;
-  }
-
-  #fold(event: SpanEventWire, line: TimelineLine | undefined, state: TimelineFoldState): void {
-    if (event.t === "run.queued") {
-      if (state.rows.has(event.runId)) {
-        throw new Error(`run.queued replayed for ${event.runId}; identity attributes are write-once`);
-      }
-      state.rows.set(event.runId, RunFoldRecordSchema.parse({
-        queued: event,
-        attempt: event.attempt,
-        requeues: 0,
-        taskSpans: [],
-        openGates: [],
-        resolvedGates: [],
-        memberRunIds: [],
-        lastEventAt: event.ts,
-        eventCount: 1,
-      }));
-      if (event.parentRunId !== undefined) {
-        const parent = state.rows.get(event.parentRunId);
-        if (parent !== undefined && !parent.memberRunIds.includes(event.runId)) parent.memberRunIds.push(event.runId);
-      }
-      return;
-    }
-
-    if (event.t === "run.claimed") {
-      const row = this.#row(event.runId, event.t, state);
-      row.claimedBy = event.workerId;
-      row.attempt = event.attempt;
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-      return;
-    }
-
-    if (event.t === "run.requeued") {
-      const row = this.#row(event.runId, event.t, state);
-      delete row.claimedBy;
-      row.attempt = event.nextAttempt;
-      row.requeues += 1;
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-      return;
-    }
-
-    if (event.t === "gate.opened") {
-      const row = this.#row(event.runId, event.t, state);
-      row.openGates.push({ gate: event.gate, openedAt: event.ts });
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-      return;
-    }
-
-    if (event.t === "gate.resolved") {
-      const row = this.#row(event.runId, event.t, state);
-      row.openGates = row.openGates.filter(({ gate }) => gate !== event.gate);
-      row.resolvedGates.push({
-        gate: event.gate,
-        resolutionKey: event.resolutionKey,
-        resultHash: event.resultHash,
-        resolvedAt: event.ts,
-      });
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-      return;
-    }
-
-    if (event.t === "span.started") {
-      if (event.kind === "task") {
-        const row = this.#row(event.runId, event.t, state);
-        row.taskSpans.push({
-          ...(line === undefined ? {} : { nativeEventId: line.file.path.replace(/^timeline:/u, "") }),
-          attempt: event.attempt,
-          spanPath: event.spanPath,
-          name: event.name,
-          startedAt: event.ts,
-        });
-        row.lastEventAt = event.ts;
-        row.eventCount += 1;
-        return;
-      }
-      return;
-    }
-
-    // A preview event is transaction detail, not a task settlement.
-    if (event.t === "transaction.previewed") return;
-
-
-    if (event.t === "transaction.fenced") return;
-
-
-    if (event.t === "data.observed") return;
-
-    // span.ended
-    if (event.kind === "task") {
-      const row = this.#row(event.runId, event.t, state);
-      // A close binds to the last still-open occurrence at its identity.
-      let span: z.infer<typeof TaskSpanFoldSchema> | undefined;
-      for (let index = row.taskSpans.length - 1; index >= 0; index -= 1) {
-        const candidate = row.taskSpans[index];
-        if (candidate === undefined) continue;
-        if (candidate.attempt !== event.attempt || candidate.spanPath !== event.spanPath) continue;
-        if (candidate.endedAt !== undefined) continue;
-        span = candidate;
-        break;
-      }
-      if (span === undefined) {
-
-        span = {
-          ...(line === undefined ? {} : { nativeEventId: line.file.path.replace(/^timeline:/u, "") }),
-          attempt: event.attempt,
-          spanPath: event.spanPath,
-          name: nodeIdOfTaskSpanPath(event.spanPath) ?? event.spanPath,
-        };
-        row.taskSpans.push(span);
-      }
-      span.endedAt = event.ts;
-      span.outcome = event.outcome;
-      if (event.notRunReason !== undefined) span.notRunReason = event.notRunReason;
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-      return;
-    }
-    if (event.kind === "run") {
-      const row = this.#row(event.runId, event.t, state);
-      if (event.outcome === "skipped") {
-        throw new Error(`run span ${event.runId} ended as skipped; skipped is a task-span outcome`);
-      }
-      row.ended = {
-        outcome: event.outcome,
-        endedAt: event.ts,
-        ...(event.failureId === undefined ? {} : { failureId: event.failureId }),
-      };
-      row.lastEventAt = event.ts;
-      row.eventCount += 1;
-    }
   }
 
   #emit(change: RunQueueProjectionChange): void {
