@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
@@ -108,7 +109,9 @@ describe("list index migration 40", () => {
       try {
         assert.equal(inspectNativeAuthority(upgraded).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
         const names = schemaObjects(upgraded).map(object => object.name);
-        assert.deepEqual(Object.keys(LIST_INDEXES).filter(name => !names.includes(name)), []);
+        assert.deepEqual(Object.keys(LIST_INDEXES).filter(name => !names.includes(name)), ["debug_events_run_idx"]);
+        using dashboard = new DatabaseSync(join(dirname(f.path), "dashboard.db"), { readOnly: true });
+        assert.ok(schemaObjects(dashboard).some(object => object.name === "debug_events_run_idx" && object.type === "index"));
       } finally { upgraded.close(); }
     } finally { await f.dispose(); }
   });

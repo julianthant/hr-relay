@@ -6,7 +6,7 @@ import { restoreEmptyPreMasterWorkbookFixture } from "../../helpers/workbooks/pr
 import { SavedWorkbookSchema, encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import { restoreLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { initializeLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { SQLITE_MIGRATIONS, AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
@@ -194,7 +194,9 @@ function historicalAuthorityArchive(profileRoot: string, binding: { installation
   if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
     const stage = mkdtempSync(join(directory, ".fixture-logs-"));
     try {
-      restoreLogDatabases(path, stage);
+      const stagedAuthority = join(stage, "state.db");
+      writeFileSync(stagedAuthority, bytes, { mode: 0o600, flag: "wx" });
+      initializeLogDatabases(stagedAuthority, stage);
       const publish = (name: string) => {
         const sourcePath = join(stage, `${name}.db`), bytes = readFileSync(sourcePath);
         renameSync(sourcePath, `${path}.${name}.db`);

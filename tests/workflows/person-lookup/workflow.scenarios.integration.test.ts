@@ -1,6 +1,7 @@
 import { createContentAddressedArtifactWriter } from "../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture } from "../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
+import { readFixtureTimeline } from "../../support/helpers/storage/captured-logs.js";
 import { WorkerSessionManager } from "../../../src/backend/runtime/workers/worker-sessions.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
@@ -190,14 +191,14 @@ describe("approved Person Lookup scenarios", () => {
     const events = harness.emitter.events();
     const tasks = events.filter((event) => event.t === "span.ended" && event.kind === "task");
     assert.deepEqual(personLookupDescriptor.timeline.map((step) => step.label), ["Reference spreadsheets", "Search for person", "Cross-check identity", "Read employment status", "Read CRM dates"]);
-    const runEvents = JSON.stringify(database.authority.timelineEvents.page({}));
+    const runEvents = JSON.stringify(readFixtureTimeline(database));
     assert.equal(runEvents.includes("123456789"), false);
     assert.equal(runEvents.includes("sign-in"), false);
     if (testCase.state === "failed") {
       assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, testCase.code?.toUpperCase().replaceAll("-", "_"));
       assert.deepEqual(tasks.map(event => event.t === "span.ended" ? event.outcome : ""), ["skipped", "skipped", "failed"]);
       assert.equal(database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId).length, 0);
-      const actions = database.authority.timelineEvents.page({}).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
+      const actions = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
       assert.deepEqual(actions, ["ucpath.person-org.summary", "ucpath.person-org.criteria", "ucpath.person-org.search-button"]);
       assert.ok(personLookupDescriptor.actions.enabled.includes("retry"));
       return;
@@ -245,7 +246,7 @@ describe("approved Person Lookup scenarios", () => {
     if (testCase.id === "S2") { assert.equal(output.activeStatus.details.endDate, "09/01/2026"); assert.equal(output.activeStatus.details.terminationReason, "Resigned"); }
     if (testCase.id === "S3") {
       assert.equal(output.activeStatus.hdh, false);
-      const employment = database.authority.timelineEvents.page({}).find(event => event.payload.kind === "note" && event.payload.note.message === "Employment status");
+      const employment = readFixtureTimeline(database).find(event => event.payload.kind === "note" && event.payload.note.message === "Employment status");
       assert.ok(employment?.payload.kind === "note");
       assert.ok(employment.payload.note.spanPath.includes("/active-status#1"));
       assert.ok(employment.payload.note.fields?.some(field => field.key === "HDH department" && field.value === "No"));
@@ -259,7 +260,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.deepEqual(endedIds, [...endedIds].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
     const statuses = stepStatuses(harness);
     assert.deepEqual(statuses, ["skipped", "completed", input.crmCheck && (!matchMode || testCase.state === "found") ? "completed" : "skipped", matchMode ? "skipped" : "completed", testCase.dates ? "completed" : "skipped"]);
-    const actions = database.authority.timelineEvents.page({}).flatMap((event) => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action] : []);
+    const actions = readFixtureTimeline(database).flatMap((event) => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action] : []);
     const searchActions = ["ucpath.person-org.summary", "ucpath.person-org.criteria", "ucpath.person-org.search-button"];
     const byName = input.mode === "search" && !("emplId" in input);
     const people = testCase.candidates ?? [candidate];
@@ -321,9 +322,9 @@ describe("approved Person Lookup scenarios", () => {
     sessions.bindRunConfigFingerprint(FingerprintSchema.parse(CONFIG_SNAPSHOT.fingerprint), "headless", { runId: queued.envelope.runId, descriptorFingerprint: personLookupDescriptor.contractFingerprint });
     const claimed = world.enqueueAndClaim(database, { ...queued, envelope: { ...queued.envelope, captureBrowserScreenshots: !failed } }, clock.now().toISOString());
     assert.equal((await executeClaimedRun({ ...harness.deps, sessions, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 }) }, { ...claimed, signal: world.SIGNAL })).state, failed ? "failed" : "done");
-    const actions = database.authority.timelineEvents.page({}).flatMap(event => event.payload.kind === "note" && event.payload.note.action?.kind === "screenshot" ? [event.payload.note.action] : []);
+    const timeline = readFixtureTimeline(database);
+    const actions = timeline.flatMap(event => event.payload.kind === "note" && event.payload.note.action?.kind === "screenshot" ? [event.payload.note.action] : []);
     assert.ok(actions.length > 0);
-    const timeline = database.authority.timelineEvents.page({});
     for (const row of timeline) {
       if (row.payload.kind !== "note" || row.payload.note.action?.kind !== "screenshot") continue;
       const note = row.payload.note;
@@ -369,7 +370,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal((await executeClaimedRun({ ...harness.deps, sessions, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 }) }, { ...claimed, signal: world.SIGNAL })).state, "failed");
     assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, system === "crm" ? "CRM_SIGN_IN_FAILED" : system === "duo" ? "DUO_TERMINAL_REFUSAL" : "UCPATH_SIGN_IN_FAILED", JSON.stringify(database.authority.failures.listByRun(queued.envelope.runId)));
     assert.ok(events.length > 0);
-    assert.equal(JSON.stringify(database.authority.timelineEvents.page({}).filter(event => event.payload.kind === "note")).includes(".login"), false);
+    assert.equal(JSON.stringify(readFixtureTimeline(database).filter(event => event.payload.kind === "note")).includes(".login"), false);
     assert.ok(events.some(event => typeof event === "object" && event !== null && "reason" in event && event.reason === "login-failed"));
     assert.deepEqual(stepStatuses(harness), system === "crm" ? ["skipped", "completed", "failed", "not-started", "not-started"] : ["skipped", "failed", "not-started", "not-started", "not-started"]);
     if (system !== "crm") assert.equal(database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId).length, 0);

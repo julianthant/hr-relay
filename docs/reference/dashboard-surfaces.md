@@ -431,8 +431,10 @@ that read's profile, epoch and expected revision; confirmed readback must match 
 choice. Unknown settlement stays visible without automatic retry. A saved choice invalidates earlier
 verification and in-flight inference; it does not establish account eligibility or permission.
 
-The assistant is usable as soon as ChatGPT sign-in works. There is no Test assistant step; a message
-that gets no reply shows the normal failure.
+The assistant can send when ChatGPT sign-in works or a copy has a usable API key selected. Copies
+default to the usable key at startup. The same Settings choice applies to the next Assistant turn,
+the next OCR operation and the Start dialog's OCR readiness check.
+A message that gets no reply shows the normal failure.
 
 Both setup commands are text-only. Recognized setup forms refuse attachments before file reading,
 registration or sending. A served `CHATGPT_USAGE_UNAVAILABLE` account resource (unreadable usage meter) counts as signed in.

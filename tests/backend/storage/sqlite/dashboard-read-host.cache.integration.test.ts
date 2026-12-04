@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { z } from "zod";
-import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createDashboardReadHost, type DashboardReadReply } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_READS_ENTRY, lanePool, lanePoolExpiring, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
@@ -24,21 +24,20 @@ async function cacheHost() {
   const peer = new DatabaseSync(fixture.path);
   cleanups.push(() => { peer.close(); });
   const database = fixture.database;
-  const note = (message: string) => createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock: systemClock })
-    .emitNote({ workflow: WORKFLOW, address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message });
+  const write = () => commitFixtureHealthObservation(database, systemClock.now().toISOString());
   const plan = (desiredWorkers: number) => {
     const current = database.authority.workerPools.get(WORKFLOW);
     assert.equal(database.authority.workerPools.plan({ workflow: WORKFLOW, desiredWorkers, expectedVersion: current?.version ?? 0,
       requestedBy: "local-operator", now: systemClock.now().toISOString() }).state, "applied");
   };
-  return { lanes, clock, peer, note, plan };
+  return { lanes, clock, peer, write, plan };
 }
 
 it("reuses an entry across a write to an undeclared table, re-stamped at the new change-log position", async () => {
-  const { lanes, note } = await cacheHost();
+  const { lanes, write } = await cacheHost();
   const first = await lanes.read(lanePool, { workflow: WORKFLOW });
   assert.equal(first.cached, false);
-  note("undeclared");
+  write();
   const reused = await lanes.read(lanePool, { workflow: WORKFLOW });
   assert.equal(reused.cached, true);
   assert.equal(reused.body, first.body);
@@ -64,10 +63,10 @@ it("rebuilds an entry after a write to a declared table", async () => {
 });
 
 it("rebuilds an entry whose change-log interval was pruned", async () => {
-  const { lanes, note, peer } = await cacheHost();
+  const { lanes, write, peer } = await cacheHost();
   const first = await lanes.read(lanePool, { workflow: WORKFLOW });
-  note("before prune");
-  note("pruned away");
+  write();
+  write();
   peer.prepare("DELETE FROM authority_changes WHERE seq<=?").run(first.position.changeLogSeq + 1);
   const rebuilt = await lanes.read(lanePool, { workflow: WORKFLOW });
   assert.equal(rebuilt.cached, false);
@@ -75,8 +74,8 @@ it("rebuilds an entry whose change-log interval was pruned", async () => {
 });
 
 it("rebuilds an entry whose change-log interval runs backwards", async () => {
-  const { lanes, note, peer } = await cacheHost();
-  note("first");
+  const { lanes, write, peer } = await cacheHost();
+  write();
   const first = await lanes.read(lanePool, { workflow: WORKFLOW });
   assert.ok(first.position.changeLogSeq > 0);
   peer.prepare("DELETE FROM authority_changes WHERE seq>=?").run(first.position.changeLogSeq);
@@ -120,10 +119,10 @@ it("checks expiry when a queued read's snapshot starts, not when the host posted
 });
 
 it("rebuilds an entry whose change-log interval has an interior gap", async () => {
-  const { lanes, note, peer, plan } = await cacheHost();
+  const { lanes, write, peer, plan } = await cacheHost();
   const first = await lanes.read(lanePool, { workflow: WORKFLOW });
   plan(2);
-  note("after the declared write");
+  write();
   // The declared table's change rows vanish from the middle of the interval; the rows after them remain.
   const removed = peer.prepare("DELETE FROM authority_changes WHERE seq>? AND table_name='worker_pools'").run(first.position.changeLogSeq).changes;
   assert.ok(Number(removed) > 0);

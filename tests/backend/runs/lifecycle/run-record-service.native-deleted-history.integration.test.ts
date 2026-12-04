@@ -100,7 +100,7 @@ it.each(["missing-live-delivery", "publication-proof", "attempt-owner"] as const
     const generation=w.database.getMeta().authorityGeneration;
     const eventId=w.history.query(range).rows[0].eventId;
     using raw=new DatabaseSync(w.path);
-    const table=fault === "missing-live-delivery" ? "timeline_events" : fault === "publication-proof" ? "write_intents" : "write_attempts";
+    const table=fault === "missing-live-delivery" ? "run_evidence" : fault === "publication-proof" ? "write_intents" : "write_attempts";
     const id=fault === "missing-live-delivery" ? eventId : fault === "publication-proof" ? fixture.commit.writeIntentId : String(fixture.intent.currentAttemptId);
     const saved=raw.prepare(`SELECT * FROM ${table} WHERE id=?`).get(id);assert.ok(saved);
     const triggers=raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=? ORDER BY name").all(table);
@@ -116,7 +116,7 @@ it.each(["missing-live-delivery", "publication-proof", "attempt-owner"] as const
     } };
     for(const trigger of triggers)raw.exec(`DROP TRIGGER ${String(trigger.name)}`);
     try {
-      if(fault === "missing-live-delivery")raw.prepare("DELETE FROM timeline_events WHERE id=?").run(eventId);
+      if(fault === "missing-live-delivery")raw.prepare("DELETE FROM run_evidence WHERE id=?").run(eventId);
       else if(fault === "publication-proof")raw.prepare("UPDATE write_intents SET publication_json=json_set(publication_json,'$.ledger.operator','forged-actor') WHERE id=?").run(fixture.commit.writeIntentId);
       else raw.prepare("UPDATE write_attempts SET payload_json=json_set(payload_json,'$.runId','50000000-0000-4000-8000-000000009999') WHERE id=?").run(String(fixture.intent.currentAttemptId));
     }finally{for(const trigger of triggers)raw.exec(String(trigger.sql));}

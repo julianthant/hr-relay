@@ -1,3 +1,4 @@
+import { bindFixtureLogQueue } from "../helpers/storage/captured-logs.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
@@ -33,6 +34,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path: request.path, busyTimeoutMs: 5000, migrationOwner: "owner-image-heartbeat-peer" },
       clock, undefined, undefined, undefined, credentials);
+    bindFixtureLogQueue(database);
     const lifecycle = testRunLifecycle(database, clock);
     const claim = { workerId: request.workerId, claimGeneration: request.claimGeneration };
     let stopped = false;

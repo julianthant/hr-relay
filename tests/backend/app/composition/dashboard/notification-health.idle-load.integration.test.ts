@@ -51,7 +51,7 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
           const before = f.db.changeKey();
           const receipt = debugEvents.emit({ category: "boot", phase: "settled", area: "event-loop", reason: "event-loop-stall", correlationId: `00000000-0000-4000-8000-${String(elapsed).padStart(12, "0")}`, durationMs: 250 });
           await Promise.all([receipt, writer?.flush()]);
-          expect(f.db.changeKey().dataVersion).not.toBe(before.dataVersion);
+          expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
           if (elapsed === IDLE_MS / 2 && peer !== undefined) {
             const captured = f.db.capturedChangeKey();
             const beforePeer = f.db.changeKey();

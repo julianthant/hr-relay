@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { aggregateAssistantUsage } from "../../../../src/models/dashboard/assistant-usage.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
@@ -11,7 +11,7 @@ import { storageRecoveryFixture } from "../../../support/helpers/integration/sto
 it("preserves existing Assistant history through the stopped upgrade and fences the new queue format", async () => {
   const fixture = await storageRecoveryFixture(7), now = fixture.clock.now().toISOString();
   const profileId = fixture.admission.profileBinding.profileId;
-  const predecessor = 55, current = 56;
+  const predecessor = 55, current = CURRENT_AUTHORITY_SCHEMA_VERSION;
   const historyRows = (database: DatabaseSync) => ({
     chats: database.prepare("SELECT * FROM assistant_conversations ORDER BY id").all(),
     messages: database.prepare("SELECT * FROM assistant_messages ORDER BY ordinal").all(),

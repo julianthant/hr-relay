@@ -36,7 +36,7 @@ import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainStepOwners } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
 import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
-import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
+import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type MigrationTableName, type RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
@@ -274,10 +274,11 @@ function commandGroupLinkViolations(database: DatabaseSync, scope?: Readonly<{ c
     ? [] : ["command-group child linkage mismatch"]);
 }
 
-export function nativeTableKey(table: AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number] | typeof RETIRED_ASSISTANT_GRANT_TABLE, database: DatabaseSync): string {
+export function nativeTableKey(table: MigrationTableName, database: DatabaseSync): string {
   if (table === "run_results" && readIntPragma(database, "user_version") < 20) return "run_id";
   if (table === "workbook_library_history" && readIntPragma(database, "user_version") < 13) return "workbook_id,version,payload_json";
   if (table === "worker_controls") return "command_id";
+  if (table === "timeline_events" || table === "debug_events") return "cursor";
   const current = AuthorityTableNameSchema.safeParse(table);
   return current.success ? currentRowKey(current.data).join(",") : "id";
 }
@@ -303,7 +304,9 @@ export function storedRowContext(database: DatabaseSync, expectedSchemaVersion: 
 }
 
 /** Tables validated as a whole family (workbooks) or by a conversion (retired and custody-dropped tables), never row by row. */
-export function validatedRowByRow(table: AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number] | typeof RETIRED_ASSISTANT_GRANT_TABLE): table is AuthorityTableName {
+type RowValidatedTable = AuthorityTableName | typeof RETIRED_STATE_LOG_TABLES[number];
+
+export function validatedRowByRow(table: MigrationTableName): table is RowValidatedTable {
   return !(table.startsWith("workbook_") || table === "explorer_overrides" || table === RETIRED_ASSISTANT_GRANT_TABLE || isWorkerCustodyDroppedTable(table));
 }
 
@@ -359,7 +362,7 @@ export function validateAuthorityFamilies(context: StoredRowContext, workbookPay
 }
 
 /** Validates one stored row exactly as the whole-store check does. */
-export function validateStoredRow(context: StoredRowContext, table: AuthorityTableName, raw: Record<string, unknown>): void {
+export function validateStoredRow(context: StoredRowContext, table: RowValidatedTable, raw: Record<string, unknown>): void {
   const { database, read, expectedSchemaVersion, predecessorCustody, convertPreferences } = context;
       try {
         if (table === "database_states") {
@@ -443,6 +446,7 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
+        else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "artifacts") {
           const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
           if (kind === "imported") importedArtifactFromRow(raw);

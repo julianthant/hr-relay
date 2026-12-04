@@ -57,6 +57,9 @@ const strictOwners = new Map<string, readonly string[]>([
 
 // Dashboard wiring hands the authority gate port to the stored-run boundary; it serves nothing itself.
 const runDetailComposition = "src/backend/app/composition/dashboard/run-detail.ts";
+const runDetailLaneReader = "src/backend/runs/queries/run-detail/read-lane.ts";
+const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
+const writeSafetyComposition = "src/backend/app/composition/dashboard/write-safety.ts";
 const gatePortWiring = [
   "src/backend/app/composition/dashboard/notification-wiring.ts",
   "src/backend/app/composition/dashboard/queue.ts",
@@ -70,21 +73,22 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["listGateResults", [storedRunReader, timelineCompatibility, "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
   // Wiring passes the repository through or prunes it; point reads fetch one deterministic event by ID.
-  ["timelineEvents", ["src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
+  ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
   ["parkedWriteChecks", [storedRunReader]],
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
   // The run-read lane pages notes through its admitted log reader; composition hands that reader on.
-  ["timeline()", ["src/backend/runs/queries/run-detail/read-lane.ts", runDetailComposition, "src/backend/app/composition/dashboard/activity.ts"]],
+  ["timeline()", [runDetailLaneReader, runDetailComposition, activityComposition, writeSafetyComposition]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 // A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.
 const compositionReaders = new Map<string, readonly string[]>([
-  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts"]], // Retention prunes the log; it serves nothing.
+  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts", // Retention prunes the log; it serves nothing.
+    // Wiring overlays the evidence repository with the log files' pages: the Queue fold and main-thread run detail.
+    "src/backend/app/composition/dashboard/dashboard-wiring.ts"]],
 ]);
-const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
 const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].map(name => name.replace("()", "")).join("|")})\\b`, "u");
 
 function typePosition(node: ts.Node): boolean {
@@ -133,12 +137,45 @@ function portName(node: ts.Identifier | ts.StringLiteralLike): string {
   return called || aliased || destructured ? "timeline()" : node.text;
 }
 
-/** Activity's one approved read: `const timing = readLogTiming ? logs.timeline() : undefined`, span timing and its revision only. */
-function activityTimingWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
-  if (file !== activityComposition || portName(node) !== "timeline()") return false;
-  const call = portExpression(node), choice = call.parent, declaration = choice.parent;
-  return ts.isCallExpression(call) && ts.isConditionalExpression(choice) && choice.whenTrue === call && ts.isVariableDeclaration(declaration)
-    && declaration.initializer === choice && ts.isIdentifier(declaration.name) && declaration.name.text === "timing";
+function initializes(node: ts.Node, name: string): boolean {
+  const declaration = node.parent;
+  return ts.isVariableDeclaration(declaration) && declaration.initializer === node
+    && ts.isIdentifier(declaration.name) && declaration.name.text === name;
+}
+
+function runDetailTimelineWiring(call: ts.CallExpression): boolean {
+  const owner = call.parent;
+  return ts.isCallExpression(owner) && owner.expression.getText() === "laneTimeline" && owner.arguments.length === 2
+    && owner.arguments[0]?.getText() === "authority.timelineEvents" && owner.arguments[1] === call && initializes(owner, "timeline");
+}
+
+function activityTimelineWiring(call: ts.CallExpression): boolean {
+  const owner = call.parent;
+  return ts.isConditionalExpression(owner) && owner.whenTrue === call
+    && owner.condition.getText() === "readLogTiming" && owner.whenFalse.getText() === "undefined" && initializes(owner, "timing");
+}
+
+function writeSafetyTimelineInput(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  const binding = node.parent;
+  if (!ts.isBindingElement(binding) || binding.name !== node || binding.propertyName !== undefined
+    || binding.initializer !== undefined || binding.dotDotDotToken !== undefined) return false;
+  const pattern = binding.parent;
+  const declaration = pattern.parent;
+  return ts.isObjectBindingPattern(pattern) && ts.isVariableDeclaration(declaration)
+    && declaration.initializer?.getText() === "input";
+}
+
+function approvedTimelineWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
+  if (file === writeSafetyComposition) return writeSafetyTimelineInput(node);
+  const call = portExpression(node);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 0 || call.questionDotToken !== undefined) return false;
+  const access = call.expression;
+  if ((!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) || access.questionDotToken !== undefined) return false;
+  const receiver = access.expression.getText();
+  if (file === runDetailLaneReader) return receiver === "context.logs" && initializes(call, "timeline");
+  if (receiver !== "logs") return false;
+  if (file === runDetailComposition) return runDetailTimelineWiring(call);
+  return file === activityComposition && activityTimelineWiring(call);
 }
 
 function strictResolverViolations(file: string, content: string): string[] {
@@ -151,8 +188,8 @@ function strictResolverViolations(file: string, content: string): string[] {
       const name = portName(node);
       const strict = strictOwners.get(name);
       const owners = strict ?? (projection ? payloadOwners.get(name) : undefined);
-      const allowed = owners?.includes(file) === true && (strict !== undefined || !composition.test(file)
-        || wiringPosition(node) || compositionReaders.get(name)?.includes(file) === true || activityTimingWiring(file, node));
+      const allowed = owners?.includes(file) === true && (name === "timeline()" ? approvedTimelineWiring(file, node)
+        : strict !== undefined || !composition.test(file) || wiringPosition(node) || compositionReaders.get(name)?.includes(file) === true);
       if (owners !== undefined && !allowed) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         violations.add(`${file}:${line + 1} uses ${name}`);
@@ -236,6 +273,11 @@ it("rejects raw lane timeline pages and a Queue gate-result read outside the sto
     "const page = context.logs.timeline().page({ runId, cursor: 0, limit: 50 });",
     "type Port = { timeline(): TimelineLogReader };",
   ].join("\n")), [`${reader}:1 uses timeline()`, `${reader}:2 uses timeline()`]);
+  assert.deepEqual(strictResolverViolations(runDetailLaneReader, [
+    "const timeline = context.logs.timeline();",
+    "serve(context.logs.timeline());",
+    "const deps = { log: context.logs.timeline() };",
+  ].join("\n")), [`${runDetailLaneReader}:2 uses timeline()`, `${runDetailLaneReader}:3 uses timeline()`]);
   const queue = "src/backend/runs/projections/run-queue-projection.ts";
   assert.deepEqual(strictResolverViolations(queue, [
     "interface Deps { listGateResults(runId: string): readonly GateResultRecord[] }",
@@ -255,7 +297,23 @@ it("limits a dashboard composition owner to handing ports to readers", () => {
     "const timeline = laneTimeline(authority.timelineEvents, logs.timeline());",
     "const log = logs.timeline();",
     "const notes = logs.timeline().page({ runId, cursor: 0, limit: 50 });",
-  ].join("\n")), [`${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`]);
+    "serve(logs.timeline());",
+    "const deps = { log: logs.timeline() };",
+    "const other = laneTimeline(authority.timelineEvents, logs.timeline());",
+    "const timeline = laneTimeline(authority.timelineEvents, logs.timeline(), other);",
+  ].join("\n")), [`${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`, `${lane}:4 uses timeline()`, `${lane}:5 uses timeline()`,
+    `${lane}:6 uses timeline()`, `${lane}:7 uses timeline()`]);
+});
+
+it("admits write safety's supplied timeline reader and rejects lane log reads there", () => {
+  assert.deepEqual(strictResolverViolations(writeSafetyComposition, [
+    "const { timeline } = input;",
+    "const { timeline } = logs;",
+    "const { timeline = logs.timeline() } = input;",
+    "const read = input.timeline;",
+    "const raw = logs.timeline().page({ runId, cursor: 0, limit: 50 });",
+  ].join("\n")), [`${writeSafetyComposition}:2 uses timeline()`, `${writeSafetyComposition}:3 uses timeline()`,
+    `${writeSafetyComposition}:4 uses timeline()`, `${writeSafetyComposition}:5 uses timeline()`]);
 });
 
 it("rejects reads wrapped in an object or argument and bracket access to the lane timeline from a composition owner", () => {
@@ -281,8 +339,13 @@ it("admits only Activity's timing expression and rejects aliased lane timeline r
     "const log = readLogTiming ? logs.timeline().page({ runId, cursor: 0, limit: 50 }) : undefined;",
     "const read = logs.timeline; const notes = read().page({ runId, cursor: 0, limit: 50 });",
     "const { timeline } = logs;",
+    "serve(logs.timeline());",
+    "const deps = { log: fallback ?? logs.timeline() };",
+    "const timing = shouldExpose ? logs.timeline() : undefined;",
+    "const timing = readLogTiming ? logs.timeline() : fallback;",
   ].join("\n")), [`${activityComposition}:2 uses timeline()`, `${activityComposition}:3 uses timeline()`,
-    `${activityComposition}:4 uses timeline()`, `${activityComposition}:5 uses timeline()`]);
+    `${activityComposition}:4 uses timeline()`, `${activityComposition}:5 uses timeline()`, `${activityComposition}:6 uses timeline()`,
+    `${activityComposition}:7 uses timeline()`, `${activityComposition}:8 uses timeline()`, `${activityComposition}:9 uses timeline()`]);
   const reader = "src/backend/runs/queries/new-reader.ts";
   assert.deepEqual(strictResolverViolations(reader, [
     "const read = logs.timeline;",
