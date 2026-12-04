@@ -82,7 +82,7 @@ function assertCites(fixture: Fixture, owner: RunResultRecord, nodeId: string, {
 }
 
 describe("registered all-settled filing", () => {
-  beforeAll(world.prepareStartProfile);
+  beforeAll(() => world.prepareStartProfile());
   const selectedStepKeys = emergencyContactModule.descriptor.timeline.map(({ key }) => key);
 
   async function begin(dryRun: boolean) {

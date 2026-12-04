@@ -1054,7 +1054,7 @@ export function defineWorkflowDescriptor<
   ): WorkflowTerminalResultExecution["dependencies"] => Object.freeze(
     nodeIds.map((nodeId) => {
       const node = nodeByIdOrThrow(id, nodes, nodeId, purpose);
-      if (node.kind === "child-run" && node.cardinality !== "one" && node.join !== "all-settled" && purpose === "terminal result" && terminalDependsOn.includes(nodeId)) {
+      if (node.kind === "child-run" && node.cardinality !== "one" && node.join !== "all-settled" && purpose === "terminal result") {
         throw new Error(`${id}: ${purpose} dependency ${nodeId} owns no output schema`);
       }
       const evidenceBinding = terminalEvidenceOf(node);

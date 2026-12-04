@@ -23,6 +23,7 @@ import { EmergencyContactMemberInputSchema } from "../../../../src/models/workfl
 import { approvedEmergencyContact, contactEffect } from "../../../../src/rules/ucpath/emergency-contact.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { composeWorkflowModule, compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineWorkflowStore } from "../../../../src/workflow-kit/task-registry.js";
@@ -35,19 +36,18 @@ import { registerBoundFixtureWorker, registerBoundProfile, unregisterBoundProfil
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createOcrReviewWorld, type OcrFixtureStartSteps } from "./ocr-review-world.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-harness.js";
+import { onbaseModule } from "../registered-workflows.js";
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
-
 export const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
 const heldFilingMember = compileWorkflow({ ...emergencyContactMemberWorkflow, version: 1,
   steps: emergencyContactMemberWorkflow.steps.map(([group, entries]) => [group, entries.map(entry =>
     entry.kind === "delegate" && entry.id === "onbase-filing"
       ? { ...entry, join: "all", policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "hidden-unless-failed" } } : entry)]),
-  result: { ...emergencyContactMemberWorkflow.result, references: emergencyContactMemberWorkflow.result.references.filter(entry => entry.id !== "onbase-filing") },
-});
+  result: { ...emergencyContactMemberWorkflow.result, references: emergencyContactMemberWorkflow.result.references.filter(entry => entry.id !== "onbase-filing") } });
+bindWorkflowDelegationTargets([heldFilingMember.descriptor, onbaseModule.descriptor]);
 const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
-
 type RetryOptions = Readonly<{ memberDefinition?: typeof contactSaveMember; dryRun?: boolean; failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
 const MemberStageSeedSchema = z.strictObject({
   ticks: z.number(), approvedReadFailed: z.boolean(), failuresRemaining: z.number(), failAfterSave: z.boolean(),

@@ -1,7 +1,6 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { publicTransactionKeyDigest,retainedRunProtectedBindings,valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
-
 import { z } from "zod";
 import { OcrApprovedSnapshotSchema,ocrSnapshotDigest } from "../../../models/ocr/review.js";
 import { RunRecordSchema,type RunRecord } from "../../../models/run/record.js";
@@ -12,12 +11,15 @@ RunResultRecordSchema,
 deriveCheckpointOutputDigest,
 deriveTerminalDependencyDigest,
 deriveTerminalFailureDigest,
+resolveDelegationEvidenceOutput,
 terminalEvidenceResult,
+type DelegationTerminalEvidence,
 type RunResultRecord,
 type RunPreviewResult,
 type TerminalDependencyRecord,
 type TerminalNotRunReason,
 } from "../../../models/run/result.js";
+import { OnbaseImportOutputSchema } from "../../../models/systems/onbase/import-document.js";
 import type { AnyCommitTaskContract,AnyTaskContract } from "../../../models/task/task-contract.js";
 import {
 evidenceLeaves,
@@ -25,11 +27,7 @@ redactEvidenceLeaf,
 type EvidenceLeaf,
 type EvidenceValueScope,
 } from "../../../models/trust/evidence-classification.js";
-import {
-deriveEvidenceEntryId,
-deriveEvidenceReceiptId,
-evidenceEntryRef,
-} from "../../../models/trust/evidence-identity.js";
+import { deriveEvidenceEntryId, deriveEvidenceReceiptId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import {
 obligationsFor,
 type EvidenceObligation,
@@ -59,11 +57,7 @@ import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { stepOmissionFactsSchema } from "../../../models/workflow/step-omission.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
-import {
-ErrorCodeSchema,
-FingerprintSchema,
-type EvidenceEntryId,
-} from "../../../rules/identity/ids.js";
+import { ErrorCodeSchema, FingerprintSchema, type EvidenceEntryId } from "../../../rules/identity/ids.js";
 import {
 idempotencyKeyDigestReference,
 redactValue,
@@ -135,7 +129,6 @@ function scopeOf(node: RuntimeFlowNode): EvidenceValueScope {
   return { kind: "task-output", taskId: contract.id };
 }
 
-
 function isLocalProjection(contract: AnyTaskContract): boolean {
   return contract.id.startsWith("workflow:");
 }
@@ -147,7 +140,6 @@ function finiteFreshnessLimit(contract: AnyTaskContract): number | undefined {
 }
 
 /* ── receipt assembly ────────────────────────────────────────────────────── */
-
 
 type ReceiptInput = z.input<typeof RunEvidenceReceiptSchema>;
 type Fact = ReceiptInput["input"][number];
@@ -348,8 +340,16 @@ function writeProofFromOutcome(taskId: WriteIntentRecord["taskId"], completion: 
     recordedAt: outcome.disposition === "committed" ? outcome.confirmedAt : outcome.observedAt,
   });
 }
-
-
+const verifiedOnbaseOutput = OnbaseImportOutputSchema.extend({ disposition: z.enum(["committed", "already-present"]) });
+function hasVerifiedOnbaseFiling(node: RuntimeFlowNode, delegations: readonly DelegationTerminalEvidence[], schemaReader?: EvidenceSchemaReader): boolean {
+  if (node.kind !== "child-run" || node.id !== "onbase-filing" || node.join !== "all-settled" || node.target.id !== "onbase") return false;
+  const evidence = delegations.find(row => row.nodeId === node.id), child = evidence?.children[0];
+  if (evidence?.children.length !== 1 || child?.run.completion?.kind !== "done") return false;
+  const { envelope } = child.run;
+  if (envelope.dryRun || child.result.runId !== envelope.runId || child.result.attempt !== envelope.attempt || child.run.completion.resultDigest !== child.result.resultDigest) return false;
+  const resolved = resolveDelegationEvidenceOutput(evidence, node.target.result, schemaReader);
+  return resolved.kind === "ordinary" && verifiedOnbaseOutput.safeParse(child.result.result.value).success;
+}
 export function deriveRunEvidenceReceipt(
   input: ReceiptBuildInput,
   composition: ReceiptComposition = LATEST_RECEIPT_COMPOSITION,
@@ -599,14 +599,12 @@ function deriveReceipt(
   const declaredDetails = new Set(
     descriptor.details.flatMap((detail) => "nodeId" in detail.source ? [`${detail.source.nodeId}\u0000${detail.source.fieldPath}`] : []),
   );
-
   for (const node of nodes) {
     const id = String(node.id);
     const evidence = byNode.get(id);
     if (evidence === undefined) continue;
     const { record } = evidence;
     const contract = contractOf(node);
-
     if (node.kind === "gate") {
       const snapshotApproval = findSnapshotApprovalDecision(descriptor.id, id);
       const withheld = snapshotApproval !== undefined && evidence.notRun === "step-omitted"
@@ -682,11 +680,14 @@ function deriveReceipt(
           evidence: [evidenceEntryRef(decisionId)],
         });
       } else {
+        const filingVerified = descriptor.id === "emergency-contact-member" && terminalDependencies.has(id)
+          && retained?.verification.find(row => row.id === evidence.verificationId)?.verdict !== "unknown"
+          && hasVerifiedOnbaseFiling(node, delegations, input.schemaReader);
         verification.push({
           id: evidence.verificationId,
           obligation: `node.${id}`,
           mandatory: terminalDependencies.has(id),
-          verdict: "unknown",
+          verdict: filingVerified ? "verified" : "unknown",
           evidence: [],
         });
       }
@@ -914,7 +915,6 @@ function deriveReceipt(
   const { confidence, result: receiptResult } = receiptVerdict(lifecycle.outcome, {
     input: inputFacts, observations, output: outputs, verification, warnings,
   });
-
   const receiptData = {
     composition,
     receiptId,
