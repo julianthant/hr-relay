@@ -22,7 +22,7 @@ import {
   dsIcon,
   dsText,
 } from "../../ds/ui.js";
-import { formatTime } from "../../lib/date-format.js";
+import { formatDayTime, formatTime } from "../../lib/date-format.js";
 import type { StartPlanResponse } from "../../client/index.js";
 import { surfaceValueLabel } from "./run-start-kit-model.js";
 import { newestWorksheet } from "./run-start-spreadsheets-model.js";
@@ -419,10 +419,10 @@ export function TypedInput({
   </>;
 }
 
-export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly worksheets: readonly string[] }
+export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly updatedAt?: string; readonly worksheets: readonly string[] }
 /** One library spreadsheet that fits the optional check, as the card draws it: its worksheets that map the key field. `pickedSheetIds` is absent while the row is unpicked. */
 export interface CheckSheet {
-  readonly libraryId: string; readonly name: string; readonly pinned: boolean;
+  readonly libraryId: string; readonly name: string; readonly pinned: boolean; readonly updatedAt?: string;
   readonly version: number;
   readonly worksheets: readonly ReferenceWorksheet[]; readonly worksheetsState: "loading" | "ready" | "error";
   readonly pickedSheetIds?: readonly string[]; readonly onRetry?: () => void;
@@ -462,7 +462,7 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   const referenceOptions = reference === undefined ? [] : reference.sheets.map((sheet): PickerOption => {
     const disabled = sheet.worksheets.length === 0;
     return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled,
-      ...(disabled ? { description: `No worksheet has ${reference.requiredLabel}` } : {}) };
+      ...(disabled ? { description: `No worksheet has ${reference.requiredLabel}` } : editedNote(sheet.updatedAt)) };
   });
   const picker = addsCheck
     ? <SpreadsheetPicker label="Add spreadsheet" options={checkOptions(check.sheets)} busy={busy} onPick={check.onAdd} />
@@ -491,7 +491,8 @@ interface CheckCallbacks {
 }
 
 const checkOptions = (sheets: readonly CheckSheet[]): PickerOption[] => sheets.filter(sheet => sheet.pickedSheetIds === undefined)
-  .map(sheet => ({ libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned, disabled: false }));
+  .map(sheet => ({ libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned, disabled: false, ...editedNote(sheet.updatedAt) }));
+function editedNote(updatedAt: string | undefined): { description?: string } { return updatedAt === undefined ? {} : { description: `Edited ${formatDayTime(updatedAt)}` }; }
 
 /** The picked spreadsheets of the optional check, one row each. */
 function CheckPickedRows({ sheets, busy, locked, onSheets, onRemove }: { sheets: readonly CheckSheet[]; busy: boolean; locked: boolean } & Omit<CheckCallbacks, "onAdd">) {

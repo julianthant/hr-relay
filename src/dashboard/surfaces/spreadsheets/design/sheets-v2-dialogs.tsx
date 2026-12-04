@@ -22,7 +22,7 @@ export interface DialogActions {
 }
 
 export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKind; sheet: Sheet; actions: DialogActions; onClose: () => void }) {
-  const [text, setText] = useState(kind === 'rename' ? sheet.name : kind === 'clone' ? `Copy of ${sheet.name}` : kind === 'link' ? sheet.sharePoint ?? '' : '');
+  const [text, setText] = useState(kind === 'rename' ? sheet.name : kind === 'clone' ? `${sheet.name} copy` : kind === 'link' ? sheet.sharePoint ?? '' : '');
   const [refusal, setRefusal] = useState('');
   const [busy, setBusy] = useState(false);
   const done = (run: () => void) => () => { run(); onClose(); };

@@ -40,7 +40,7 @@ export function useRunStartSpreadsheets(
     if (entry === undefined || entry.version !== source.version || worksheets.length === 0
       || entry.libraryId === referenceDrafts[workbookReference?.id ?? ""]?.libraryId) return [];
     const pick = checkPicks[entry.libraryId];
-    return [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, version: entry.version,
+    return [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, updatedAt: entry.updatedAt, version: entry.version,
       worksheets, worksheetsState: "ready" as const, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }) }];
   }).toSorted((a, b) => a.name.localeCompare(b.name)), [workbookCheck, library.compatibility, library.catalog, referenceDrafts, workbookReference?.id, checkPicks]);
   const checkSelections = checkSheets.flatMap(sheet => sheet.worksheets.filter(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId))
