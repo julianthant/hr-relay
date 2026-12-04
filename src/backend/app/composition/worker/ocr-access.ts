@@ -20,9 +20,9 @@ export function attachWorkerOcrMode(router: IpcRouter, send: Send<z.infer<typeof
   router.register(ModeRequest.shape.kind.value, raw => {
     const request = ModeRequest.safeParse(raw);
     if (!request.success) return;
-    let mode: Mode | null;
-    try { mode = read(); } catch { mode = null; }
-    send({ kind: "ocr-access-reply", requestId: request.data.requestId, mode }, () => {});
+    let selection: { mode: Mode | null };
+    try { selection = { mode: read() }; } catch { selection = { mode: null }; }
+    send({ kind: "ocr-access-reply", requestId: request.data.requestId, ...selection }, () => {});
   });
 }
 
@@ -69,6 +69,7 @@ function createWorkerOcrAccount(input: WorkerOcrInput) {
   let keyAccount: ReturnType<typeof createAssistantApiKeyAccount>;
   let closureFailure: { readonly error: unknown } | undefined;
   const retainClosure = (error: unknown) => { closureFailure ??= { error }; };
+  const useSubscription = (factory: typeof createChatGptAccountService) => subscription ??= input.createSubscription(factory);
   const account: Pick<Subscription, "withOcrOperation"> = {
     async withOcrOperation(readPage, signal, check) {
       const { ChatGptAccountError, ChatGptResourceClosureUnprovedError, createChatGptAccountService } = await import("../../../accounts/chatgpt-account-service.js");
@@ -80,10 +81,7 @@ function createWorkerOcrAccount(input: WorkerOcrInput) {
       assertCurrent();
       const mode = input.profile === "production" ? "subscription" : await input.readMode(signal);
       assertCurrent();
-      if (mode === "subscription") {
-        subscription ??= input.createSubscription(createChatGptAccountService);
-        return subscription.withOcrOperation(readPage, signal, check);
-      }
+      if (mode === "subscription") return useSubscription(createChatGptAccountService).withOcrOperation(readPage, signal, check);
       if (mode !== "api-key") throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
       if (keyAccount === undefined) {
         const { createAssistantApiKeyAccount } = await import("../../../accounts/assistant-api-key-account.js");
@@ -99,24 +97,32 @@ function createWorkerOcrAccount(input: WorkerOcrInput) {
       return keyAccount.withOcrOperation(readPage, signal, check);
     },
   };
-  return { account, async close() {
+  return { account, async prepareProduction(signal: AbortSignal) {
+    if (input.profile !== "production" || subscription !== undefined) return;
+    const { createChatGptAccountService } = await import("../../../accounts/chatgpt-account-service.js");
+    signal.throwIfAborted();
+    input.assertCurrent();
+    useSubscription(createChatGptAccountService);
+  }, async close() {
     await subscription?.close();
     if (closureFailure !== undefined) throw closureFailure.error;
   } };
 }
 
 export function composeWorkerOcr(input: WorkerOcrInput) {
-  const { account, close } = createWorkerOcrAccount(input);
+  const selected = createWorkerOcrAccount(input);
   const stop = new AbortController();
   const inFlight = new Set<ReturnType<WorkerOcrAdapter["invoke"]>>();
   let adapter: WorkerOcrAdapter | undefined;
   const invoke: WorkerOcrAdapter["invoke"] = async (request, options) => {
+    options.signal.throwIfAborted();
     if (adapter === undefined) {
       const { createChatGptOcrAdapter, CHATGPT_OCR_MODEL } = await import("../../../processing/providers/chatgpt-ocr-adapter.js");
       options.signal.throwIfAborted();
       input.assertCurrent();
+      await selected.prepareProduction(options.signal);
       adapter ??= createChatGptOcrAdapter({ artifacts: input.artifacts, clock: input.clock, model: CHATGPT_OCR_MODEL,
-        assertCurrent: input.assertCurrent, account });
+        assertCurrent: () => input.assertCurrent(), account: selected.account });
     }
     return adapter.invoke(request, options);
   };
@@ -133,6 +139,6 @@ export function composeWorkerOcr(input: WorkerOcrInput) {
   return Object.freeze({ adapter: ocr, async close() {
     stop.abort();
     await Promise.allSettled(inFlight);
-    await close();
+    await selected.close();
   } });
 }

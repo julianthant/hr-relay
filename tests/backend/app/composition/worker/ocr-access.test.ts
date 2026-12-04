@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { ChatGptAccountError, createChatGptAccountService } from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { attachWorkerOcrMode, composeWorkerOcr, createWorkerOcrModeReader } from "../../../../../src/backend/app/composition/worker/ocr-access.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
@@ -72,7 +73,7 @@ it("asks the dashboard for the current mode on each copy OCR operation and keeps
   let mode: AssistantAccessView["mode"] = "subscription";
   attachWorkerOcrMode(parent.router, sentTo(child), () => mode);
   const readMode = createWorkerOcrModeReader(child.router, sentTo(parent));
-  const fetchApi: typeof fetch = vi.fn(async (_input, init) => {
+  const fetchApi = vi.fn<typeof fetch>(async (_input, init) => {
     expect(new Headers(init?.headers).get("Authorization") === `Bearer ${key}`).toBe(true);
     return Response.json({ id: "copy-ocr", model: CHATGPT_OCR_MODEL, status: "completed", output: [
       { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify({
@@ -94,10 +95,12 @@ it("asks the dashboard for the current mode on each copy OCR operation and keeps
     expect((await worker.adapter.invoke(request, options())).response.state).toBe("unavailable");
     expect(fetchApi).toHaveBeenCalledOnce();
     expect(subscription.withOcrOperation).toHaveBeenCalledTimes(2);
-    expect(messages).toEqual(["subscription", "api-key", "subscription"].flatMap(choice => [
-      { kind: "ocr-access-request", requestId: expect.any(String) },
-      { kind: "ocr-access-reply", requestId: expect.any(String), mode: choice },
-    ]));
+    expect(messages).toHaveLength(6);
+    const requestSchema = z.strictObject({ kind: z.literal("ocr-access-request"), requestId: z.uuid() });
+    for (const [index, choice] of ["subscription", "api-key", "subscription"].entries()) {
+      const { requestId } = requestSchema.parse(messages[index * 2]);
+      expect(messages[index * 2 + 1]).toEqual({ kind: "ocr-access-reply", requestId, mode: choice });
+    }
     expect(JSON.stringify(messages)).not.toContain(key);
   } finally { await worker.close(); parent.router.close(); child.router.close(); }
 });

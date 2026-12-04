@@ -367,7 +367,7 @@ export function createCopyAssistantAccess(profile: RuntimeProfile, assertCurrent
     account, read, set,
     ocrAccount: (subscriptionOcr: OcrAccount) => routeOcrAccount(() => {
       const selection = capture();
-      return { account: selection.account === keyAccount ? keyAccount : subscriptionOcr, assertCurrent: selection.assertCurrent };
+      return { account: selection.account === keyAccount ? keyAccount : subscriptionOcr, assertCurrent: () => selection.assertCurrent() };
     }),
     models: (signal?: AbortSignal) => mode === "subscription" ? account.readAssistantModels() : account.listAssistantModels(signal).then(({ catalog }) => catalog),
     prepareAssistantModelPreference: (choice: AssistantModelPreference, check: () => true) => prepareModelPreference(subscription, capture(), choice, check),
