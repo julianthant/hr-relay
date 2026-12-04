@@ -10,7 +10,7 @@ export const REDACTION_CANARIES = Object.freeze({
   emplId: "10999881777",
 } as const);
 
-export type CanaryName = keyof typeof REDACTION_CANARIES;
+type CanaryName = keyof typeof REDACTION_CANARIES;
 
 export const ALL_CANARY_NAMES: readonly CanaryName[] = Object.freeze(
   Object.keys(REDACTION_CANARIES) as CanaryName[],

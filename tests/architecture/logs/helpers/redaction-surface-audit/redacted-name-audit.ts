@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { repoRelative, walkFiles } from "../../../support/helpers/guard-files.js";
 
-export const RedactedNameWaiverSchema = z.strictObject({
+const RedactedNameWaiverSchema = z.strictObject({
   field: z.string().regex(/Redacted$/),
   reason: z.string().min(60),
 });
-export type RedactedNameWaiver = z.infer<typeof RedactedNameWaiverSchema>;
+type RedactedNameWaiver = z.infer<typeof RedactedNameWaiverSchema>;
 
 export const REDACTED_NAME_WAIVERS: readonly RedactedNameWaiver[] = Object.freeze(
   RedactedNameWaiverSchema.array().parse([
@@ -33,13 +33,13 @@ export function isWaivedRedactedName(field: string): boolean {
   return WAIVED_REDACTED_FIELDS.has(field);
 }
 
-export const RedactedProducerSiteSchema = z.strictObject({
+const RedactedProducerSiteSchema = z.strictObject({
   file: z.string().min(1),
   line: z.number().int().positive(),
   field: z.string().min(1),
   text: z.string().min(1),
 });
-export type RedactedProducerSite = z.infer<typeof RedactedProducerSiteSchema>;
+type RedactedProducerSite = z.infer<typeof RedactedProducerSiteSchema>;
 
 const REDACTED_ASSIGNMENT = /(?:^|[\s{,(])([A-Za-z][A-Za-z0-9]*Redacted)\s*:/;
 /** A zod declaration, a TypeScript member signature, or a type-only reference. */

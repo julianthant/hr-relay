@@ -53,7 +53,7 @@ const ORIGIN_RULE_BY_EGRESS: Readonly<
   },
 });
 
-export function originRule(
+function originRule(
   egress: SurfaceEgress,
   origin: LeafOrigin,
 ): "permitted" | "exception" | "refused" {
