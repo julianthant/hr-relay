@@ -84,29 +84,32 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  sign:
+  sign-dry-run:
+    if: ${{ contains(github.ref_name, '-dry-run.') }}
     needs: package
     permissions:
       contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - &checkout-release
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - &setup-release-node
+        uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
-      - run: npm ci --omit=dev --ignore-scripts
-      - uses: actions/download-artifact@v8
+      - &install-signing-deps
+        run: npm ci --omit=dev --ignore-scripts
+      - &download-mac-packages
+        uses: actions/download-artifact@v8
         with:
           pattern: mac-*
           path: release-assets
           merge-multiple: true
       - name: Sign and verify the release manifest
-        env:
-          RELEASE_SIGNING_KEY: ${{ !contains(github.ref_name, '-dry-run.') && secrets.RELEASE_SIGNING_KEY || '' }}
-        run: |
+        run: &sign-release-manifest |
           node --input-type=module <<'JS'
           import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
           import { writeFileSync } from 'node:fs';
@@ -139,15 +142,20 @@ jobs:
 
   publish:
     if: ${{ !contains(github.ref_name, '-dry-run.') }}
-    needs: sign
+    needs: package
+    environment: production
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: signed-release
-          path: release-assets
+      - *checkout-release
+      - *setup-release-node
+      - *install-signing-deps
+      - *download-mac-packages
+      - name: Sign and verify the release manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: *sign-release-manifest
       - name: Publish the signed release
         env:
           GH_TOKEN: ${{ github.token }}

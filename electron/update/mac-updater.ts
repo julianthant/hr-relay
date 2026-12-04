@@ -123,7 +123,7 @@ export class MacUpdater {
       try {
         await once(child, "spawn");
         if (child.pid === undefined || child.stdin === null) throw new Error("The Mac installer could not receive its launch plan.");
-        await writeMacUpdateMarker(userData, { token, helperPid: child.pid });
+        await writeMacUpdateMarker(userData, { token, helperPid: child.pid, update: plan.update });
         await pipeline([JSON.stringify(plan)], child.stdin);
       } catch (error) {
         clearMacUpdateMarker(userData, token);

@@ -1,11 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Select, Tooltip, TooltipProvider, dsIcon } from "../../ds/ui.js";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider, dsIcon } from "../../ds/ui.js";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu.js";
 import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { formatMonthDay } from "../../lib/date-format.js";
 
-export interface SheetVersion { readonly id: string; readonly name: string; readonly savedAt: string }
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
 
 /** One library spreadsheet the picker can offer; `description` says why one cannot be used as it is. */
@@ -75,25 +73,17 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   </DropdownMenu>;
 }
 
-/** One picked spreadsheet: name left; worksheet chip, "v6 · Nov 24" version choice and remove right. `note` says what stops the row. */
-export function SpreadsheetRow({ name, versions, versionId, note, worksheets, picked, mode, busy, locked = false, worksheetsReady, max, onVersion, onWorksheets, onRemove, onRetry, inspectWorksheets = false }: {
-  name: string; versions: readonly SheetVersion[]; versionId: string; note?: string | undefined;
+/** One picked spreadsheet: name left; worksheet chip and remove right. `note` says what stops the row. */
+export function SpreadsheetRow({ name, note, worksheets, picked, mode, busy, locked = false, worksheetsReady, max, onWorksheets, onRemove, onRetry, inspectWorksheets = false }: {
+  name: string; note?: string | undefined;
   worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; busy: boolean; locked?: boolean; worksheetsReady: boolean; max?: number | undefined; inspectWorksheets?: boolean;
-  onVersion: (versionId: string) => void; onWorksheets: (sheetIds: readonly string[]) => void; onRemove: () => void; onRetry?: (() => void) | undefined;
+  onWorksheets: (sheetIds: readonly string[]) => void; onRemove: () => void; onRetry?: (() => void) | undefined;
 }) {
-  const versionsWithLabels = versions.map(({ id, name, savedAt }) => ({ id, label: `${name} · ${formatMonthDay(savedAt, undefined, "short")}` }));
   return <RunListRow title={name} description={note} lead={<Table2 aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />}>
     <WorksheetMenu owner={name} worksheets={worksheets} picked={picked} mode={mode} disabled={!worksheetsReady || busy && !inspectWorksheets}
       readOnly={inspectWorksheets} max={max} onChange={onWorksheets} />
     {onRetry !== undefined && <Button variant="secondary" disabled={busy || locked} onClick={onRetry}>Retry</Button>}
-    {inspectWorksheets
-      ? <span className="text-body text-ui-muted tabular-nums">{versionsWithLabels.find(version => version.id === versionId)?.label}</span>
-      : <>
-        <Select aria-label={`${name} version`} variant="toolbar" className="min-w-0 max-w-52 !border-transparent !bg-transparent !text-ui-muted tabular-nums" disabled={busy} value={versionId} onChange={event => onVersion(event.target.value)}>
-          {versionsWithLabels.map(({ id, label }) => <option key={id} value={id}><span className="block min-w-0 truncate" title={label}>{label}</span></option>)}
-        </Select>
-        <IconButton size="xs" label={`Remove ${name}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={onRemove} />
-      </>}
+    {!inspectWorksheets && <IconButton size="xs" label={`Remove ${name}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={onRemove} />}
   </RunListRow>;
 }
 

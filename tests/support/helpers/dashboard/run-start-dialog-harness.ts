@@ -468,17 +468,7 @@ export function createRunStartDialogHarness() {
     };
   }
 
-  async function chooseVersion(version: string): Promise<void> {
-    const trigger = buttons().find(button => (button.getAttribute("aria-label") ?? "").endsWith(" version"));
-    if (trigger === undefined) throw new Error("the reference row draws no version picker");
-    await act(async () => { trigger.click(); });
-    const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes(version));
-    if (option === undefined) throw new Error(`no version ${version}`);
-    await act(async () => { option.click(); });
-    await settle();
-  }
-
-  /** Drives the Reference spreadsheets rows: Add (or Change) spreadsheet and search it, then optionally its version select and worksheet menu. */
+  /** Chooses a spreadsheet from References and optionally changes its worksheet selection. */
   async function chooseWorksheets(worksheets: readonly string[]): Promise<void> {
     const trigger = buttons().find(button => /worksheets?, /u.test(button.getAttribute("aria-label") ?? ""));
     if (trigger === undefined) throw new Error("the reference row draws no worksheet menu");
@@ -496,7 +486,7 @@ export function createRunStartDialogHarness() {
     await settle();
   }
 
-  async function chooseReference(spreadsheet: string, version?: string, worksheet?: string): Promise<void> {
+  async function chooseReference(spreadsheet: string, worksheet?: string): Promise<void> {
     const open = buttons().find(button => ["Add spreadsheet", "Change spreadsheet"].includes(button.textContent?.trim() ?? ""));
     if (open === undefined) throw new Error("the dialog draws no Add spreadsheet button");
     await act(async () => { open.click(); });
@@ -507,7 +497,6 @@ export function createRunStartDialogHarness() {
     if (item === undefined) throw new Error(`no spreadsheet matches ${spreadsheet}`);
     await act(async () => { item.click(); });
     await settle();
-    if (version !== undefined) await chooseVersion(version);
     if (worksheet !== undefined) await chooseWorksheets([worksheet]);
   }
 
@@ -529,5 +518,5 @@ export function createRunStartDialogHarness() {
     return dialog;
   }
 
-  return { cleanup, openDialog, stubClient, readiness, READY, ACTOR_ID, WORKFLOW_ID, TYPED, HASH, WORKFLOWS, APPLIED, CONFLICT, planResponse, planIsDrawn, reachResult, closed, intakeHandoffs, settle, buttons, buttonName, chooseReference, chooseVersion, chooseWorksheets };
+  return { cleanup, openDialog, stubClient, readiness, READY, ACTOR_ID, WORKFLOW_ID, TYPED, HASH, WORKFLOWS, APPLIED, CONFLICT, planResponse, planIsDrawn, reachResult, closed, intakeHandoffs, settle, buttons, buttonName, chooseReference, chooseWorksheets };
 }

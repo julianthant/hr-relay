@@ -22,7 +22,7 @@ REBUILD_UNIT_TEST_EXCLUDE,
 REBUILD_UNIT_TEST_INCLUDE,
 nativeRunExcludes,
 } from "../../../vitest.config.js";
-import { REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
+import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
 auditFailLoudCatchDefaults,
 auditReviewedCatchDefaults,
@@ -378,6 +378,9 @@ describe("reviewed architecture guard manifest", () => {
     assert.ok(REBUILD_COVERAGE_FLOORS.branches.phase2Global >= 50);
     assert.ok(REBUILD_COVERAGE_FLOORS.branches.phase2SafetyCritical >= 70);
 
+    const installationFiles = gitVisibleFiles(["src/backend/storage/admission/installation"]).filter((file) => file.endsWith(".ts"));
+    const firstInstallationFile = installationFiles[0];
+    assert.ok(firstInstallationFile);
     const movedCoreFiles = [
       "src/backend/runs/commands/command-application.ts",
       "src/backend/runs/commands/command-kernel.ts",
@@ -423,23 +426,19 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/workers/worker-loop.ts",
       "src/backend/runtime/workers/worker-sessions.ts",
       "src/**/*recovery*.ts",
-      "src/backend/runtime/writes/write-resolution-binding.ts",
-      "src/backend/runtime/writes/write-sequencer.ts",
-      "src/backend/runtime/writes/bounded-task.ts",
-      "src/backend/runtime/writes/idempotency-probe.ts",
-      "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
-      "src/backend/runtime/writes/write-sequencer/write-commit.ts",
-      "src/backend/runtime/writes/write-sequencer/write-failure.ts",
+      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+        .map((file) => `src/backend/runtime/writes/${file}.ts`),
+      ...[
+        "inline-write-recovery", "settled-write-reuse", "transaction-probe",
+        "transaction-task-steps", "write-commit", "write-failure",
+        "write-sequencer-ports", "write-settlement", "write-staging",
+      ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
       ...[
         "projection-activity.ts", "projection-day-builder.ts", "projection-day-cache.ts", "projection-day-reads.ts",
         "projection-row-evidence.ts", "projection-row-pipeline.ts", "projection-row-reads.ts", "projection-rows.ts",
         "projection-types.ts", "projection-worker-cards.ts",
       ].map((file) => `src/backend/runs/projections/run-queue-projection/${file}`),
-      "src/backend/storage/admission/installation/control-files.ts",
-      "src/backend/storage/admission/installation/fixed-layout-publication.ts",
-      "src/backend/storage/admission/installation/lease-custody.ts",
-      "src/backend/storage/admission/installation/locator-records.ts",
-      "src/backend/storage/admission/installation/root-ownership.ts",
+      ...installationFiles,
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);
@@ -447,6 +446,7 @@ describe("reviewed architecture guard manifest", () => {
       candidate[path] !== REBUILD_COVERAGE_FLOORS.safetyCritical);
     assert.deepEqual(missingFloors(thresholds), []);
     assert.deepEqual(missingFloors({ ...thresholds, [movedCoreFiles[0] ?? ""]: undefined }), [movedCoreFiles[0]]);
+    assert.deepEqual(missingFloors({ ...thresholds, [firstInstallationFile]: undefined }), [firstInstallationFile]);
   });
 
   it("executes every required rebuild ratchet arm and proves its violating fixture is caught", () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { composeApplicationStop, composeDashboardShutdown } from "../../../../../src/backend/app/composition/dashboard/shutdown-custody.js";
 import type { DashboardComposeInput, DashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
+import { WorkerPoolError } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { DashboardHttpListener } from "../../../../../src/backend/transports/http/http-server.js";
@@ -15,6 +16,21 @@ vi.mock("../../../../../src/backend/app/composition/shutdown-backup.js", async i
 
 afterEach(() => { events.splice(0); vi.restoreAllMocks(); });
 
+function applicationStop(clock: ReturnType<typeof manualClock>, detach: DashboardRuntime["detach"]) {
+  return composeApplicationStop({
+    input: { lifetimeLock: {} } as unknown as DashboardComposeInput,
+    profileRuntime: {
+      storage: { session: { closeOnboarding: async () => undefined } },
+      logout: { beginClose: () => undefined, close: async () => { events.push("store.close"); } },
+    },
+    listener: { close: async () => { events.push("transport.close"); } } as unknown as DashboardHttpListener,
+    machine: { release: () => { events.push("machine.release"); } } as unknown as RuntimeAdmission,
+    installation: { workspace: {} } as unknown as NonNullable<ReturnType<RuntimeAdmission["readInstallationContext"]>>,
+    clock, retainedCustodyFailures: [], beginTransition: () => undefined,
+    readSelectedRuntime: () => ({ detach }) as DashboardRuntime,
+  });
+}
+
 it("writes one timestamped line per shutdown phase, each before its work", async () => {
   const clock = manualClock(new Date("2026-11-11T09:00:00.000Z"));
   const lines: string[] = [];
@@ -26,18 +42,7 @@ it("writes one timestamped line per shutdown phase, each before its work", async
     events.push(`phase:${parsed.phase}`);
     return true;
   });
-  const stop = composeApplicationStop({
-    input: { lifetimeLock: {} } as unknown as DashboardComposeInput,
-    profileRuntime: {
-      storage: { session: { closeOnboarding: async () => undefined } },
-      logout: { beginClose: () => undefined, close: async () => { events.push("store.close"); } },
-    },
-    listener: { close: async () => { events.push("transport.close"); } } as unknown as DashboardHttpListener,
-    machine: { release: () => { events.push("machine.release"); } } as unknown as RuntimeAdmission,
-    installation: { workspace: {} } as unknown as NonNullable<ReturnType<RuntimeAdmission["readInstallationContext"]>>,
-    clock, retainedCustodyFailures: [], beginTransition: () => undefined,
-    readSelectedRuntime: () => ({ detach: async () => { events.push("workers.detach"); } }) as unknown as DashboardRuntime,
-  });
+  const stop = applicationStop(clock, async () => { events.push("workers.detach"); });
   await stop();
   stdout.mockRestore();
   assert.deepEqual(events, ["phase:closing transport", "transport.close", "phase:stopping workers", "workers.detach",
@@ -45,13 +50,13 @@ it("writes one timestamped line per shutdown phase, each before its work", async
   assert.ok(lines.every(line => line.endsWith("}\n")));
 });
 
-function dashboardShutdown(closeLanes: () => Promise<void>) {
+function dashboardShutdown(closeLanes: () => Promise<void>, prepareClosure = async () => { events.push("closurePreparation"); }) {
   return composeDashboardShutdown({
     profile: { token: "profile-token", runtime: {
       activity: { registerCommandActivity: () => undefined },
       logout: {
         beginClose: () => { events.push("beginClose"); },
-        awaitClosurePreparation: async () => { events.push("closurePreparation"); },
+        awaitClosurePreparation: prepareClosure,
         close: async () => { events.push("store.close"); },
       },
     } },
@@ -83,4 +88,19 @@ it("keeps the store open and reports uncertain custody when the read lanes fail 
   assert.ok(events.includes("lanes.close"));
   assert.equal(events.includes("store.close"), false);
   assert.equal(events.includes("closurePreparation"), false);
+});
+
+it("retains custody through application stop when worker exit reconciliation fails", async () => {
+  const failure = new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED");
+  const dashboard = dashboardShutdown(async () => { events.push("lanes.close"); }, async () => { throw failure; });
+  const stop = applicationStop(manualClock(new Date("2026-11-11T09:00:00.000Z")), onStopFailure => dashboard.detach(onStopFailure));
+
+  await assert.rejects(stop(), (error: unknown) => {
+    assert.ok(error instanceof RuntimeCustodyUncertainError);
+    assert.ok(error.cause instanceof RuntimeCustodyUncertainError);
+    assert.equal(error.cause.cause, failure);
+    return true;
+  });
+  assert.deepEqual(events, ["transport.close", "beginClose", "transport.close", "timeline.stop", "notifications.stop", "hub.close",
+    "lanes.close", "workers.stop"]);
 });

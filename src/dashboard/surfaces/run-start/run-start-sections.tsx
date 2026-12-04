@@ -54,8 +54,7 @@ export function RunStartSections({ view, actions }: {
       const selection = referenceSelections[typeId];
       const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
       if (selection === undefined || chosen === undefined) return [];
-      const version = chosen.state.versions.find(entry => entry.id === selection.versionId)?.name;
-      return [{ key: "Reference spreadsheet", value: version ? `${chosen.name} \u00b7 ${version}` : chosen.name }];
+      return [{ key: "Reference spreadsheet", value: chosen.name }];
     }),
     ...launchFields.flatMap(field => { if (field.kind === "boolean") return []; const option = field.options.find(candidate => candidate.value === pdfInput.picks[field.field]); return option === undefined ? [] : [{ key: field.label, value: option.label }]; }),
   ];
