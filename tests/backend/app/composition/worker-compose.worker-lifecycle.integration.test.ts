@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, it, vi } from "vitest";
 import { WorkerSessionManager, WorkerSessionClosureUnprovedError } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import * as debugEvents from "../../../../src/backend/logs/debug-events.js";
 import { composeWorkerRuntime } from "../../../../src/backend/app/composition/worker-compose.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
@@ -38,11 +39,21 @@ describe("composed worker runtime", () => {
     assert.equal(store.changeKey({ kind: "remove", keyId: key.id, expectedRevision: revision, commandId: randomUUID() }), "changed");
     const sessions = happySessionHarness();
     const input = composeInput({ repoRoot, clock, sessions, poolIndex: POOL_INDEX_1 });
-    await assert.rejects(composeWorkerRuntime({ ...input, duoCeremony: undefined }), {
-      code: "DUO_READY_CREDENTIAL_REQUIRED", message: "Duo isn't set up. Set it up in Settings.",
+    const logs: { code?: unknown; message?: unknown; reason?: unknown }[] = [];
+    const createWriter = debugEvents.createDebugEventWriter;
+    const spy = vi.spyOn(debugEvents, "createDebugEventWriter").mockImplementation(writerInput => {
+      const writer = createWriter(writerInput);
+      return { emit(event, ...args) {
+        if (typeof event === "object" && event !== null) logs.push({ code: Reflect.get(event, "code"), message: Reflect.get(event, "message"), reason: Reflect.get(event, "reason") });
+        return writer.emit(event, ...args);
+      } };
     });
+    try {
+      await assert.rejects(composeWorkerRuntime({ ...input, duoCeremony: undefined }), {
+        code: "DUO_READY_CREDENTIAL_REQUIRED", message: "Duo isn't set up. Set it up in Settings.",
+      });
+    } finally { spy.mockRestore(); }
     const database = reopen(stateRoot, clock);
-    const logs = database.authority.timelineEvents.debugPage({}).flatMap(row => row.payload.kind === "debug" ? [row.payload.event] : []);
     assert.ok(logs.some(event => event.code === "DUO_READY_CREDENTIAL_REQUIRED" && event.message === "Duo isn't set up. Set it up in Settings."));
     assert.equal(logs.some(event => event.code === "WORKER_RUNTIME_FAILED" || event.reason === "cause-unavailable"), false);
     assert.equal(sessions.opens("ucpath"), 0);

@@ -148,9 +148,7 @@ function runtimeHelp(isolation: RuntimeIsolation): string {
     "  help       show this contract surface",
     "  phase      print the active isolated runtime resources",
     `  dashboard [--prod]  start the in-process typed dashboard BFF (1g-spine, port ${String(isolation.backendPort)}); --prod serves the built dist/dashboard from it`,
-    // Ref execution-and-sessions names no CLI subcommand for its worker (§3 names only the
-    // `runWorker` loop), so `worker` is the recorded choice here.
-    "  worker <workflow-id> --pool-index <positive-int> [--drain]  run one indexed browser worker (ref execution-and-sessions §3/§11)",
+    "  worker <workflow-id> --pool-index <positive-int> [--drain]  internal dashboard launch with parent IPC (ref execution-and-sessions §3/§11)",
     "  explain run <traceId|runId> [--json]  explain one run from authority (ref operator-trust §2.5)",
     "  explain diagnostics [--after <cursor>] [--through <cursor>] [--limit <1..1000>] [--run <runId>] [--json]  read one persisted debug page",
     "  explain diagnostics --boot [--json]  inspect the stopped boot fault spool without opening the database",
@@ -335,6 +333,7 @@ export async function startRebuildRuntime(input: RebuildRuntimeStart): Promise<v
         "the worker command needs its composition seam; start it through src/cli.ts, which registers composeWorkerRuntime",
       );
     }
+    if (input.worker === undefined && (process.send === undefined || !process.connected)) throw new Error("worker-launch-ipc-required");
     const finished = await compose(input.isolation, args.slice(1));
     write(JSON.stringify({
       workerId: finished.workerId,

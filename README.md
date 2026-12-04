@@ -527,6 +527,12 @@ flowchart LR
   and waits for its stop receipt; an active run stops after its current step.
 - Each backend build is written once to its own folder under `dist/backend`, and a running Relay
   keeps using the build it started from.
+- Mac releases check GitHub for signed updates in the background on launch and daily. Relay offers
+  **Restart now** or **Later** while idle. A deferred update installs when you quit the Mac app with
+  no active runs and Relay can confirm a clean shutdown. Relay restores the previous app if the new
+  version fails to start. If the installer is interrupted, Relay reports the version on the next
+  launch. If Relay is running from a disk image or another read-only location, move it to a writable
+  Applications folder first.
 
 ## How it gets built
 

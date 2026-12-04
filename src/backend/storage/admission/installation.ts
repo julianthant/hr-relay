@@ -6,12 +6,11 @@ import { assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, capt
 import { createHash,randomBytes,randomUUID } from "node:crypto";
 import { existsSync,lstatSync,readdirSync,realpathSync,renameSync,rmSync,rmdirSync,unlinkSync,writeFileSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { basename,dirname,isAbsolute,join,resolve } from "node:path";
+import { basename,dirname,join,resolve } from "node:path";
 import { z } from "zod";
 import { ConfigSchema } from "../../../models/config/schema.js";
-import { profileInitials } from "../../../models/profiles/profile-identity.js";
-import { DuoReenrolOperationSchema,LogoutOperationSchema,ProfileDatabaseBindingSchema,ProfileOperationSchema,ProfileOnboardingCompletionSchema,ProfileRegistryDocumentSchema,ProfileRegistryRowSchema,ProfileVerifierDocumentSchema,SignUpDuoAttemptSchema,SignUpOnboardingSchema,SignUpOperationSchema,advanceProfileRegistryDocument,assertFinishedProfileOnboarding,deriveProfileNames,type ProfileOperation,type ProfileRegistryDocument,type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
-import { CanonicalCredentialConversionPlanSchema,CanonicalCredentialHeadSchema,canonicalCredentialHeadReading,CanonicalCredentialOperationSchema,CanonicalCredentialPublicationSourceSchema,CanonicalCredentialRestoreSnapshotSchema,CredentialMaintenanceHold,captureCanonicalCredentialStartupLocks,publishStoppedCanonicalCredentials,type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
+import { LogoutOperationSchema,ProfileDatabaseBindingSchema,ProfileOperationSchema,ProfileOnboardingCompletionSchema,ProfileRegistryDocumentSchema,ProfileRegistryRowSchema,ProfileVerifierDocumentSchema,SignUpOperationSchema,advanceProfileRegistryDocument,assertFinishedProfileOnboarding,deriveProfileNames,type ProfileOperation,type ProfileRegistryDocument,type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
+import { CanonicalCredentialConversionPlanSchema,CanonicalCredentialHeadSchema,canonicalCredentialHeadReading,CanonicalCredentialOperationSchema,CanonicalCredentialPublicationSourceSchema,CredentialMaintenanceHold,captureCanonicalCredentialStartupLocks,publishStoppedCanonicalCredentials,type CanonicalCredentialConversionPlan } from "../configuration/canonical-credential-store.js";
 import { credentialKeyCustody } from "../configuration/credential-key-custody.js";
 import { sameDirectory, fileIdentityObservation, capturePriorPrivateFileLock,digestPrivateAuthorityFile,noSymlinkAncestry,outermostOperationProof,readPrivateFile,removeExactPath,unpublishedDraftAbortMembership,withOperationProof,type PrivateFileLock,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
@@ -26,7 +25,7 @@ import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
 import { inspectAuthorityBackupReadOnly,openAuthorityBackupSourceReadOnly } from "../sqlite/backup-inspection.js";
 import { AuthorityBackupService,verifyBackupManifestAtPath } from "../sqlite/backup-service.js";
-import { assertCanonicalProfileBinding,assertProfileRestoreDatabaseBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
+import { assertCanonicalProfileBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
 import { AuthorityBackupManifestSchema, type AuthorityBackupManifest } from "../sqlite/recovery-contracts.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { OPENABLE_AUTHORITY_SCHEMA_VERSIONS, isOpenableAuthoritySchemaVersion, type OpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
@@ -44,128 +43,42 @@ import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { BrowserRootsSchema,StoppedBrowserRootsV1Schema,parseStoppedBrowserRootUpgradeSource,type BrowserRootsDocument,type StoppedBrowserRootsDocument } from "../browser-root-contract.js";
 import type { BrowserProfileProbeFactory } from "../browser-roots.js";
-import { StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,StoppedCredentialKeyWitnessSchema as CredentialKeyWitnessSchema,StoppedDuoContinuityRowSchema as DuoContinuityRowSchema,readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
+import { readStoppedCredentialConversion,releaseStoppedCredentialConversion,type StoppedCredentialErasureHeadSchema as CredentialErasureHeadSchema,type StoppedCredentialKeyWitnessSchema as CredentialKeyWitnessSchema,type StoppedDuoContinuityRow as DuoContinuityRow,type StoppedControlCredentialAttestation } from "../configuration/credential-conversion.js";
 import { captureCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 
 import { fixedLayoutAdmits,readFixedLayoutIntent,type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
-import { restoreRetainedFilesDigest, assertRestoreRootMembership } from "../maintenance/automatic-restore-files.js";
+import { assertCompletedRestoreCustody, checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
+import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
 import { atomicJson, DigestSchema, fail, privateDirectory, privateFile, readProfileEvidence, readStrict } from "./installation/control-files.js";
-import { prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-import { assertInstallationLease, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
-import { epochsOf, equalLocator, hasDefaultLayoutSource, InstallationSchema, LocatorSchema, rawLocator, RuntimeLocatorSchema } from "./installation/locator-records.js";
+import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+import type { AuthorityRestoreMethods, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
+import { assertIssuedInstallationLease, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
+import { epochsOf, equalLocator, hasDefaultLayoutSource, InstallationSchema, LocatorSchema, rawLocator, RuntimeLocatorSchema, type InstallationLocator } from "./installation/locator-records.js";
 import {
   assertKnownDefaults, assertNoDefaultWitness, checkMarker, CONTROL, defaultEmpty, FENCE, fixedLockRoot, installMarker,
   MARKER, markerPath, preflightPair, type RuntimePair,
 } from "./installation/root-ownership.js";
 
-export { consumeFixedLayoutPublication, fixedLayoutBindings, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-export { assertInstallationLease } from "./installation/lease-custody.js";
+import {
+  ProfileContinuitySchema, ProfileErasureHeadSchema, StoppedLogicalProfileContinuitySchema, StoppedProfileContinuitySchema,
+  StoppedProfileOperationSchema, StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema,
+  StoppedRestoreProfileContinuitySchema, securityKeyOnlyOperation, securityKeyOnlyRegistry, seededTimekeeperInitials,
+} from "./installation/profile-control-formats.js";
+import {
+  ProfilePublicationSchema, profileOperationInventory, profileRegistryWitness, readProfileOperations, readProfilePublicationSource,
+} from "./installation/profile-registry-evidence.js";
+
+export {
+  AUTHORITY_RESTORE_EVENTS, AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, authorityRestoreStageOf,
+  authorityRestoreTransition, readAuthorityRestoreJournal,
+  type AuthorityRestoreEvent, type AuthorityRestoreInput, type AuthorityRestoreStage, type AuthorityRestoreTransition,
+  type AuthorityRestoreVerifier, type ProfileRestoreContext,
+} from "./installation/authority-restore-evidence.js";
+export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 export { withDefaultLayoutSource } from "./installation/locator-records.js";
 export { RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES, type RuntimePair } from "./installation/root-ownership.js";
 
-
-const ProfileOperationMutationSchema = z.union([z.strictObject({ kind: z.literal("write"), operation: ProfileOperationSchema }), z.strictObject({ kind: z.literal("delete"), operationId: z.uuid() })]);
-const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({ profileId: z.uuid(), originOperationId: z.uuid(), head: CredentialErasureHeadSchema, credentialKey: CredentialKeyWitnessSchema.optional() }));
-const PriorRestoreFileBindingSchema = z.strictObject({ dev: z.number().int().nonnegative(), ino: z.number().int().nonnegative(),
-  byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
-const CompletedRestoreCustodySchema = z.strictObject({ operationId: z.uuid(), profile: ProfileDatabaseBindingSchema,
-  sourceGeneration: z.number().int().nonnegative(), outcome: z.enum(["unchanged", "replaced"]),
-  suspect: z.strictObject({ relativePath: z.string().min(1), file: PriorRestoreFileBindingSchema }),
-  companions: z.array(z.strictObject({ suffix: z.enum(["-wal", "-shm"]), file: PriorRestoreFileBindingSchema })).max(2)
-    .refine(rows => new Set(rows.map(row => row.suffix)).size === rows.length),
-});
-type CompletedRestoreCustody = z.infer<typeof CompletedRestoreCustodySchema>;
-const PriorProfileContinuitySchema = z.strictObject({ schemaVersion: z.literal(1), installationId: z.uuid(),
-  digest: z.string().regex(/^[0-9a-f]{64}$/u), device: z.number().int().nonnegative(), inode: z.number().int().nonnegative(), generation: z.number().int().nonnegative(), erasures: z.array(ProfileErasureHeadSchema).max(10_000), operations: z.array(z.strictObject({ operationId: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/u), device: z.number().int().nonnegative(), inode: z.number().int().nonnegative() })) });
-
-const StoppedPriorProfileContinuitySchema = z.discriminatedUnion("schemaVersion", [PriorProfileContinuitySchema,
-  PriorProfileContinuitySchema.extend({ schemaVersion: z.literal(2), duo: z.array(DuoContinuityRowSchema).max(10_000) })]);
-const StoppedCurrentProfileContinuitySchema = PriorProfileContinuitySchema.extend({ schemaVersion: z.literal(3), duo: z.array(DuoContinuityRowSchema).max(10_000),
-  completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
-  .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true }).extend({ registration: ProfileRegistryRowSchema.shape.registration.extend({
-  onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
-    softwareInterceptionDisabled: z.literal(true), operatorConfirmedAt: ProfileOnboardingCompletionSchema.shape.finishedAt.optional() }).optional() }).optional() }) });
-const StoppedProfileRegistryDocumentV4Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(4), profiles: z.array(StoppedProfileRegistryRowV4Schema) });
-type StoppedProfileRegistryDocumentV4 = z.infer<typeof StoppedProfileRegistryDocumentV4Schema>;
-const StoppedProfileRegistryDocumentV3Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(3),
-  profiles: z.array(StoppedProfileRegistryRowV4Schema.omit({ timekeeperInitials: true })) });
-type StoppedProfileRegistryDocumentV3 = z.infer<typeof StoppedProfileRegistryDocumentV3Schema>;
-const StoppedProfileRegistryDocumentSchema = z.union([StoppedProfileRegistryDocumentV3Schema.omit({ installationId: true, revision: true }).extend({ schemaVersion: z.literal(2) }), StoppedProfileRegistryDocumentV3Schema]);
-/** The version 4 registry for a version 3 one: each row's timekeeper initials are seeded from its timekeeper name and nothing else changes. */
-function seededTimekeeperInitials(prior: StoppedProfileRegistryDocumentV3): StoppedProfileRegistryDocumentV4 {
-  return StoppedProfileRegistryDocumentV4Schema.parse({ ...prior, schemaVersion: 4,
-    profiles: prior.profiles.map(row => ({ ...row, timekeeperInitials: profileInitials(row.timekeeperName) })) });
-}
-/** The version 5 registry for a version 4 one: each onboarding completion loses its retired `touch` receipt and nothing else changes. */
-function securityKeyOnlyRegistry(prior: StoppedProfileRegistryDocumentV4): ProfileRegistryDocument {
-  return ProfileRegistryDocumentSchema.parse({ ...prior, schemaVersion: 5, profiles: prior.profiles.map(({ registration: { onboardingCompletion, ...registration }, ...row }) => {
-    if (onboardingCompletion === undefined) return { ...row, registration };
-    const { touch: _touch, ...completion } = onboardingCompletion;
-    return { ...row, registration: { ...registration, onboardingCompletion: completion } };
-  }) });
-}
-const StoppedSignUpDuoAttemptSchema = SignUpDuoAttemptSchema.extend({ method: z.enum(["key", "touch"]),
-  ceremony: z.strictObject({ credentialId: z.string().min(1), requestId: z.string().min(1),
-    mechanism: z.enum(["fast-duo", "native-platform", "chromium-platform"]), softwareInterceptionDisabled: z.boolean() }).optional() });
-const StoppedProfileOperationSchema = z.union([
-  SignUpOperationSchema.extend({ onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
-  LogoutOperationSchema,
-  z.strictObject({ ...DuoReenrolOperationSchema.shape, draft: DuoReenrolOperationSchema.shape.draft.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }) })]);
-/** Keeps the security-key attempts without their retired ceremony fields; an open operation still holding a live `touch` attempt refuses. */
-function securityKeyOnlyAttempts(attempts: readonly z.infer<typeof StoppedSignUpDuoAttemptSchema>[], open: boolean) {
-  if (open && attempts.some(row => row.method === "touch" && (row.state !== "closed" || row.ceremony !== undefined))) fail("security-key-upgrade-touch-attempt-in-flight");
-  return attempts.flatMap(({ ceremony, ...row }) => row.method === "touch" ? []
-    : [{ ...row, method: "key" as const, ...(ceremony === undefined ? {} : { ceremony: { credentialId: ceremony.credentialId, requestId: ceremony.requestId } }) }]);
-}
-function securityKeyOnlyOperation(operation: z.infer<typeof StoppedProfileOperationSchema>): ProfileOperation {
-  if (operation.kind === "logout") return operation;
-  if (operation.kind === "sign-up") return ProfileOperationSchema.parse(operation.onboarding === undefined ? operation
-    : { ...operation, onboarding: { ...operation.onboarding, attempts: securityKeyOnlyAttempts(operation.onboarding.attempts, operation.onboarding.abort === undefined) } });
-  if (operation.commit !== undefined && operation.draft.attempts.some(row => row.method === "touch")) fail("security-key-upgrade-touch-attempt-in-flight");
-  return ProfileOperationSchema.parse({ ...operation, draft: { ...operation.draft, attempts: securityKeyOnlyAttempts(operation.draft.attempts, operation.abort === undefined) } });
-}
-const StoppedLogicalProfileContinuitySchema = z.strictObject({ schemaVersion: z.literal(4), installationId: z.uuid(),
-  digest: z.string().regex(/^[0-9a-f]{64}$/u), revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  operations: z.array(z.strictObject({ operationId: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/u) })),
-  erasures: z.array(ProfileErasureHeadSchema).max(10_000), duo: z.array(DuoContinuityRowSchema).max(10_000),
-  completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
-  .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedCanonicalProfileContinuitySchema = z.strictObject({ schemaVersion: z.literal(5), installationId: z.uuid(),
-  digest: z.string().regex(/^[0-9a-f]{64}$/u), revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  operations: z.array(z.strictObject({ operationId: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/u) })),
-  completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
-  .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedRestoreProfileContinuitySchema = z.strictObject({ ...StoppedCanonicalProfileContinuitySchema.shape, schemaVersion: z.literal(6) })
-  .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedProfileContinuitySchema = z.union([StoppedPriorProfileContinuitySchema, StoppedCurrentProfileContinuitySchema, StoppedLogicalProfileContinuitySchema, StoppedCanonicalProfileContinuitySchema, StoppedRestoreProfileContinuitySchema]);
-const ProfileContinuitySchema = z.strictObject({ schemaVersion: z.literal(7),
-  installationId: StoppedCanonicalProfileContinuitySchema.shape.installationId, digest: StoppedCanonicalProfileContinuitySchema.shape.digest,
-  revision: StoppedCanonicalProfileContinuitySchema.shape.revision, generation: StoppedCanonicalProfileContinuitySchema.shape.generation,
-  operations: StoppedCanonicalProfileContinuitySchema.shape.operations });
-const RestoreFileBindingSchema = z.strictObject({ byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
-const ProfileAuthorityFilesSchema = z.array(z.strictObject({ suffix: z.enum(["", "-wal", "-shm", "-journal"]),
-  file: CanonicalCredentialPublicationSourceSchema.shape.head.optional() }));
-const DraftMembershipSchema = z.array(z.strictObject({ path: z.string(), directory: z.boolean(), ...FileIdentitySchema.shape, size: z.number(),
-  mode: z.number(), modified: z.number(), changed: z.number() }));
-const ProfilePublicationSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("onboarding-finish"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    operation: SignUpOperationSchema, priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-    priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema,
-    credentials: CanonicalCredentialPublicationSourceSchema, pepper: CanonicalCredentialPublicationSourceSchema.shape.head, databases: ProfileAuthorityFilesSchema }),
-  z.strictObject({ kind: z.literal("incomplete-profile-draft"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    capture: z.strictObject({ operation: SignUpOperationSchema, credentials: CanonicalCredentialPublicationSourceSchema,
-      membership: DraftMembershipSchema, databases: ProfileAuthorityFilesSchema }),
-    priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-    priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema }),
-  z.strictObject({ kind: z.literal("draft-abort"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    capture: z.strictObject({ operation: SignUpOperationSchema, head: CanonicalCredentialPublicationSourceSchema.shape.head.optional(), membership: DraftMembershipSchema, databases: ProfileAuthorityFilesSchema }) }),
-  z.strictObject({ kind: z.literal("profile"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    document: ProfileRegistryDocumentSchema, operation: ProfileOperationMutationSchema.optional() }),
-]));
 
 const ControlUpgradeFileSchema = FileIdentitySchema.extend({ digest: DigestSchema });
 
@@ -224,72 +137,12 @@ export function controlUpgradeStep(phase: ControlUpgradePhase, event: ControlUpg
 function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "plan-browsers" | "stage-browsers"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "preparing" }>;
 function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: "publish-credentials" | "finish"): receipt is Extract<StoppedControlUpgradeReceipt, { phase: "publishing" }>;
 function controlUpgradeRuns(receipt: StoppedControlUpgradeReceipt, event: ControlUpgradeEvent): boolean { return controlUpgradeStep(receipt.phase, event) === "run"; }
-const GenerationSchema = z.number().int().nonnegative();
-const ProfileRestoreContextSchema = z.lazy(() => z.strictObject({ binding: ProfileDatabaseBindingSchema, continuity: ProfileContinuitySchema,
-  credentials: CanonicalCredentialRestoreSnapshotSchema }));
-export type ProfileRestoreContext = z.infer<typeof ProfileRestoreContextSchema>;
-export const AuthorityRestoreInputSchema = z.strictObject({ operationId: z.uuid(), profile: ProfileRestoreContextSchema,
-  authorityPath: z.string().min(1), stagedPath: z.string().min(1), suspectPath: z.string().min(1),
-  manifestPath: z.string().min(1), manifestSha256: DigestSchema,
-  backupPath: z.string().min(1), backupSha256: DigestSchema,
-  sourceDatabaseIdentity: DigestSchema, authorityGeneration: GenerationSchema,
-  authorityContentFingerprint: DigestSchema,
-  browserMembershipDigest: DigestSchema, retainedFilesDigest: DigestSchema, unresolvedWriteDigest: DigestSchema, backupTime: z.iso.datetime(), restoredAt: z.iso.datetime(),
-  live: RestoreFileBindingSchema, staged: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema,
-  companions: z.array(z.strictObject({ suffix: z.enum(["-wal", "-shm"]), binding: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema })).max(2) });
-export const AuthorityRestoreJournalSchema = z.strictObject({ schemaVersion: z.literal(3), phase: z.literal("restoring"),
-  installationId: z.uuid(), source: RuntimeLocatorSchema, restoreAdmissionId: z.uuid(),
-  restore: AuthorityRestoreInputSchema,
-  invalidation: z.strictObject({ priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema, continuity: ProfileContinuitySchema }).optional() });
-export type AuthorityRestoreJournal = z.infer<typeof AuthorityRestoreJournalSchema>;
-/** Where a pending restore stands: the journal says whether settlement began, the staged file whether the rename ran. */
-export type AuthorityRestoreStage = "staged" | "renamed" | "settling";
-export const AUTHORITY_RESTORE_EVENTS = ["begin", "rename", "record-invalidation", "unlink", "resume"] as const;
-export type AuthorityRestoreEvent = (typeof AUTHORITY_RESTORE_EVENTS)[number];
-export type AuthorityRestoreTransition =
-  | Readonly<{ state: AuthorityRestoreStage | "absent" }>
-  | Readonly<{ refused: "restore-pending" | "not-restoring" }>;
-
-export function authorityRestoreStageOf(journal: Pick<AuthorityRestoreJournal, "invalidation">, stagedFilePresent: boolean): AuthorityRestoreStage {
-  if (journal.invalidation === undefined) return stagedFilePresent ? "staged" : "renamed";
-  // Settlement records the invalidation only after the rename, so a staged file beside it is not this operation's.
-  if (stagedFilePresent) throw new Error("restore-recovery-file-changed");
-  return "settling";
-}
-
-const AUTHORITY_RESTORE_NEXT: Readonly<Record<AuthorityRestoreStage | "absent", Partial<Record<AuthorityRestoreEvent, AuthorityRestoreStage | "absent">>>> = {
-  absent: { begin: "staged" },
-  staged: { rename: "renamed", resume: "staged" },
-  renamed: { "record-invalidation": "settling", resume: "renamed" },
-  settling: { unlink: "absent", resume: "settling" },
-};
-
-/** Resume continues from the stage it finds; every other event moves one stage forward or is refused. */
-export function authorityRestoreTransition(stage: AuthorityRestoreStage | "absent", event: AuthorityRestoreEvent): AuthorityRestoreTransition {
-  const next = AUTHORITY_RESTORE_NEXT[stage][event];
-  if (next !== undefined) return { state: next };
-  return { refused: event === "begin" ? "restore-pending" : "not-restoring" };
-}
-
-/** Reads the pending restore journal outside the installation lease; an absent file is no pending restore. */
-export function readAuthorityRestoreJournal(workspace: string): AuthorityRestoreJournal | undefined {
-  const file = readPrivateFile(join(workspace, ".tracker", "control", "journal.json"), { label: "lock", maxBytes: 16 * 1024 * 1024 });
-  return file === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-}
-export type AuthorityRestoreInput = z.infer<typeof AuthorityRestoreInputSchema>;
-export type AuthorityRestoreVerification = Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>;
-export type AuthorityRestoreVerifier = () => AuthorityRestoreVerification;
-const JournalSchema = z.discriminatedUnion("phase", [
-  AuthorityRestoreJournalSchema,
-  z.strictObject({ schemaVersion: z.literal(1), phase: z.literal("adopting"), installationId: z.uuid() }),
-
-]);
-export type RuntimeLocator = z.infer<typeof RuntimeLocatorSchema>;
+export type RuntimeLocator = InstallationLocator;
 export type ExistingAuthorityEvidence = Readonly<{ kind: "verified-existing"; pair: RuntimePair; authorityGeneration: number; databaseIdentity: string }>;
 export type AuthorityVerifier = (pair: RuntimePair) => ExistingAuthorityEvidence;
 export type FreshInitializationWitness = Readonly<{ installationId: string; pair: RuntimePair; assertHeld(): void }>;
 export type FreshInitializer = (witness: FreshInitializationWitness) => void;
-export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): void; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; mode: "shared" | "exclusive"; locator: RuntimeLocator;
+export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): void; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; mode: InstallationMode; locator: RuntimeLocator;
   assertHeld(): void; assertFixedProcessLockRoot(workspaceRoot: string, processLockRoot: string): void;
   beginOfflineMaintenance(): OfflineMaintenanceOperation;
   offlineMaintenanceOperation(): OfflineMaintenanceOperation;
@@ -322,17 +175,19 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   publishStoppedLogoutSettlement(admission: RuntimeAdmission, expected: z.infer<typeof LogoutOperationSchema>, next: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void;
   readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
   release(): void }>;
-export type ExclusiveInstallationLease = InstallationLease & Readonly<{
-  captureProfileRestore(profileId: string, credentials: z.infer<typeof CanonicalCredentialRestoreSnapshotSchema>): ProfileRestoreContext;
-  assertProfileRestoreHeld(input: AuthorityRestoreInput, restore: OfflineMaintenanceOperation): void;
-  readAuthorityRestore(operationId: string): AuthorityRestoreInput;
-  beginAuthorityRestore(input: AuthorityRestoreInput, restore: OfflineMaintenanceOperation): void;
-  settleAuthorityRestore(input: AuthorityRestoreInput, verify: AuthorityRestoreVerifier, restore: OfflineMaintenanceOperation): void;
-}>;
+export type ExclusiveInstallationLease = InstallationLease & AuthorityRestoreMethods;
+
+export function assertInstallationLease(value: InstallationLeaseIdentity): asserts value is InstallationLease {
+  assertIssuedInstallationLease(value);
+}
+
+export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
+  return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
+}
 
 export function prepareFixedLayoutPublication(lease: InstallationLease, machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
   input: FixedLayoutIntent, sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[]): Promise<FixedLayoutPublication> {
-  return prepareLayoutPublication({ lease, machine, operation, input, sources });
+  return prepareLayoutPublication({ lease, readLocator: () => lease.locator, machine, operation, input, sources });
 }
 
 function prepareRegistryWrite(locator: RuntimeLocator, before: ProfileRegistryDocument, document: ProfileRegistryDocument,
@@ -378,78 +233,6 @@ export function readProfilePublicationRegistry(scope: ProfilePublicationRead): P
   if (!(scope instanceof ActiveProfilePublicationRead)) fail("profile-publication-read-unissued");
   return scope.read();
 }
-function restoreFileBinding(path: string): z.infer<typeof RestoreFileBindingSchema> {
-  const file = digestPrivateAuthorityFile(path);
-  if (file === undefined) fail("restore data file is missing");
-  return RestoreFileBindingSchema.parse({ byteSize: privateFileNumber(file.stat.size), sha256: file.digest });
-}
-function sameRestoreFile(path: string, expected: z.infer<typeof RestoreFileBindingSchema>): void {
-  if (canonicalJsonStringify(restoreFileBinding(path)) !== canonicalJsonStringify(expected)) fail("restore file binding mismatch");
-}
-function assertRestoreSuspect(input: AuthorityRestoreInput): void {
-  assertRestoreRootMembership(dirname(input.authorityPath), input.operationId);
-  if (restoreRetainedFilesDigest(dirname(input.authorityPath)) !== input.retainedFilesDigest) fail("restore-retained-files-changed");
-  sameRestoreFile(input.suspectPath, input.suspect);
-  if(input.suspect.byteSize!==input.live.byteSize || input.suspect.sha256!==input.live.sha256)fail("restore suspect source binding mismatch");
-  for(const suffix of ["-wal","-shm"] as const){
-    const row=input.companions.find(value=>value.suffix===suffix),path=`${input.suspectPath}${suffix}`;
-    if(row===undefined){if(existsSync(path))fail("restore suspect companion inventory mismatch");continue;}
-    sameRestoreFile(path,row.suspect);
-    if(row.suspect.byteSize!==row.binding.byteSize || row.suspect.sha256!==row.binding.sha256)fail("restore suspect companion source binding mismatch");
-  }
-}
-
-function assertCompletedRestoreCustody(locator: RuntimeLocator, record: CompletedRestoreCustody): void {
-  const root = join(locator.stateRoot, "profiles", record.profile.profileId), path = join(root, record.suspect.relativePath);
-  if (record.profile.installationId !== locator.installationId || record.sourceGeneration > locator.generation
-    || record.suspect.relativePath !== join("backups", "suspects", basename(path))
-    || !basename(path).endsWith(`-${record.operationId}.sqlite`)) fail("completed-restore-profile-binding-mismatch");
-  assertNoSymlinkComponents(path);
-  const suspect = fileStatus(path);
-  if (!sameDirectory({ device: suspect.dev, inode: suspect.ino }, { device: record.suspect.file.dev, inode: record.suspect.file.ino })
-    || canonicalJsonStringify(restoreFileBinding(path)) !== canonicalJsonStringify({ byteSize: record.suspect.file.byteSize, sha256: record.suspect.file.sha256 })) fail("completed-restore-source-changed");
-  for (const suffix of ["-wal", "-shm"] as const) {
-    const companion = record.companions.find(row => row.suffix === suffix);
-    if (companion === undefined) {
-      if (lstatMaybe(`${path}${suffix}`)) fail("completed-restore-companion-inventory-mismatch");
-    } else {
-      const current = fileStatus(`${path}${suffix}`);
-      if (!sameDirectory({ device: current.dev, inode: current.ino }, { device: companion.file.dev, inode: companion.file.ino })
-        || canonicalJsonStringify(restoreFileBinding(`${path}${suffix}`)) !== canonicalJsonStringify({ byteSize: companion.file.byteSize, sha256: companion.file.sha256 })) fail("completed-restore-source-changed");
-    }
-  }
-  if (lstatMaybe(`${path}-journal`)) fail("completed-restore-companion-inventory-mismatch");
-}
-
-function assertRestoreCredentialSnapshot(locator: RuntimeLocator, profile: ProfileRestoreContext): void {
-  const { credentials, binding } = profile;
-  if (binding.installationId !== locator.installationId || canonicalJsonStringify(credentials.binding) !== canonicalJsonStringify(binding)) fail("profile-restore-credential-binding-mismatch");
-  const path = join(locator.stateRoot, "machine", "credential-keys", `${binding.profileId}.json`), file = readPrivateFile(path, { label: "lock", maxBytes: 25 * 1024 * 1024 });
-  if (file === undefined || createHash("sha256").update(file.bytes).digest("hex") !== credentials.digest) fail("profile-restore-credential-head-changed");
-  const head = CanonicalCredentialHeadSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-  if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== binding.installationId || head.profileId !== binding.profileId
-    || head.key.installationId !== binding.installationId || head.key.profileId !== binding.profileId
-    || head.key.keyId !== credentials.keyId || head.generation !== credentials.generation
-    || canonicalJsonStringify(head.counters) !== canonicalJsonStringify(credentials.counters)
-    || canonicalJsonStringify(head.retired) !== canonicalJsonStringify(credentials.retired)) fail("profile-restore-credential-head-changed");
-  credentialKeyCustody.read(head.key);
-}
-
-function checkRestoreInput(locator: RuntimeLocator, input: AuthorityRestoreInput): void {
-  for (const path of [input.authorityPath, input.stagedPath, input.suspectPath, input.manifestPath, input.backupPath]) {
-    if (!isAbsolute(path) || resolve(path) !== path) fail("restore path must be absolute and canonical");
-    assertNoSymlinkComponents(path);
-  }
-  const root = join(locator.stateRoot, "profiles", input.profile.binding.profileId);
-  if (input.profile.binding.installationId !== locator.installationId || input.profile.continuity.installationId !== locator.installationId) fail("restore profile installation mismatch");
-  assertRestoreCredentialSnapshot(locator, input.profile);
-  if (input.authorityPath !== join(root, "state.db")
-    || input.stagedPath !== join(root, `.restore-${input.operationId}.sqlite.tmp`)
-    || dirname(input.suspectPath) !== join(root, "backups", "suspects")
-    || dirname(input.backupPath) !== join(root, "backups", "authority") || dirname(input.manifestPath) !== join(root, "backups", "authority")
-    || !basename(input.suspectPath).endsWith(`-${input.operationId}.sqlite`)
-    || new Set(input.companions.map(row => row.suffix)).size !== input.companions.length) fail("restore path or companion binding mismatch");
-}
 function readLocator(control: string, workspace: string,
   restoreRecovery?: { operationId: string; restoreAdmission: OfflineMaintenanceOperation }): RuntimeLocator {
   const locator = rawLocator(control, workspace);
@@ -469,31 +252,6 @@ function readLocator(control: string, workspace: string,
   if (existsSync(join(locator.stateRoot, FENCE)) || existsSync(join(locator.artifactRoot, FENCE))) fail("locator points to a fenced source");
   return locator;
 }
-function readProfileOperations<T extends { operationId: string }>(machineRoot: string, schema: z.ZodType<T>): readonly T[] {
-  const directory = join(machineRoot, "machine", "operations");
-  if (!lstatMaybe(directory)) return [];
-  privateDirectory(directory);
-  return readdirSync(directory).filter(name => name.endsWith(".json")).sort().map(name => {
-    const operation = readProfileEvidence(join(directory, name), schema);
-    if (name !== `${operation.operationId}.json`) fail("profile-operation-identity-mismatch");
-    return operation;
-  });
-}
-function profileOperationInventory(machineRoot: string, schema: z.ZodType<{ operationId: string }> = ProfileOperationSchema) {
-  return readProfileOperations(machineRoot, schema).map(operation => ({
-    operationId: operation.operationId, digest: createHash("sha256").update(canonicalJsonStringify(operation)).digest("hex"),
-  }));
-}
-
-function profileRegistryWitness(installationId: string, path: string, document: ProfileRegistryDocument | StoppedProfileRegistryDocumentV4 | StoppedProfileRegistryDocumentV3,
-  operationSchema?: z.ZodType<{ operationId: string }>) {
-  privateFile(path);
-  if (document.installationId !== installationId) fail("profile-registry-installation-mismatch");
-  return ProfileContinuitySchema.parse({ schemaVersion: 7, installationId, revision: document.revision,
-    digest: createHash("sha256").update(canonicalJsonStringify(document)).digest("hex"),
-    generation: document.sessionGeneration, operations: profileOperationInventory(dirname(dirname(path)), operationSchema) });
-}
-
 function assertProfileCredentialKeyMembership(locator: RuntimeLocator, heads: readonly z.infer<typeof ProfileErasureHeadSchema>[]): void {
   const directory = join(locator.stateRoot, "machine", "credential-keys");
   assertNoSymlinkComponents(directory); privateDirectory(directory);
@@ -519,22 +277,6 @@ function assertProfileCredentialKeyMembership(locator: RuntimeLocator, heads: re
   }
 }
 
-
-function readProfilePublicationSource(control: string, locator: RuntimeLocator) {
-  if (lstatMaybe(join(control, "device-recertification.json"))) fail("device-recertification-pending");
-  const path = join(locator.stateRoot, "machine", "profiles.json");
-  if (lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-control-upgrade-pending");
-  assertNoSymlinkComponents(path);
-  readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.literal(10) }));
-  const document = readProfileEvidence(path, ProfileRegistryDocumentSchema);
-  readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
-  const pepperPath = join(locator.stateRoot, "machine", "profile-pepper");
-  const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
-  if (pepper === undefined || pepper.bytes.byteLength !== 32) fail("profile-verifier-evidence-invalid");
-  const witnessPath = join(control, "profile-registry.json");
-  const witness = readProfileEvidence(witnessPath, ProfileContinuitySchema);
-  return { path, document, witnessPath, witness };
-}
 
 function finishAccountDeletion(control: string, locator: RuntimeLocator, assertHeld: () => void, stoppedForward = false): void {
   const journal = join(control, "account-deletion.json");
@@ -1437,9 +1179,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   }
   privateDirectory(control);
   const custody = openLeaseCustody({
-    control, workspace, mode, lifetime,
-    get offlineOperation() { return options?.offlineOperation; },
-    get readonlyControl() { return options?.readonlyControl; },
+    control, workspace, mode, lifetime, options,
   }, () => {
     const resolved = existsSync(join(control, "installation.json"))
       ? readLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined)
@@ -2084,126 +1824,12 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   if (mode === "shared") return issueInstallationLease(shared);
   const exclusive: ExclusiveInstallationLease = Object.freeze({
     ...shared,
-    captureProfileRestore(profileId, credentials) {
-      assertHeld();
-      const binding = { installationId: locator.installationId, profileId }, root = join(locator.stateRoot, "profiles", profileId);
-      readMachineRegistry(control, locator, false);
-      if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "journal.json"))) fail("profile-restore-operation-busy");
-      const continuity = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-      assertProfileRestoreDatabaseBinding(join(root, "state.db"), binding);
-      const context = ProfileRestoreContextSchema.parse({ binding, continuity, credentials });
-      assertRestoreCredentialSnapshot(locator, context);
-      return context;
-    },
-    assertProfileRestoreHeld(input, restore) {
-      assertHeld(); assertLocalRestoreHeld(restore);
-      const pending = readStrict(join(control, "journal.json"), AuthorityRestoreJournalSchema);
-      if (pending.installationId !== locator.installationId || (pending.restoreAdmissionId !== restore.operationId && options?.recoverAuthorityRestore?.restoreAdmission !== restore)
-        || canonicalJsonStringify(pending.restore) !== canonicalJsonStringify(input)
-        || canonicalJsonStringify(pending.source) !== canonicalJsonStringify(locator)) fail("profile-restore-custody-mismatch");
-      checkRestoreInput(locator, input);
-      assertRestoreCredentialSnapshot(locator, input.profile);
-      if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-restore-erasure-pending");
-      if (pending.invalidation === undefined) {
-        readMachineRegistry(control, locator, false);
-        const current = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-        if (canonicalJsonStringify(current) !== canonicalJsonStringify(input.profile.continuity)) fail("profile-restore-control-changed");
-      }
-    },
-    readAuthorityRestore(operationId) {
-      assertHeld();
-      const pending = readStrict(join(control, "journal.json"), AuthorityRestoreJournalSchema);
-      if (pending.installationId !== locator.installationId || pending.restore.operationId !== operationId
-        || canonicalJsonStringify(pending.source) !== canonicalJsonStringify(locator)) fail("restore recovery operation binding mismatch");
-      return AuthorityRestoreInputSchema.parse(pending.restore);
-    },
-    beginAuthorityRestore(input, restore) {
-      const parsed = AuthorityRestoreInputSchema.parse(input);
-      assertHeld(); assertLocalRestoreHeld(restore); checkRestoreInput(locator, parsed);
-      assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
-      assertProfileRestoreDatabaseBinding(parsed.stagedPath, parsed.profile.binding);
-      mutate(() => {
-        assertHeld(); assertLocalRestoreHeld(restore);
-        readMachineRegistry(control, locator, false);
-        if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-restore-erasure-pending");
-        const continuity = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-        if (canonicalJsonStringify(continuity) !== canonicalJsonStringify(parsed.profile.continuity)) fail("profile-restore-control-changed");
-        assertRestoreCredentialSnapshot(locator, parsed.profile);
-        if (existsSync(join(control, "journal.json"))) fail("installation operation already pending");
-        if (canonicalJsonStringify(rawLocator(control, workspace)) !== canonicalJsonStringify(locator)) fail("restore source locator changed");
-        sameRestoreFile(parsed.authorityPath, parsed.live); sameRestoreFile(parsed.stagedPath, parsed.staged);
-        assertRestoreSuspect(parsed);
-        if (restoreFileBinding(parsed.manifestPath).sha256 !== parsed.manifestSha256
-          || restoreFileBinding(parsed.backupPath).sha256 !== parsed.backupSha256) fail("restore backup binding mismatch");
-        for (const row of parsed.companions) sameRestoreFile(`${parsed.authorityPath}${row.suffix}`, row.binding);
-        for (const suffix of ["-wal", "-shm"] as const) {
-          if (existsSync(`${parsed.authorityPath}${suffix}`) !== parsed.companions.some(row => row.suffix === suffix)) fail("restore companion inventory changed");
-        }
-        atomicJson(join(control, "journal.json"), AuthorityRestoreJournalSchema.parse({ schemaVersion: 3,
-          phase: "restoring", installationId: locator.installationId, source: locator,
-          restoreAdmissionId: restore.operationId, restore: parsed }));
-      });
-    },
-    settleAuthorityRestore(input, verify, restore) {
-      const parsed = AuthorityRestoreInputSchema.parse(input);
-      assertHeld(); assertLocalRestoreHeld(restore);
-      assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
-      const verified = z.strictObject({ authorityGeneration: GenerationSchema, authorityContentFingerprint: DigestSchema }).parse(verify());
-      mutate(() => {
-        assertHeld(); assertLocalRestoreHeld(restore);
-        let pending = readStrict(join(control, "journal.json"), AuthorityRestoreJournalSchema);
-        if (pending.installationId !== locator.installationId
-          || canonicalJsonStringify(pending.source) !== canonicalJsonStringify(locator)
-          || canonicalJsonStringify(pending.restore) !== canonicalJsonStringify(parsed)) fail("restore settlement operation binding mismatch");
-        checkRestoreInput(locator, parsed);
-        assertRestoreSuspect(parsed);
-        if (restoreFileBinding(parsed.manifestPath).sha256 !== parsed.manifestSha256
-          || restoreFileBinding(parsed.backupPath).sha256 !== parsed.backupSha256) fail("restore settlement backup binding mismatch");
-        sameRestoreFile(parsed.authorityPath, parsed.staged);
-        for (const suffix of ["-wal", "-shm"] as const) {
-          if (existsSync(`${parsed.authorityPath}${suffix}`)) fail("restore settlement companion outcome unproved");
-        }
-        if (verified.authorityGeneration !== parsed.authorityGeneration
-          || verified.authorityContentFingerprint !== parsed.authorityContentFingerprint) fail("restore settlement authority proof mismatch");
-        sameRestoreFile(parsed.authorityPath, parsed.staged);
-        assertRestoreSuspect(parsed);
-        assertRestoreCredentialSnapshot(locator, parsed.profile);
-        if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-restore-erasure-pending");
-        const continuityPath = join(control, "profile-registry.json"), registryPath = join(locator.stateRoot, "machine", "profiles.json");
-        const continuity = readStrict(continuityPath, ProfileContinuitySchema);
-        if (pending.invalidation === undefined) {
-          if ("refused" in authorityRestoreTransition(authorityRestoreStageOf(pending, existsSync(parsed.stagedPath)), "record-invalidation")) fail("profile-restore-invalidation-uncertain");
-          const document = readMachineRegistry(control, locator, false);
-          if (canonicalJsonStringify(continuity) !== canonicalJsonStringify(parsed.profile.continuity)) fail("profile-restore-control-changed");
-          const next = advanceProfileRegistryDocument(document, { sessionGeneration: document.sessionGeneration + 1 });
-          pending = AuthorityRestoreJournalSchema.parse({ ...pending, invalidation: { priorDocument: document, document: next, continuity } });
-          atomicJson(join(control, "journal.json"), pending);
-        }
-        const invalidation = pending.invalidation;
-        if (invalidation === undefined) fail("profile-restore-invalidation-missing");
-        if (invalidation.priorDocument.installationId !== locator.installationId || invalidation.document.installationId !== locator.installationId
-          || canonicalJsonStringify(invalidation.continuity) !== canonicalJsonStringify(parsed.profile.continuity)
-          || canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, invalidation.priorDocument)) !== canonicalJsonStringify(invalidation.continuity)
-          || canonicalJsonStringify(invalidation.document) !== canonicalJsonStringify(advanceProfileRegistryDocument(invalidation.priorDocument,
-            { sessionGeneration: invalidation.priorDocument.sessionGeneration + 1 }))) fail("profile-restore-invalidation-uncertain");
-        const currentDocument = readStrict(registryPath, ProfileRegistryDocumentSchema);
-        if (canonicalJsonStringify(currentDocument) !== canonicalJsonStringify(invalidation.document)
-          && canonicalJsonStringify(currentDocument) !== canonicalJsonStringify(invalidation.priorDocument)) fail("profile-restore-invalidation-uncertain");
-        const nextContinuity = profileRegistryWitness(locator.installationId, registryPath, invalidation.document);
-        if (canonicalJsonStringify(continuity) !== canonicalJsonStringify(invalidation.continuity)
-          && canonicalJsonStringify(continuity) !== canonicalJsonStringify(nextContinuity)) fail("profile-restore-invalidation-control-changed");
-        if (canonicalJsonStringify(currentDocument) !== canonicalJsonStringify(invalidation.document)) prepareRegistryWrite(locator, currentDocument, invalidation.document, "profile-authority-restored")();
-        atomicJson(continuityPath, nextContinuity);
-        sameRestoreFile(parsed.authorityPath, parsed.staged);
-        assertRestoreSuspect(parsed);
-        atomicJson(join(control, `automatic-repair-${parsed.profile.binding.profileId}.json`), {
-          schemaVersion: 1, installationId: locator.installationId, profileId: parsed.profile.binding.profileId,
-          operationId: parsed.operationId, backupTime: parsed.backupTime, restoredAt: parsed.restoredAt,
-          authorityGeneration: parsed.authorityGeneration, manifestFileName: basename(parsed.manifestPath) });
-        if ("refused" in authorityRestoreTransition(authorityRestoreStageOf(pending, existsSync(parsed.stagedPath)), "unlink")) fail("profile-restore-invalidation-missing");
-        unlinkSync(join(control, "journal.json")); fsyncPath(control);
-      });
-    },
+    ...createAuthorityRestore({
+      control, workspace, resolvedLocator: locator, assertHeld, assertRestoreHeld: assertLocalRestoreHeld, mutate,
+      recovers: restore => options?.recoverAuthorityRestore?.restoreAdmission === restore,
+      readRegistry: () => readMachineRegistry(control, locator, false),
+      publishInvalidatedRegistry: (before, next) => prepareRegistryWrite(locator, before, next, "profile-authority-restored")(),
+    }),
   });
   return issueInstallationLease(exclusive);
 }

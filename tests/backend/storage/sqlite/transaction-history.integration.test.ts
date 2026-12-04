@@ -77,15 +77,16 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { createTimelineRepository } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { reconstructConfirmedOperation } from "../../../../src/models/events/confirmed-operation.js";
-import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
+import { TimelineAppendSchema, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { localDatePart, manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureUuid } from "../../../support/fixtures/ledger-projection-fixtures.js";
-import { ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT_m4, LEDGER_PAYLOAD, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT_m4, CONFIG_SNAPSHOT, LEDGER_PAYLOAD, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { historyClock } from "../../../support/helpers/storage/transaction-history-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { atomicWriteCheckpoint, currentAtomicWriteFixture, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 
 {
@@ -127,6 +128,27 @@ afterEach(_afterEachFixture0);
   it("uses the confirmation's local day across a UTC midnight", async () => {
     const w = await world(); const boundary = "2026-08-04T01:30:00.000Z"; w.commit(11, { confirmedAt: boundary });
     assert.equal(w.history.foldActivityRange(localDatePart(new Date(boundary)), localDatePart(new Date(boundary))).systems[0].entries, 1);
+  });
+  it("selects retained offsets by instant before and after run deletion", async () => {
+    const w = await world(), selectedDay = "2026-08-04";
+    const start = new Date(`${selectedDay}T00:30:00`), end = new Date("2026-08-05T00:00:00");
+    const retainedOffset = (value: Date) => `${new Date(value.getTime() - 7 * 60 * 60 * 1000).toISOString().slice(0, -1)}-07:00`;
+    const offset = retainedOffset(start), utc = start.toISOString();
+    const matching = w.commit(14, { confirmedAt: offset });
+    w.commit(15, { confirmedAt: utc });
+    w.commit(16, { confirmedAt: retainedOffset(end) });
+    w.commit(17, { confirmedAt: end.toISOString() });
+    const assertDay = () => {
+      const history = w.history.query({ from: selectedDay, to: selectedDay });
+      assert.deepEqual(history.rows.map(row => row.ledger.confirmedAt).sort(), [offset, utc].sort());
+      assert.equal(w.history.foldActivityRange(selectedDay, selectedDay).systems[0]?.entries, 2);
+    };
+    assertDay();
+    const runId = matching.commit.transaction.runId;
+    const run = w.database.authority.runs.get(runId); assert.ok(run);
+    assert.equal(testRunService(w.database, historyClock).delete({ commandId: fixtureUuid("offset-history-delete"),
+      runId, expectedVersion: run.version }).state, "deleted");
+    assertDay();
   });
   it("excludes outside confirmations and includes them in an expanded window", async () => {
     const w = await world(); w.commit(12, { confirmedAt: instant }); w.commit(13, { confirmedAt: "2026-08-06T18:30:00.000Z" });
@@ -229,10 +251,10 @@ it("bounds cold range/run selected evidence independently of unrelated current a
       assert.equal(w.history.query({ from: "0001-01-01", to: "9999-12-31" }).rows.length, 121);
       assert.equal(observed[0]?.rows, 121);
       using raw = new DatabaseSync(w.path, { readOnly: true });
-      const rangePlan = raw.prepare("EXPLAIN QUERY PLAN SELECT id FROM timeline_events WHERE retention_class='confirmed-operation' AND confirmed_at>=? AND confirmed_at<? ORDER BY confirmed_at,id LIMIT 10001").all("2026-09-08", "2026-09-09");
-      assert.match(JSON.stringify(rangePlan), /SEARCH timeline_events USING INDEX timeline_transactions_idx \(confirmed_at>\? AND confirmed_at<\?\)/u);
-      const runPlan = raw.prepare("EXPLAIN QUERY PLAN SELECT id FROM timeline_events WHERE retention_class='confirmed-operation' AND run_id=? ORDER BY confirmed_at,id LIMIT 10001").all(deletedIds[0] ?? "");
-      assert.match(JSON.stringify(runPlan), /SEARCH.*timeline_run_transactions_idx/u);
+      const rangePlan = raw.prepare("EXPLAIN QUERY PLAN SELECT id FROM run_evidence WHERE retention_class='confirmed-operation' AND julianday(confirmed_at)>=julianday(?) AND julianday(confirmed_at)<julianday(?) ORDER BY julianday(confirmed_at),id LIMIT 10001").all("2026-09-08", "2026-09-09");
+      assert.match(JSON.stringify(rangePlan), /SEARCH run_evidence USING INDEX run_evidence_transactions_idx \(<expr>>\? AND <expr><\?\)/u);
+      const runPlan = raw.prepare("EXPLAIN QUERY PLAN SELECT id FROM run_evidence WHERE retention_class='confirmed-operation' AND run_id=? ORDER BY julianday(confirmed_at),id LIMIT 10001").all(deletedIds[0] ?? "");
+      assert.match(JSON.stringify(runPlan), /SEARCH.*run_evidence_run_transactions_idx/u);
     } finally { spy.mockRestore(); }
   } finally { await w.dispose(); }
 });
@@ -250,14 +272,20 @@ async function profileFixture() {
   return profile;
 }
 const ts = "2026-09-08T12:00:00.000Z";
-function span() {
-  return { t: "span.started" as const, kind: "worker" as const, ts, workflow: "person-lookup",
-    pid: 123, workerId: "test-worker", spanPath: "worker/person-lookup/test-worker", name: "Worker" };
+const RUN_ID = randomUUID();
+/** A run span, which `state.db` keeps as run evidence; the run itself is not created. */
+function span(runId = RUN_ID) {
+  return { t: "gate.opened" as const, ts, workflow: "person-lookup", pid: 123, runId, attempt: 1,
+    traceId: "pl-120000-abcd", spanPath: "pl-120000-abcd/gate", gate: "approval" };
 }
-function event() {
+function event(runId = RUN_ID) {
   return TimelineAppendSchema.parse({ schemaVersion: 1, eventId: randomUUID(), workflow: "person-lookup",
-    scope: { kind: "worker", workerId: "test-worker" }, occurredAt: ts, recordedAt: ts,
-    retentionDate: "2026-09-08", payload: { kind: "span", event: span() }, source: { kind: "native" } });
+    scope: { kind: "run", runId }, occurredAt: ts, recordedAt: ts,
+    retentionDate: "2026-09-08", payload: { kind: "span", event: span(runId) }, source: { kind: "native" } });
+}
+function inserted(result: ReturnType<TimelineRepository["append"]>) {
+  if (result.state === "queued") throw new Error("run evidence expected");
+  return result;
 }
 function repository(database: DatabaseSync) {
   return createTimelineRepository({ database, read: (work) => work(), assertOwner: () => {},
@@ -269,8 +297,7 @@ function repository(database: DatabaseSync) {
 }
 function initialize(path: string): DatabaseSync {
   AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-baseline" }, manualClock(new Date(ts))).close();
-  const database = new DatabaseSync(path);
-  database.exec("PRAGMA foreign_keys=ON");
+  const database = new DatabaseSync(path, { enableForeignKeyConstraints: false });
   return database;
 }
 
@@ -280,6 +307,10 @@ afterEach(_afterEachFixture0);
   it("reads durable events from a separate producer process after lost notification and restart", async () => {
     const profile = await profileFixture(), path = profile.path;
     const first = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-process-test" }, manualClock(new Date(ts)));
+    first.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const owner = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
+      configFingerprint: CONFIG_SNAPSHOT.fingerprint } });
+    first.authority.runs.enqueue(owner);
     const script = `
       import { AuthorityDatabase } from './src/backend/storage/sqlite/authority-database.ts';
       import { acquireSharedRuntimeAdmission } from './src/backend/storage/admission/admission.ts';
@@ -296,15 +327,15 @@ afterEach(_afterEachFixture0);
       const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 500, migrationOwner: 'timeline-child' }, clock);
       try {
         const writer = createTimelineEmitter({ repository: db.authority.timelineEvents, clock });
-        writer.emit({ t: 'span.started', kind: 'worker', workflow: 'person-lookup', ts: process.argv[3],
-          workerId: 'child-worker', spanPath: 'worker/child-worker', name: 'Child worker' });
-        writer.emit({ t: 'span.ended', kind: 'worker', workflow: 'person-lookup', ts: process.argv[3],
-          workerId: 'child-worker', spanPath: 'worker/child-worker', outcome: 'done' });
+        const owner = JSON.parse(process.argv[4]);
+        for (const gate of ['first-gate', 'second-gate']) writer.emit({ t: 'gate.opened', ts: process.argv[3], workflow: owner.workflow,
+          runId: owner.runId, attempt: owner.attempt, traceId: owner.traceId, spanPath: owner.traceId + '/' + gate, gate });
       } finally { db.close(); admission.release(); machine.release(); }
       process.exit(0);
     `;
     try {
-      const child = await runInheritedRuntimeChild(profile.lifetime, script, [path, "2026-09-08T00:30:00.000Z"],
+      const child = await runInheritedRuntimeChild(profile.lifetime, script, [path, "2026-09-08T00:30:00.000Z", JSON.stringify({ workflow: owner.envelope.workflow, runId: owner.envelope.runId,
+          attempt: owner.envelope.attempt, traceId: owner.envelope.traceId })],
         { cwd: process.cwd(), env: { ...process.env, TZ: "America/Los_Angeles" }, timeout: 20_000 });
       expect(child.status, child.stderr).toBe(0);
       const rows = first.authority.timelineEvents.page({});
@@ -315,8 +346,8 @@ afterEach(_afterEachFixture0);
       const restarted = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-restarted" }, manualClock(new Date(ts)));
       try {
         expect(restarted.authority.timelineEvents.page({})).toEqual(rows);
-        expect(restarted.authority.timelineEvents.pruneBefore("2026-09-07")).toBe(0);
-        expect(restarted.authority.timelineEvents.pruneBefore("2026-09-08")).toBe(2);
+        restarted.authority.timelineEvents.pruneLogs({ timelineBefore: "2026-09-08" });
+        expect(restarted.authority.timelineEvents.page({})).toEqual(rows);
       }
       finally { restarted.close(); }
     } finally { first.close(); }
@@ -328,8 +359,8 @@ afterEach(_afterEachFixture0);
     using second = new DatabaseSync(path);
     const writer = repository(first);
     const reader = repository(second);
-    const a = writer.append(event()).record;
-    const b = writer.append(event()).record;
+    const a = inserted(writer.append(event())).record;
+    const b = inserted(writer.append(event())).record;
     expect(a.cursor).toBe(1);
     expect(b.cursor).toBe(2);
     expect(reader.page({ limit: 1 })).toEqual([a]);
@@ -342,7 +373,7 @@ afterEach(_afterEachFixture0);
     using database = initialize((await profileFixture()).path);
     const history = repository(database);
     const input = event();
-    const first = history.append(input);
+    const first = inserted(history.append(input));
     expect(history.append(input)).toEqual({ state: "existing", record: first.record });
     expect(() => history.append({ ...input, recordedAt: "2026-09-08T12:01:00.000Z" })).toThrow("timeline-event-identity-conflict");
     expect(history.highWaterMark()).toBe(1);
@@ -378,23 +409,24 @@ afterEach(_afterEachFixture0);
     } finally { database.close(); }
   });
 
-  it("never reuses a cursor after every ordinary event was pruned", async () => {
+  it("never reuses a cursor after every evidence row was removed with its run", async () => {
     using database = initialize((await profileFixture()).path);
     const history = repository(database);
-    const first = history.append({ ...event(), payload: { kind: "span", event: { t: "span.ended", kind: "worker", ts, workflow: "person-lookup", pid: 123, workerId: "test-worker", spanPath: "worker/person-lookup/test-worker", outcome: "done" } } }).record;
-    expect(history.pruneBefore("2026-09-09")).toBe(1);
+    const first = inserted(history.append(event())).record;
+    database.exec("DROP TRIGGER run_evidence_retained");
+    database.exec("DELETE FROM run_evidence");
     expect(history.highWaterMark()).toBe(first.cursor);
-    expect(history.append({ ...event(), payload: { kind: "span", event: { t: "span.ended", kind: "worker", ts, workflow: "person-lookup", pid: 123, workerId: "test-worker", spanPath: "worker/person-lookup/test-worker", outcome: "done" } } }).record.cursor).toBe(first.cursor + 1);
+    expect(inserted(history.append(event())).record.cursor).toBe(first.cursor + 1);
   });
 
   it("pins a page horizon while a second connection appends", async () => {
     const path = (await profileFixture()).path;
     using database = initialize(path);
-    using other = new DatabaseSync(path);
+    using other = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     const history = repository(database);
-    const a = history.append(event()).record;
+    const a = inserted(history.append(event())).record;
     const through = history.highWaterMark();
-    const b = repository(other).append(event()).record;
+    const b = inserted(repository(other).append(event())).record;
     expect(history.page({ through })).toEqual([a]);
     expect(history.page({ after: through })).toEqual([b]);
   });
@@ -404,17 +436,13 @@ afterEach(_afterEachFixture0);
     const history = repository(database);
     expect(() => history.append({ ...event(), scope: { kind: "worker", workerId: "different-worker" } })).toThrow();
     history.append(event());
-    expect(() => database.exec("UPDATE timeline_events SET recorded_at='changed'")).toThrow("immutable");
+    expect(() => database.exec("UPDATE run_evidence SET recorded_at='changed'")).toThrow("immutable");
   });
 
   it("enforces retained run ownership in SQLite", async () => {
     using database = initialize((await profileFixture()).path);
-    const input = event();
-    const runId = randomUUID();
-    const runEvent = { ...input, scope: { kind: "run", runId }, payload: { kind: "span", event: {
-      t: "run.claimed", ts, workflow: "person-lookup", pid: 123, runId, attempt: 1,
-      traceId: "pl-120000-abcd", spanPath: "pl-120000-abcd", workerId: "test-worker",
-    } } };
+    database.exec("PRAGMA foreign_keys=ON");
+    const runEvent = event(randomUUID());
     expect(() => repository(database).append(runEvent)).toThrow("FOREIGN KEY");
     expect(repository(database).highWaterMark()).toBe(0);
   });
@@ -441,10 +469,9 @@ afterEach(_afterEachFixture0);
       expect(before[2]?.payload).toMatchObject({ kind: "span", event: {
         t: "span.ended", kind: "run", runId: run.envelope.runId, outcome: "cancelled",
       } });
-      expect(database.authority.timelineEvents.pruneBefore("2027-01-01")).toBe(1);
-      expect(database.authority.timelineEvents.pruneBefore("2027-01-01")).toBe(0);
+      database.authority.timelineEvents.pruneLogs({ timelineBefore: "2027-01-01" });
       const rows = database.authority.timelineEvents.page({});
-      expect(rows.map(row => row.payload.kind)).toEqual(["checkpoint-recorded", "operation-confirmed"]);
+      expect(rows).toEqual(before);
       const record = rows[1]; if (record === undefined) throw new Error("missing confirmation");
       expect(reconstructConfirmedOperation(database.authority, record)).toEqual({ ledger: LEDGER_PAYLOAD, span: SPAN_OUTBOX_PAYLOAD });
       deleteRun(database, run.envelope.runId, UUID_5);
@@ -454,7 +481,7 @@ afterEach(_afterEachFixture0);
       expect(history.rows[0]?.presentation.pointer).toEqual({ state: "unavailable", reason: "delivery cursor removed by authenticated run deletion" });
       const tombstone = database.authority.deletedRuns.get(run.envelope.runId);
       expect(tombstone?.tallyVersion).toBe(3);
-      expect(tombstone?.removed.find((entry) => entry.table === "timeline_events")?.rows).toBe(2);
+      expect(tombstone?.removed.find((entry) => entry.table === "run_evidence")?.rows).toBe(3);
     } finally { database.close(); }
   });
   it.each(["workflowId", "itemId"] as const)("refuses a run-owned operation with a contradictory %s", async (field) => {
@@ -515,7 +542,7 @@ afterEach(_afterEachFixture0);
           retryOf: run.envelope.runId, enqueuedAt: ts },
         lifecycle: { state: "queued" }, version: 1, createdAt: ts, updatedAt: ts });
       database.authority.runs.enqueue(retry);
-      database.authority.timelineEvents.pruneBefore("2027-01-01");
+      database.authority.timelineEvents.pruneLogs({ timelineBefore: "2027-01-01" });
       deleteRun(database, run.envelope.runId, UUID_5);
       expect(database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)?.status).toBe("committed");
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);

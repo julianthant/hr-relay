@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
@@ -60,12 +63,15 @@ it("withholds the bound Work-Study employee ID in executed observations, served 
   assert.ok(observations.some(point => point.field === "position"));
   assert.equal(JSON.stringify(events).includes(input.emplId), false);
   const { database, clock, stateRoot } = f;
+  const path = join(stateRoot, "state.db");
+  using files = bindFixtureLogFiles(database, { path, stateRoot, admission: boundProfileAdmission(path) }, true);
+  const timeline = { ...database.authority.timelineEvents, ...files.reader };
   const reader = testRunService(database, clock);
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0", ledger: createTransactionHistory(database.authority),
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, timeline, appVersion: "0.1.0", ledger: createTransactionHistory(database.authority),
     descriptorSetHash: descriptorSetHash([descriptor.contractFingerprint]), descriptors: { resolve: () => descriptor } });
   projection.ingestFromTimeline();
   const trust = createReceiptService({ database, runReader: reader, descriptors: [descriptor] });
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, trust });
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, trust, timeline });
   const { runId, traceId, attempt, workflow } = run.envelope;
   const at = run.lifecycle.endedAt;
   const attachment = `work-study-${input.emplId}-evidence.pdf`;

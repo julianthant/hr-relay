@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { auditRatchet, git } from "./development-ratchet.js";
+import { hasGenericFileName, isValueExportFile, reactComponentFindings, SHAPE_ARM_RULES, valueExportExcess } from "./shape-arms.js";
 
 export const SHAPE_LINT_CONFIG = ".oxlintrc.shape.json";
 const ROOTS = ["src", "scripts", "tests", "electron"];
@@ -26,7 +27,7 @@ export function parseShapeBaseline(source: string): Baseline {
   return baselineSchema.parse(JSON.parse(source));
 }
 
-export function runShapeLint(cwd: string): Baseline {
+function runOxlint(cwd: string): Baseline {
   const result = spawnSync(process.execPath, [OXLINT, "--config", SHAPE_LINT_CONFIG, "--format", "json", ...ROOTS], {
     cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
@@ -52,13 +53,39 @@ export function runShapeLint(cwd: string): Baseline {
   return Object.fromEntries(Array.from(counts, ([rule, files]) => [rule, Object.fromEntries(files)] as const));
 }
 
+function visibleShapeFiles(cwd: string): string[] {
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd, encoding: "utf8" });
+  return listed.split("\0").filter((file) => file !== "" && existsSync(join(cwd, file)));
+}
+
+export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Baseline {
+  const measured = runOxlint(cwd);
+  const genericFileNames: Record<string, number> = {};
+  const valueExports: Record<string, number> = {};
+  for (const file of files) {
+    if (hasGenericFileName(file)) genericFileNames[file] = 1;
+    if (!isValueExportFile(file)) continue;
+    const excess = valueExportExcess(file, readFileSync(join(cwd, file), "utf8"));
+    if (excess > 0) valueExports[file] = excess;
+  }
+  return {
+    ...measured,
+    ...reactComponentFindings(cwd, files),
+    [SHAPE_ARM_RULES.genericFileName]: genericFileNames,
+    [SHAPE_ARM_RULES.valueExports]: valueExports,
+  };
+}
+
 export function measureDevelopmentShape(commit: string): Baseline {
   const cwd = mkdtempSync(join(tmpdir(), "relay-development-shape-"));
   try {
     const archive = git(["archive", "--format=tar", commit, "--", ...ROOTS]);
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(cwd, SHAPE_LINT_CONFIG));
-    return runShapeLint(cwd);
+    // Resolve dependency prop types in the archive using the installed CI dependencies.
+    symlinkSync(join(REPO_ROOT, "node_modules"), join(cwd, "node_modules"), "junction");
+    const files = git(["ls-tree", "-r", "--name-only", "-z", commit]).toString("utf8").split("\0").filter(Boolean);
+    return runShapeLint(cwd, files);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
