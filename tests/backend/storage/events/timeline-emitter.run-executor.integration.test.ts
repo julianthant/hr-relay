@@ -4,6 +4,7 @@ import { crmDriver } from "../../../../src/backend/systems/crm/driver-declaratio
 import { CrmSearchOnboardingRecords } from "../../../../src/models/systems/crm/search-onboarding-records.js";
 import { registryWithCrmSearch, createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
@@ -114,8 +115,9 @@ describe("failure, retry, and resume", () => {
     assert.ok(replay.some((event) => event.payload.kind === "checkpoint-replayed"
       && event.payload.checkpoint.nodeId === "searching" && event.payload.checkpoint.runId === RUN_ID
       && event.payload.runId === UUID_5 && event.payload.attempt === 2));
-    const spans = database.authority.timelineEvents.page({ runId: UUID_5 }).flatMap((record) =>
-      record.payload.kind === "span" ? [record.payload.event.spanPath] : []);
+    const spans = readFixtureTimeline(database).flatMap((record) =>
+      record.payload.kind === "span" && record.scope.kind === "run" && record.scope.runId === UUID_5 ? [record.payload.event.spanPath] : []);
+    assert.ok(spans.length > 0);
     assert.ok(spans.every((path) => !path.includes("/searching#")), "replayed searching must not re-span");
   });
 });

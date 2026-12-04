@@ -316,7 +316,8 @@ describe("gate resolution", () => {
     const generation = harness.database.getMeta().authorityGeneration;
     const history = harness.database.authority.timelineEvents.page({});
     using raw = new DatabaseSync(join(harness.stateRoot, "state.db"));
-    raw.exec("CREATE TRIGGER injected_gate_event_failure BEFORE INSERT ON timeline_events BEGIN SELECT RAISE(ABORT, 'injected gate event failure'); END");
+    raw.exec(`CREATE TRIGGER injected_gate_event_failure BEFORE INSERT ON run_evidence
+      WHEN NEW.kind = 'gate.resolved' BEGIN SELECT RAISE(ABORT, 'injected gate event failure'); END`);
     assert.throws(() => harness.kernel.execute(command), /injected gate event failure/);
     assert.deepEqual(harness.database.authority.runs.get(staged.runId), before);
     assert.equal(harness.database.authority.gateResults.get(`${staged.runId}:identity-approval`), undefined);

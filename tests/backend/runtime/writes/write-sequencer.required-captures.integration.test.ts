@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -20,6 +20,7 @@ const screenshotCaptureFailure = (error: unknown): boolean => {
 describe("required transaction captures", () => {
   it("commits the intent before the external action with no timeline database", async () => {
     const h = await harness();
+    rmSync(join(dirname(h.authorityPath), "timeline.db"), { force: true });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     h.world.onCommitClick = () => {

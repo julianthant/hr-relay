@@ -271,7 +271,6 @@ async function runStoppedSnapshot() {
   assert.equal(disposals, 1); assert.deepEqual(fs.readFileSync(snapshotPath), snapshotBytes); assert.equal(fs.lstatSync(snapshotPath).ino, snapshotIdentity.ino);
   for (const source of sources) assert.deepEqual(fs.readFileSync(source.path), source.bytes);
   process.send?.({ ownedSnapshot: snapshotDirectory });
-
 }
 const retainedSetupOwners = new Set<object>();
 async function runSetupProtectedClose(): Promise<void> {
@@ -360,7 +359,6 @@ try {
   const { createRetentionFailureFrame } = await import("../helpers/credential-source-retention.js");
   process.send(createRetentionFailureFrame(scenario, error));
 }
-
 async function runLogout(): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
@@ -401,6 +399,7 @@ async function runLogout(): Promise<void> {
     const { personLookupDescriptor } = await import("../helpers/registered-workflows.js");
     const { RunRecordService, requireLifecycleApplied } = await import("../../../src/backend/runs/lifecycle/run-record-service.js");
     const { createTimelineEmitter } = await import("../../../src/backend/storage/events/timeline-emitter.js");
+    const { startFixtureLogWriter } = await import("../helpers/storage/captured-logs.js");
     const { runQueuedSpanEvent } = await import("../../../src/backend/runs/commands/run-queued-span.js");
     const { protectedSubjectDisplay } = await import("../../../src/backend/runs/start/protected-input.js");
     const { retainedRunProtectedBindings } = await import("../../../src/models/write-safety/protected-input.js");
@@ -409,12 +408,13 @@ async function runLogout(): Promise<void> {
       activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
         assert.ok(database); return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
       } });
-    const active = session.signIn(fields); assert.equal(active.state, "active");
-    if (active.state !== "active") throw new Error("source child sign-in refused");
+    const active = session.signIn(fields);
+    assert.ok(active.state === "active", "source child sign-in refused");
     const admission = machine.admitProfile(profileId); registerBoundProfile(admission, machine);
     const context = composeSelectedProfileStorage({ machineAdmission: machine, admission,
       credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }), clock: wall, hostFacts: { primaryDisplay: null } });
     const database = context.database;
+    await using ownedLogs = await startFixtureLogWriter(database, path, admission.stateRoot);
     const worker = testAdmittedWorker(database, wall, { path, workflow: personLookupDescriptor.id, poolIndex: 1, browserSystems: [] });
     const activeConfig = database.authority.runtimeConfig.get(); assert.ok(activeConfig);
     const runtimeConfig = { generation: activeConfig.generation, settingsRevision: activeConfig.settingsRevision,
@@ -454,6 +454,7 @@ async function runLogout(): Promise<void> {
         expectedVersion: attempting.version, code: "unknown", message: "Synthetic unresolved logout write", now: fields.at,
         authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic unresolved logout write") });
     }
+    await ownedLogs.finish();
     const collisionOperationId = scenario === "logout-seed-predecessor-collision" ? randomUUID() : undefined;
     let collisionCommandId: string | undefined;
     if (scenario.startsWith("logout-seed-predecessor")) {
@@ -647,10 +648,9 @@ async function runLogout(): Promise<void> {
         assert.deepEqual(native.prepare("SELECT id FROM command_audits WHERE command_id=? ORDER BY id").all(request.commandId).map(row => row.id), [request.commandId]);
         assert.deepEqual(native.prepare("SELECT id FROM run_failures WHERE run_id=? ORDER BY id").all(source.runId).map(row => row.id), [failureId]);
         assert.deepEqual(native.prepare("SELECT run_id FROM run_results WHERE run_id=?").all(source.runId).map(row => row.run_id), [source.runId]);
-        assert.deepEqual(native.prepare("SELECT id FROM timeline_events WHERE run_id=? AND json_extract(payload_json,'$.payload.kind')='span' AND json_extract(payload_json,'$.payload.event.t')='span.ended' ORDER BY id").all(source.runId).map(row => row.id), [eventId]);
+        assert.deepEqual(native.prepare("SELECT id FROM run_evidence WHERE run_id=? AND json_extract(payload_json,'$.payload.kind')='span' AND json_extract(payload_json,'$.payload.event.t')='span.ended' ORDER BY id").all(source.runId).map(row => row.id), [eventId]);
       });
       if (predecessor) {
-        const { createCanonicalCredentials } = await import("../../../src/backend/storage/configuration/canonical-credential-store.js");
         const { authenticateDocument } = await import("../../../src/backend/storage/configuration/credential-store.js");
         const frame = createCanonicalCredentials(admission).readRecord("protected"); assert.ok(frame);
         const document = authenticateDocument(frame.value);

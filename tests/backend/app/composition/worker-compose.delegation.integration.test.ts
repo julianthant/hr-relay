@@ -30,6 +30,7 @@ import { Plan1Output, plan1Contract } from "../../../support/fixtures/plan1-oper
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { AuthorityDatabase as FixtureDatabase } from "../../../support/helpers/synthetic-database-admission.js";
 import { createWorkflowRegistry } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 const rootModule = childExecutionModules.find(module => module.descriptor === childExecutionRoot.descriptor);
@@ -141,6 +142,7 @@ it("executes two real children and a nested child with one actual home process a
   const report = await composeWorkerRuntime({ lifetimeLock: profile.lifetime, admission: profile.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: profile.workspace, args: [childExecutionRoot.descriptor.id, "--pool-index", "1", "--drain"], env: {},
     executionRegistry: { ...executionResolution, stores: childExecutionStores },
+    openDatabase: (options, clock, slowOperation) => FixtureDatabase.open(options, clock, undefined, undefined, undefined, undefined, slowOperation),
     write: () => undefined }).catch((error: unknown) => {
       const observations = health.map(report => ({
         authority: report.authority.state,

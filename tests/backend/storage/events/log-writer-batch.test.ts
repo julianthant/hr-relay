@@ -4,7 +4,7 @@ import { createLogWriterBatch } from "../../../../src/backend/storage/events/log
 import type { LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 
 afterEach(() => { vi.useRealTimers(); });
-const removal: LogMutation = { kind: "remove", table: "timeline_events", cursors: [1] };
+const removal: LogMutation = { kind: "prune", timelineBefore: "2026-01-01" };
 
 it("commits on the oldest note deadline and performs no idle commits", () => {
   vi.useFakeTimers();
