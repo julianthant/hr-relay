@@ -22,8 +22,11 @@ import { createCapabilityWiringTestWorld } from "../../../support/helpers/backen
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
 import { RunDryRunPreviewResultSchema } from "../../../../src/models/run/result.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, writeFixtureTraversalDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { join } from "node:path";
+import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
-const { harness, cleanup } = createDryRunPreviewResultTestWorld();
+const { harness, cleanup, roots } = createDryRunPreviewResultTestWorld();
 const wiring = createCapabilityWiringTestWorld();
 afterEach(cleanup);
 afterEach(wiring.cleanup);
@@ -52,10 +55,13 @@ it("previews both ordered writes and accounts for a skipped gate and unavailable
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID); assert.ok(run);
   assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
   assert.equal(h.emitter.events().filter(event => event.t === "transaction.previewed").length, 2);
+  const stateRoot = roots.at(-1); assert.ok(stateRoot);
+  const path = join(stateRoot, "state.db");
+  using logFiles = bindFixtureLogFiles(h.database, { path, stateRoot, admission: boundProfileAdmission(path) }, true);
   const world = await makeWorld();
   try {
     const section = buildRunLogsSection({ stateRoot: world.stateRoot, authority: world.authority,
-      timeline: h.database.authority.timelineEvents, projection: world.projection,
+      timeline: { ...h.database.authority.timelineEvents, ...logFiles.reader }, projection: world.projection,
       canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors: { resolve: () => writeFixtureTraversalDescriptor } },
       descriptors: { resolve: () => writeFixtureTraversalDescriptor },
     }, WRITE_FIXTURE_RUN_ID, undefined, run);
@@ -89,6 +95,7 @@ describe("publication preview boundary", () => {
     const registry = defineTaskStoreRegistry([store], { scenarioIds: [SCENARIO], tasks: [{ id: task.contract.id, effect: task.contract.effect }] });
     const harness = await wiringHarness(descriptor, registry);
     const { database, clock } = harness.authority;
+    using logFiles = bindFixtureLogFiles(database, harness.authority.profile);
     const logs: { level: string; message: string }[] = [];
     const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
     let ids = 0;
@@ -125,7 +132,7 @@ describe("publication preview boundary", () => {
       const finished = database.authority.runs.get(RUN_ID); assert.ok(finished);
       const resolver = { resolve: () => publication };
       const section = buildRunLogsSection({ stateRoot: world.stateRoot, authority: world.authority,
-        timeline: database.authority.timelineEvents, projection: world.projection,
+        timeline: { ...database.authority.timelineEvents, ...logFiles.reader }, projection: world.projection,
         canonical: { database, reader: testRunService(database, clock), descriptors: resolver }, descriptors: resolver,
       }, RUN_ID, undefined, finished);
       assert.ok(section.section === "logs");

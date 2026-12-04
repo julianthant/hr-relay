@@ -22,6 +22,8 @@ import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/lo
 import { preselectionBadge, sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
+import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -39,18 +41,19 @@ function assertNewProfilePreview(preview: ReturnType<typeof RunDryRunPreviewResu
     { nodeId: "i9-remote-create", state: "unavailable", reason: "requires-unsubmitted-output" });
 }
 
-function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>) {
+function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>, timeline = h.database.authority.timelineEvents) {
   const reader = testRunService(h.database, h.clock);
   const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor : undefined };
-  const projection = createOperatorProjection({ database: h.database, stateRoot: h.stateRoot, clock: h.clock, reader,
+  const projection = createOperatorProjection({ database: h.database, timeline, stateRoot: h.stateRoot, clock: h.clock, reader,
     appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
   projection.ingestFromTimeline();
-  return createOperatorRunDetail({ database: h.database, stateRoot: h.stateRoot, projection, runReader: reader,
+  return createOperatorRunDetail({ database: h.database, timeline, stateRoot: h.stateRoot, projection, runReader: reader,
     canonical: { database: h.database, reader, descriptors } });
 }
 
 async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
-  const panel = await readRunPanel(operatorRunDetail(h), runId, signal());
+  using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
+  const panel = await readRunPanel(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }), runId, signal());
   return projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps;
 }
 

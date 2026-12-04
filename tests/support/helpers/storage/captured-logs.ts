@@ -67,7 +67,7 @@ export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot
   replayBuffered = false) {
   const files = openLogDatabases(path, stateRoot);
   try {
-    files.reconcile(true);
+    files.reconcile(!replayBuffered);
     const reader = openTimelineLogReader(stateRoot, admission.profileBinding, 500);
     let revision = 0;
     const publish = (mutation: LogMutation) => {
@@ -75,7 +75,10 @@ export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot
       if (mutation.kind === "append" ? mutation.record.payload.kind !== "debug" : mutation.kind === "purge-runs" || mutation.timelineBefore !== undefined) revision += 1;
     };
     try {
-      if (replayBuffered) for (const mutation of fixtureQueues.get(database) ?? []) publish(mutation);
+      if (replayBuffered) {
+        for (const mutation of fixtureQueues.get(database) ?? []) publish(mutation);
+        files.reconcile(true);
+      }
       const unbind = database.bindLogPublisher(publish);
       const logs: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> = { ready: Promise.resolve(),
         committedRevision: () => revision, onTimelineCommitted: () => () => {} };

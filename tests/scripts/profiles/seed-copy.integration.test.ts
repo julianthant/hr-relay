@@ -16,6 +16,7 @@ import { queryActivitySummaries } from "../../../src/backend/runs/queries/activi
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { importIsolatedProfileData } from "../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
@@ -175,9 +176,12 @@ it.each([
   const imported = runRecordOf({ seed: 602, enqueuedAt: clock.now().toISOString(), displayName: "Imported example" });
   source.database.authority.runs.enqueue(imported);
   const { runId, workflow, attempt, traceId } = imported.envelope;
-  createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({ workflow,
-    address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Imported example step" });
-  const importedTimeline = source.database.authority.timelineEvents.page({ runId, limit: 20 });
+  const importedTimeline = (() => {
+    using logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
+    createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({ workflow,
+      address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Imported example step" });
+    return logs.reader.page({ runId, limit: 20 });
+  })();
   expect(importedTimeline).toHaveLength(1);
   const importedNotice = { ...NOTIFICATION, links: [{ kind: "run", runId: imported.envelope.runId }] };
   source.database.authority.notifications.create(importedNotice);
