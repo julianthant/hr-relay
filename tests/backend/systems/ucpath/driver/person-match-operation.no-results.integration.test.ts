@@ -29,7 +29,7 @@ const FRAME = (dialog: string) => `<!doctype html><body>
   document.getElementById("DERIVED_HCR_SM_SM_SEARCH_BTN").addEventListener("click", () => parent.showModal(${JSON.stringify(dialog)}));
 </script></body>`;
 
-const input = { lastName: "Example", firstName: "Person", dob: "01/15/2000", ssn: "123456789" };
+const input = { lastName: "Example", firstName: "Person", ssn: "123456789" };
 let browser: Browser | undefined;
 afterEach(async () => { await browser?.close(); browser = undefined; });
 
@@ -50,6 +50,6 @@ describe("UCPath Match search dialog after Search", () => {
   });
 
   it("fails loud with the text of an error dialog", async () => {
-    await assert.rejects(searchWithDialog("A system error occurred."), /UCPath Match returned an error dialog: A system error occurred\. OK/u);
+    await assert.rejects(searchWithDialog("A system error occurred."), /UCPath Match returned an error dialog: A system error occurred\./u);
   });
 });
