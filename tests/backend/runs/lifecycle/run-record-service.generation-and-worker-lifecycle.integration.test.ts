@@ -4,6 +4,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { runClaim } from "../../../../src/models/run/record.js";
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
+import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { seedCorruptWriteFenceFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
@@ -13,7 +14,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
-import { RunLifecycleRefusedError, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { LATER, NOW, UUID_1, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -424,7 +425,7 @@ for (const finishingGeneration of [2, 3]) {
       running = requireLifecycleApplied(f.service.workerTransition({ commandId: id(), runId: claimed.envelope.runId,
         claim, lifecycle: { state: "running", workerId, claimedAt: NOW, heartbeatAt: NOW, currentNodeId: "crm-dates" } }));
       const before = f.database.getMeta();
-      assert.deepEqual(f.service.terminalize(stale, personLookupDescriptor), { state: "refused", refusal: { reason: "lost" } });
+      assert.throws(() => f.service.terminalize(stale, personLookupDescriptor), isOwnerLost);
       assert.deepEqual(f.database.getMeta(), before);
       assert.equal(f.database.authority.runs.get(running.envelope.runId)?.completion, undefined);
     }
@@ -439,7 +440,7 @@ for (const finishingGeneration of [2, 3]) {
     assert.equal(retry.completion, undefined);
     assert.deepEqual(f.database.authority.runs.get(terminal.envelope.runId), terminal);
     assert.equal(f.service.terminalize(current, personLookupDescriptor).state, "applied-already");
-    const claims = f.database.authority.timelineEvents.page({}).filter((record) => record.payload.kind === "span" && record.payload.event.t === "run.claimed");
+    const claims = readFixtureTimeline(f.database).filter((record) => record.payload.kind === "span" && record.payload.event.t === "run.claimed");
     assert.equal(claims.length, finishingGeneration);
     claims.forEach((record, index) => {
       assert.ok(record.payload.kind === "span" && record.payload.event.t === "run.claimed");
@@ -479,7 +480,7 @@ it("competing connections cannot accept conflicting failure settlements", async 
     if (accepted.type !== "result") throw new Error("winning settlement missing");
     assert.equal(accepted.outcome.state, "applied");
     await second.release(); second.run();
-    assert.deepEqual(await second.next(), { type: "result", outcome: { state: "refused", refusal: { reason: "lost" } } });
+    assert.deepEqual(await second.next(), { type: "error", message: "run lifecycle lost" });
     assert.equal(f.database.authority.failures.listByRun(running.envelope.runId).length, 1);
     assert.equal(f.database.authority.failures.get(UUID_5), undefined);
     assert.equal(f.database.authority.lifecycleJournal.getCommand(secondRequest.commandId), undefined);

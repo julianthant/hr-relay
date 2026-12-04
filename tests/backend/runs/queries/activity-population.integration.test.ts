@@ -28,14 +28,17 @@ import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js"
 import { deriveRunStatus } from "../../../../src/rules/runs/run-status.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
-import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
+import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
+
+// The dashboard read lane resolves against the production registry; direct reads must agree with it.
+const registered = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
 
 const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
@@ -101,7 +104,7 @@ async function fixture() {
     }
     return record;
   };
-  const input = { database, clock, descriptors: { resolve: () => undefined }, ledger: createTransactionHistory(database.authority) };
+  const input = { database, clock, descriptors: registered, ledger: createTransactionHistory(database.authority) };
   const service = createActivityPopulationService(input);
   cleanup.push(async () => { raw.close(); database.close(); await profile.close(); });
   return { database, clock, raw, add, publish, service, input, profile };
@@ -180,11 +183,12 @@ describe("selected Analytics population", () => {
       try {
         await barrier.started();
         const before = timing.highWaterMark();
+        const captured = captureLogs(f.database);
         createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }).emitNote({
           workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" },
           level: "step", message: "Unrelated continuation note",
         });
-        logs.reconcile();
+        logs.apply(captured.mutations);
         expect(timing.highWaterMark()).toBeGreaterThan(before);
         barrier.release();
         const actual = z.strictObject({ state: z.literal("served"), body: ActivityPopulationSelectionSchema })
@@ -198,8 +202,8 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     const run = runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true });
     f.database.authority.runs.enqueue(run);
-    const emitter = createTimelineEmitter({ repository: f.database.authority.timelineEvents, clock: f.clock });
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title" }));
+    f.database.authority.runStateFacts.admit(run.envelope.runId,
+      { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title", subtitle: null });
     f.publish();
     // Admit the fixture's writes before tracing the population's source queries.
     f.database.summaryWorkflows();
@@ -245,16 +249,14 @@ describe("selected Analytics population", () => {
     readActivityRuns.mockClear();
     expect(selected.population).toHaveLength(9);
     expect(selected.successfulTiming).toEqual([
-      { workflowId: "missing-timing", totalMs: null, measured: 0, unmeasured: 1 },
-      { workflowId: "no-success", totalMs: null, measured: 0, unmeasured: 0 },
       { workflowId: "person-lookup", totalMs: 1200, measured: 2, unmeasured: 1 },
       { workflowId: "separations", totalMs: null, measured: 0, unmeasured: 0 },
+      { workflowId: "unavailable-workflow", totalMs: null, measured: 0, unmeasured: 1 },
     ]);
     expect(selected.report.workflows.map(row => ({ workflowId: row.workflowId, typicalTime: row.typicalTime, needsAttention: row.needsAttention }))).toEqual([
-      { workflowId: "missing-timing", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 1, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
-      { workflowId: "no-success", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 0, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
       { workflowId: "person-lookup", needsAttention: 1, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 2, unmeasuredRuns: 1, meanMs: { state: "present", value: 600 } } },
       { workflowId: "separations", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 0, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
+      { workflowId: "unavailable-workflow", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 1, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
     ]);
     expect(selected.report.failures[0].sentence).toBe("Relay did not recognize this failure. Open the run in Logs.");
     expect(selected.report.durations.totalMs).toBe(106200);
@@ -322,7 +324,7 @@ describe("selected Analytics population", () => {
     f.add(66);
     f.publish();
     const report = queryActivitySummaries(f.database, { ...range, generatedAt: at }, {
-      descriptors: { resolve: () => undefined },
+      descriptors: registered,
       ledger: { foldActivityRange: () => ({ systems: [] }) },
     });
     const attention = { done: 0, failed: 0, attention: 3 };
@@ -390,7 +392,7 @@ describe("selected Analytics population", () => {
     expect(report.outcomeSplit).toEqual(failedSplit);
     expect(report.days).toEqual([expect.objectContaining(day)]);
     expect(report.workflows).toEqual([expect.objectContaining({
-      workflowId: "retired-workflow",
+      workflowId: "unavailable-workflow",
       outcomes: failedSplit,
       days: [expect.objectContaining(day)],
       failedAt: [
@@ -400,20 +402,35 @@ describe("selected Analytics population", () => {
     })]);
   });
 
-  it("keeps failure codes distinct per workflow with catalog prose and registered or absent labels", async () => {
+  it("keeps failure codes distinct per workflow and serves every retired workflow under the neutral ID", async () => {
     const f = await fixture();
-    for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"]] as const) {
+    for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"], [22, "other-retired-workflow"]] as const) {
       const failure = failureRecordOf({ seed, code: "FIXTURE_FAILURE" });
-      f.add(seed, { workflow, lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
+      f.add(seed, { workflow, ...(workflow === "person-lookup" ? {} : { displayName: undefined }),
+        lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
-    const report = createActivityPopulationService({ ...f.input, descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range).report;
-    expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
-      code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
-      sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"
-        ? { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" }
-        : { state: "unregistered", reason: `workflow ${workflowId} is no longer registered; its label and category are unavailable` } })));
-    expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 1]);
+    const service = createActivityPopulationService({ ...f.input,
+      descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } });
+    const { report, population, snapshot } = service.read(range);
+    expect(population.find(row => row.runId === uuidOf(20))?.title).toBe("Person 20");
+    expect(population.find(row => row.runId === uuidOf(21))).toMatchObject({ title: "Unavailable workflow", workflowId: "unavailable-workflow" });
+    const csv = service.exportSelected(range, snapshot.token).csv;
+    const rows: string[][] = parse(csv, { relax_column_count: true, skip_empty_lines: true });
+    expect(rows.find(row => row[0] === uuidOf(21))?.slice(1, 3)).toEqual(["unavailable-workflow", "Unavailable workflow"]);
+    const labels = new Map([["person-lookup", "Person Lookup"], ["unavailable-workflow", "Unavailable workflow"]]);
+    const workflowHeader = rows.findIndex(row => row[0] === "Workflow" && row[2] === "Label");
+    const failureHeader = rows.findIndex(row => row[4] === "Workflow" && row[5] === "Label");
+    expect(rows.slice(workflowHeader + 1, workflowHeader + 3).map(row => [row[0], row[2]])).toEqual([...labels]);
+    expect(rows.slice(failureHeader + 1, failureHeader + 3).map(row => [row[4], row[5]])).toEqual([...labels]);
+    expect(report.failures.map(({ sample, ...failure }) => ({ ...failure, sample: sample.toSorted() }))).toEqual([
+      { workflowId: "person-lookup", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
+        sample: [uuidOf(20)], registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" } },
+      { workflowId: "unavailable-workflow", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 2, transient: 0,
+        sample: [uuidOf(21), uuidOf(22)].toSorted(), registration: { state: "unregistered", reason: "Unavailable workflow" } },
+    ]);
+    expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 2]);
+    for (const served of [csv, JSON.stringify(report), JSON.stringify(population)]) expect(served).not.toMatch(/retired-workflow/u);
   });
 
   it("pages the full range and browses exact metrics, search, sorting and selected run membership", async () => {

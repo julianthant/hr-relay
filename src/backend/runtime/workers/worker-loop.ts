@@ -112,7 +112,7 @@ export interface WorkerLoopDependencies {
   readonly exitWhenIdle: boolean;
   readonly writeSequencer?: WriteSequencer;
 
-  readonly writeSequencerFor?: (sessions: WorkerSessionManager, taskDeadlineMs:number) => WriteSequencer;
+  readonly writeSequencerFor?: (sessions: WorkerSessionManager, taskDeadlineMs:number, stores: TaskStoreRegistry) => WriteSequencer;
   readonly childRuns?: ChildRunExecutor;
   readonly gateSources?: GateSourceRuntime;
   /** Ref operator-trust's automatic bundle capture; absent means no bundle is minted. */
@@ -466,7 +466,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         if (resources !== undefined) sessions.configureRunResources(resources);
         const taskDeadlineMs = resources?.taskDeadlineMs ?? deps.taskDeadlineMs;
         const providers = resources === undefined ? deps.providers : resources.providers;
-        const writeSequencer = deps.writeSequencer ?? deps.writeSequencerFor?.(sessions,taskDeadlineMs);
+        const writeSequencer = deps.writeSequencer ?? deps.writeSequencerFor?.(sessions,taskDeadlineMs,execution.stores);
 
         const outcome = await withBoundRunConfigFingerprint(
           sessions,
@@ -534,7 +534,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     const errorSummary = closureFailure !== undefined ? `worker ${workerId} browser session closure is unproved`
       : heartbeatFailure?.message ?? (preflightRefusal === undefined ? undefined : ERROR_CATALOG[preflightRefusal.code].text);
     deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
-      outcome: errorSummary === undefined ? "done" : "failed",
+      outcome: errorSummary === undefined && drainFailures.length === 0 ? "done" : "failed",
       ...(errorSummary === undefined ? {} : {
         diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
         errorSummary,

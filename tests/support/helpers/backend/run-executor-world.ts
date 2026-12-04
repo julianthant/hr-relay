@@ -31,7 +31,7 @@ import { personLookupDescriptor } from "../registered-workflows.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { CONFIG_SNAPSHOT, UUID_4, UUID_5, UUID_6 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { queuedRunFixture } from "../../fixtures/backend/queued-run.js";
-import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
+import { readFixtureTimeline } from "../storage/captured-logs.js";
 import { NoteWireSchema } from "../../../../src/models/events/types.js";
 import { type RunParent } from "../../../../src/models/run/envelope.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -81,7 +81,7 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
     const scheduler = new ManualScheduler(authority.clock, options.autoFireAtOrBelowMs ?? 0);
     const emitter = {
       emitter: createTimelineEmitter({ repository: authority.database.authority.timelineEvents, clock: authority.clock }),
-      events: () => authority.database.authority.timelineEvents.page({}).flatMap((record) => {
+      events: () => readFixtureTimeline(authority.database).flatMap((record) => {
         if (record.payload.kind !== "span" || record.payload.event.t === "run.queued") return [];
         const { pid: _pid, ...event } = record.payload.event;
         return [ExecutorSpanEventSchema.parse(event)];
@@ -178,7 +178,7 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
   const actionBindingRegistry = registryWithUcpathSearch(directUcpathSearchFixtureTask);
 
   function readPersistedNotes(database: AuthorityDatabase) {
-    return readTimelineRecords(database.authority.timelineEvents).records.flatMap(record => record.payload.kind === "note" ? [NoteWireSchema.parse(record.payload.note)] : []);
+    return readFixtureTimeline(database).flatMap(record => record.payload.kind === "note" ? [NoteWireSchema.parse(record.payload.note)] : []);
   }
 
   function actionBindingQueuedRun(

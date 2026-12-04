@@ -125,7 +125,6 @@ it("imports the library under derived IDs, reopens it through the normal entry p
     const dated = reopened.authority.workbooks.read(catalog.find(entry => entry.name === "Dates saved")?.libraryId ?? "");
     assert.deepEqual(dated?.workbook.sheets[0].rows[0].cells[0].value, new Date("2026-01-01T00:00:00.000Z"));
     assert.equal(dated?.version, 1);
-    assert.equal(reopened.authority.workbooks.history(dated.libraryId).length, 0);
 
     const generation = reopened.getMeta().authorityGeneration;
     const repeat = await importIsolatedWorkbookLibrary(destination.admission, reopened, request(source, backup.manifestPath, destination), CLOCK);

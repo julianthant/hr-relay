@@ -1,24 +1,24 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { installRetainedMergeFixture } from '../../support/fixtures/storage/retained-workbook-merge.js';
 import { SQLITE_MIGRATIONS } from '../../../src/backend/storage/sqlite/migrations.js';
 import { projectWorkflowStartReadiness } from '../../../src/backend/runs/queries/bootstrap.js';
 import { ERROR_CATALOG } from '../../../src/models/failures/error-catalog.js';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, validateWorkbookLibrary, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
-import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, verifyRetainedNamedWorkbookReference } from '../../../src/backend/workbooks/workbook-library-service.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, verifyCurrentWorkbookReference } from '../../../src/backend/workbooks/workbook-library-service.js';
 import { WorkbookLibraryOriginSchema, WorkbookLibraryChangeSchema, WorkbookLibraryEntrySchema, WorkbookCompatibilitySchema, projectWorkbookCompatibility } from '../../../src/models/dashboard/workbook-library.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
 import type { WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
 import type { z } from 'zod';
-import { encodeEditableWorkbook, RunWorkbookNamedReferenceSchema } from '../../../src/models/dashboard/workbooks.js';
-import { spreadsheetValuesOnly } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
+import { encodeEditableWorkbook, RunWorkbookReferenceSchema } from '../../../src/models/dashboard/workbooks.js';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync) {
   const database = new DatabaseSync(':memory:'); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   const selectionTable = SQLITE_MIGRATIONS.find(migration => migration.version === 25)?.statements
     .find(statement => statement.startsWith('CREATE TABLE workflow_workbook_selections'));
   if (selectionTable === undefined) throw new Error('current workbook selections migration unavailable');
@@ -42,52 +42,6 @@ function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync) {
   return { database, repository, service, record, action, apply, clock };
 }
 
-it('creates from any saved version, renames and uses it, with exact action replay and retained revisions', async () => {
-  const f = fixture(), id = f.record.libraryId;
-  const edited = structuredClone(f.record.workbook);
-  edited.sheets[0].rows[1].cells[1].value = 'Changed, Person';
-  const changed = f.service.save(id, 1, { ...edited, name: 'Later.xlsx' });
-  const request = f.action({ kind: 'create-version', name: 'Original roster', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const created = await f.service.libraryAction(id, request, new AbortController().signal);
-  expect(created.result.selectedVersionId).toBe('revision:2');
-  expect(created.result.versions.find(version => version.id === request.operationId)).toMatchObject({ name: 'Original roster', version: 1 });
-  await f.apply({ kind: 'rename-version', versionId: request.operationId, name: 'Fall hires' });
-  await f.apply({ kind: 'use-version', versionId: request.operationId });
-  expect(f.service.catalog()[0].state.selectedVersionId).toBe(request.operationId);
-  expect(f.service.read(id).version).toBe(changed.version + 1);
-  expect(f.service.read(id).workbook.sheets).toEqual(f.record.workbook.sheets);
-  expect(f.service.revision(id, 1)).toEqual(f.record);
-  expect(await f.service.libraryAction(id, request, new AbortController().signal)).toEqual(created);
-  await expect(f.service.libraryAction(id, { ...request, change: { ...request.change, name: 'Different' } }, new AbortController().signal))
-    .rejects.toMatchObject({ code: 'WORKBOOK_OPERATION_CONFLICT' });
-  expect(f.service.read(id).version).toBe(changed.version + 1);
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
-it('retains edited values as a named version without altering an unsupported original or weakening ordinary saves', async () => {
-  const f = fixture();
-  const original = f.service.create({ ...f.record.workbook, libraryId: undefined, unsupportedMetadata: true, hasFormulas: true,
-    themes: ['synthetic theme'], sheets: f.record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
-      cells: row.cells.map(cell => ({ ...cell, numFmt: '@', background: '#ffffff' })) })) })) });
-  const id = original.libraryId, draft = spreadsheetValuesOnly({ ...original.workbook, sheets: original.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => row.id === 'person' ? { ...row, cells: [row.cells[0], { value: 'Edited synthetic person' }] } : row) })) });
-  expect(() => f.service.save(id, 1, draft)).toThrow(expect.objectContaining({ code: 'WORKBOOK_METADATA_UNSUPPORTED' }));
-  const action = { operationId: 'values-only', expectedRevision: 1, expectedVersion: 1,
-    change: { kind: 'create-version' as const, name: 'Edited values', from: { kind: 'values' as const, workbook: encodeEditableWorkbook(draft) }, useNow: false } };
-  const result = await f.service.libraryAction(id, action, new AbortController().signal);
-  expect(result.result.selectedVersionId).toBe('original');
-  expect(f.service.libraryVersion(id, 'values-only').workbook).toEqual(encodeEditableWorkbook(draft));
-  expect(f.service.libraryVersion(id, 'original').workbook).toEqual(encodeEditableWorkbook(original.workbook));
-  expect(f.service.read(id)).toEqual(original);
-  expect(f.service.revision(id, 1)).toEqual(original);
-  expect(await f.service.libraryAction(id, action, new AbortController().signal)).toEqual(result);
-  await expect(f.service.libraryAction(id, { ...action, change: { ...action.change, name: 'Other' } }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_OPERATION_CONFLICT' });
-  await expect(f.service.libraryAction(id, { ...action, operationId: 'stale' }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
-  await expect(f.service.libraryAction(id, { ...action, operationId: 'metadata', expectedRevision: 2,
-    change: { ...action.change, name: 'With metadata', from: { kind: 'values', workbook: encodeEditableWorkbook(original.workbook) } } }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_INVALID' });
-  expect(f.service.libraryVersion(id, 'original').workbook).toEqual(encodeEditableWorkbook(original.workbook));
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
 it('edits type labels, membership and required fields while retaining captured reference definitions', () => {
   const f = fixture();
   const before = f.repository.putType({ id: 'type', name: 'Roster', fields: ['eid'], keyFieldId: 'eid', defaultWorkbookId: null });
@@ -102,26 +56,18 @@ it('keeps reference type schemas stable and protects structural edits needed for
   const f = fixture();
   const type = f.repository.putType({ id: 'roster', name: 'Roster', fields: ['eid', 'fullName'], keyFieldId: 'eid', defaultWorkbookId: null });
   await f.apply({ kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } });
-  const captured = f.repository.snapshot({ typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] });
+  const captured = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] });
   f.repository.putType({ ...type, fieldLabels: { eid: 'Employee number' }, requiredFields: ['eid'] });
-  expect(f.repository.snapshot({ typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] }).type).toEqual(captured.type);
+  expect(f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] }).type).toEqual(captured.type);
   expect(() => f.repository.putType({ ...type, fields: ['eid'] })).toThrow(expect.objectContaining({ code: 'WORKBOOK_TYPE_IN_USE' }));
-  expect(f.service.revision(f.record.libraryId, 2).version).toBe(2);
+  expect(f.repository.creation(f.record.libraryId)?.version).toBe(1);
 });
 
-it('refuses stale catalogue authority and keeps selected versions and active-run references undeletable', async () => {
+it('refuses stale content and catalogue revisions', async () => {
   const f = fixture(), id = f.record.libraryId;
-  const stale = f.action({ kind: 'create-version', name: 'Stale', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const created = await f.apply({ kind: 'create-version', name: 'In use', from: { kind: 'version', versionId: 'original' }, useNow: true });
+  const stale = f.action({ kind: 'pin' });
+  await f.apply({ kind: 'rename', name: 'Updated.xlsx' });
   await expect(f.service.libraryAction(id, stale, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
-  await expect(f.apply({ kind: 'delete-version', versionId: created.action.operationId })).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_IN_USE' });
-  f.database.prepare('INSERT INTO runs VALUES(?,?,?)').run('run', 'parked-gate', JSON.stringify({ input: { workbookReferences: [{ value: { snapshot: { libraryId: id, version: 1 } } }] } }));
-  await expect(f.apply({ kind: 'delete-version', versionId: 'original' })).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_IN_USE' });
-  await expect(f.apply({ kind: 'remove' })).rejects.toMatchObject({ code: 'WORKBOOK_LIBRARY_IN_USE' });
-  f.database.prepare("UPDATE runs SET state='terminal'").run();
-  await f.apply({ kind: 'delete-version', versionId: 'original' });
-  expect(f.service.revision(id, 1)).toEqual(f.record);
-  expect(f.repository.libraryState(id).versions.some(version => version.id === 'original')).toBe(false);
 });
 
 it('protects unconsumed plans and removes a library entry without deleting retained run evidence', async () => {
@@ -135,34 +81,8 @@ it('protects unconsumed plans and removes a library entry without deleting retai
   expect(f.service.catalog()).toEqual([]);
   expect(f.service.list()).toEqual([]);
   expect(() => f.service.read(id)).toThrow(expect.objectContaining({ code: 'WORKBOOK_NOT_FOUND' }));
-  expect(f.service.revision(id, 1)).toEqual(f.record);
+  expect(f.repository.creation(id)).toEqual(f.record);
   expect(await f.service.libraryAction(id, request, new AbortController().signal)).toEqual(result);
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
-it('names a SharePoint version atomically and keeps the prior version in use when requested', async () => {
-  let downloads = 0;
-  const f = fixture({ async withDownload(command, use) {
-    downloads++;
-    return use({ name: 'Fresh.csv', bytes: new TextEncoder().encode('EID,Name\r\n10000001,Fresh Person\r\n').buffer }, {
-      signal: command.signal, assertCurrent: () => command.signal.throwIfAborted(),
-    });
-  } });
-  f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName'], defaultWorkbookId: null });
-  f.service.operatorOperation(f.record.libraryId, 'link', { kind: 'metadata', expectedVersion: 1,
-    metadata: { typeId: 'roster', sharePoint: { url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.xlsx', verifiedAt: '2026-11-02T00:00:00Z' } } });
-  const before = f.service.read(f.record.libraryId);
-  const request = f.action({ kind: 'create-version', name: 'Fresh roster', from: { kind: 'sharepoint' }, useNow: false });
-  const result = await f.service.libraryAction(f.record.libraryId, request, new AbortController().signal);
-  const version = result.result.versions.find(version => version.id === request.operationId);
-  expect(version).toMatchObject({ name: 'Fresh roster', source: 'sharepoint' });
-  expect(result.result.selectedVersionId).toBe('original');
-  expect(f.service.read(f.record.libraryId)).toEqual(before);
-  expect(f.service.libraryVersion(f.record.libraryId, version!.id).workbook.sheets[0].rows[1].cells[1].value).toBe('Fresh Person');
-  expect(await f.service.libraryAction(f.record.libraryId, request, new AbortController().signal)).toEqual(result);
-  await expect(f.apply({ kind: 'create-version', name: ' Fresh roster ', from: { kind: 'sharepoint' }, useNow: false }))
-    .rejects.toMatchObject({ code: 'WORKBOOK_VERSION_NAME_EXISTS' });
-  expect(downloads).toBe(1);
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
 
@@ -189,7 +109,7 @@ it('rejects retired merge commands before lookup or mutation, including complete
   expect(service.libraryActionStatus(historical.libraryId, historical.action.operationId)).toEqual({
     state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text,
   });
-  expect(f.service.revision(historical.libraryId, 2).workbook.name).toBe('Merged.xlsx');
+  expect(f.service.read(historical.libraryId).workbook.name).toBe('Merged.xlsx');
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
 
@@ -197,27 +117,27 @@ it('links and unlinks without treating link time as a successful sync', async ()
   const f = fixture();
   await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
   expect(f.service.catalog()[0].metadata.sharePoint?.url).toBe('https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx');
-  expect(f.service.catalog()[0].state.versions.map(version => version.source)).toEqual(['import']);
+  expect(f.service.catalog()[0].version).toBe(f.service.read(f.record.libraryId).version);
   await f.apply({ kind: 'unlink' });
   expect(f.service.catalog()[0].metadata.sharePoint).toBeNull();
 });
 
-it('captures exact named all-row bytes separately from live CAS and refuses missing named versions', () => {
+it('captures current all-row content and refuses stale revisions', () => {
   const f = fixture(), id = f.record.libraryId;
   f.repository.putType({ id: 'ocr-roster', name: 'OCR roster', keyFieldId: 'eid', fields: ['eid', 'fullName'], defaultWorkbookId: null });
   f.service.operatorOperation(id, 'type', { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'ocr-roster', sharePoint: null } });
   const edited = structuredClone(f.service.read(id).workbook);
-  edited.sheets[0].rows[1].cells[1].value = 'Changed, Person';
+  edited.sheets[0].rows[1].cells[1].value = 'Updated';
   f.service.save(id, 2, edited);
   const request = { kind: 'selected-source', mode: 'all', keys: [], typeId: 'ocr-roster', keyFieldId: 'eid',
-    libraryId: id, versionId: 'original', sheetId: 'people', expectedVersion: 3,
+    libraryId: id, sheetId: 'people', expectedVersion: 3,
     fields: ['eid', 'fullName'], writableFields: [] };
   const captured = f.service.snapshot(request);
-  expect(captured).toMatchObject({ version: 3, versionId: 'original', versionName: 'Original version', rows: [{ matches: [{ values: { fullName: 'Example, Person' } }] }] });
+  expect(captured).toMatchObject({ version: 3, rows: [{ matches: [{ values: { fullName: 'Updated' } }] }] });
   expect(() => f.service.snapshot({ mode: 'all', typeId: 'ocr-roster', libraryId: id,
-    versionId: 'original', expectedVersion: 3, fields: ['eid', 'fullName'] }))
+    expectedVersion: 3, fields: ['eid', 'fullName'] }))
     .toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
-  expect(() => f.service.snapshot({ ...request, versionId: 'missing' })).toThrow(expect.objectContaining({ code: 'WORKBOOK_REVISION_UNAVAILABLE' }));
+  expect(() => f.service.snapshot({ ...request, versionId: 'missing' })).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
   expect(() => f.service.snapshot({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
 });
 
@@ -246,17 +166,17 @@ it('serves one General Library worksheet to two workflows without type assignmen
     fixAction: { kind: 'choose-workbook-sources', workflowId: 'second' } });
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
-it('refuses a named snapshot whose stored row value changed while its current revision still matches', () => {
+it('refuses a captured spreadsheet whose row value changed while its current revision still matches', () => {
   const f = fixture(), id = f.record.libraryId;
   const snapshot = f.service.snapshot({ kind: 'selected-source', mode: 'keys', typeId: 'roster', keyFieldId: 'eid',
-    libraryId: id, versionId: 'original', sheetId: 'people', expectedVersion: 1,
+    libraryId: id, sheetId: 'people', expectedVersion: 1,
     keys: ['10000001'], fields: ['eid', 'fullName'], writableFields: [] });
-  const named = f.repository.libraryVersion(id, 'original'), workbook = structuredClone(named.workbook);
+  const current = f.service.read(id), workbook = structuredClone(current.workbook);
   workbook.sheets[0].rows[1].cells[1].value = 'Altered';
-  const reference = RunWorkbookNamedReferenceSchema.parse({ request: { typeId: 'roster', libraryId: id,
-    versionId: 'original', keys: ['10000001'], fields: ['eid', 'fullName'] }, snapshot });
-  expect(() => verifyRetainedNamedWorkbookReference({ ...f.repository,
-    libraryVersion: () => ({ ...named, workbook }) }, reference))
+  const reference = RunWorkbookReferenceSchema.parse({ request: { typeId: 'roster', libraryId: id,
+    sheetId: 'people', expectedVersion: 1, keys: ['10000001'], fields: ['eid', 'fullName'] }, snapshot });
+  expect(() => verifyCurrentWorkbookReference({ ...f.repository,
+    read: () => ({ ...current, workbook }) }, reference))
     .toThrow(expect.objectContaining({ code: 'WORKBOOK_STORAGE_CORRUPT' }));
 });
 it('serves one concrete fix for an empty Library or incomplete worksheet mappings', () => {
@@ -278,7 +198,7 @@ it('does not read a Results or unavailable version as a reference candidate', ()
     ...f.service.catalog()[0].state, origin: { kind: 'unavailable', code: 'WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE' },
   } });
   const report = projectWorkbookCompatibilityFromRepository({ catalog: () => [result],
-    libraryVersion: () => { throw new Error('Result version must not be read'); }, lastUsed: () => undefined },
+    read: () => { throw new Error('Result workbook must not be read'); }, lastUsed: () => undefined },
   [{ id: 'ocr', label: 'OCR', requiredWorkbookFields: ['eid'],
     workbookReference: { id: 'ocr-roster', keyFieldId: 'eid', mode: 'all', writableFields: [] } }]);
   expect(report.libraries).toEqual([]);
@@ -306,8 +226,8 @@ it('rejects retired import fields before effects and keeps explicit default bind
   expect(f.service.read(imported.workbook.libraryId).version).toBe(2);
 });
 
-it('serves selected content time across saves, metadata, retained versions and version selection', async () => {
-  const f = fixture();
+it('serves current save time and revision after metadata changes', async () => {
+  const f = fixture(), id = f.record.libraryId;
   const first = f.service.catalog()[0].updatedAt;
   f.clock.advanceWall(60_000);
   f.service.save(f.record.libraryId, 1, { ...f.record.workbook, name: 'Later.xlsx' });
@@ -315,11 +235,8 @@ it('serves selected content time across saves, metadata, retained versions and v
   expect(latest).not.toBe(first);
   f.clock.advanceWall(60_000);
   await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
-  expect(f.service.catalog()[0].updatedAt).toBe(latest);
-  await f.apply({ kind: 'create-version', name: 'Original copy', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  expect(f.service.catalog()[0].updatedAt).toBe(latest);
-  await f.apply({ kind: 'use-version', versionId: 'original' });
-  expect(f.service.catalog()[0].updatedAt).toBe(first);
+  expect(f.service.catalog()[0].updatedAt).toBe(f.service.read(id).savedAt);
+  expect(f.service.catalog()[0].version).toBe(f.service.read(id).version);
 });
 
 it('keeps local, workflow and unavailable output origins in the workbook catalog', () => {
@@ -337,11 +254,11 @@ it('keeps local, workflow and unavailable output origins in the workbook catalog
 function captureRequest(f: ReturnType<typeof fixture>, keys = ['10000001']) {
   return { kind: 'selected-source' as const, mode: 'keys' as const, typeId: 'roster', keyFieldId: 'eid',
     fields: ['eid', 'fullName'], writableFields: [], keys, libraryId: f.record.libraryId,
-    versionId: 'original', sheetId: 'people', expectedVersion: 1 };
+    sheetId: 'people', expectedVersion: 1 };
 }
 
 it('indexes each selected source once across keys and entries and starts fresh on the next scope', () => {
-  const f = fixture(), read = vi.spyOn(f.repository, 'libraryVersion');
+  const f = fixture(), read = vi.spyOn(f.repository, 'read');
   const capture = f.service.createReferenceCapture(), request = captureRequest(f);
   expect(capture({ ...request, keys: ['missing', '10000001'] }).rows.map(row => row.state)).toEqual(['missing', 'matched']);
   expect(capture(request)).toEqual(f.service.snapshot(request));
@@ -352,7 +269,7 @@ it('indexes each selected source once across keys and entries and starts fresh o
   changed.sheets[0].columnBindings?.reverse();
   f.service.save(f.record.libraryId, 1, changed);
   expect(() => f.service.createReferenceCapture()(request)).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
-  expect(f.service.createReferenceCapture()({ ...request, versionId: 'revision:2', expectedVersion: 2 }).rows[0].state).toBe('missing');
+  expect(f.service.createReferenceCapture()({ ...request, expectedVersion: 2 }).rows[0].state).toBe('missing');
 });
 
 it('ignores an unmapped binding with a matching field ID when indexing selected-source keys', () => {
@@ -394,29 +311,25 @@ it('retains ordered missing, numeric, ambiguous and tagged-date values with exac
 
 it('keeps equal sheet and row identities separate across Library sources and rejects stale requests without caching success', () => {
   const f = fixture(), other = f.service.create({ ...f.record.workbook, libraryId: undefined });
-  const read = vi.spyOn(f.repository, 'libraryVersion'), capture = f.service.createReferenceCapture(), request = captureRequest(f);
+  const read = vi.spyOn(f.repository, 'read'), capture = f.service.createReferenceCapture(), request = captureRequest(f);
   expect(() => capture({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
   expect(capture(request).libraryId).toBe(f.record.libraryId);
   expect(capture({ ...request, libraryId: other.libraryId }).libraryId).toBe(other.libraryId);
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
   expect(() => capture({ ...request, expectedVersion: 2 })).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
 });
 
-it.each([{ width: 2, value: 'populated', named: true }, { width: 4, value: null, named: false }])(
-  'bounds aggregate selected sheets, counting repeat captures once ($width columns)', async ({ width, value, named }) => {
+it.each([{ width: 2, value: 'populated' }, { width: 4, value: null }])(
+  'bounds aggregate selected sheets, counting repeat captures once ($width columns)', ({ width, value }) => {
     const f = fixture();
     const request = captureRequest(f, ['absent']);
-    const next = named
-      ? { ...request, versionId: (await f.apply({ kind: 'create-version', name: 'Second named bytes',
-        from: { kind: 'version', versionId: 'original' }, useNow: false })).action.operationId }
-      : { ...request, libraryId: f.service.create({ ...f.record.workbook, libraryId: undefined }).libraryId };
-
-    // Supply the full-size sheet at the decoded read boundary so capture accounting still uses the production limits.
+    const next = { ...request, libraryId: f.service.create({ ...f.record.workbook, libraryId: undefined }).libraryId };
     const cells = Array.from({ length: width }, () => ({ value }));
     const rows = Array.from({ length: 62_501 }, (_, index) => ({ id: `row-${index}`, cells }));
-    const libraryVersion = f.repository.libraryVersion.bind(f.repository);
-    vi.spyOn(f.repository, 'libraryVersion').mockImplementation((id, versionId) => {
-      const selected = libraryVersion(id, versionId);
+    const read = f.repository.read.bind(f.repository);
+    vi.spyOn(f.repository, 'read').mockImplementation(id => {
+      const selected = read(id);
+      if (selected === undefined) return selected;
       const [sheet] = selected.workbook.sheets;
       const columnBindings = Array.from({ length: width }, (_, index) => sheet.columnBindings?.[index]
         ?? { id: `column-${index}`, sourceColumn: index, sourceHeader: '', fieldId: null, basis: 'unmapped' as const });
@@ -439,11 +352,11 @@ it('bounds the unique selected-source count independently of repeated captures',
 });
 
 it('builds the key index once rather than rescanning for each key or entry', () => {
-  const f = fixture(), selected = structuredClone(f.repository.libraryVersion(f.record.libraryId, 'original'));
+  const f = fixture(), selected = structuredClone(f.service.read(f.record.libraryId));
   let keyReads = 0;
   const cell = selected.workbook.sheets[0].rows[1].cells[0], key = cell.value;
   Object.defineProperty(cell, 'value', { enumerable: true, get: () => { keyReads++; return key; } });
-  vi.spyOn(f.repository, 'libraryVersion').mockReturnValue(selected);
+  vi.spyOn(f.repository, 'read').mockReturnValue(selected);
   const capture = f.service.createReferenceCapture(), request = captureRequest(f, ['missing', '10000001', 'another']);
   capture(request);
   const firstReads = keyReads;
@@ -452,14 +365,15 @@ it('builds the key index once rather than rescanning for each key or entry', () 
   expect(keyReads - firstReads).toBe(2);
 });
 
-it('charges distinct named versions separately and does not charge invalid captures', async () => {
-  const f = fixture();
-  const created = await f.apply({ kind: 'create-version', name: 'Another', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const read = vi.spyOn(f.repository, 'libraryVersion'), capture = f.service.createReferenceCapture();
-  const request = { ...captureRequest(f), expectedVersion: f.service.read(f.record.libraryId).version };
-  capture(request);
-  capture({ ...request, versionId: created.action.operationId });
-  capture(request); capture({ ...request, versionId: created.action.operationId });
+it('charges separate worksheets independently and does not charge invalid captures', () => {
+  const f = fixture(), current = f.service.read(f.record.libraryId);
+  const workbook = structuredClone(current.workbook);
+  workbook.sheets.push({ ...workbook.sheets[0], id: 'other-sheet', name: 'Other sheet' });
+  const saved = f.service.save(current.libraryId, current.version, workbook);
+  const read = vi.spyOn(f.repository, 'read'), capture = f.service.createReferenceCapture();
+  const request = { ...captureRequest(f), expectedVersion: saved.version };
+  const other = { ...request, sheetId: 'other-sheet' };
+  capture(request); capture(other); capture(request); capture(other);
   expect(read).toHaveBeenCalledTimes(2);
   for (let index = 0; index < 31; index++) {
     const record = f.service.create({ ...f.record.workbook, libraryId: undefined });

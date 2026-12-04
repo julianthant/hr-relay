@@ -7,6 +7,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { TimelineCategoryKeySchema } from "../../../models/workflow/presentation.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
+import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { serveRunProjection } from "../projections/served-run-projection.js";
 import { projectReceiptForOperator } from "../../../models/trust/evidence.js";
 import {
@@ -32,7 +33,7 @@ function present<Value extends z.ZodType>(value: Value) {
   ]);
 }
 
-const ExplainRunViewSchema = z.strictObject({
+export const ExplainRunViewSchema = z.strictObject({
   runId: z.string().min(1),
   traceId: z.string().min(1),
   workflowId: z.string().min(1),
@@ -41,6 +42,7 @@ const ExplainRunViewSchema = z.strictObject({
   pause: z.enum(["requested", "paused"]).optional(),
   outcome: present(z.string().min(1)),
   dryRun: z.boolean(),
+  writeSafetyCounts: DryRunWriteSafetyCountsSchema.optional(),
   resolvedInstance: z.record(z.string(), z.string()),
 
   omittedSteps: z.array(TimelineCategoryKeySchema),
@@ -118,6 +120,7 @@ export interface ExplainRunEvidence {
   readonly checkpoints: readonly RunCheckpointRecord[];
   readonly replayedCheckpoints?: readonly z.infer<typeof TimelineCheckpointReferenceSchema>[];
   readonly writes: readonly WriteIntentRecord[];
+  readonly writeSafetyCounts?: ExplainRunView["writeSafetyCounts"];
   readonly failure?: FailureRecord;
   readonly sameFingerprintSeen?: number;
   readonly receipt?: RunEvidenceReceipt;
@@ -150,8 +153,9 @@ function nextSafeAction(
       : "A pause is requested; the worker stops it after the current step. Then Resume or Cancel it from Logs.";
   }
   switch (lifecycle.state) {
-    case "terminal":
-      switch (lifecycle.outcome) {
+    case "terminal": {
+      const { outcome } = lifecycle;
+      switch (outcome) {
         case "done":
           return "Nothing. This run is settled; its receipt is the record.";
         case "failed":
@@ -161,9 +165,14 @@ function nextSafeAction(
         case "interrupted":
           return "Nothing by hand. Ref write-safety recovery will requeue or settle this run; a manual "
             + "transition here would race it.";
+        case "cancelled":
+        case "discarded":
+        case "superseded":
+          return `This run ended ${outcome}. Start a new run if the work still needs doing.`;
         default:
-          return `This run ended ${lifecycle.outcome}. Start a new run if the work still needs doing.`;
+          throw new Error(`explain-unhandled-terminal-outcome: ${String(outcome satisfies never)}`);
       }
+    }
     case "parked-write": {
       const intent = writes.find((candidate) => candidate.writeIntentId === lifecycle.writeIntentId);
       if (intent === undefined) {
@@ -263,6 +272,7 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
       ? { state: "present", value: lifecycle.outcome }
       : { state: "absent", reason: "this run has not settled" },
     dryRun: envelope.dryRun,
+    ...(evidence.writeSafetyCounts === undefined ? {} : { writeSafetyCounts: evidence.writeSafetyCounts }),
     resolvedInstance: envelope.resolvedInstance,
     omittedSteps: [...new Set((envelope.stepOmissions ?? []).map((entry) => String(entry.step)))].sort(),
     timeline,

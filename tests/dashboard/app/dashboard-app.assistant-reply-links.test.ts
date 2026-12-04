@@ -45,7 +45,7 @@ const BOOKS = [[BOOK, BOOK_NAME], [OTHER_BOOK, OTHER_BOOK_NAME]] as const;
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
 const compatibility = projectWorkbookCompatibility([i9CheckStartWorkflow], BOOKS.map(([libraryId]) => ({
-  libraryId, versionId: "current", origin: { kind: "local" }, removed: false, sheets: [],
+  libraryId, version: 1, origin: { kind: "local" }, removed: false, sheets: [],
 })));
 const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
 
@@ -99,8 +99,7 @@ async function mount(navigation?: Navigation | ((message: string) => Navigation)
     if (get && path === "/api/v1/search") return json(search);
     if (get && path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
       rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
-      state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-        versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } })));
+      state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
     if (get && path === "/api/v1/workbooks/compatibility") return json(compatibility);
     if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
     if (get && path === "/api/v1/workbooks/list") return json([]);

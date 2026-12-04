@@ -42,11 +42,8 @@ coverage/
 # Generated runner metadata; failure diagnostics remain in the owned /tmp run root.
 test-results/
 
-# Built frontend bundle (`npm run web:build`) — regenerated,
-# and the mock scene runner rebuilds it before rendering.
+# Built frontend bundle (`npm run web:build`).
 dist/
-
-# Mock scene runner scratch: failure screenshots and traces.
 
 # Dashboard smoke scratch: failure screenshots and traces.
 tests/smoke/.output/

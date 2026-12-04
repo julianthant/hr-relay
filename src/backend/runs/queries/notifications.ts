@@ -9,6 +9,7 @@ import type { FailureRecord } from "../../../models/trust/failure.js";
 import type { NotificationRecord } from "../../../models/notifications/notifications.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../../../models/notifications/notification-target.js";
 import { publicWriteCommand } from "../commands/write-command-target.js";
+import { isRetiredStoredCommand, readStoredBulkChildOutcome } from "./stored-run-read.js";
 
 type CommandNotice = Readonly<{
   request: CommandRequest;
@@ -23,6 +24,8 @@ export function createNotificationTargetQuery(deps: {
   host?(run: RunRecord): RunRecord | undefined;
   command(id: string): CommandNotice | undefined;
   bulk(id: string): { acceptance: BulkRunCommandAcceptanceRecord; children: readonly CommandNotice[] } | undefined;
+  descriptors: { resolve(workflowId: string): unknown };
+  workerWorkflow?(workerId: string): string | undefined;
 }) {
   return (id: string, actor: string): NotificationTarget => {
     const notificationId = NotificationIdSchema.parse(id), actorId = ActorIdSchema.parse(actor);
@@ -31,6 +34,12 @@ export function createNotificationTargetQuery(deps: {
       if (current.state !== "present") return undefined;
       return searchPartitionDay(new Date((deps.host?.(current.run) ?? current.run).envelope.enqueuedAt));
     };
+    // A command on a retired workflow carries its ID and its stored gate, value and write internals.
+    const retired = (command: CommandNotice): boolean => isRetiredStoredCommand({
+      resolve: workflowId => deps.descriptors.resolve(workflowId),
+      runWorkflow: runId => { const current = deps.read(runId); return current.state === "present" ? current.run.envelope.workflow : undefined; },
+      workerWorkflow: workerId => deps.workerWorkflow?.(workerId),
+    }, command.request, command.result);
     const refused = (reason: Extract<NotificationTarget, { kind: "refused" }>["reason"]): NotificationTarget => ({ kind: "refused", reason });
     try {
       const row = deps.get(notificationId);
@@ -40,8 +49,8 @@ export function createNotificationTargetQuery(deps: {
       const link = row.links[0];
       if (link === undefined) return refused("target-unavailable");
       if (link.kind === "storage") return { kind: "storage" };
-      if (link.kind === "recovery" || link.kind === "command-result") return commandTarget(link, deps.command(link.commandId), dayOf, refused);
-      if (link.kind === "bulk-result") return bulkTarget(link.bulkCommandId, deps.bulk(link.bulkCommandId), dayOf, refused);
+      if (link.kind === "recovery" || link.kind === "command-result") return commandTarget(link, deps.command(link.commandId), dayOf, retired, refused);
+      if (link.kind === "bulk-result") return bulkTarget(link.bulkCommandId, deps.bulk(link.bulkCommandId), { dayOf, retired }, refused);
       const current = deps.read(link.runId);
       if (current.state !== "present") return refused("run-unavailable");
       const host = deps.host?.(current.run);
@@ -60,8 +69,10 @@ export function createNotificationTargetQuery(deps: {
   };
 }
 
-function commandTarget(link: { kind: "recovery" | "command-result"; commandId: string }, command: CommandNotice | undefined, dayOf: (runId: string) => string | undefined, refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
+function commandTarget(link: { kind: "recovery" | "command-result"; commandId: string }, command: CommandNotice | undefined, dayOf: (runId: string) => string | undefined,
+  retired: (command: CommandNotice) => boolean, refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
   if (command === undefined || command.request.commandId !== link.commandId) return refused("target-unavailable");
+  if (retired(command)) return refused("target-unavailable");
   if (command.result === undefined) {
     if (link.kind === "recovery" && command.state === "admitted") return NotificationTargetSchema.parse({ kind: "recovery", commandId: link.commandId, request: publicWriteCommand(command.request) });
     return refused("target-unavailable");
@@ -72,7 +83,9 @@ function commandTarget(link: { kind: "recovery" | "command-result"; commandId: s
   return NotificationTargetSchema.parse({ kind: "command-result", commandId: link.commandId, ...(day === undefined ? {} : { day }), request: publicWriteCommand(command.request), result: command.result });
 }
 
-function bulkTarget(bulkCommandId: string, bulk: { acceptance: BulkRunCommandAcceptanceRecord; children: readonly CommandNotice[] } | undefined, dayOf: (runId: string) => string | undefined, refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
+function bulkTarget(bulkCommandId: string, bulk: { acceptance: BulkRunCommandAcceptanceRecord; children: readonly CommandNotice[] } | undefined,
+  { dayOf, retired }: { dayOf: (runId: string) => string | undefined; retired: (command: CommandNotice) => boolean },
+  refused: (reason: "target-unavailable") => NotificationTarget): NotificationTarget {
   if (bulk === undefined || bulk.acceptance.bulkCommandId !== bulkCommandId) return refused("target-unavailable");
   const { acceptance } = bulk;
   const targets = acceptance.request.targets;
@@ -93,7 +106,7 @@ function bulkTarget(bulkCommandId: string, bulk: { acceptance: BulkRunCommandAcc
     if (child.result === undefined) return refused("target-unavailable");
     const outcome = bulkChildOutcome(acceptance.request.type, child.request, child.result);
     if (outcome === undefined) return refused("target-unavailable");
-    results.push(outcome);
+    results.push(readStoredBulkChildOutcome(outcome, retired(child)));
   }
   if (byRun.size !== 0) return refused("target-unavailable");
   const days: Record<string, string> = {};

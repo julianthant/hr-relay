@@ -19,11 +19,13 @@ const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} 
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 
-async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>) {
+async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>, crossCheck?: { stopping: boolean }) {
   const opened: AssistantDataTarget[] = [], stopped: string[] = [];
   const sessions = view && new Map([[ID, AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, ...TEXT, state: "running", stop: null, ...view })]]);
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId) })));
+  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
+    ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker" as const, completed: 20, total: 45,
+      stopping: crossCheck.stopping, onStop: () => stopped.push("cross-check") } }) })));
   return { host, opened, stopped };
 }
 
@@ -44,6 +46,19 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.deepEqual(view.opened, [TARGET]);
 });
 
+it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {
+  const view = await draw([], undefined, { stopping });
+  assert.equal(view.host.querySelectorAll(".reply-session").length, 1);
+  assert.match(view.host.querySelector("[role=status]")?.textContent ?? "", /20 of 45 rows/u);
+  const buttons = view.host.querySelectorAll("button");
+  assert.equal(buttons.length, stopping ? 0 : 1);
+  if (stopping) assert.match(view.host.textContent ?? "", /Stopping/u);
+  else {
+    await act(async () => buttons[0]?.click());
+    assert.deepEqual(view.stopped, ["cross-check"]);
+  }
+});
+
 it("names the run on a keyboard-reachable Stop and spins while the run is live", async () => {
   const stop = { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } };
   const view = await draw([SESSION], AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, label: TEXT.label, meta: TEXT.meta, state: "running", stop }));
@@ -61,6 +76,12 @@ it.each(Object.entries(SESSION_CHIP_STATE))("draws a %s run without Stop unless 
   assert.equal(view.host.querySelector(".reply-session")?.getAttribute("data-state"), chip);
   assert.equal(view.host.querySelector(".reply-spinner") !== null, chip === "running" || chip === "stopping");
   assert.equal(view.host.querySelector("button") === null, true);
+});
+
+it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }] as const)("names a terminal run $label", async ({ state, label }) => {
+  const view = await draw([SESSION], { state, meta: state });
+  assert.equal(view.host.querySelector(".reply-session small")?.textContent, label);
+  assert.ok(view.host.querySelector(".reply-spinner, button") === null);
 });
 
 it("claims no progress for a session the server has not described", async () => {

@@ -983,11 +983,8 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     openOutcome = factory.open({ ...open, system: "crm" }).catch((error: unknown) => error);
     await endpointReached.promise;
     const generation = h.database.getMeta().authorityGeneration;
-    createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit({
-      t: "span.started", kind: "task", ts: h.clock.now().toISOString(), workflow: run.envelope.workflow,
-      runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
-      spanPath: `${run.envelope.traceId}/searching#1`, parentSpanPath: run.envelope.traceId, name: "searching",
-    });
+    const at = h.clock.now().toISOString();
+    h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
     assert.ok(h.database.getMeta().authorityGeneration > generation);
     release.resolve();
     const doctorError = await doctorOutcome;
@@ -1000,11 +997,7 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     const readSpans = StoreDatabase.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
     const spans = vi.spyOn(StoreDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
       const snapshot = readSpans(...args);
-      createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit({
-        t: "span.started", kind: "task", ts: h.clock.now().toISOString(), workflow: run.envelope.workflow,
-        runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
-        spanPath: `${run.envelope.traceId}/crm-cross-verify#1`, parentSpanPath: run.envelope.traceId, name: "crm-cross-verify",
-      });
+      h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "wal-growth", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
       return snapshot;
     });
     const fullError = await h.preflight.admission.prepare(scope, signal()).catch((error: unknown) => error);

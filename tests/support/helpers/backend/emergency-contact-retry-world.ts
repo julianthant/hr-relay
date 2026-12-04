@@ -29,7 +29,8 @@ import { defineWorkflowStore } from "../../../../src/workflow-kit/task-registry.
 import { readEmergencyContactResultTask } from "../../../../src/workflows/emergency-contact/tasks/read-result.js";
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
-import type { BoundProfileStorageFixture } from "../admission-fixture.js";
+import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../admission-fixture.js";
+import { correctOcrField } from "../../fixtures/ocr/source-pages.js";
 import { registerBoundFixtureWorker, registerBoundProfile, unregisterBoundProfile } from "../synthetic-database-admission.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createOcrReviewWorld, type OcrFixtureStartSteps } from "./ocr-review-world.js";
@@ -42,7 +43,7 @@ const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => 
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
 
-type RetryOptions = Readonly<{ failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean }>;
+type RetryOptions = Readonly<{ failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
 const MemberStageSeedSchema = z.strictObject({
   ticks: z.number(), approvedReadFailed: z.boolean(), failuresRemaining: z.number(), failAfterSave: z.boolean(),
   snapshotReads: z.number(), recordReads: z.number(), wall: z.string(), monotonic: z.number(), mintedIds: z.int().nonnegative(),
@@ -54,6 +55,14 @@ export const MemberStageTemplateSchema = z.strictObject({
 });
 type MemberStageSeed = z.infer<typeof MemberStageSeedSchema>;
 type MemberStageTemplate = z.infer<typeof MemberStageTemplateSchema>;
+type ProfileLocation = Pick<MemberStageTemplate, "workspace" | "profileId" | "dbRelative">;
+
+function profileLocation(profile: BoundProfileStorageFixture): ProfileLocation {
+  const { workspace, path, admission } = profile;
+  const dbRelative = relative(workspace, path);
+  assert.equal(dbRelative.startsWith(".."), false);
+  return { workspace, profileId: admission.profileBinding.profileId, dbRelative };
+}
 
 function quoteIdent(name: string) {
   return `"${name.replaceAll("\"", "\"\"")}"`;
@@ -89,6 +98,7 @@ function retargetWorkspace(root: string, from: string, to: string, dbRelative: s
   }
   const database = new DatabaseSync(databasePath);
   try {
+    database.exec("BEGIN");
     for (const table of database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map(row => SqliteTableSchema.parse(row))) {
       if (table.sql?.includes("VIRTUAL") === true) continue;
       for (const column of database.prepare(`PRAGMA table_info(${quoteIdent(table.name)})`).all().map(row => SqliteColumnSchema.parse(row))) {
@@ -98,6 +108,7 @@ function retargetWorkspace(root: string, from: string, to: string, dbRelative: s
         database.prepare(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(column.name)} = replace(${quoteIdent(column.name)}, ?, ?) WHERE instr(${quoteIdent(column.name)}, ?) > 0`).run(from, to, from);
       }
     }
+    database.exec("COMMIT");
   } finally { database.close(); }
 }
 
@@ -107,7 +118,7 @@ function resetProcessLocks(workspace: string) {
   mkdirSync(locks, { recursive: true, mode: 0o700 });
 }
 
-async function copyWorkspace(template: MemberStageTemplate): Promise<BoundProfileStorageFixture> {
+async function copyWorkspace(template: ProfileLocation): Promise<BoundProfileStorageFixture> {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-ec-copy-")));
   let lifetime: Awaited<ReturnType<typeof RuntimeLifetimeLock.acquire>> | undefined;
   let machine: ReturnType<typeof acquireEntrypointAdmission> | undefined;
@@ -159,11 +170,33 @@ function adoptWorkers(database: AuthorityDatabase, path: string, clock: TestCloc
 }
 
 function templateKey(options: RetryOptions) {
-  return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true });
+  return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true, rosterSheets: options.rosterSheets });
+}
+
+type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
+
+function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean) {
+  for (const [index, fact] of facts.entries()) {
+    const command = f.command("correct-ocr-record", index + 1, index);
+    const payload = { ...command.payload, assertedEid: String(10800000 + index) };
+    if (supplyNamesInReview) {
+      assert.ok(payload.fields);
+      const extraction = { ...f.reading.extraction, record: payload.fields };
+      const named = { ...extraction, record: correctOcrField(extraction, "employee.name", fact.employeeName) };
+      payload.fields = correctOcrField(named, "contact.name", fact.correctedContactName);
+    }
+    assert.equal(f.canonical.kernel.execute({ ...command, payload }).state, "applied");
+  }
+  assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
 }
 
 export function createEmergencyContactRetryWorld() {
   const world = createOcrReviewWorld();
+  let startProfile: ProfileLocation | undefined;
+  const starts = createOcrReviewWorld(async () => {
+    assert.ok(startProfile);
+    return copyWorkspace(startProfile);
+  });
   const templates = new Map<string, MemberStageTemplate>();
   const adopted: (() => Promise<void>)[] = [];
   function pieces(options: RetryOptions, filing: Awaited<ReturnType<typeof onbaseFilingFixture>>, seed?: MemberStageSeed) {
@@ -250,9 +283,14 @@ export function createEmergencyContactRetryWorld() {
     const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture());
     live.filing.next.unavailable = options.filingFailures ?? 0;
     const ids = sequentialIdFactory("b");
-    const f = await world.fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes, dryRun,
-      ...(startSteps === undefined ? {} : { startSteps }),
-      onHarness: harness => { live.clock.current = harness.authority.clock; },
+    const f = await (startSteps === undefined ? world : starts).fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
+      dryRun, rosterSheets: options.rosterSheets,
+      // Omission cases supply identities at review while retaining the source-page evidence for Queue.
+      ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
+      onHarness: ({ authority }) => {
+        live.clock.current = authority.clock;
+        if (startSteps !== undefined) assert.deepEqual(authority.database.authority.runs.listByWorkflow("emergency-contact"), []);
+      },
       approvedReader: live.approvedReader, onSpan: event => live.hooks.onSpan?.(event),
       onTransactionSettled: run => {
         live.hooks.onTransactionSettled?.();
@@ -260,13 +298,9 @@ export function createEmergencyContactRetryWorld() {
           || EmergencyContactMemberInputSchema.parse(run.input.parsed.value).record.assertedEid === "10800001")) {
           live.control.failAfterSave = false; throw new Error("fixture-local-failure-after-transaction-settlement");
         }
-    }, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+    }, record: true, release: true, pageCount: 2, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
     assert.equal(live.persistence.size, 0);
-    for (let index = 0; index < facts.length; index++) {
-      const command = f.command("correct-ocr-record", index + 1, index);
-      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: String(10800000 + index) } }).state, "applied");
-    }
-    assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
+    approveFixtureRecords(f, startSteps !== undefined);
     if (startSteps !== undefined) return { ...f, live, mintedIds: ids.minted().length };
     if (options.secondMemberAlreadyPresent) {
       const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId); assert.ok(review);
@@ -309,9 +343,7 @@ export function createEmergencyContactRetryWorld() {
     return { ...f, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing };
   }
   async function capture(built: Awaited<ReturnType<typeof build>>): Promise<MemberStageTemplate> {
-    const source = built.harness.authority.profile.workspace;
-    const dbRelative = relative(source, built.path);
-    assert.equal(dbRelative.startsWith(".."), false);
+    const { workspace: source, dbRelative, profileId } = profileLocation(built.harness.authority.profile);
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-ec-template-")));
     try {
       cpSync(source, workspace, { recursive: true });
@@ -326,7 +358,7 @@ export function createEmergencyContactRetryWorld() {
       throw error;
     }
     const { live } = built;
-    return { workspace, profileId: built.admission.profileBinding.profileId, dbRelative, seed: {
+    return { workspace, profileId, dbRelative, seed: {
       ticks: live.tickCount(), approvedReadFailed: live.approvedReadFailed(), failuresRemaining: live.control.failuresRemaining, failAfterSave: live.control.failAfterSave,
       snapshotReads: live.control.snapshotReads, recordReads: live.control.recordReads, wall: built.clock.now().toISOString(), monotonic: built.clock.monotonicMs(), mintedIds: built.mintedIds,
       contacts: [...live.persistence.entries()].map(([emplId, backend]) => ({ emplId, persisted: backend.snapshot(), submissions: backend.submissions.map(submission => UcpathContactPageSnapshotSchema.parse(submission)) })),
@@ -367,6 +399,8 @@ export function createEmergencyContactRetryWorld() {
   const releaseTemplates = () => {
     for (const template of templates.values()) rmSync(template.workspace, { recursive: true, force: true });
     templates.clear();
+    if (startProfile !== undefined) rmSync(startProfile.workspace, { recursive: true, force: true });
+    startProfile = undefined;
   };
   async function prepareTemplate(options: RetryOptions): Promise<MemberStageTemplate> {
     const key = templateKey(options);
@@ -379,9 +413,17 @@ export function createEmergencyContactRetryWorld() {
     return template;
   }
   process.on("exit", releaseTemplates);
-  return { prepareTemplate, reopenTemplate: reopen, releaseTemplates, async startWithSteps(startSteps: OcrFixtureStartSteps,
+  return { prepareTemplate, reopenTemplate: reopen, releaseTemplates, async prepareStartProfile() {
+    const profile = await createBoundProfileFixture();
+    const location = profileLocation(profile);
+    await profile.closeController();
+    startProfile = location;
+  }, async startWithSteps(startSteps: OcrFixtureStartSteps,
     { dryRun = false, failApprovedRecordOnce = false } = {}) {
     const { live, ...started } = await build({ failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
+    return present(started, live);
+  }, async startAfterMemberFailure() {
+    const { live, ...started } = await build({ failures: 1 });
     return present(started, live);
   }, async releaseSources() {
     releaseTemplates();
@@ -389,6 +431,7 @@ export function createEmergencyContactRetryWorld() {
   }, cleanup: async () => {
     const failures: unknown[] = [];
     try { await world.cleanup(); } catch (error) { failures.push(error); }
+    try { await starts.cleanup(); } catch (error) { failures.push(error); }
     for (const close of adopted.splice(0)) {
       try { await close(); } catch (error) { failures.push(error); }
     }

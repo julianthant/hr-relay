@@ -1,3 +1,4 @@
+import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 // @vitest-environment jsdom
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
@@ -14,7 +15,7 @@ import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-st
 import { createHash } from "node:crypto";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
-import { WorkbookLibraryEntrySchema, WorkbookLibraryVersionViewSchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
@@ -30,19 +31,19 @@ const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.i
 const reference = WorkbookLibraryEntrySchema.parse({ libraryId: "action-history-file", version: 3, name: "Action History.xlsx", updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
   worksheets: [{ id: "history", name: "Action History" }], metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null },
   type: { id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: [...I9_CHECK_REFERENCE.fields], defaultWorkbookId: "action-history-file" },
-  state: { libraryId: "action-history-file", revision: 4, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-    versions: ["earlier", "current"].map((id, index) => ({ id, name: id === "earlier" ? "Fall review" : "Current", snapshotId: id,
-      version: index + 1, savedAt: "2026-11-01T00:00:00Z", source: "operator" })) } });
-const workbookFor = (fields: readonly string[]) => ({ name: reference.name, libraryId: reference.libraryId, themes: [], hasFormulas: false,
-  sheets: [{ id: 'history', name: 'Action History', width: fields.length, hidden: [],
+  state: { libraryId: "action-history-file", revision: 4, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
+const TWO_SHEETS = [...reference.worksheets, { id: "archive", name: "Archive" }];
+const workbookFor = (fields: readonly string[], worksheets: typeof reference.worksheets) => ({ name: reference.name, libraryId: reference.libraryId, themes: [], hasFormulas: false,
+  sheets: worksheets.map(({ id, name }) => ({ id, name, width: fields.length, hidden: [],
     columnBindings: fields.map((fieldId, column) => ({ id: `binding-${column}`, sourceColumn: column, sourceHeader: fieldId, fieldId, basis: 'manual' as const })),
-    rows: [{ id: 'header', cells: fields.map(value => ({ value })) }, { id: 'person', cells: fields.map(value => ({ value: value === 'eid' ? '10800000' : '' })) }] }] });
-const compatibilityFor = (workflow: Parameters<typeof projectWorkbookCompatibility>[0][number], fields: readonly string[]) => projectWorkbookCompatibility([workflow], [{ libraryId: reference.libraryId, versionId: 'current', origin: { kind: 'local' }, removed: false,
-  sheets: [{ id: 'history', name: 'Action History', mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: 'manual' as const })) }] }]);
-function client(served: Partial<DashboardClient>, fields: readonly string[] = descriptor.requiredWorkbookFields, workflow: Parameters<typeof projectWorkbookCompatibility>[0][number] = descriptor) {
-  return h.stubClient({ workbookCatalog: async () => [reference], workbookCompatibility: async () => compatibilityFor(workflow, fields),
-    workbookTypes: async () => [reference.type], workbookLibraryVersion: async (_libraryId, versionId) => WorkbookLibraryVersionViewSchema.parse({
-      libraryId: reference.libraryId, version: reference.state.versions.find(version => version.id === versionId), workbook: workbookFor(fields),
+    rows: [{ id: 'header', cells: fields.map(value => ({ value })) }, { id: 'person', cells: fields.map(value => ({ value: value === 'eid' ? '10800000' : '' })) }] })) });
+const compatibilityFor = (workflow: Parameters<typeof projectWorkbookCompatibility>[0][number], fields: readonly string[], worksheets: typeof reference.worksheets) => projectWorkbookCompatibility([workflow], [{ libraryId: reference.libraryId, version: reference.version, origin: { kind: 'local' }, removed: false,
+  sheets: worksheets.map(({ id, name }) => ({ id, name, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: 'manual' as const })) })) }]);
+function client(served: Partial<DashboardClient>, fields: readonly string[] = descriptor.requiredWorkbookFields, workflow: Parameters<typeof projectWorkbookCompatibility>[0][number] = descriptor, worksheets = reference.worksheets) {
+  return h.stubClient({ workbookCatalog: async () => [{ ...reference, worksheets }], workbookCompatibility: async () => compatibilityFor(workflow, fields, worksheets),
+    workbookTypes: async () => [reference.type], workbookOpen: async () => SavedWorkbookSchema.parse({
+      libraryId: reference.libraryId, version: reference.version, createdAt: reference.updatedAt, savedAt: reference.updatedAt,
+      workbook: workbookFor(fields, worksheets),
     }), ...served });
 }
 function pdf(name: string, contents: string) {
@@ -73,14 +74,15 @@ it.each([
       plans.push(request);
       const requested = StartPlanRequestSchema.parse(request), plan = h.planResponse("5a000000-0000-4000-8000-000000000001");
       return { ...plan, workflowId: parent.id, omittedSteps: requested.stepOmissions?.map(({ step }) => step),
-        planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version,
-          versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) };
+        planned: plan.planned.map(entry => ({ ...entry, workbookReferences: TWO_SHEETS.map(({ id, name }) => ({ libraryId: reference.libraryId, version: reference.version,
+          worksheets: [{ sheetId: id, name }], type: reference.type })) })) };
     },
     executeCommand: async request => { commands.push(request); return h.APPLIED; },
-  }, parent.requiredWorkbookFields, parent), { workflows: [h.WORKFLOWS[0], flow], panelWorkflowId: h.WORKFLOW_ID });
+  }, parent.requiredWorkbookFields, parent, TWO_SHEETS), { workflows: [h.WORKFLOWS[0], flow], panelWorkflowId: h.WORKFLOW_ID });
   await dialog.press(flow.label);
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference("Action History.xlsx", "Fall review", "Action History");
+  await h.chooseReference("Action History.xlsx");
+  await h.chooseWorksheets(["Action History", "Archive"]);
   await dialog.press("Next");
   if (parent.id === "emergency-contact") {
     const skip = document.querySelector<HTMLInputElement>('input[type="radio"][name^="File to OnBase-"][value="skip"]');
@@ -108,6 +110,7 @@ it.each([
   expect(StartPlanRequestSchema.parse(plans.at(-1)).stepOmissions).toEqual([
     { workflow: "ocr", step: "page-readings", facts: { readings: [reading] } },
   ]);
+  expect(StartPlanRequestSchema.parse(plans.at(-1)).workbookReferences?.map(({ sheetId }) => sheetId)).toEqual(["history", "archive"]);
   assert.equal(commands.length, 1, dialog.text());
   expect(StartCommandRequestSchema.parse(commands.at(-1))).toMatchObject({ requestedBy: h.ACTOR_ID, target: { workflowId: parent.id } });
 });
@@ -122,25 +125,29 @@ it("uploads both original PDFs through the typed client and plans one parent wit
     const plannedRequest = StartPlanRequestSchema.parse(request);
     return { ...plan, workflowId: descriptor.id, planned: plan.planned.map(entry => ({ ...entry,
       outputs: [...plannedOutputs(I9CheckStartInput.parse(plannedRequest.submissions[0]), [])],
-      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review",
+      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version,
         worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }],
     })) }; } });
   const dialog = await h.openDialog(served, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   expect(dialog.disabled("Next")).toBe(true);
   expect(document.querySelector("textarea")).toBeNull();
+  const pdfPicker = document.querySelector('[role="region"][aria-label="PDF documents"]');
+  expect(pdfPicker?.querySelector("h4")?.textContent).toBe("PDF documents");
+  expect(pdfPicker?.querySelector("button")?.textContent).toBe("Add PDFs");
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
   expect(uploads).toEqual(["first.pdf", "second.pdf"]);
   expect(dialog.text()).toContain("2 PDFs selected");
   expect(dialog.disabled("Next")).toBe(true);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   expect(dialog.disabled("Next")).toBe(false);
   await dialog.press("Next");
-  expect(dialog.text()).toContain("Action History.xlsx · Fall review");
+  expect(dialog.text()).toContain("Action History.xlsx");
+  expect(dialog.text()).not.toContain("Action History.xlsx ·");
   await dialog.press("Start live run");
   expect(plans).toHaveLength(1);
   const request = StartPlanRequestSchema.parse(plans[0]);
   expect(request.submissions).toHaveLength(1);
-  expect(request.workbookReferences).toEqual([{ entry: 1, libraryId: reference.libraryId, versionId: "earlier", sheetId: 'history', expectedVersion: 3 }]);
+  expect(request.workbookReferences).toEqual([{ entry: 1, libraryId: reference.libraryId, sheetId: 'history', expectedVersion: 3 }]);
   const input = I9CheckStartInput.parse(request.submissions[0]);
   expect(input.documents.map(file => file.fileName)).toEqual(uploads);
   expect(new Set(input.documents.map(file => file.readingId)).size).toBe(2);
@@ -156,11 +163,11 @@ it("offers the Dry run switch for the PDF workflow and plans and confirms a dry 
     artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } }),
   submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000001");
     return { ...plan, workflowId: descriptor.id, dryRun: true, planned: plan.planned.map(entry => ({ ...entry, outputs: [],
-      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review",
+      workbookReferences: [{ libraryId: reference.libraryId, version: reference.version,
         worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } });
   const dialog = await h.openDialog(served, { workflows: [dryWorkflow], panelWorkflowId: dryWorkflow.workflowId });
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   await dialog.press("Next");
   const dryRunSwitch = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
   assert.ok(dryRunSwitch, "Dry run switch is missing");
@@ -182,7 +189,7 @@ it("holds Continue until the required reference spreadsheet is chosen and shows 
   expect(dialog.disabled("Next")).toBe(true);
   expect(dialog.text()).toContain("Add a reference spreadsheet first.");
   expect(dialog.text()).not.toContain("malformed");
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   expect(dialog.disabled("Next")).toBe(false);
   expect(dialog.text()).not.toContain("Add a reference spreadsheet first.");
   await dialog.press("Next");
@@ -216,6 +223,20 @@ it("keeps the accepted selection and refuses invalid PDFs before planning or upl
   await attach([new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
   expect(uploads).toBe(1); expect(dialog.text()).not.toContain("PDF selection refused"); expect(dialog.text()).toContain("Choose valid PDF files.");
   expect(dialog.text()).toContain("accepted.pdf"); expect(dialog.disabled("Next")).toBe(true);
+
+  const valid = pdf("valid.pdf", "%PDF valid");
+  await attach([valid, new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
+  expect(uploads).toBe(1);
+  expect(dialog.text()).toContain("Choose valid PDF files.");
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
+  await attach([valid, pdf("empty.pdf", "")]);
+  expect(uploads).toBe(1);
+  expectFailureStrip(ERROR_CATALOG.OCR_SOURCE_REFUSED.text);
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
   await dialog.press("Remove accepted.pdf");
   expect(dialog.text()).toContain("No PDFs selected"); expect(dialog.disabled("Next")).toBe(true);
 });
@@ -301,12 +322,12 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
         artifact: { id: `00000000-0000-4000-8000-${String(uploads.length).padStart(12, "0")}`, mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } });
     }, submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
       return { ...plan, dryRun: true, workflowId: contact.id, planned: ["first.pdf", "second.pdf"].map(title => ({ ...plan.planned[0], title,
-        workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
+        workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
     inputRun: { state: "absent", reason: "PDF input" }, uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true }, requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
-  await h.chooseReference('Action History.xlsx', 'Fall review', 'Action History');
+  await h.chooseReference('Action History.xlsx', 'Action History');
   await dialog.press("Next");
   const dryRun = [...document.querySelectorAll<HTMLElement>('[role="checkbox"], [role="switch"]')].find(node => node.closest("label")?.textContent?.startsWith("Dry run"));
   assert.ok(dryRun); await act(async () => dryRun.click());
@@ -341,14 +362,14 @@ async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boo
     uploadOcrSource: async request => OcrSourceUploadSchema.parse({ fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
       artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } }),
     submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
-      return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, versionId: "earlier", versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
+      return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
     inputRun: { state: "absent", reason: "PDF input" },
     uploadRun: options.withoutOcrFields ? { ...uploadRun, fields: uploadRun.fields.filter(field => field.kind !== "boolean") } : uploadRun,
     requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first")]);
-  await h.chooseReference("Action History.xlsx", "Fall review", "Action History");
+  await h.chooseReference("Action History.xlsx", "Action History");
   await dialog.press("Next");
   const skip = document.querySelector<HTMLInputElement>('input[type="radio"][name^="File to OnBase-"][value="skip"]'); assert.ok(skip);
   await act(async () => skip.click());

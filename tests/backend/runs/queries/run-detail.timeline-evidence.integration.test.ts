@@ -3,6 +3,7 @@ import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-d
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { z } from "zod";
+import { LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
 import type { RunDetailDescriptorView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -18,10 +19,10 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
+import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
 {
 const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create());
 
@@ -101,7 +102,6 @@ function descriptorNamed<First extends string>(
 
 describe("the descriptor's declared timeline", () => {
 afterEach(cleanup);
-
   it("derives ONE category per node when a descriptor declares nothing", () => {
 
     assert.deepEqual(descriptorWith().timeline, [
@@ -248,7 +248,6 @@ function seedRun(w: DashboardWorld): void {
 
 describe("the served categorical steps", () => {
 afterEach(cleanup);
-
   it("serves ONE step per category, not one per node", async () => {
     const w = await world();
     seedRun(w);
@@ -266,9 +265,9 @@ afterEach(cleanup);
       ["document", "extraction"], ["plan", "extraction"],
     ]);
     for (const event of detailOf(w, CATEGORIES).timeline.events) {
-      assert.ok(event.native);
-      const stored = w.timeline.get(event.native.eventId); assert.ok(stored);
-      assert.equal(event.native.order, stored.cursor);
+      const native = event.native; assert.ok(native);
+      const stored = w.timeline.page({ runId: native.runId }).find(row => row.eventId === native.eventId); assert.ok(stored);
+      assert.equal(native.order, stored.cursor);
       assert.equal(event.categoryKey, "extraction");
     }
   });
@@ -289,7 +288,6 @@ afterEach(cleanup);
   });
 
   it("folds a re-execution into ×N rather than drawing a second segment", async () => {
-
     const w = await world();
     seedRun(w);
     ranFor(w, "timecard", 5_000, "done", 1);
@@ -356,7 +354,6 @@ afterEach(cleanup);
   });
 
   it("serves NO steps when no registered descriptor can say what the graph's shape is", async () => {
-
     const w = await world();
     seedRun(w);
     ranFor(w, "document", 1_000);
@@ -404,7 +401,6 @@ function terminal(w: DashboardWorld, outcome: "done" | "failed"): void {
 
 describe("a replayed node is not a node that never ran", () => {
 afterEach(cleanup);
-
   it.each([
     { second: "replayed", expected: "done" },
     { second: "skipped", expected: "skipped" },
@@ -539,7 +535,6 @@ const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create(
 
 const SEED = 1;
 const NODE = "timecard-search";
-
 const SPAN_PATH = `${traceOf(SEED)}/${NODE}#1`;
 
 function deps(w: DashboardWorld) {
@@ -552,13 +547,13 @@ function deps(w: DashboardWorld) {
 }
 
 // Distinct producers can emit the same span identity; each execution retains its own durable sequence.
-function executeOnce(w: DashboardWorld, pid: number, ms: number): void {
+function executeOnce(w: DashboardWorld, pid: number, ms: number, attempt = 1): void {
   const writer = createTimelineEmitter({ repository: w.timeline, clock: w.clock, pid });
   const base = {
     workflow: "person-lookup" as const,
     runId: uuidOf(SEED),
     traceId: traceOf(SEED),
-    attempt: 1,
+    attempt,
     spanPath: SPAN_PATH,
     parentSpanPath: traceOf(SEED),
     kind: "task" as const,
@@ -576,7 +571,6 @@ async function poisonedWorld(): Promise<DashboardWorld> {
   queuedEventOf(w, { seed: SEED });
   claimEventOf(w, SEED);
   executeOnce(w, 4242, 4_000);
-
   executeOnce(w, 4243, 9_000);
   const endedAt = instantOffsetOf(0, 60_000);
   w.authority.put(RunRecordSchema.parse({ ...runRecordOf({ seed: SEED }),
@@ -588,9 +582,7 @@ async function poisonedWorld(): Promise<DashboardWorld> {
 
 describe("two executions sharing one span identity in a checkpoint without claim generation", () => {
 afterEach(cleanup);
-
   it("parses a timeline with repeated execution identities", async () => {
-
     const w = await poisonedWorld();
     const detail = buildRunDetail(deps(w), uuidOf(SEED));
     assert.equal(detail.runId, uuidOf(SEED));
@@ -605,11 +597,39 @@ afterEach(cleanup);
     assert.notEqual(events[0].native.eventId, events[1].native.eventId);
     w.projection.rebuildFromTimeline();
     assert.deepEqual(buildRunDetail(deps(w), uuidOf(SEED)).timeline.events.map(event => event.native), events.map(event => event.native));
-
     assert.deepEqual(
       events.map((event) => event.durationMs),
       [{ state: "present", ms: 4_000 }, { state: "present", ms: 9_000 }],
     );
+  });
+
+  it("indexes retained event IDs once and serves both attempts in native order", async () => {
+    const w = await world();
+    const runId = uuidOf(SEED);
+    queuedEventOf(w, { seed: SEED, attempt: 2 });
+    claimEventOf(w, SEED);
+    executeOnce(w, 4242, 4_000);
+    executeOnce(w, 4243, 9_000, 2);
+    let queuedIdReads = 0;
+    const read = (wrongAttemptFor?: string) => buildRunDetail({ ...deps(w), timeline: {
+      ...w.timeline, page: request => w.timeline.page(request).map(record => {
+        if (record.payload.kind !== "span") return record;
+        const { event } = record.payload;
+        if (event.t === "span.started" && "runId" in event && record.eventId === wrongAttemptFor) {
+          return { ...record, payload: { ...record.payload, event: { ...event, attempt: 2 } } };
+        }
+        return event.t !== "run.queued" ? record : { ...record, get eventId() { queuedIdReads++; return record.eventId; } };
+      }),
+    }, descriptors: {
+      resolve: () => ({ version: 1, contractFingerprint: HASH_A }),
+    } }, runId);
+    const { events } = read().timeline;
+    assert.deepEqual(events.map(event => event.native?.attempt), [1, 2]);
+    const [first, second] = events;
+    assert.ok(first.native && second.native && first.native.order < second.native.order);
+    assert.equal(queuedIdReads, 1);
+    const { eventId } = first.native;
+    assert.throws(() => read(eventId), LogIdentityRefusedError);
   });
 
   it("gives the two executions DISTINCT note ids", async () => {
@@ -625,13 +645,11 @@ afterEach(cleanup);
     claimEventOf(single, SEED);
     executeOnce(single, 4242, 4_000);
     const before = buildRunDetail(deps(single), uuidOf(SEED)).timeline.events;
-
     const w = await poisonedWorld();
     const after = buildRunDetail(deps(w), uuidOf(SEED)).timeline.events;
     assert.equal(after[0]?.noteId, before[0]?.noteId);
     assert.notEqual(after[1]?.noteId, before[0]?.noteId);
   });
-
 });
 }
 
@@ -665,7 +683,6 @@ function spanBase(seed: number, node: string) {
 
 describe("a timeline event's own measured duration", () => {
 afterEach(cleanup);
-
   it("measures the SPAN, not the gap to the next event", async () => {
     const w = await world();
     seedRun(w);
@@ -760,7 +777,10 @@ afterEach(cleanup);
     });
     w.clock.advanceWall(600_000);
 
-    const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
+    // Gate labels name the node only for a registered workflow.
+    const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection,
+      authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, uuidOf(1));
+    const event = detail.timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");
     // A park's ten minutes is a real fact about a HUMAN, and putting it under
@@ -771,7 +791,6 @@ afterEach(cleanup);
 
 describe("the day the timeline is read from", () => {
 afterEach(cleanup);
-
   it("still renders a full day's wire beside the durations", async () => {
     const w = await world();
     seedRun(w);

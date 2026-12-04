@@ -22,6 +22,7 @@ import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "./fixture-chatgpt-account.js";
 import bootstrapSnapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudySnapshot from "./run-dialog-work-study.json" with { type: "json" };
 import separationsSnapshot from "./run-dialog-separations.json" with { type: "json" };
+import onboardingSnapshot from "./run-dialog-onboarding.json" with { type: "json" };
 
 /** The served bootstrap of the one registered workflow, saved so the gallery page stays free of backend modules; run-dialog-bootstrap.integration.test.ts keeps it current. */
 export const RUN_DIALOG_BOOTSTRAP = FrontendBootstrapWireSchema.parse(bootstrapSnapshot);
@@ -51,6 +52,8 @@ export const RUN_DIALOG_WORKFLOWS = startWorkflows(FIXTURE_BOOTSTRAP.workflows);
 export const RUN_DIALOG_CATALOG = buildWorkflowCatalog(RUN_DIALOG_WORKFLOWS,
   Object.freeze(Object.fromEntries(RUN_DIALOG_WORKFLOWS.map(flow => [flow.workflowId, "served" as const]))));
 
+export const RUN_DIALOG_ONBOARDING_CATALOG = buildWorkflowCatalog(startWorkflows([onboardingSnapshot]), { onboarding: "served" });
+
 const catalogOf = (patch: (flow: RunStartWorkflow) => RunStartWorkflow) => { const flows = RUN_DIALOG_WORKFLOWS.map(patch);
   return buildWorkflowCatalog(flows, Object.freeze(Object.fromEntries(flows.map(flow => [flow.workflowId, "served" as const])))); };
 const literal = (text: string) => ({ segments: [{ kind: "literal" as const, text }] });
@@ -60,7 +63,7 @@ const typedInput = (flow: RunStartWorkflow, supportsDryRun: boolean): RunStartWo
 export const RUN_DIALOG_DRY_RUN_CATALOG = catalogOf(flow => typedInput(flow, true));
 /** The entry as a workflow that reads its people from a required reference spreadsheet. */
 export const RUN_DIALOG_REFERENCE_CATALOG = catalogOf(flow => ({ ...flow, requiredWorkbookFields: ["eid"], workbookReference: { id: "roster-type", keyFieldId: "eid", mode: "keys", writableFields: [] } }));
-/** CRM Document Download as its descriptor declares it: the one workflow whose reference takes several worksheets. */
+/** CRM Document Download as its descriptor declares it, with a read-only roster reference. */
 export const RUN_DIALOG_CRM = "crm-doc-download";
 export const RUN_DIALOG_SEVERAL_SHEETS_CATALOG = catalogOf(flow => ({ ...flow, workflowId: RUN_DIALOG_CRM, label: "CRM Document Download", icon: "FileText", code: "cd",
   requiredWorkbookFields: [...CRM_DOCUMENT_ROSTER_FIELDS], workbookReference: { id: ONBOARDING_ROSTER_TYPE_ID, keyFieldId: "email", mode: "keys", writableFields: [] },

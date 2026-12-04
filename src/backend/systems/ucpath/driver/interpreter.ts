@@ -45,6 +45,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import type { UcpathJobSummaryRead } from "../../../../models/ui/ucpath-job-summary.js";
 import { searchPersonOrgOnPage } from "./person-org-operation.js";
+import { readExactTransactionOnPage } from "./transaction-findings-operation.js";
 import { readWorkforceJobSummaryOnPage } from "./workforce-job-summary-operation.js";
 import {
   resolveUcpathElement,
@@ -59,6 +60,7 @@ export interface UcpathPersonOrgOperations {
     assertCurrent: () => void,
     page: Page,
     input: z.output<typeof SearchPersonOrgInputSchema>,
+    retainAssignments?: true,
   ) => Promise<SearchPersonOrgOutput>;
   readonly readJobSummary: (
     assertCurrent: () => void,
@@ -101,6 +103,12 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
+    async readExactTransaction(input) {
+      assertCurrent();
+      const result = await readExactTransactionOnPage(assertCurrent, page, input);
+      assertCurrent();
+      return result;
+    },
     async scanTerminationTransactions(input) {
       assertCurrent();
       const result = await smartHr.scanTerminationTransactions(assertCurrent, page, input, nowIso(clock));
@@ -129,9 +137,9 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
-    async searchPersonOrg(input) {
+    async searchPersonOrg(input, retainAssignments) {
       assertCurrent();
-      const result = await operations.searchPersonOrg(assertCurrent, page, input);
+      const result = await operations.searchPersonOrg(assertCurrent, page, input, retainAssignments);
       assertCurrent();
       return result;
     },

@@ -1,17 +1,18 @@
 import configuredSources from "../../../config/dashboard-workflow-sources.json";
-import { z } from "zod";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { it } from "vitest";
 import { generateAssistantKnowledge } from "../../../scripts/build/generate-assistant-knowledge.js";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts, loadAssistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 
 const served = () => {
-  const sources = z.record(z.string(), z.enum(["mock", "served", "hidden"])).parse(configuredSources);
-  return DESCRIPTORS.filter(descriptor => sources[descriptor.id] === "served");
+  const sources = WorkflowSourcePolicySchema.parse(configuredSources);
+  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]));
 };
 
 it("generates the pinned served workflow facts and refuses missing, stale or substituted output", () => {
@@ -41,4 +42,13 @@ it("derives every served workflow's facts from its registered definition", () =>
     assert.equal(entry.input?.placeholder, descriptor.surfaces.inputRun?.placeholder);
   }
   assert.notEqual(assistantWorkflowFacts(descriptors.slice(1)).sha256, facts.sha256);
+});
+
+it("pins Check in UCPath as a live read without a chat rerun", () => {
+  const entry = loadAssistantWorkflowFacts(fileURLToPath(new URL("../../../", import.meta.url)), served()).facts.find(fact => fact.id === "ucpath-check");
+  assert.ok(entry);
+  assert.equal(entry.start, "live-read");
+  assert.equal(entry.rerun, "unavailable");
+  assert.deepEqual(entry.input?.fields, ["emplId", "transactionNumber"]);
+  assert.deepEqual(entry.input?.examples.map(example => example.label), ["Check a job row", "Check a transaction", "Check emergency contacts"]);
 });

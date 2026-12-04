@@ -8,7 +8,7 @@ const RUN = "1a000000-0000-4000-8000-000000000001";
 const COMMAND = "0f3b6d5a-2e5a-4b8f-9a4e-1c2d3e4f5a6b";
 const refused = (code: string, message: string) => {
   const entry = commandResultFeedEntry({ settlement: settleCommandResult(CommandResultSchema.parse({ state: "rejected", commandId: COMMAND, code, message })),
-    targetRunId: RUN, expectedVersion: 3, commandId: COMMAND, subject: "Morrow, Bea", workflowLabel: "Separations", actionLabel: "Cancel run", clock: "9:41 AM", actorId: "actor-1" });
+    targetRunId: RUN, partitionDay: "2026-08-03", expectedVersion: 3, commandId: COMMAND, subject: "Morrow, Bea", workflowLabel: "Separations", actionLabel: "Cancel run", clock: "9:41 AM", actorId: "actor-1" });
   assert.ok(entry);
   return { title: commandResultTitle(entry), detail: commandResultDetail(entry) };
 };

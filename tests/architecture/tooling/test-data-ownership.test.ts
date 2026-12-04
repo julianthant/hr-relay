@@ -101,6 +101,9 @@ const PROCESS_ENTRYPOINTS = [
   { file: "ec-member-retry-controller.ts", consumers: ["tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts"] },
   { file: "relay-launcher-parent.ts", consumers: ["tests/scripts/dev/relay.windows-native.integration.test.ts"] },
   { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
+  { file: "relay-acquiring-launcher.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
+  { file: "output-lock-holder.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
+  { file: "relay-build.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
   { file: "debug-event-child.ts", consumers: ["tests/backend/logs/debug-events.integration.test.ts"] },
   { file: "command-custody-worker.ts", consumers: ["tests/backend/runtime/browser/command-browser.integration.test.ts"] },
   { file: "credential-source-retention-worker.ts", consumers: ["tests/support/helpers/credential-source-retention.ts"] },
@@ -557,13 +560,13 @@ describe("test-data ownership", () => {
     assert.equal(isIgnored(`${dirname(TEST_DATA_LOCAL_CONFIG_PATH)}/.test-data.local.00000000-0000-4000-8000-000000000000.tmp`), true, "an orphaned private staging file must be gitignored");
     assert.equal(isIgnored(TEST_DATA_CONFIG_PATH), false);
     assert.equal(isIgnored(TEST_DATA_LOCAL_EXAMPLE_PATH), false);
-
-    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string> }>; files: Record<string, string> };
+    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string | number> }>; files: Record<string, string> };
     for (const [name, entry] of Object.entries(example.inputs)) {
       if (name === "onboardingCanaryRosterRow") {
         assert.ok(typeof entry.value === "object");
-        assert.deepEqual(Object.keys(entry.value).sort(), ["libraryId", "rowId", "sheetId", "versionId"]);
-        for (const value of Object.values(entry.value)) assert.match(value, /^<[^<>]+>$/u);
+        const { expectedVersion, ...placeholders } = entry.value;
+        assert.deepEqual([expectedVersion, Object.keys(placeholders).sort()], [1, ["libraryId", "rowId", "sheetId"]]);
+        for (const value of Object.values(placeholders)) assert.ok(typeof value === "string" && /^<[^<>]+>$/u.test(value));
       } else {
         assert.ok(typeof entry.value === "string");
         assert.match(entry.value, /^<[^<>]+>$/u, `example input ${name} must be a <placeholder>`);

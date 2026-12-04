@@ -1,3 +1,4 @@
+import { installCurrentWorkbookTables } from "../../../../support/fixtures/storage/workbook-library-layout.js";
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import type { DashboardApp } from '../../../../../src/backend/transports/http/routes/api-types.js';
 import { registerWorkbookRoutes } from '../../../../../src/backend/transports/http/routes/workbooks.js';
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, validateWorkbookLibrary, WORKBOOK_PAYLOAD_TABLE } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { createWorkbookLibraryService, type WorkbookSyncDownload } from '../../../../../src/backend/workbooks/workbook-library-service.js';
 import { SharePointDownloadError } from '../../../../../src/backend/systems/sharepoint/driver/interpreter.js';
 import { WorkbookLibraryCatalogSchema } from '../../../../../src/models/dashboard/workbook-library.js';
@@ -27,9 +28,10 @@ afterEach(() => {
 
 function open(database: DatabaseSync, sync: WorkbookSyncDownload) {
   const transaction = <T>(work: () => T): T => {
-    database.exec('BEGIN IMMEDIATE');
-    try { const result = work(); database.exec('COMMIT'); return result; }
-    catch (error) { database.exec('ROLLBACK'); throw error; }
+    const nested = database.isTransaction;
+    database.exec(nested ? 'SAVEPOINT workbook_sync' : 'BEGIN IMMEDIATE');
+    try { const result = work(); database.exec(nested ? 'RELEASE workbook_sync' : 'COMMIT'); return result; }
+    catch (error) { database.exec(nested ? 'ROLLBACK TO workbook_sync; RELEASE workbook_sync' : 'ROLLBACK'); throw error; }
   };
   const repository = createWorkbookLibraryRepository({ database, read: transaction, mutate: work => transaction(() => work().result) });
   const clock = manualClock(new Date(at));
@@ -46,7 +48,7 @@ function open(database: DatabaseSync, sync: WorkbookSyncDownload) {
 
 function fixture(download: WorkbookSyncDownload, path = ':memory:') {
   const database = new DatabaseSync(path); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
   const opened = open(database, download);
   const create = (name: string) => opened.service.create({ name, themes: [], hasFormulas: false,

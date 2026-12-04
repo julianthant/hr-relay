@@ -5,7 +5,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import type { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 
 const originalArgv = [...process.argv];
 afterEach(() => { vi.useRealTimers(); process.argv.splice(0, process.argv.length, ...originalArgv); });
@@ -57,6 +57,24 @@ it.each(["WORKER_EXIT_UNOBSERVED", "WORKER_EXIT_SETTLEMENT_FAILED"] as const)("e
     assert.deepEqual(abandoned, [failure]);
     assert.ok(stderr.mock.calls.some(([line]) => String(line) === `${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors: [4242] })}\n`));
   } finally { stderr.mockRestore(); }
+});
+
+it("retains the root lock and admission on failed exit settlement when no child survives", async () => {
+  const failure = new RuntimeCustodyUncertainError([new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED")]);
+  const released = vi.fn();
+  const closed = vi.fn(async () => undefined);
+  const lock = { assertHeld: () => undefined, close: closed,
+    abandonUnexitedChildren: async () => [] } as unknown as RuntimeLifetimeLock;
+
+  await assert.rejects(runSecureEnvironmentBootstrap(["cli", "worker-pool-fixture"], {
+    acquireLifetimeLock: async () => lock,
+    acquireAdmission: () => ({ release: released }) as unknown as RuntimeAdmission,
+    assertEnvironment: () => undefined,
+    runCli: async () => { throw failure; },
+    exit: () => assert.fail("no child holds the root listener"),
+  }), error => error === failure);
+  assert.equal(released.mock.calls.length, 0);
+  assert.equal(closed.mock.calls.length, 0);
 });
 
 it("prints a failed worker exit as the codes and class names of its nested causes only", async () => {

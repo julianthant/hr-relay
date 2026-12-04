@@ -10,9 +10,7 @@ import { readIntPragma } from "./authority-connection.js";
 import { assertNativeSchema } from "./authority-inspection.js";
 import { type StoredRow, validatedRowByRow, storedRowContext, validateStoredRow, validateAuthorityFamilies, invariantViolations, validateAuthorityRecordSchemas, assertRunReferences } from "./authority-stored-rows.js";
 
-type ClosureKey = DependencyKey | `watch:${string}`;
-type Dependents = (database: DatabaseSync, key: ClosureKey) => readonly StoredRow[];
-type WatchLinkTable = "assistant_messages" | "assistant_run_watches";
+type Dependents = (database: DatabaseSync, key: DependencyKey) => readonly StoredRow[];
 
 const RowsSchema = z.array(z.record(z.string(), z.unknown()));
 function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValue[]): readonly StoredRow[] {
@@ -43,7 +41,7 @@ function byRunReference(table: RunReferenceSource): Dependents {
  * The rows of `table` whose validator reads a row emitting `key`. Most validators read only their own row; the rest read rows
  * owned by the same run, a command's audit or a chat. The keys each row emits are generated SQL in the capture triggers.
  */
-function tableDependents(database: DatabaseSync, table: AuthorityTableName, key: ClosureKey): readonly StoredRow[] {
+function tableDependents(database: DatabaseSync, table: AuthorityTableName, key: DependencyKey): readonly StoredRow[] {
   switch (table) {
     case "command_audits": return [...byColumn(table, { command: "command_id" })(database, key), ...byRunReference(table)(database, key)];
     case "write_intents": return [...byColumn(table, { run: "run_id", intent: "id" })(database, key), ...byRunReference(table)(database, key)];
@@ -52,7 +50,7 @@ function tableDependents(database: DatabaseSync, table: AuthorityTableName, key:
     case "assistant_chain_steps": return byColumn(table, { chain: "chain_id", proposal: "proposal_id", "session-claim": "session_claim_id" })(database, key);
     case "assistant_messages": return byColumn(table, { watch: "id" })(database, key);
     case "assistant_run_watches": return byColumn(table, { conversation: "conversation_id", watch: "id" })(database, key);
-    case "run_results": case "run_receipts": case "timeline_events": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
+    case "run_results": case "run_receipts": case "run_evidence": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
     default: return [];
   }
 }
@@ -95,8 +93,8 @@ export function changeLogHighWater(database: DatabaseSync): number {
 }
 
 function authorityChangeClosure() {
-  return { keys: new Set<ClosureKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
-    payloads: new Set<string>(), watchLinkUpdates: new Set<WatchLinkTable>() };
+  return { keys: new Set<DependencyKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
+    payloads: new Set<string>() };
 }
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
@@ -106,10 +104,7 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   if (table === "workbook_payloads" && entry.op !== "delete") closure.payloads.add(String(rowKey[0]));
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
-  if (table === "assistant_messages" || table === "assistant_run_watches") {
-    closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
-    if (entry.op === "update") closure.watchLinkUpdates.add(table);
-  }
+  if (table === "assistant_messages" || table === "assistant_run_watches") closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
   if (entry.op !== "delete" && table !== RUN_REFERENCES_TABLE && validatedRowByRow(table)) {
     closure.rows.set(`${table}:${JSON.stringify(rowKey)}`, { table, rowKey });
   }
@@ -236,7 +231,7 @@ function validateAuthorityChangeClosure(database: DatabaseSync, closure: ReturnT
 
 function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>,
   singletonKeys: readonly DependencyKey[], search: "all" | "progress" | "none"): AuthorityChangeRoute {
-  const keys = new Set<ClosureKey>([...closure.keys, ...singletonKeys]);
+  const keys = new Set<DependencyKey>([...closure.keys, ...singletonKeys]);
   const searchReady = z.object({ search_state: z.string() }).parse(database.prepare("SELECT search_state FROM database_states WHERE id=1").get()).search_state === "ready";
   if (keys.has("profile") || (keys.has("search-publication") && searchReady)) {
     validateAuthorityStore(database, search);
@@ -270,20 +265,6 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
   }
   for (const key of keys) for (const table of AuthorityTableNameSchema.options) {
     if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
-  }
-  // An update carries the new row key only. Recheck the other side of the link for an old key that disappeared.
-  if (closure.watchLinkUpdates.has("assistant_messages")) {
-    for (const row of selectRows(database, `SELECT watch.* FROM assistant_run_watches watch
-      WHERE watch.message_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM assistant_messages message WHERE message.id=watch.message_id)`)) {
-      addUnit("assistant_run_watches", row);
-    }
-  }
-  if (closure.watchLinkUpdates.has("assistant_run_watches")) {
-    for (const row of selectRows(database, `SELECT message.* FROM assistant_messages message
-      WHERE json_extract(message.payload_json,'$.recording.kind')='run-watch'
-        AND NOT EXISTS (SELECT 1 FROM assistant_run_watches watch WHERE watch.id=message.id)`)) {
-      addUnit("assistant_messages", row);
-    }
   }
   for (const [table, rows] of units) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;

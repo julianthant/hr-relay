@@ -10,7 +10,8 @@ import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-pr
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../src/models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../src/models/dashboard/projection.js";
+import { notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../src/models/notifications/notifications.js";
 import { projectNotificationTrigger } from "../../../src/rules/notifications/notification-triggers.js";
 import { NotificationTargetSchema } from "../../../src/models/notifications/notification-target.js";
@@ -198,6 +199,14 @@ it("folds a failure repeated across runs into one item per workflow, person and 
     ["00000000-0000-4000-8000-0000000000b1", "Notification", 6, "3 hr ago", false]]);
   assert.deepEqual(foldRows(rows)[0].map(entry => entry.notificationId.slice(-2)), ["a2", "a4", "a3", "a1"]);
 });
+it("keeps failures of different unavailable workflows apart even when their labels and text match", () => {
+  const other = "00000000-0000-4000-8000-000000000555";
+  const failed = (n: string, run: string) => row("run-failed", { notificationId: n, title: "Run failed", summary: "UCPath could not be reached.",
+    context: { state: "available", subject: "Exact subject", workflow: UNAVAILABLE_WORKFLOW_LABEL }, link: { kind: "failure", runId: run, failureId } });
+  const rows = [failed("00000000-0000-4000-8000-0000000000c1", runId), failed("00000000-0000-4000-8000-0000000000c2", other)];
+  assert.deepEqual(foldRows(rows).map(group => group.map(entry => entry.notificationId.slice(-2))), [["c1"], ["c2"]]);
+});
+
 it("marks an item read through every unread row it stands for, across runs", async () => {
   const other = "00000000-0000-4000-8000-000000000555", newer = "00000000-0000-4000-8000-0000000000d2", older = "00000000-0000-4000-8000-0000000000d1", repeating = "00000000-0000-4000-8000-0000000000d3";
   const rows = [row("run-failed", { notificationId: older, title: "Run failed", occurredAt: "2026-08-03T16:00:00.000Z" }),

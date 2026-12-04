@@ -78,21 +78,6 @@ export type {
 export {
   ActionBar,
   ActionBarRow,
-  Panel,
-  PanelHeader,
-  PanelToolbar,
-  PanelBody,
-  PanelFooter,
-  Card,
-  CardHeader,
-  CardBody,
-  /** The bottom edge of a card. */
-  CardBase,
-  /** Cards read ACROSS rather than down — two identity candidates, a pair of compared readings.
- * `CardBase` pins the bottom edge only */
-  CompareGrid,
-  CompareCard,
-  CardFooter,
   SectionLabel,
   PageHeader,
   DsBodyScope,
@@ -123,6 +108,17 @@ export {
   useDsEnterTransition,
 } from "./primitives/primitives-layout.js";
 export type { DsBannerTone } from "./primitives/primitives-layout.js";
+
+export {
+  Panel,
+  PanelHeader,
+  PanelToolbar,
+  PanelBody,
+  PanelBase,
+  PanelFooter,
+  CompareGrid,
+  CompareCard,
+} from "./primitives/primitives-panel.js";
 
 export {
   Field,

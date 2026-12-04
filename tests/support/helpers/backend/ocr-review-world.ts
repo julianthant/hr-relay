@@ -1,4 +1,4 @@
-import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
+import { buildRunWorkbookSection, createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { ocrModule } from "../registered-workflows.js";
@@ -30,6 +30,7 @@ import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, defineWorkflowStore, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { submittedPage, READING_ID, READ_AT } from "../../fixtures/ocr/source-pages.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
+import { rerunAfterWorksheetChoice } from "./worksheet-choice-continuation.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
@@ -84,6 +85,8 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       onSpan?: (event: Parameters<SpanEmitter["emit"]>[0]) => void;
       onTransactionSettled?: (run: RunRecord) => void;
       adoptExisting?: boolean; ids?: { readonly uuid: () => string }; documentBytes?: Uint8Array;
+      rosterSheets?: "agreeing" | "conflicting" | "unusable-name";
+      rerunAfterRosterChoice?: boolean;
       onHarness?: (harness: Awaited<ReturnType<typeof world.executorHarness>>) => void;
       /** Extra library spreadsheets the Emergency Contact parent picks as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
       checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
@@ -157,11 +160,18 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       const { database, path, clock } = harness.authority;
       const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
       const runWorkbooks = createRunWorkbookService({ database, clock });
-      const roster = options.adoptExisting === true ? undefined : workbooks.create({ name: "OCR roster", themes: [], hasFormulas: false, sheets: [{
-        id: "people", name: "People", width: 2, hidden: [], headerRow: 1,
-        columnBindings: ["eid", "fullName"].map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
-        rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }],
-      }] });
+      const rosterSheet = (id: string, data: readonly (readonly [string, string | boolean])[]) => ({
+        id, name: id === "people" ? "People" : "Archive", width: 2, hidden: [], headerRow: 1,
+        columnBindings: ["eid", "fullName"].map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
+        rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }, ...data.map(([eid, name], index) => ({
+          id: `person-${index}`, cells: [{ value: eid }, { value: name }],
+        }))],
+      });
+      const roster = options.adoptExisting === true ? undefined : workbooks.create({ name: "OCR roster", themes: [], hasFormulas: false,
+        sheets: options.rosterSheets === undefined ? [rosterSheet("people", [])] : [
+          rosterSheet("people", [["10000001", options.rosterSheets === "unusable-name" ? true : "Example, Alex"]]),
+          rosterSheet("archive", [["10000001", options.rosterSheets === "agreeing" ? "Example, Alex" : "Example, Alexander"], ["10000002", "Example, Jamie"]]),
+        ] });
       if (roster !== undefined) {
         database.authority.workbooks.putType({ id: "ocr-roster", name: "OCR roster", keyFieldId: "eid", fields: ["eid", "fullName"], defaultWorkbookId: null });
         workbooks.operatorOperation(roster.libraryId, "set-roster-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: "ocr-roster", sharePoint: null } });
@@ -243,7 +253,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
             } }, ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } };
         };
         const result: Awaited<ReturnType<typeof canonical.execute>> = { run: database.authority.runs.get(parentRun.envelope.runId), outcomes: [] };
-        return { harness, database, path, clock, admission, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval,
+        return { harness, database, path, clock, admission, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval, worksheetContinuation: undefined,
           reading, corrected, pageBytes, command, root, resolve, stores, signerReads, pageReads, ocrCalls: () => ocrCalls, readResult: () => {
             const checkpoint = database.authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
               "read-result", run.envelope.attempt).at(-1); assert.ok(checkpoint);
@@ -287,18 +297,16 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         reading: options.extractWithOcr === false || options.ocrProviderAvailable !== undefined ? { kind: "subscription" }
           : { kind: "manual", actorId, assertions: readings.map(({ reading }) => ({ sourcePage: reading.input.sourcePage, extraction: reading.extraction })) } });
       assert.ok(roster);
-      const workbookReferences = options.retainedProducer === true || root.descriptor.workbookReference?.id !== "ocr-roster" ? undefined : [{ entry: 1, libraryId: roster.libraryId,
-              versionId: database.authority.workbooks.libraryState(roster.libraryId).selectedVersionId,
-              sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }, ...(options.checks ?? []).map(check => {
+      const workbookReferences = options.retainedProducer === true || root.descriptor.workbookReference?.id !== "ocr-roster" ? undefined : [...roster.workbook.sheets.map(({ id: sheetId }) => ({ entry: 1, libraryId: roster.libraryId,
+              sheetId, expectedVersion: workbooks.read(roster.libraryId).version })), ...(options.checks ?? []).map(check => {
                 const extra = workbooks.create({ name: check.name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: check.sheet, width: check.fields.length, hidden: [], headerRow: 1,
                   columnBindings: check.fields.map((fieldId, index) => ({ id: `check-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
                   rows: [{ id: "header", cells: check.fields.map(value => ({ value })) }, ...check.rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
-                return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, versionId: workbooks.libraryVersion(extra.libraryId).version.id,
-                  sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
+                return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
               })];
       const submission = coordinator === undefined ? request : EmergencyContactInputSchema.parse({ document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
         ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }), onbaseFiling: options.onbaseFiling ?? "file" });
-      const parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
+      let parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
         ...(workbookReferences === undefined ? {} : { workbookReferences }), ...options.startSteps });
       const signal = new AbortController().signal;
       const lookupAdmitted = () => database.authority.dependencies.groups(parentRun.envelope.runId)
@@ -333,6 +341,37 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         return { run: database.authority.runs.get(parentRun.envelope.runId), outcomes };
       };
       let result = options.holdPages === true ? await executeToPages() : options.pauseAtLookup === true ? await executeToLookup() : await canonical.execute(parentRun, signal);
+      let worksheetContinuation: ReturnType<typeof rerunAfterWorksheetChoice> | undefined;
+      if (options.rosterSheets === "conflicting" || options.rosterSheets === "unusable-name") {
+        const parked = result.run;
+        assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
+        assert.deepEqual(database.authority.runs.listChildren(parked.envelope.runId), []);
+        const choice = buildRunWorkbookSection(database.authority, parked).referenceChoices?.[0];
+        assert.ok(choice?.resolution.state === "available");
+        assert.deepEqual(choice.resolution.candidates.map(row => row.sheetId), ["people", "archive"]);
+        const row = choice.resolution.candidates.find(row => row.sheetId === "archive");
+        assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
+        const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "run-detail",
+          family: "run", type: "resolve-workbook-reference-row", target: choice.resolution.target,
+          payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } } as const;
+        assert.equal(canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: { ...command.payload, rowId: "person-1" } }).state, "rejected");
+        if (options.rosterSheets === "unusable-name") {
+          const unusable = choice.resolution.candidates.find(candidate => candidate.sheetId === "people");
+          assert.ok(unusable?.referenceDigest !== undefined && unusable.workbookVersion !== undefined);
+          const refused = canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: {
+            referenceDigest: unusable.referenceDigest, workbookVersion: unusable.workbookVersion, sheetId: unusable.sheetId, rowId: unusable.rowId,
+          } });
+          assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+          assert.match(refused.message, /name cells are invalid/u);
+        }
+        const applied = canonical.kernel.execute(command);
+        assert.equal(applied.state, "applied", JSON.stringify(applied));
+        if (options.rerunAfterRosterChoice === true) {
+          worksheetContinuation = rerunAfterWorksheetChoice({ database, clock, canonical }, root.descriptor, parked);
+          parentRun = worksheetContinuation.rerun;
+        }
+        result = await canonical.execute(parentRun, signal);
+      }
       if ((failedPage || failedSigner) && options.stopAfterPageFailure !== true && result.run?.lifecycle.state === "queued") {
         const continued = await canonical.execute(parentRun, new AbortController().signal);
         result = { ...continued, outcomes: [...result.outcomes, ...continued.outcomes] };
@@ -343,7 +382,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       if (actorId === "local-operator" && options.holdPages !== true) {
         const failures = result.outcomes.filter(outcome => outcome.state === "failed").map(outcome => {
           const failure = database.authority.failures.get(outcome.failureId); assert.ok(failure);
-          return { nodeId: failure.nodeId, taskId: failure.taskId, code: failure.code,
+          return { nodeId: failure.nodeId, taskId: failure.taskId, code: failure.code, summary: failure.summary,
             causes: failure.causeChain.map(cause => cause.code),
             frames: [...(failure.debug?.stack ?? "").matchAll(/(?:src|tests)\/[A-Za-z0-9_./-]+\.ts:\d+:\d+/gu)]
               .map(match => match[0]).slice(0, 8) };
@@ -386,7 +425,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
             snapshotId: commandId, sourceRunId: current.envelope.runId, revision: review.revision, digest: ocrSnapshotDigest(snapshot),
           } }, ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } };
       };
-      return { harness, database, path, clock, admission, workbookReferences, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval,
+      return { harness, database, path, clock, admission, workbookReferences, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval, worksheetContinuation,
         reading, corrected, pageBytes, command, root, resolve, stores, signerReads, pageReads, ocrCalls: () => ocrCalls, readResult: () => {
           const checkpoint = database.authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
             "read-result", run.envelope.attempt).at(-1); assert.ok(checkpoint);

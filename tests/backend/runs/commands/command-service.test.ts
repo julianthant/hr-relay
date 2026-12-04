@@ -40,22 +40,33 @@ it("routes admitted ordinary Settings commands to the worker and protected comma
   assert.deepEqual(await submitted, result);
 });
 
-for (const type of ["pause-all", "pause-all-and-quit"] as const) it(`${type} refreshes every acknowledged run before notifying quit`, async () => {
+it.each([
+  { type: "pause-all", refreshFails: false },
+  { type: "pause-all-and-quit", refreshFails: false },
+  { type: "pause-all-and-quit", refreshFails: true },
+] as const)("$type attempts each Queue refresh before handing off quit (refresh fails: $refreshFails)", async ({ type, refreshFails }) => {
   const commandId = "a1000000-0000-4000-8000-000000000001";
   const runIds = ["a1000000-0000-4000-8000-000000000002", "a1000000-0000-4000-8000-000000000003"];
   const request = CommandRequestSchema.parse({ commandId, family: "application", type, requestedBy: "local-operator",
     source: "dashboard", requestedAt: "2026-11-02T12:00:00.000Z", target: { runtimeGeneration: 1 },
     payload: { targets: runIds.map(runId => ({ runId, expectedVersion: 1 })), ...(type === "pause-all" ? {} : { confirmed: true }) } });
   const events: string[] = [];
+  const failures: unknown[] = [], queueError = new Error("first Queue refresh failed");
   const unexpected = () => { throw new Error("unexpected kernel route"); };
   const result = CommandResultSchema.parse({ state: "applied", commandId,
     affectedTargets: [{ family: "application", runtimeGeneration: 1 }] });
   const service = createDashboardCommandService({ kernel: { execute: () => result, assistantAvailability: unexpected,
     assistantManifest: unexpected, executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-    projection: { ingestAuthority: unexpected, refreshRun: runId => { events.push(runId); } },
+    projection: { ingestAuthority: unexpected, refreshRun: runId => {
+      events.push(runId);
+      if (refreshFails && runId === runIds[0]) throw queueError;
+    } },
+    reportProjectionFailure: error => { failures.push(error); },
     quitAccepted: () => { events.push("quit"); } });
   assert.deepEqual(await service.submit(request), result);
   assert.deepEqual(events, [...runIds, ...(type === "pause-all" ? [] : ["quit"])]);
+  assert.equal(failures.length, refreshFails ? 1 : 0);
+  if (refreshFails) assert.equal(failures[0], queueError);
 });
 
 const runId = "b1000000-0000-4000-8000-000000000001";

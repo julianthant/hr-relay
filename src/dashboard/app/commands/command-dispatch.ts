@@ -1,11 +1,12 @@
 import type { ParkedWriteDetailWire,RunDetailWire } from "../../../models/dashboard/run-detail.js";
-import { CommandRequestSchema } from "../../../rules/commands/commands.js";
+import { safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { DashboardClient } from "../../client/index.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { CommandRequest, CommandResult, BulkRunCommandOutcome, DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
+import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 /** Turning a SERVED action descriptor into the ONE command envelope (ref frontend-backend-integration
@@ -70,6 +71,7 @@ export interface CommandContext {
   readonly parkedWrite?: ParkedWriteDetailWire | undefined;
   readonly childRetry?: RunDetailWire["childRetry"];
   readonly batchMemberRetry?: QueueSurfaceWire;
+  readonly queueMemberRetry?: QueueSurfaceWire | undefined;
   readonly transactionId?: string | undefined;
   readonly workbookWrite?: RunWorkbookWritesWire["operations"][number];
   readonly workbookAnswer?: Extract<CommandRequest, { type: "resolve-workbook-row" }>["payload"];
@@ -156,7 +158,7 @@ export function composeCommandRequest(
           && candidate.referenceDigest === answer.referenceDigest && candidate.workbookVersion === answer.workbookVersion)) {
         return { state: "refused", reason: "The roster row choice changed. Reload before choosing." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "run", type: "resolve-workbook-reference-row", target: action.referenceTarget, payload: answer });
+      const parsed = safeParseCommand({ ...envelope, family: "run", type: "resolve-workbook-reference-row", target: action.referenceTarget, payload: answer });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The roster row choice is unavailable." };
     }
     case "resolve-workbook-row": {
@@ -167,10 +169,17 @@ export function composeCommandRequest(
         || !choice.candidates.some(candidate => candidate.sheetId === answer.sheetId && candidate.rowId === answer.rowId)) {
         return { state: "refused", reason: "The workbook row choice changed. Reload before choosing." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "run", type: "resolve-workbook-row", target: action.workbookTarget, payload: answer });
+      const parsed = safeParseCommand({ ...envelope, family: "run", type: "resolve-workbook-row", target: action.workbookTarget, payload: answer });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The workbook row choice is unavailable." };
     }
     case "retry": {
+      const member = context.queueMemberRetry;
+      if (context.source === "queue" && action.key === "retry-member" && member?.runId === target.runId
+        && member.status === "failed" && isQueueMember(member) && member.workflowUnavailable !== true
+        && member.rowRevision === target.expectedVersion && action.expectedVersion === target.expectedVersion
+        && member.actions.some(served => canonicalJsonStringify(served) === canonicalJsonStringify(action))) {
+        return { state: "ready", request: { ...envelope, family: "run", type: "retry", target: { runId: target.runId, expectedVersion: target.expectedVersion } } };
+      }
       if (context.source === "run-detail" && context.childRetry?.kind === "command" && context.childRetry.command === "retry"
         && context.childRetry.key === "retry-child" && action.expectedVersion === target.expectedVersion
         && canonicalJsonStringify(action) === canonicalJsonStringify(context.childRetry)) {
@@ -238,7 +247,7 @@ export function composeCommandRequest(
         || canonicalJsonStringify(served) !== canonicalJsonStringify(action)) {
         return { state: "refused", reason: "The held check target changed. Reload before checking." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "worker-browser", type: "check-parked-write", target: action.checkTarget });
+      const parsed = safeParseCommand({ ...envelope, family: "worker-browser", type: "check-parked-write", target: action.checkTarget });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The held check is unavailable." };
     }
     case "recheck-write":
@@ -254,7 +263,7 @@ export function composeCommandRequest(
         return { state: "refused", reason: "The parked write or its served action has changed. Reload before deciding." };
       }
       const { occurrenceKeyDigest, ...writeTarget } = write;
-      const parsed = CommandRequestSchema.safeParse({
+      const parsed = safeParseCommand({
         ...envelope, family: "run", type: action.command,
         target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
         payload: { occurrenceKeyDigest, ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },

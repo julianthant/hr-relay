@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { applyLaunchSeams } from "../../../scripts/bench/footprint-serve.js";
 import { classifyProcesses, dashboardDayUrl, footprintRepeatability, parseFootprints, roleChargeDrift, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
@@ -31,6 +33,29 @@ describe("footprint benchmark", () => {
       [16, "workflow Chromium (crash handler)", 14],
     ]);
     expect(rows.find(row => row.pid === 14)?.rssBytes).toBe(60 * 1024);
+  });
+
+  it("attributes the built backend's workers and finds no TypeScript loader", () => {
+    const rows = classifyProcesses(`
+    10   9  20 S node /repo/dist/footprint-bench/footprint-serve.js /tmp/copy
+    11  10  30 S node /repo/dist/backend/secure-env-bootstrap.js cli worker person-lookup --pool-index 0
+    12   9  40 S /Google Chrome for Testing --user-data-dir=/tmp/copy/dashboard
+    13  10  50 S node /repo/dist/backend/profile-settings-processes.js --x editor
+    14  10  60 S node /repo/dist/backend/backup-inspection-worker.js
+    `, 10, "/tmp/copy/dashboard", "/tmp/copy");
+    expect(rows.map(row => row.role)).toEqual(["dashboard backend", "workflow worker (person-lookup)", "dashboard Chromium (browser)",
+      "profile settings (editor)", "backup inspection"]);
+  });
+
+  it("applies each launch seam exactly once to the current source and leaves other modules alone", () => {
+    const source = (path: string) => new URL(`../../../${path}`, import.meta.url);
+    const patched = (path: string) => applyLaunchSeams("process.argv[2]", source(path).href, readFileSync(source(path), "utf8"));
+    expect(patched("src/backend/app/config/runtime-isolation.ts")).toContain("profile === runtimeProfile) return process.argv[2];");
+    const cli = patched("src/cli.ts");
+    expect(cli).toContain("shutdownBackup: backupRegisteredPeopleAtCleanShutdown");
+    expect(cli).not.toContain("detachedShutdownBackup");
+    expect(applyLaunchSeams("x", "file:///other.ts", "host ??= currentApplicationDataHostFacts();")).toBe("host ??= currentApplicationDataHostFacts();");
+    expect(() => applyLaunchSeams("x", source("src/cli.ts").href, "")).toThrow("footprint-launch-seam-changed");
   });
 
   it("refuses unknown descendants and ambiguous browser ownership", () => {

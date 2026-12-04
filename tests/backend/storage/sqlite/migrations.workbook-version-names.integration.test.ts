@@ -1,38 +1,47 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
+import { migrateWorkbookVersionNames } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 
-it("assigns the first free suffix to existing duplicate names while retaining snapshots and actions", () => {
+it("assigns the first free suffix to existing duplicate names while retaining snapshots and action receipts", () => {
   using database = new DatabaseSync(":memory:");
   const predecessorVersion = 47;
   for (const migration of SQLITE_MIGRATIONS.filter(migration => migration.version <= predecessorVersion)) {
     for (const statement of migration.statements) database.exec(statement);
   }
-  const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
   const libraryId = "roster", at = IsoInstantSchema.parse("2026-11-02T00:00:00.000Z");
-  repository.create({ libraryId, version: 1, createdAt: at, savedAt: at, workbook: { libraryId, name: "Roster.xlsx", themes: [],
-    hasFormulas: false, sheets: [{ id: "people", name: "People", hidden: [], width: 1, rows: [{ id: "header", cells: [{ value: "EID" }] }] }] } });
-  for (const [operationId, name] of [["first", "Reviewed"], ["second", "Before migration"], ["third", "Reviewed (2)"]]) {
-    repository.libraryAction(libraryId, { operationId, expectedRevision: repository.libraryState(libraryId).revision, expectedVersion: 1,
-      change: { kind: "create-version", name, from: { kind: "version", versionId: "original" }, useNow: operationId === "second" } }, at);
-  }
-  database.prepare("UPDATE workbook_library_state SET payload_json=json_set(payload_json,'$.versions[2].name',?) WHERE id=?").run("Reviewed", libraryId);
-  const before = repository.libraryState(libraryId);
-  const selected = repository.libraryVersion(libraryId);
-  const receipt = repository.libraryActionRecord(libraryId, "second");
-  expect(selected.version.name).toBe("Reviewed");
-  expect(receipt).toBeDefined();
+  const workbook = { libraryId, name: "Roster.xlsx", themes: [], hasFormulas: false,
+    sheets: [{ id: "people", name: "People", hidden: [], width: 1, rows: [{ id: "header", cells: [{ value: "EID" }] }] }] };
+  const record = { libraryId, version: 1, createdAt: at, savedAt: at, workbook };
+  const payload = payloadJson(database, record);
+  database.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES (?,1,?,?,?)").run(libraryId, at, at, payload);
+  database.prepare("INSERT INTO workbook_creations VALUES (?,?)").run(libraryId, payload);
+  const snapshotContent = { id: "snapshot", libraryId, workbook };
+  const snapshot = payloadJson(database, snapshotContent);
+  database.prepare("INSERT INTO workbook_library_snapshots VALUES (?,?,?)").run("snapshot", libraryId, snapshot);
+  const versions = ["Original", "Reviewed", "Reviewed", "Reviewed (2)"].map((name, index) => ({
+    id: String(index), snapshotId: "snapshot", name, version: 1, savedAt: at, source: "operator",
+  }));
+  const state = { libraryId, revision: 4, selectedVersionId: "2", pinned: false, tags: [], removed: false, origin: { kind: "local" }, versions };
+  database.prepare("INSERT INTO workbook_library_state(id,payload_json) VALUES (?,?)").run(libraryId, JSON.stringify(state));
+  const action = { operationId: "second", expectedRevision: 3, expectedVersion: 1,
+    change: { kind: "rename-version", versionId: "2", name: "Before migration" } };
+  const receipt = canonicalJsonStringify({ libraryId, action, at, result: { ...state,
+    versions: versions.map(version => version.id === "2" ? { ...version, name: "Before migration" } : version) } });
+  database.prepare("INSERT INTO workbook_library_actions VALUES (?,?,?,?,?)")
+    .run(JSON.stringify([libraryId, action.operationId]), libraryId, action.operationId, sha256Hex(canonicalJsonStringify(action)), receipt);
 
-  database.exec("BEGIN");
-  applyAuthorityMigrationsAfter(database, predecessorVersion, { now: at, captureFile: () => { throw new Error("no capture expected"); } });
-  database.exec("COMMIT");
+  migrateWorkbookVersionNames(database);
 
-  const updated = { ...selected.version, name: "Reviewed (3)" };
-  expect(repository.libraryState(libraryId)).toEqual({ ...before, versions: [before.versions[0], before.versions[1], updated, before.versions[3]] });
-  expect(repository.libraryVersion(libraryId)).toEqual({ ...selected, version: updated });
-  expect(repository.libraryActionRecord(libraryId, "second")).toEqual(receipt);
-  expect(validateWorkbookLibrary(database)).toBeGreaterThan(0);
+  const names = database.prepare(`SELECT json_extract(versions.value,'$.name') AS name FROM workbook_library_state,json_each(payload_json,'$.versions') versions`)
+    .all().map(row => row.name);
+  expect(names).toEqual(["Original", "Reviewed", "Reviewed (3)", "Reviewed (2)"]);
+  expect(database.prepare("SELECT payload_json FROM workbook_library_snapshots").get()?.payload_json).toBe(snapshot);
+  expect(database.prepare("SELECT payload_json FROM workbook_library_actions").get()?.payload_json).toBe(receipt);
+  expect(validateWorkbookLibrary(database, { version: 48 })).toBeGreaterThan(0);
 });

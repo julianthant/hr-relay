@@ -1,8 +1,9 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { createWorkbookLibraryService, type WorkbookLibraryRepository, type WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
-import { encodeEditableWorkbook } from '../../../src/models/dashboard/workbooks.js';
+import { encodeEditableWorkbook, encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
 import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-library-error.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
@@ -17,9 +18,9 @@ const workbook = () => ({ name: 'Roster.xlsx', themes: ['original theme'], hasFo
     rows: [{ id: 'header', cells: [{ value: 'Label' }, { value: 'Date' }] },
       { id: 'row', cells: [{ value: 'Original', numFmt: '@' }, { value: new Date(at) }] }] }] });
 
-function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository) {
+function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository, clock = manualClock(new Date(at))) {
   const database = new DatabaseSync(':memory:'); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
   let depth = 0;
   // Nested work runs in a savepoint, as authority writes do.
@@ -32,7 +33,7 @@ function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (re
     finally { depth--; }
   };
   const repository = wrap(createWorkbookLibraryRepository({ database, read: transaction, mutate: work => transaction(() => work().result) }));
-  return createWorkbookLibraryService({ repository, sync, clock: manualClock(new Date(at)) });
+  return createWorkbookLibraryService({ repository, sync, clock });
 }
 
 it('clones the selected current version exactly under a new name without copying its link or pin', async () => {
@@ -55,7 +56,7 @@ it('clones the selected current version exactly under a new name without copying
   });
   expect(service.read(id)).toEqual(source);
   expect(service.catalog().find(entry => entry.libraryId === id)).toEqual(before[0]);
-  expect(service.libraryVersion(clone.workbook.libraryId).workbook).toEqual(clone.workbook.workbook);
+  expect(encodeSavedWorkbook(service.read(clone.workbook.libraryId)).workbook).toEqual(clone.workbook.workbook);
 });
 
 it('refuses an existing clone name with a plain sentence and leaves both source and library unchanged', () => {
@@ -87,8 +88,7 @@ it('imports SharePoint once as one linked spreadsheet with a synced version and 
   const entry = service.catalog()[0];
   expect(entry).toMatchObject({ libraryId: imported.workbook.libraryId, name: 'Fall roster',
     metadata: { sharePoint: { url, verifiedAt: at } }, state: { pinned: false, tags: ['Fall', 'Payroll'], origin: { kind: 'local' } } });
-  expect(entry.state.versions.filter(version => version.source === 'sharepoint')).toHaveLength(1);
-  expect(service.libraryVersion(entry.libraryId).version.source).toBe('sharepoint');
+  expect(service.read(entry.libraryId).version).toBe(entry.version);
   expect(service.read(entry.libraryId).workbook.sheets[0].rows[1].cells.map(cell => cell.value)).toEqual(['Remote', 'Ready']);
   expect(service.read(entry.libraryId).version).toBe(imported.workbook.version);
 });
@@ -198,4 +198,62 @@ it('keeps the existing local import and its exact data while accepting optional 
   }
   expect(service.catalog().find(entry => entry.libraryId === local.workbook.libraryId)?.state.tags).toEqual([]);
   expect(service.catalog().find(entry => entry.libraryId === tagged.workbook.libraryId)?.state.tags).toEqual(['Fall']);
+});
+
+it.each(['import', 'clone'] as const)('rolls back a tagged %s when its tag write fails', kind => {
+  let failTags = true;
+  const service = fixture(unexpectedWorkbookSync, repository => ({ ...repository, libraryAction(...args) {
+    const receipt = repository.libraryAction(...args);
+    if (failTags && receipt.action.change.kind === 'set-tags') throw new WorkbookLibraryError('WORKBOOK_STORAGE_FAILED');
+    return receipt;
+  } }));
+  const source = service.create(workbook()), before = service.catalog(), tags = ['Fall', 'Payroll'];
+  const add = () => kind === 'clone' ? service.cloneWorkbook(source.libraryId, { name: 'Copy', tags })
+    : service.importWorkbook({ workbook: encodeEditableWorkbook({ ...workbook(), name: 'Copy' }), tags });
+
+  expect(add).toThrow(expect.objectContaining({ code: 'WORKBOOK_STORAGE_FAILED' }));
+  expect(service.catalog()).toEqual(before);
+  expect(service.list()).toEqual([source]);
+  failTags = false;
+  const imported = add();
+  expect(service.catalog()).toHaveLength(2);
+  expect(service.catalog().find(entry => entry.libraryId === imported.workbook.libraryId)?.state.tags).toEqual(tags);
+});
+
+it('commits a served Sync revision, action receipt and status together on retry', async () => {
+  let downloads = 0, statusWrites = 0;
+  const clock = manualClock(new Date(at));
+  const service = fixture({ async withDownload(command, use) {
+    downloads++;
+    const name = downloads === 1 ? 'Original' : 'Updated';
+    return use({ name: 'Roster.csv', bytes: new TextEncoder().encode(`Label\n${name}\n`).buffer },
+      { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } }, repository => ({ ...repository, recordSync(id, record) {
+    statusWrites++;
+    repository.recordSync(id, record);
+    if (statusWrites === 2) throw new WorkbookLibraryError('WORKBOOK_STORAGE_FAILED');
+  } }), clock);
+  const { workbook: created } = await service.importSharePoint({ source: 'sharepoint', url, name: 'Remote' }, signal());
+  const id = created.libraryId, before = service.read(id), catalog = service.catalog(), journal = service.journal(id);
+  const action = { operationId: 'retry-sync', expectedVersion: before.version, expectedRevision: catalog[0].state.revision, change: { kind: 'sync' } };
+  const sync = () => service.libraryAction(id, action, signal());
+  clock.advanceWall(1_000);
+
+  await expect(sync()).rejects.toMatchObject({ code: 'WORKBOOK_STORAGE_FAILED' });
+  expect(service.read(id)).toEqual(before);
+  expect(service.catalog()).toEqual(catalog);
+  expect(service.journal(id)).toEqual(journal);
+  expect(service.libraryActionRecord(id, action.operationId)).toBeUndefined();
+
+  const receipt = await sync();
+  expect(service.libraryActionRecord(id, action.operationId)).toEqual(receipt);
+  expect(service.read(id).version).toBe(before.version + 1);
+  expect(service.read(id).workbook.sheets[0].rows[1].cells[0].value).toBe('Updated');
+  expect(service.catalog()[0].sync).toMatchObject({ lastResult: 'ok', lastFinishedAt: clock.now().toISOString() });
+  expect(service.journal(id)).toHaveLength(journal.length + 1);
+  expect(await sync()).toEqual(receipt);
+  expect(service.read(id).version).toBe(before.version + 1);
+  expect(service.journal(id)).toHaveLength(journal.length + 1);
+  expect(downloads).toBe(3);
+  expect(statusWrites).toBe(3);
 });

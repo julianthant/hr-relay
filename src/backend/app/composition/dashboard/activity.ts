@@ -8,7 +8,7 @@ import { createTransactionHistory } from "../../../storage/sqlite/transaction-hi
 import type { Clock } from "../../../../rules/time/clock.js";
 import { FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { ActivityPopulationExportSchema, type ActivityPopulationSelection } from "../../../../models/dashboard/activity-population.js";
+import { ActivityPopulationExportSchema, type ActivityPopulationSelection } from "../../../../models/dashboard/activity.js";
 import type { queryActivitySummaries } from "../../../runs/queries/activity-summaries.js";
 import type { ActivityRouteDeps } from "../../../transports/http/routes/activity-types.js";
 import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";

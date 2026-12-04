@@ -41,6 +41,7 @@ const schemaPredecessorTests = [
   "tests/backend/storage/sqlite/migrations.ocr-extractions.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.ocr-search.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.storage-upgrade.integration.test.ts",
+  "tests/backend/storage/sqlite/offline-restore.integration.test.ts",
   "tests/backend/storage/sqlite/run-store-contracts.write-sequencer.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-migration.recovered-write.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
@@ -53,7 +54,7 @@ const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORA
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
 
-// Queue and Run Detail projection tests read run state through shared harnesses; rank them first so the shard limit keeps them.
+// Queue, Run Detail, stream and summary tests read run state through shared harnesses; rank them first so the shard limit keeps them.
 const runStateSources = new Set([
   "src/backend/runs/projections/run-queue-projection.ts",
   "src/backend/runs/projections/run-state-presentation.ts",
@@ -63,12 +64,23 @@ const runStateSources = new Set([
   "src/backend/storage/sqlite/timeline-repository.ts",
 ]);
 const runStateProjectionTests = [
+  "tests/backend/runs/projections/run-queue-projection.incremental-day.integration.test.ts",
   "tests/backend/runs/projections/run-queue-projection.served-queue-state.integration.test.ts",
   "tests/backend/runs/projections/run-queue-projection.the-queue-row-s-ordinal-class-links.integration.test.ts",
+  "tests/backend/runs/projections/run-queue-projection.touched-runs.integration.test.ts",
+  "tests/backend/runs/queries/activity-population.integration.test.ts",
   "tests/backend/runs/queries/ocr-record-members.integration.test.ts",
   "tests/backend/runs/queries/queue-summaries.integration.test.ts",
   "tests/backend/runs/queries/run-detail.checkpoint-read-bounds.integration.test.ts",
   "tests/backend/runs/queries/run-detail.run-queue-projection.integration.test.ts",
+  "tests/backend/transports/http/routes/queue.integration.test.ts",
+  "tests/backend/transports/http/routes/run-detail.integration.test.ts",
+  "tests/backend/transports/http/subscriptions/dashboard-stream.change-envelope.integration.test.ts",
+  "tests/backend/transports/http/subscriptions/dashboard-stream.lane-route.integration.test.ts",
+  "tests/backend/transports/http/subscriptions/dashboard-stream.lane-snapshot.integration.test.ts",
+  "tests/backend/transports/http/subscriptions/dashboard-stream.run-panel.integration.test.ts",
+  "tests/backend/transports/http/subscriptions/dashboard-stream.snapshot-replay-and-backpressure.integration.test.ts",
+  "tests/rules/runs/summary-derivation.activity-report.integration.test.ts",
 ];
 
 export type AffectedTestsPlan = {

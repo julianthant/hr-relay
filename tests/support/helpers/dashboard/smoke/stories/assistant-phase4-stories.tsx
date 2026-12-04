@@ -49,7 +49,7 @@ const PDF_BATCH = {
   list: scene("Ten PDFs with page counts and one confirmation", [say(bold("Start Emergency Contact")),
     list(...Array.from({ length: 10 }, (_, index) => [
       { kind: "value", value: `scan-${String(index + 1)}.pdf` }, plain(` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}`),
-    ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People (Reviewed)")),
+    ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People")),
     say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))]),
 };
 const PDF_REFUSED = {

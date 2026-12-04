@@ -7,10 +7,7 @@ import { createNominatimWorkerAdapter } from "../../processing/providers/nominat
 import { createNominatimGeocodeAdapter } from "../../processing/providers/geocode-adapters.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
-import { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
-import { createChatGptOcrAdapter, CHATGPT_OCR_MODEL } from "../../processing/providers/chatgpt-ocr-adapter.js";
-import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
+import { runtimeProfile } from "../config/runtime-isolation.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
@@ -20,7 +17,7 @@ import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type W
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
-import { importLocalDebugLog } from "../../storage/events/local-debug-log.js";
+import { importBootDiagnostics } from "./worker-boot-log-import.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
@@ -29,25 +26,26 @@ import type { RuntimePreflightRunnerFactory } from "../preflight/runtime-runners
 import { claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { createWorkerChildControls } from "../../runtime/workers/worker-browser-control.js";
-import { checkParkedWrite } from "../../runtime/writes/write-recovery.js";
+import { checkParkedWrite, requireParkedWriteCheckTarget } from "../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
 import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
+import { composeWorkerOcr, createWorkerOcrModeReader } from "./worker/ocr-access.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
-import { captureSelectedProfileStorage, createSlowOperationEvents, RuntimeCustodyUncertainError } from "./storage-compose.js";
+import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
+import { createSlowOperationEvents } from "./storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { assertProfileBrowserRoot } from "./profile-credential-inventory.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
-
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
-import { descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution } from "../../../workflow-kit/workflow.js";
-import { compileWorkflow, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
-import { childWorkflowModuleOf, DESCRIPTORS, SERVER_REGISTRY } from "../registries/workflow-registry.js";
+import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
 import type { WorkerBrowserSessionFactory, WorkerSessionManager } from "../../runtime/workers/worker-sessions.js";
@@ -59,21 +57,18 @@ import { systemIdFactory, type IdFactory } from "../../../rules/identity/identif
 import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { PositiveInt } from "../../../rules/identity/ids.js";
 import type { RunId, WorkerId, WorkflowId } from "../../../rules/identity/ids.js";
-import { assertNoMigratedEnvironmentKeys } from "../../../models/config/secrets.js";
-import { hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
+import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { createContentAddressedArtifactWriter } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture, createRunDiagnosticCapture } from "../../logs/diagnostics/run-diagnostic-capture.js";
 import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecretSource, readSettings, requireCurrentSettings } from "../../runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
-import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic } from "../../logs/debug-events.js";
+import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic, type DebugEventEmitter } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { taskStoreRegistry } from "../registries/task-registry.js";
 
 // Cadences are composition choices; the contracts constrain renewal and recovery ordering, not numeric defaults.
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
@@ -98,7 +93,7 @@ export function workerActivityOf(input: Readonly<{
   return standing === undefined || base.state !== "idle" ? base : { ...base, refusal: standing };
 }
 
-export function workerSessionDiagnostics(writer: ReturnType<typeof createDebugEventWriter>): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
+export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
   return (category, workerId, event) => {
     const emit = () => writer.emit({ category, ...event }, { kind: "worker", workerId });
     if (event.pinned) emit();
@@ -131,7 +126,7 @@ function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments 
   const [first, ...rest] = args;
   if (first === undefined) {
     throw new Error(
-      `the worker command needs a workflow id; registered: ${DESCRIPTORS.map(({ id }) => id).join(", ")}`,
+      `the worker command needs a workflow id; registered: ${workerDescriptors.map(({ id }) => id).join(", ")}`,
     );
   }
   const workflowId = WorkflowIdSchema.parse(first);
@@ -184,7 +179,7 @@ function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments 
 
 export function parseWorkerArguments(args: readonly string[]): WorkerCliArguments {
   const parsed = parseWorkerArgumentSyntax(args);
-  if (SERVER_REGISTRY[parsed.workflowId] === undefined) throw new Error(`workflow ${parsed.workflowId} is not registered`);
+  if (!workerDescriptors.some(({ id }) => id === parsed.workflowId)) throw new Error(`workflow ${parsed.workflowId} is not registered`);
   return parsed;
 }
 
@@ -195,11 +190,7 @@ export interface WorkerComposeInput {
   readonly isolation: RuntimeIsolation;
   /** Raw CLI args after `worker` — see `parseWorkerArguments`. */
   readonly args: readonly string[];
-  readonly executionRegistry?: Readonly<{
-    resolve(workflowId: string): WorkflowModule | undefined;
-    resolveChild?(parentId: string, workflowId: string): WorkflowModule | undefined;
-    stores: TaskStoreRegistry;
-  }>;
+  readonly executionRegistry?: WorkerExecutionRegistry;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;
   readonly ids?: IdFactory;
@@ -209,6 +200,7 @@ export interface WorkerComposeInput {
   readonly openDatabase?: (
     options: Readonly<{ path: string; busyTimeoutMs: number; migrationOwner: string }>,
     clock: Clock,
+    slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
   ) => AuthorityDatabase;
   /** Injects authority-close failure for cleanup checks. */
   readonly closeDatabase?: (database: AuthorityDatabase) => void;
@@ -261,64 +253,9 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   assertNoMigratedEnvironmentKeys(env);
   const { workflowId, poolIndex, drain, launch } = input.executionRegistry === undefined
     ? parseWorkerArguments(input.args) : parseWorkerArgumentSyntax(input.args);
-  const stores = input.executionRegistry?.stores ?? taskStoreRegistry;
-  const selectedRegistry = input.executionRegistry ?? {
-    resolve: (id: string) => SERVER_REGISTRY[id], resolveChild: childWorkflowModuleOf, stores,
-  };
-  const modules = new Map<string, WorkflowModule>();
-  const parents = new Map<string, Set<string>>();
-  const resolveModule = (id: string, parentId?: string): WorkflowModule | undefined => {
-    const module = parentId === undefined || selectedRegistry.resolveChild === undefined
-      ? selectedRegistry.resolve(id) : selectedRegistry.resolveChild(parentId, id);
-    const previous = modules.get(id);
-    if (module === undefined) {
-      if (previous !== undefined) throw new Error("worker-execution-registry-changed");
-      return undefined;
-    }
-    if (module.descriptor.id !== id || previous !== undefined && previous !== module
-      || module.stores.some(store => !stores.stores.includes(store))) throw new Error("worker-execution-registry-mismatch");
-    if (compileWorkflow(module.definition).descriptor !== module.descriptor) {
-      throw new Error("worker-execution-compiled-descriptor-mismatch");
-    }
-    for (const node of descriptorRuntimeNodes(module.descriptor)) {
-      const contracts = node.kind === "task" ? [node.uses] : node.kind === "transaction" ? [node.prepare.uses, node.commit.uses] : [];
-      const required = contracts.map(contract => contract.id);
-      if (node.kind === "transaction") required.push(node.commit.uses.writeSafety.idempotency.probe.taskId);
-      for (const taskId of required) {
-        if (module.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.contract.id === taskId).length !== 1) {
-          throw new Error("worker-execution-task-store-mismatch");
-        }
-      }
-    }
-    modules.set(id, module);
-    return module;
-  };
-  const module = resolveModule(workflowId);
-  if (module === undefined) throw new Error(`workflow ${workflowId} is not registered`);
-  const descriptor = module.descriptor;
-  const systems = new Set(workflowProjections(descriptor).systems);
-  const qualify = (producer: WorkflowModule, ancestry: readonly string[]): void => {
-    if (ancestry.length >= 16 || ancestry.includes(producer.descriptor.id)) throw new Error("delegation-definition-cycle-or-depth");
-    for (const node of descriptorRuntimeNodes(producer.descriptor)) {
-      if (node.kind !== "child-run") continue;
-      const target = resolveModule(node.target.id, producer.descriptor.id);
-      if (target === undefined || deriveSchemaHash(target.descriptor.input, "input") !== deriveSchemaHash(node.target.input, "input")
-        || workflowTerminalResultExecution(target.descriptor).schemaHash !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-target-descriptor-unavailable");
-      for (const system of workflowProjections(target.descriptor).systems) systems.add(system);
-      const admitted = parents.get(node.target.id) ?? new Set<string>();
-      admitted.add(producer.descriptor.id);
-      parents.set(node.target.id, admitted);
-      qualify(target, [...ancestry, producer.descriptor.id]);
-    }
-  };
-  qualify(module, []);
-  const resolveDescriptor = (id: string) => {
-    if (id === workflowId) return resolveModule(id)?.descriptor;
-    const admitted = parents.get(id);
-    if (admitted === undefined) return undefined;
-    for (const parentId of admitted) resolveModule(id, parentId);
-    return modules.get(id)?.descriptor;
-  };
+  if (input.lifetimeLock instanceof WorkerRuntimeLifetimeLock && launch === undefined) throw new Error("worker-launch-ipc-required");
+  const execution = createWorkerExecution(workflowId, input.executionRegistry);
+  const { descriptor, systems, resolveDescriptor } = execution;
   const machine = requireRuntimeAdmission(input.admission);
   if (machine.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   const selected = captureSelectedProfileStorage(machine);
@@ -331,9 +268,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const log = input.log ?? lineTaskLogger(write, clock);
   const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
-
-
-
   const hostFacts = hostConfigFacts(env);
   const stateRoot = dirname(selected.authorityPath);
   const authorityPath = selected.authorityPath;
@@ -359,6 +293,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const assertBrowserRoot = (root: string): void => { assertCurrent(); assertProfileBrowserRoot(admission, root); };
   const slowOperations = createSlowOperationEvents("worker", clock);
   let opened: AuthorityDatabase | undefined;
+  let channelFailure: unknown;
   const bound = (() => {
     try {
       assertCurrent();
@@ -366,10 +301,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       try {
         opened = (input.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
           undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
-          { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock);
+          { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock, slowOperations.hook);
       } catch (error) {
         appendEmergencyFault({ stateRoot, build, area: "worker-startup", reason: "database-unavailable",
-          code: "DATABASE_WRITER_UNAVAILABLE", error: error instanceof Error ? error : new Error("Database writer unavailable"), now: clock.now() });
+          code: "DATABASE_WRITER_UNAVAILABLE", now: clock.now() });
         throw error;
       }
       const database = opened;
@@ -385,7 +320,16 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           || launch !== undefined && slot.ordinal !== launch.ordinal) throw new Error("worker-slot-unavailable");
         return WorkerIdSchema.parse(slot.workerId);
       });
-      return { database, workerId };
+      const stopController = new AbortController();
+      const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
+        channelFailure = error;
+        // Stop admitting work while the current claim can still commit or park.
+        stopController.abort(error);
+      });
+      const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
+      const debugEvents = logChannel === undefined ? createDebugEventWriter({ repository: loggingRepository, clock, build }) : createDebugEventWriter({ enqueue: logChannel.appendRuntimeDebug, clock, build });
+      const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
+      return { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher };
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) {
         admission.retainSourceClosure(error); machine.retainSourceClosure(error);
@@ -399,31 +343,20 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       throw error;
     }
   })();
-  const { database, workerId } = bound;
+  const { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = bound;
   let runtimeError: unknown, closureFailure: unknown;
   const cleanupErrors: unknown[] = [];
   let runtimeReport: WorkerLoopReport | undefined;
   let bootRefusal: PreflightAdmissionRefusal | undefined;
   let setupRefusal: DuoSetupRefusal | DuoCredentialError | undefined;
   let resources: ReturnType<typeof createRunResourcesFactory> | undefined;
-  let ocrAccount: ReturnType<typeof createChatGptAccountService> | undefined;
+  let closeOcr: (() => Promise<void>) | undefined;
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
-  const stopController = new AbortController();
-  let channelFailure: unknown, announcedWorkerReady = false, receivedProcessSignal = false;
-  const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
-    channelFailure = error;
-    // Stop admitting work while the current claim can still commit or park.
-    stopController.abort(error);
-  });
-  const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
-  const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
-  const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build });
-  slowOperations.attach(debugEvents);
-
+  let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
-  importLocalDebugLog(stateRoot, database.authority.timelineEvents);
+  slowOperations.attach(debugEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
   const executionDescriptor = resolveDescriptor;
@@ -504,10 +437,17 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
 
-  ocrAccount = createChatGptAccountService({ admission, stateRoot, clock });
-  ocrAccount.setDebugEvents(debugEvents);
+  let readMode: ReturnType<typeof createWorkerOcrModeReader> | undefined;
+  const { adapter: ocr, close } = composeWorkerOcr({ profile: runtimeProfile, artifacts, clock, assertCurrent,
+    readMode: async signal => readMode?.(signal),
+    createSubscription: factory => {
+      const account = factory({ admission, stateRoot, clock });
+      account.setDebugEvents(debugEvents);
+      return account;
+    },
+  });
+  closeOcr = close;
   accountClosureProven = false;
-  const ocr = createChatGptOcrAdapter({ account: ocrAccount, artifacts, clock, model: CHATGPT_OCR_MODEL, assertCurrent });
   const workerNominatim = input.lifetimeLock instanceof RuntimeLifetimeLock ? undefined : createNominatimWorkerAdapter(clock);
   resources = createRunResourcesFactory({runReader:runRecordService,duo,ocr,nominatim:workerNominatim ?? createNominatimGeocodeAdapter({clock}),preflight:runtimePreflight,admission,database,authority:database.authority,artifacts,clock,ids,isolation:input.isolation,protectedSecrets,scheduler,environment:env,
     browserSessionsRequired: systems.size > 0,
@@ -594,6 +534,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         disconnect }, fail);
       const routed = router;
       workerNominatim?.attach(routed);
+      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(routed, (message, done) => { send(message, undefined, undefined, done); });
       const opened = createWorkerChildChannel({ send: message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); }, clock,
         handlers: createWorkerChildControls({
           sessions: () => { if (boundSessions === undefined) throw new WorkerControlRefusal("worker-sessions-unavailable"); return boundSessions; },
@@ -602,7 +543,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
             const owner = database.getMeta();
             if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
               || owner.installationId !== request.target.installationId || owner.profileId !== request.target.profileId) throw new WorkerControlRefusal("parked-check-profile-changed");
-            return await checkParkedWrite({ repositories: database.authority, descriptor: executionDescriptor(request.target.workflowId),
+            const target = executionDescriptor(request.target.workflowId);
+            const { run } = requireParkedWriteCheckTarget(database.authority, request.target, target);
+            const stores = await execution.prepareStores(run.envelope.workflow);
+            return await checkParkedWrite({ repositories: database.authority, descriptor: target,
               target: request.target, commandId: request.commandId, requestedBy: request.requestedBy, signal: stopController.signal, sessions,
               configureRun: run => { assertCurrent(); sessions.configureExecution(run.envelope.workflow, stores);
                 const resources = ownedResources.forRun(run); sessions.configureRunResources(resources); return resources; },
@@ -621,6 +565,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
               try { send(logMessage, undefined, undefined, error => { if (error !== null) fail(error); }); }
               catch (error) { fail(error); }
             });
+            importBootDiagnostics(stateRoot, logChannel, fail);
           } else if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
             logChannel?.receive(message);
           } else opened.receive(message);
@@ -636,11 +581,11 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         workflowId,
         workerId,
         descriptor,
-        stores,
+        stores: execution.initialStores,
         childRuns,
         resolveExecution: run => {
           const target = executionDescriptor(run.envelope.workflow);
-          return target === undefined ? undefined : { descriptor: target, stores };
+          return target === undefined ? undefined : { descriptor: target, stores: execution.storesForExecution(target.id) };
         },
         authority: database,
         lifecycle,
@@ -691,6 +636,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           prepareRun: async (run, signal) => {
             const target = executionDescriptor(run.envelope.workflow);
             if (target === undefined) throw new Error("worker-execution-descriptor-unavailable");
+            const stores = await execution.prepareStores(target.id);
             await sessions.parkForExecution(run.envelope.workflow, stores);
             sessions.configureExecution(run.envelope.workflow, stores);
             sessions.configureRunResources(ownedResources.forRun(run));
@@ -726,7 +672,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot }).config.daemon.idleRepollMs),
         artifacts,
         artifactProjector,
-        writeSequencerFor: (sessions, taskDeadlineMs) => createWriteSequencer({
+        writeSequencerFor: (sessions, taskDeadlineMs, stores) => createWriteSequencer({
           ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
           stores,
           authority: database,
@@ -761,16 +707,16 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         preflightRefusal: refusal });
     } else runtimeError = error;
     try {
-      if (refusal !== undefined) debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
+      if (refusal !== undefined) void debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
         code: refusal.code, ...(refusal.summary === undefined ? {} : { message: refusal.summary }), reason: "operation-refused" }, { kind: "worker", workerId });
-      else if (setupRefusal !== undefined) debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
+      else if (setupRefusal !== undefined) void debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
         code: setupRefusal.code, message: setupRefusal.message, reason: "setup-refused" }, { kind: "worker", workerId });
       else emitFaultWithCauses(debugEvents, undefined, error, { category: "worker", area: "worker-runtime", code: "WORKER_RUNTIME_FAILED",
         reason: hasUncertainBrowserLaunch(error) ? "browser-closure-unproved" : "worker-failed" }, { kind: "worker", workerId });
     } catch (loggingError) { cleanupErrors.push(loggingError); }
   } finally {
     try { await resources?.stop(); } catch (error) { cleanupErrors.push(error); }
-    try { if (ocrAccount !== undefined) await ocrAccount.close(); accountClosureProven = true; }
+    try { await closeOcr?.(); accountClosureProven = true; }
     catch (error) { cleanupErrors.push(error); }
     removeStopListeners?.();
   }

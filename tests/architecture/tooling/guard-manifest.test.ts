@@ -22,13 +22,14 @@ REBUILD_UNIT_TEST_EXCLUDE,
 REBUILD_UNIT_TEST_INCLUDE,
 nativeRunExcludes,
 } from "../../../vitest.config.js";
-import { REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
+import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
 auditFailLoudCatchDefaults,
 auditReviewedCatchDefaults,
 auditRebuildRatchetArm,
 rebuildRatchetFixture,
 REQUIRED_REBUILD_RATCHET_NAMES,
+LAYERING_RATCHET,
 } from "./helpers/ratchet-arms.js";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./helpers/reviewed-catch-defaults.js";
 
@@ -332,9 +333,7 @@ describe("reviewed architecture guard manifest", () => {
   });
 
   it("pins independently activated coverage exclusions and ratified floors", () => {
-    const digest = createHash("sha256")
-      .update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS))
-      .digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
     const patterns = REBUILD_COVERAGE_EXCLUSIONS.map(({ pattern }) => pattern);
     assert.equal(new Set(patterns).size, patterns.length, "coverage exclusions must be unique");
@@ -379,6 +378,9 @@ describe("reviewed architecture guard manifest", () => {
     assert.ok(REBUILD_COVERAGE_FLOORS.branches.phase2Global >= 50);
     assert.ok(REBUILD_COVERAGE_FLOORS.branches.phase2SafetyCritical >= 70);
 
+    const installationFiles = gitVisibleFiles(["src/backend/storage/admission/installation"]).filter((file) => file.endsWith(".ts"));
+    const firstInstallationFile = installationFiles[0];
+    assert.ok(firstInstallationFile);
     const movedCoreFiles = [
       "src/backend/runs/commands/command-application.ts",
       "src/backend/runs/commands/command-kernel.ts",
@@ -395,6 +397,7 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runs/commands/worker-pool-commands.ts",
       "src/backend/runs/commands/write-resolution-command.ts",
       "src/backend/runs/provenance/evidence-receipt.ts",
+      "src/backend/runs/provenance/receipt-persistence.ts",
       "src/backend/runs/lifecycle/failure-resolution.ts",
       "src/backend/processing/providers/provider-client.ts",
       "src/backend/runs/lifecycle/run-claim-admission.ts",
@@ -423,8 +426,18 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/workers/worker-loop.ts",
       "src/backend/runtime/workers/worker-sessions.ts",
       "src/**/*recovery*.ts",
-      "src/backend/runtime/writes/write-resolution-binding.ts",
-      "src/backend/runtime/writes/write-sequencer.ts",
+      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+        .map((file) => `src/backend/runtime/writes/${file}.ts`),
+      ...[
+        "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",
+        "transaction-preview", "transaction-probe", "transaction-task-steps", "write-commit", "write-failure",
+        "write-fence", "write-sequencer-ports", "write-settlement", "write-staging",
+      ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
+      ...[
+        "activity", "authority-fold", "background-poll", "day-builder", "day-cache", "day-reads", "logs", "publications",
+        "row-evidence", "row-pipeline", "row-reads", "rows", "types", "worker-authority", "worker-cards",
+      ].map((file) => `src/backend/runs/projections/run-queue-projection/projection-${file}.ts`),
+      ...installationFiles,
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);
@@ -432,6 +445,7 @@ describe("reviewed architecture guard manifest", () => {
       candidate[path] !== REBUILD_COVERAGE_FLOORS.safetyCritical);
     assert.deepEqual(missingFloors(thresholds), []);
     assert.deepEqual(missingFloors({ ...thresholds, [movedCoreFiles[0] ?? ""]: undefined }), [movedCoreFiles[0]]);
+    assert.deepEqual(missingFloors({ ...thresholds, [firstInstallationFile]: undefined }), [firstInstallationFile]);
   });
 
   it("executes every required rebuild ratchet arm and proves its violating fixture is caught", () => {
@@ -662,6 +676,68 @@ describe("reviewed architecture guard manifest", () => {
       rmSync(join(root, `src/${source}`));
       assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, [
         "stale layering ratchet: models/value.ts -> workflow-kit/task.ts",
+      ]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("refuses backend imports from workflows and the dashboard, and dashboard imports from the backend", () => {
+    const root = join(tmpdir(), `hrauto-layering-direction-${process.pid}-${Date.now()}`);
+    try {
+      writeFixture(root, "src/backend/app/boot.ts", "export const boot = true;\n");
+      writeFixture(root, "src/backend/storage/repository.ts", "export const repository = true;\n");
+      writeFixture(root, "src/dashboard/view.tsx", "export const view = true;\n");
+      writeFixture(root, "src/workflows/alpha/steps/read/step.ts", "export const step = true;\n");
+      writeFixture(root, "src/workflows/alpha/tasks/drive.ts", 'import { repository } from "../../../backend/storage/repository.js"; export const drive = repository;\n');
+      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, []);
+      writeFixture(root, "src/workflows/alpha/steps/read/step.ts", 'import { boot } from "../../../../backend/app/boot.js"; export const step = boot;\n');
+      writeFixture(root, "src/workflows/alpha/workflow.ts", 'import type { repository } from "../../backend/storage/repository.js"; export type Workflow = typeof repository;\n');
+      writeFixture(root, "src/dashboard/view.tsx", 'import { boot } from "../backend/app/boot.js"; export const view = boot;\n');
+      writeFixture(root, "src/backend/app/boot.ts", 'import { view } from "../../dashboard/view.js"; export const boot = view;\n');
+      writeFixture(root, "src/dashboard/lazy.tsx", 'export const lazy = () => import("../backend/storage/repository.js");\n');
+      writeFixture(root, "src/dashboard/typed.tsx", 'export type Typed = typeof import("../backend/storage/repository.js").repository;\n');
+      assert.deepEqual([...auditRebuildRatchetArm("control-layering", root, [["workflows/alpha/steps/read/step.ts", "backend/app/boot.ts"]]).violations].sort(), [
+        "backend/app/boot.ts: forbidden direction imports dashboard/view.tsx",
+        "dashboard/lazy.tsx: forbidden direction imports backend/storage/repository.ts",
+        "dashboard/typed.tsx: forbidden direction imports backend/storage/repository.ts",
+        "dashboard/view.tsx: forbidden direction imports backend/app/boot.ts",
+        "stale layering ratchet: workflows/alpha/steps/read/step.ts -> backend/app/boot.ts",
+        "workflows/alpha/steps/read/step.ts: forbidden direction imports backend/app/boot.ts",
+        "workflows/alpha/workflow.ts: forbidden direction imports backend/storage/repository.ts",
+      ]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("pins the layering exceptions, including the approved parent-to-child workflow delegations", () => {
+    assert.deepEqual(LAYERING_RATCHET, [
+      ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
+      ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
+      ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
+      ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
+      ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
+      ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
+    ]);
+  });
+
+  it("allows only listed cross-workflow delegation imports and rejects stale entries", () => {
+    const root = join(tmpdir(), `hrauto-workflow-delegation-${process.pid}-${Date.now()}`);
+    const delegation = [["workflows/parent/workflow.ts", "workflows/child/workflow.ts"]] as const;
+    try {
+      writeFixture(root, "src/workflows/child/workflow.ts", "export const child = true;\n");
+      writeFixture(root, "src/workflows/registry.ts", 'import { child } from "./child/workflow.js"; export const registry = [child];\n');
+      writeFixture(root, "src/workflows/parent/workflow.ts", 'import { child } from "../child/workflow.js"; export const parent = child;\n');
+      writeFixture(root, "src/workflows/parent/steps/run/step.ts", 'import { parent } from "../../workflow.js"; export const step = parent;\n');
+      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, []);
+      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, [
+        "workflows/parent/workflow.ts: cross-workflow import workflows/child/workflow.ts",
+      ]);
+      writeFixture(root, "src/workflows/parent/steps/run/step.ts", 'import type { child } from "../../../child/workflow.js"; export type Step = typeof child;\n');
+      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, [
+        "workflows/parent/steps/run/step.ts: cross-workflow import workflows/child/workflow.ts",
+      ]);
+      writeFixture(root, "src/workflows/parent/steps/run/step.ts", "export const step = true;\n");
+      writeFixture(root, "src/workflows/parent/workflow.ts", "export const parent = true;\n");
+      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, [
+        "stale layering ratchet: workflows/parent/workflow.ts -> workflows/child/workflow.ts",
       ]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

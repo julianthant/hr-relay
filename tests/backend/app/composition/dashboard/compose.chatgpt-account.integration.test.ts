@@ -7,7 +7,8 @@ import { startDashboardHttpServer } from "../../../../../src/backend/transports/
 import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { readFileSync } from "node:fs";
-import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { ChatGptSignInStartSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
@@ -30,7 +31,7 @@ for (const startupFailure of [false, true]) it(`drains a pending HTTP completion
     }, close: async () => { assert.equal(httpClosed, true); assert.equal(requestAborted, true); await actual.close(); accountClosed = true; } };
   });
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   const primary = new Error("synthetic post-listen failure");
   try {
@@ -74,7 +75,7 @@ for (const startupFailure of [false, true]) it(`drains a pending HTTP completion
     assert.equal(cancelled.code, "CHATGPT_AUTH_CANCELLED");
     assert.equal(networkReads, 0);
     assert.equal(factory.mock.calls[0]?.[0].stateRoot, profile.stateRoot);
-  } finally { factory.mockRestore(); await runtime.close(); await profile.close(); }
+  } finally { factory.mockRestore(); await runtime.logout.close(); await profile.close(); }
 });
 
 it("retains actual account, database and controller custody when cleanup refuses after the pending HTTP wait drains", async () => {
@@ -91,10 +92,10 @@ it("retains actual account, database and controller custody when cleanup refuses
     return { ...actualAccount, close: async () => { assert.equal(httpClosed, true); throw primary; } };
   });
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-profile-sign-in-refused");
-  const context = runtime.selectedContext(active.token);
+  const context = runtime.storage.selectedContext(active.token);
   const protectedPath = join(profile.stateRoot, "credentials", "protected.json"), protectedBefore = readFileSync(protectedPath);
   let retentionProved = false;
   try {

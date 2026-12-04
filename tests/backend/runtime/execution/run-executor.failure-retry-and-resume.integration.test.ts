@@ -1,9 +1,11 @@
 import { afterAll } from "vitest";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { WorkerControlRefusal } from "../../../../src/models/run/worker-control.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { directUcpathSearchFixtureTask, registryWithUcpathSearch, createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { DatabaseSync } from "node:sqlite";
@@ -25,8 +27,7 @@ const failingUcpath = () => sessionFactoryHarness({
   ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg: (): Promise<never> => Promise.reject(new Error(RAW_DIAGNOSTIC)) }),
   crm: () => healthyCrmDriver(),
 });
-const runDebugRecords = (database: { authority: { timelineEvents: { debugPage(query: object): readonly { scope: { kind: string }; workflow?: string; payload: { kind: string } }[] } } }) =>
-  database.authority.timelineEvents.debugPage({}).filter((record) => record.payload.kind === "debug" && record.scope.kind === "run");
+const runDebugRecords = (logs: ReturnType<typeof captureLogs>) => logs.debug().filter((record) => record.scope.kind === "run");
 
 describe("failure, retry, and resume", () => {
   it("keeps arbitrary task failure detail unstamped in authority and out of the admitted task span", async () => {
@@ -37,6 +38,7 @@ describe("failure, retry, and resume", () => {
     });
     const harness = await executorHarness({ sessions, stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
     const { database, clock } = harness.authority;
+    const logs = captureLogs(database);
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
 
     const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
@@ -53,7 +55,7 @@ describe("failure, retry, and resume", () => {
     assert.equal(run.lifecycle.errorSummary, failure.summary);
     assert.equal(run.lifecycle.diagnosticSafetyVersion, undefined);
 
-    const failedTaskSpan = harness.emitter.events().find((event) =>
+    const failedTaskSpan = logs.timeline().flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []).find((event) =>
       event.t === "span.ended" && event.kind === "task" && event.outcome === "failed");
     assert.ok(failedTaskSpan?.t === "span.ended" && failedTaskSpan.kind === "task");
     assert.equal(failedTaskSpan.diagnosticSafetyVersion, 1);
@@ -67,6 +69,7 @@ describe("failure, retry, and resume", () => {
   it("records one run-scoped failure debug event for an admitted task failure, free of diagnostic text", async () => {
     const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
     const { database, clock } = harness.authority;
+    const logs = captureLogs(database);
     const debugEvents = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
 
@@ -77,7 +80,7 @@ describe("failure, retry, and resume", () => {
     const failure = run.lifecycle.failureId === undefined ? undefined : database.authority.failures.get(run.lifecycle.failureId);
     assert.ok(failure);
 
-    const records = runDebugRecords(database);
+    const records = runDebugRecords(logs);
     assert.equal(records.length, 1);
     const [record] = records;
     assert.deepEqual(record?.scope, { kind: "run", runId: RUN_ID });
@@ -98,6 +101,7 @@ describe("failure, retry, and resume", () => {
   it("records no failure debug event when the failure admission is lost", async () => {
     const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
     const { database, clock } = harness.authority;
+    const logs = captureLogs(database);
     const debugEvents = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
     const lifecycle = { ...harness.deps.lifecycle, terminalize: (): ReturnType<typeof harness.deps.lifecycle.terminalize> => ({ state: "refused", refusal: { reason: "lost" } }) };
@@ -105,7 +109,30 @@ describe("failure, retry, and resume", () => {
     const outcome = await executeClaimedRun({ ...harness.deps, lifecycle, debugEvents }, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "abandoned");
     assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
-    assert.deepEqual(runDebugRecords(database), []);
+    assert.deepEqual(runDebugRecords(logs), []);
+  });
+
+  it("abandons on the owner refusal when discarding the failure bundle also faults", async () => {
+    const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
+    const { database, clock } = harness.authority;
+    const bundles = { persisted: 0, discarded: 0 };
+    const diagnostics: NonNullable<Parameters<typeof executeClaimedRun>[0]["diagnostics"]> = {
+      captureForFailure: async (context) => DiagnosticBundleSchema.parse({ bundleId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", runId: RUN_ID,
+        origin: { kind: "failure", failureId: context.failure.failureId }, createdAt: clock.now().toISOString(), contentDigest: "a".repeat(64),
+        configFingerprint: context.configFingerprint, descriptorFingerprint: context.descriptorFingerprint,
+        redaction: { fields: [], warnings: [] }, attachments: [], retention: { kind: "pinned", reason: "write-recovery" } }),
+      persist: (bundle) => { bundles.persisted += 1; return bundle; },
+      discard: () => { bundles.discarded += 1; throw new Error("synthetic bundle discard fault"); },
+    };
+    // Failure admission's owner check refuses, converted exactly as the run service converts it.
+    const lifecycle = { ...harness.deps.lifecycle, terminalize: (): never => { throw ownerLostRefusal(new WorkerControlRefusal("worker-execution-lost")); } };
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+
+    const outcome = await executeClaimedRun({ ...harness.deps, lifecycle, diagnostics }, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "abandoned");
+    assert.equal(outcome.state === "abandoned" ? outcome.reason : undefined, "run lifecycle lost");
+    assert.deepEqual(bundles, { persisted: 0, discarded: 1 });
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
   });
 
   it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle and reports a failure event %s fault", async (fault) => {
@@ -113,6 +140,7 @@ describe("failure, retry, and resume", () => {
     const logger = recordingLogger();
     const { database, clock } = harness.authority;
     const timeline = database.authority.timelineEvents;
+    const logs = captureLogs(database);
     const debugEvents = fault === "append"
       ? createDebugEventWriter({ repository: { ...timeline, append: (input: unknown) => {
         if ((input as { payload: { kind: string } }).payload.kind === "debug") throw new Error("debug-append-fault");
@@ -140,22 +168,23 @@ describe("failure, retry, and resume", () => {
     assert.equal(database.authority.failures.get(run.lifecycle.failureId)?.diagnosticBundleId, bundleId);
     assert.ok(database.authority.runResults.get(RUN_ID));
     assert.deepEqual(bundles, { persisted: 1, discarded: 0 });
-    assert.equal(runDebugRecords(database).length, fault === "append" ? 0 : 1);
+    assert.equal(runDebugRecords(logs).length, fault === "append" ? 0 : 1);
   });
 
   it("rolls back an ordinary checkpoint when its required timeline event cannot persist", async () => {
     const h = await executorHarness();
     const { database, clock, path } = h.authority;
+    const logs = captureLogs(database);
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
     const raw = new DatabaseSync(path);
     try {
-      raw.exec("CREATE TRIGGER injected_checkpoint_event BEFORE INSERT ON timeline_events WHEN json_extract(NEW.payload_json, '$.payload.kind') = 'checkpoint-recorded' BEGIN SELECT RAISE(ABORT, 'injected checkpoint event'); END");
+      raw.exec("CREATE TRIGGER injected_checkpoint_event BEFORE INSERT ON run_evidence WHEN json_extract(NEW.payload_json, '$.payload.kind') = 'checkpoint-recorded' BEGIN SELECT RAISE(ABORT, 'injected checkpoint event'); END");
       const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
       assert.equal(outcome.state, "failed");
       assert.equal(database.authority.runCheckpoints.latest(WORKFLOW_ID, claimed.run.envelope.itemId, "searching"), undefined);
       assert.equal(database.authority.timelineEvents.page({ runId: RUN_ID }).some((row) => row.payload.kind === "checkpoint-recorded"), false);
-      assert.equal(h.emitter.events().some((event) => event.t === "span.ended" && event.kind === "task"
-        && event.spanPath.includes("/searching#") && event.outcome === "done"), false);
+      assert.equal(logs.timeline().some(({ payload }) => payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task"
+        && payload.event.spanPath.includes("/searching#") && payload.event.outcome === "done"), false);
       assert.equal(h.emitter.events().filter((event) => event.t === "span.ended" && event.kind === "run"
         && event.outcome === "failed").length, 1);
     } finally { raw.close(); }
@@ -189,7 +218,7 @@ describe("failure, retry, and resume", () => {
     assert.match(failure.summary, /missing context "cross-verify"/);
   });
 
-  it("retains a protected canary EID in real executor observed-data emission", async () => {
+  it("redacts a protected canary EID in real executor observed-data emission", async () => {
     const harness = await executorHarness({ sessions: happySessionHarness() });
     const { database, clock } = harness.authority;
     const binding = { kind: "test-data-local" as const, inputPath: "emplId" as const,
@@ -200,8 +229,9 @@ describe("failure, retry, and resume", () => {
     const points = harness.emitter.events().flatMap((event) => event.t === "data.observed" ? event.points : []);
     const identifiers = points.flatMap((point) => point.values).filter(({ key }) => key.endsWith("emplId"));
     assert.ok(identifiers.length > 0);
-    assert.ok(identifiers.every((value) => value.state === "allowed" && value.value !== undefined));
-    assert.ok(identifiers.some((value) => value.state === "allowed" && value.value === "10873698"));
+    for (const { key, ...value } of identifiers) {
+      assert.deepEqual(value, { state: "redacted", classification: "direct-identifier", transform: "drop" }, key);
+    }
     assert.deepEqual(database.authority.runs.get(RUN_ID)?.input.parsed.protectedBindings, [binding]);
   });
 

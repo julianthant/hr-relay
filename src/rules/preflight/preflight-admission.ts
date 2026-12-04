@@ -46,6 +46,8 @@ export interface PreflightAdmission {
   read(scope: PreflightAdmissionScope): PreflightReport;
 }
 
+const SCOPE_CAPACITY = 256;
+
 /** Detector settlement happens outside transactions. Admission reads only exact, recent evidence. */
 export function createPreflightAdmission(input: Readonly<{
   clock: Clock;
@@ -76,7 +78,16 @@ export function createPreflightAdmission(input: Readonly<{
       const scopeKey = key(scope);
       let entry = entries.get(scopeKey);
       if (entry === undefined) {
-        if (entries.size >= 256) throw new PreflightAdmissionRefusal("unavailable", "Preflight scope capacity reached; restart the runtime.");
+        if (entries.size >= SCOPE_CAPACITY) {
+          const now = input.clock.monotonicMs();
+          for (const [cachedKey, cached] of entries) {
+            if (cached.pending === 0 && (cached.completedAt === undefined || now - cached.completedAt >= freshnessMs)) {
+              entries.delete(cachedKey);
+              break;
+            }
+          }
+          if (entries.size >= SCOPE_CAPACITY) throw new PreflightAdmissionRefusal("unavailable", "Preflight scope capacity reached. Try again after earlier checks finish or expire.");
+        }
         entry = { pending: 0, authority: createPreflightAuthority({ ...scope, runners: input.runners(scope), clock: input.clock, scheduler: input.scheduler }) };
         entries.set(scopeKey, entry);
       }

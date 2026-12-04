@@ -6,29 +6,28 @@ import { withMapping } from './sheets-v2-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
-type Held = { key: string; draft: string; document: EditableWorkbook; running?: Promise<ImportOutcome> };
+type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
 type Writes = { held?: Held; queue: Promise<unknown>; edits: number };
 const sessions = new WeakMap<Adapter, Writes>();
 const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0 }; sessions.set(adapter, writes); } return writes; };
 
-export type ImportOutcome = { state: 'added'; name: string; libraryId?: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
+export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
 
-/** An unconfirmed import is resumed by the same draft, never created again; it outlives the page, and callers during a save join it. Another draft never joins it. */
-export function importWorkbook(adapter: Adapter, draft: string, document: EditableWorkbook): Promise<ImportOutcome> {
+/** Retry the exact import request after a lost response, including after page navigation. */
+export function importWorkbook(adapter: Adapter, importId: string, document: EditableWorkbook, tags: readonly string[]): Promise<ImportOutcome> {
   const writes = writesOf(adapter);
-  if (writes.held && writes.held.draft !== draft) {
+  if (writes.held && writes.held.importId !== importId) {
     if (writes.held.running) return Promise.resolve({ state: 'pending', reason: 'Another spreadsheet is still being added.' });
     dropImport(adapter);
   }
-  const held = writes.held ??= { key: adapter.create(document), draft, document };
+  const held = writes.held ??= { importId, document, tags };
   if (held.running) return held.running;
-  const settle = (): void => { if (writes.held === held) writes.held = undefined; };
   const running = (async (): Promise<ImportOutcome> => {
-    const result = await adapter.save(held.key, held.document);
-    if (result.state === 'confirmed') { const libraryId = adapter.draft(held.key)?.opened?.libraryId; settle(); return { state: 'added', name: held.document.name, libraryId, rowsWithoutEid: spreadsheetRowsWithoutEid(held.document) }; }
-    if (result.state === 'uncertain') return { state: 'pending', reason: result.reason };
-    settle(); adapter.close(held.key);
-    return { state: 'failed', reason: result.reason };
+    const result = await adapter.importLocal(held.importId, held.document, held.tags);
+    if (result.state === 'uncertain') return { state: 'pending', reason: result.message };
+    writes.held = undefined;
+    if (result.state === 'confirmed') return { state: 'added', name: held.document.name, rowsWithoutEid: spreadsheetRowsWithoutEid(held.document) };
+    return { state: 'failed', reason: result.message };
   })().finally(() => { held.running = undefined; });
   held.running = running;
   return running;
@@ -37,7 +36,7 @@ export function importWorkbook(adapter: Adapter, draft: string, document: Editab
 export function dropImport(adapter: Adapter): void {
   const writes = sessions.get(adapter), held = writes?.held;
   if (!writes || !held || held.running) return;
-  writes.held = undefined; adapter.close(held.key); void adapter.refreshCatalog();
+  writes.held = undefined; void adapter.refreshCatalog();
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 

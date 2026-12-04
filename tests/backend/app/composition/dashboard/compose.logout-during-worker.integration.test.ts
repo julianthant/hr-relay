@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import * as profiles from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
 import { RunRecordService, requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -19,19 +20,20 @@ import { ManualScheduler } from "../../../../support/helpers/phase1f-executor-ha
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 
-vi.mock("../../../../../src/backend/app/composition/storage-compose.js", { spy: true });
+vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
 
 it("drains an owned claimed worker under its admitted epoch before public logout revokes it", async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), spawned = Promise.withResolvers<void>();
-  const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
-  let context: ReturnType<ReturnType<typeof actual>["selectedContext"]> | undefined;
+  const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
+  let context: ReturnType<ReturnType<typeof actual>["storage"]["selectedContext"]> | undefined;
   const factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
-    return { ...runtime, selectedContext(token) { context = runtime.selectedContext(token); return context; },
-      bindSupervisor(token, supervisor) { runtime.bindSupervisor(token, { snapshot: () => supervisor.snapshot(),
-        async stopAll(reason) { entered.resolve(); await release.promise; return supervisor.stopAll(reason); } }); } };
+    return { ...runtime,
+      storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; } },
+      activity: { ...runtime.activity, bindSupervisor(token, supervisor) { runtime.activity.bindSupervisor(token, { snapshot: () => supervisor.snapshot(),
+        async stopAll(reason) { entered.resolve(); await release.promise; return supervisor.stopAll(reason); } }); } } };
   });
   const scheduler = new ManualScheduler(clock, 0);
   let child: ScriptedWorkerChild | undefined;
@@ -54,6 +56,8 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     workerOwner = f.machine.admitProfile(profileId);
     worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" }, clock,
       undefined, undefined, undefined, createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }));
+    const logWriter = activeLogWriter(f.path); assert.ok(logWriter);
+    worker.bindLogPublisher(logWriter.publish);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: false }, credential)).json());
     const starting = post("commands", { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "run-start", family: "start", type: "start-run",
       target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }, credential);

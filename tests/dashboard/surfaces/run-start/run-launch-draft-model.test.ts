@@ -4,12 +4,13 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import {
   changeDryRun, changeFact, changeText, changeTypedValue, changeWorkflow, clearWorkbookRows, copyOmittedValue,
-  enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickReferenceVersion, pickWorksheet, removeReference,
+  enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickWorksheet, removeReference,
   restoreRerunDraft, selectWorkbookRows, selectedStepKeys, setLaunchField, toggleManual, toggleRow, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
 } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { initialRunDialogState, visibleRunDialog, type RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { sourceBadge, startRowsOf, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
+import { I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
 import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
 
 const OMIT_FORM = { fields: [{ key: "reason", label: "Reason", kind: "text" }, { key: "confirmed", label: "Confirmed", kind: "boolean" }] } as unknown as Extract<RunStartWorkflow["steps"][number]["control"], { state: "omittable" }>["form"];
@@ -56,22 +57,22 @@ const row = (key: string): StepRow => {
 };
 const used = (draft: LaunchDraft): LaunchDraft => ({ ...draft, text: "x", sourceInputUnchanged: true, priority: "bulk", dryRunRequested: true, browserMode: "headless",
   stepDrafts: { read: { reason: "r" } }, manualRows: ["kid"],
-  referenceSelections: { ref: { libraryId: "l", versionId: "v", sheetIds: ["s"] } }, referenceDrafts: { ref: { libraryId: "l", versionId: "v" } },
+  referenceSelections: { ref: { libraryId: "l", sheetIds: ["s"] } }, referenceDrafts: { ref: { libraryId: "l" } },
   selectedWorkbookRows: { source: "s", choices: [] }, launchFields: { fileToOnBase: "yes" },
   valueDrafts: { 0: { text: "t", copied: false } }, copiedOmissions: { 0: true } });
 
 describe("the launch request fingerprint", () => {
   const REST: LaunchRequestInputs = { draft: freshLaunchDraft(plain), rowIdentity: "row", customizeSteps: false, typedValues: {}, rerunSource: undefined,
     pdf: { draft: null, picks: {}, loading: false, error: null }, workbookRows: { state: "ready", fresh: true }, library: { loading: false, refreshing: false, error: "", compatibility: undefined },
-    spreadsheets: [], versionSources: { state: "ready", sources: [] }, checks: { pending: false, selections: [] }, request: "request" };
-  const sheet = { libraryId: "l", versionId: "v", sheetIds: ["s"] };
-  const source = { libraryId: "l", versionId: "v", sheetId: "s" };
+    spreadsheets: [], worksheetSources: [], checks: { pending: false, selections: [] }, request: "request" };
+  const sheet = { libraryId: "l", sheetIds: ["s"] };
+  const source = { libraryId: "l", version: 1, sheetId: "s" };
   /** One change per draft field and per input; a field added without one fails to typecheck here. */
   const DRAFT = {
     text: "x", typed: { workflowId: "plain", draft: { mode: "match" } }, sourceInputUnchanged: true, interruptedRerun: true,
     stepSelection: { workflowId: "plain", keys: ["read"] },
     stepDrafts: { read: { reason: "r" } }, manualRows: ["kid"], priority: "bulk", dryRunRequested: true, browserMode: "headless",
-    referenceSelections: { ref: sheet }, referenceDrafts: { ref: { libraryId: "l" } }, checkPicks: { l: { versionId: "v", sheetIds: ["s"] } },
+    referenceSelections: { ref: sheet }, referenceDrafts: { ref: { libraryId: "l" } }, checkPicks: { l: { sheetIds: ["s"] } },
     selectedWorkbookRows: { source: "s", choices: [] }, launchFields: { fileToOnBase: "yes" }, valueDrafts: { 0: { text: "t", copied: false } }, copiedOmissions: { 0: true },
   } satisfies Required<LaunchDraft>;
   const INPUTS = {
@@ -80,7 +81,7 @@ describe("the launch request fingerprint", () => {
     pdf: [{ ...REST.pdf, draft: { files: [], asOf: AT, reviewer: "r" } }, { ...REST.pdf, picks: { form: "w4" } }, { ...REST.pdf, loading: true }, { ...REST.pdf, error: "refused" }],
     workbookRows: [{ state: "loading", fresh: true }, { state: "ready", fresh: false }],
     library: [{ ...REST.library, loading: true }, { ...REST.library, refreshing: true }, { ...REST.library, error: "failed" }, { ...REST.library, compatibility: { libraries: [] } }],
-    spreadsheets: [[["l", 1, 1]], [["l", 2, 1]], [["l", 1, 2]]], versionSources: [{ state: "loading", sources: [] }, { state: "ready", sources: [source] }],
+    spreadsheets: [[["l", 1, 1]], [["l", 2, 1]], [["l", 1, 2]]], worksheetSources: [[source]],
     checks: [{ pending: true, selections: [] }, { pending: false, selections: [source] }], request: ["other"],
   } satisfies { [K in keyof LaunchRequestInputs]: readonly LaunchRequestInputs[K][] };
 
@@ -102,7 +103,7 @@ describe("the launch request fingerprint", () => {
 
   it("names the spreadsheets of every pick: a worksheet, a half-made reference and a check", () => {
     const catalog = ["a", "b", "c", "d"].map((libraryId, index) => ({ libraryId, version: index, state: { revision: index + 10 } }));
-    const draft = { ...freshLaunchDraft(plain), referenceSelections: { ref: { ...sheet, libraryId: "a" } }, referenceDrafts: { ref: { libraryId: "b" } }, checkPicks: { c: { versionId: "v", sheetIds: [] } } };
+    const draft = { ...freshLaunchDraft(plain), referenceSelections: { ref: { ...sheet, libraryId: "a" } }, referenceDrafts: { ref: { libraryId: "b" } }, checkPicks: { c: { sheetIds: [] } } };
     assert.deepEqual(namedSpreadsheets(draft, catalog), [["a", 0, 10], ["b", 1, 11], ["c", 2, 12]]);
   });
 });
@@ -132,7 +133,7 @@ describe("workflow change", () => {
     assert.deepEqual([next.priority, next.dryRunRequested, next.browserMode], [undefined, false, "headed"]);
     assert.deepEqual([next.stepDrafts, next.manualRows, next.referenceSelections, next.selectedWorkbookRows, next.launchFields, next.stepSelection],
       [{}, [], {}, undefined, {}, undefined]);
-    assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l", versionId: "v" } });
+    assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l" } });
     assert.deepEqual([next.valueDrafts, next.copiedOmissions], [{ 0: { text: "t", copied: false } }, { 0: true }]);
     assert.equal(next.typed.workflowId, "other");
   });
@@ -261,18 +262,11 @@ describe("input", () => {
 });
 
 describe("reference spreadsheet", () => {
-  const sheet = { libraryId: "l", versionId: "v", sheetIds: ["s"] };
+  const sheet = { libraryId: "l", sheetIds: ["s"] };
   it("a library pick sets the draft and clears the worksheet selection", () => {
-    const next = pickReference({ ...freshLaunchDraft(plain), referenceSelections: { ref: sheet, keep: sheet } }, "ref", "l2", "v2");
-    assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l2", versionId: "v2" } });
+    const next = pickReference({ ...freshLaunchDraft(plain), referenceSelections: { ref: sheet, keep: sheet } }, "ref", "l2");
+    assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l2" } });
     assert.deepEqual(next.referenceSelections, { keep: sheet });
-  });
-  it("a version pick needs a library pick first", () => {
-    const start = freshLaunchDraft(plain);
-    assert.equal(pickReferenceVersion(start, "ref", "v3"), start);
-    const picked = pickReference(start, "ref", "l", undefined);
-    assert.deepEqual(pickReferenceVersion({ ...picked, referenceSelections: { ref: sheet } }, "ref", "v3").referenceDrafts, { ref: { libraryId: "l", versionId: "v3" } });
-    assert.deepEqual(pickReferenceVersion({ ...picked, referenceSelections: { ref: sheet } }, "ref", "v3").referenceSelections, {});
   });
   it("a worksheet pick records the sheet", () => {
     assert.deepEqual(pickWorksheet(freshLaunchDraft(plain), "ref", sheet).referenceSelections, { ref: sheet });
@@ -359,23 +353,26 @@ describe("rerun restore", () => {
   });
   it("keeps the source's mode, priority, browser and spreadsheets, and nothing of the draft before it", () => {
     const reading: RunStartWorkflow = { ...plain, workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys", writableFields: [] }, workbookCheck: { id: "check", keyFieldId: "eid" } };
-    const pick = (typeId: string, libraryId: string, sheetId: string) => ({ typeId, libraryId, versionId: "v1", sheetId });
+    const pick = (typeId: string, libraryId: string, sheetId: string) => ({ typeId, libraryId, sheetId });
     const source = RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, dryRun: true, priority: "bulk", browserMode: "headless" },
       spreadsheets: [pick("roster", "people", "a"), pick("check", "extra", "b"), pick("check", "extra", "c")] });
     const next = restoreRerunDraft(source, reading);
     assert.deepEqual([next.dryRunRequested, next.priority, next.browserMode], [true, "bulk", "headless"]);
-    assert.deepEqual(next.referenceSelections, { roster: { libraryId: "people", versionId: "v1", sheetIds: ["a"] } });
-    assert.deepEqual(next.referenceDrafts, { roster: { libraryId: "people", versionId: "v1" } });
-    assert.deepEqual(next.checkPicks, { extra: { versionId: "v1", sheetIds: ["b", "c"] } });
+    assert.deepEqual(next.referenceSelections, { roster: { libraryId: "people", sheetIds: ["a"] } });
+    assert.deepEqual(next.referenceDrafts, { roster: { libraryId: "people" } });
+    assert.deepEqual(next.checkPicks, { extra: { sheetIds: ["b", "c"] } });
     const live = restoreRerunDraft(snapshot, reading);
     assert.deepEqual([live.dryRunRequested, live.referenceSelections, live.checkPicks], [false, {}, {}]);
   });
-  it("picks a source's several reference worksheets again only where the workflow reads them all", () => {
-    const reading = (writableFields: string[]): RunStartWorkflow => ({ ...plain, workbookReference: { id: "onboarding-roster", keyFieldId: "email", mode: "keys", writableFields } });
-    const pick = (sheetId: string) => ({ typeId: "onboarding-roster", libraryId: "people", versionId: "v1", sheetId });
+  it.each([
+    { id: "onboarding-roster", keyFieldId: "email", mode: "keys", writableFields: ["eid"] },
+    { id: I9_CHECK_REFERENCE.typeId, keyFieldId: "eid", mode: "keys", writableFields: [] },
+    { id: "ocr-roster", keyFieldId: "eid", mode: "all", writableFields: [] },
+  ] as const)("picks both of the source's worksheets for $id", workbookReference => {
+    const reading: RunStartWorkflow = { ...plain, workbookReference };
+    const pick = (sheetId: string) => ({ typeId: workbookReference.id, libraryId: "people", sheetId });
     const source = RerunValuesSnapshotSchema.parse({ ...snapshot, spreadsheets: [pick("a"), pick("b")] });
-    assert.deepEqual(restoreRerunDraft(source, reading([])).referenceSelections, { "onboarding-roster": { libraryId: "people", versionId: "v1", sheetIds: ["a", "b"] } });
-    assert.deepEqual(restoreRerunDraft(source, reading(["roster.notes"])).referenceSelections, {});
+    assert.deepEqual(restoreRerunDraft(source, reading).referenceSelections, { [workbookReference.id]: { libraryId: "people", sheetIds: ["a", "b"] } });
   });
   it("refuses a source whose browser mode nobody recorded instead of taking the last draft's", () => {
     const { browserMode: _browserMode, ...source } = snapshot.source;

@@ -22,7 +22,9 @@ import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
 import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
-import { validateWorkbookLibrary, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION } from "./workbook-library-repository.js";
+import { PredecessorAssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { validateWorkbookLibrary } from "./workbook-library-repository.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -35,7 +37,7 @@ import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainStepOwners } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
 import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
-import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
+import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type MigrationTableName, type RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
@@ -273,10 +275,11 @@ function commandGroupLinkViolations(database: DatabaseSync, scope?: Readonly<{ c
     ? [] : ["command-group child linkage mismatch"]);
 }
 
-export function nativeTableKey(table: AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number] | typeof RETIRED_ASSISTANT_GRANT_TABLE, database: DatabaseSync): string {
+export function nativeTableKey(table: MigrationTableName, database: DatabaseSync): string {
   if (table === "run_results" && readIntPragma(database, "user_version") < 20) return "run_id";
-  if (table === "workbook_library_history" && readIntPragma(database, "user_version") < 13) return "workbook_id,version,payload_json";
+  if (table === "workbook_library_history") return readIntPragma(database, "user_version") < 13 ? "workbook_id,version,payload_json" : currentRowKey(table).join(",");
   if (table === "worker_controls") return "command_id";
+  if (table === "timeline_events" || table === "debug_events") return "cursor";
   const current = AuthorityTableNameSchema.safeParse(table);
   return current.success ? currentRowKey(current.data).join(",") : "id";
 }
@@ -302,7 +305,9 @@ export function storedRowContext(database: DatabaseSync, expectedSchemaVersion: 
 }
 
 /** Tables validated as a whole family (workbooks) or by a conversion (retired and custody-dropped tables), never row by row. */
-export function validatedRowByRow(table: AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number] | typeof RETIRED_ASSISTANT_GRANT_TABLE): table is AuthorityTableName {
+type RowValidatedTable = AuthorityTableName | typeof RETIRED_STATE_LOG_TABLES[number];
+
+export function validatedRowByRow(table: MigrationTableName): table is RowValidatedTable {
   return !(table.startsWith("workbook_") || table === "explorer_overrides" || table === RETIRED_ASSISTANT_GRANT_TABLE || isWorkerCustodyDroppedTable(table));
 }
 
@@ -343,14 +348,12 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
   });
 }
 
-/** The library, the assistant preference and settings are each validated as one family; returns the library rows validated. */
 /** `payloadDigests` limits the workbook payload check to those rows; omitted, every payload is checked. */
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
   payloadDigests?: ReadonlySet<string>): number {
   const { database, expectedSchemaVersion, convertPreferences } = context;
   let validated = 0;
-  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, expectedSchemaVersion >= 13, expectedSchemaVersion >= 18,
-    expectedSchemaVersion >= WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION.version, expectedSchemaVersion >= WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version, expectedSchemaVersion >= WORKBOOK_PAYLOAD_MIGRATION.version, payloadDigests);
+  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, payloadDigests });
   // Below schema 27 the stored effort is converted only by the upgrade; the upgraded copy is inspected again at the current version.
   if (families.has("assistant-preference") && expectedSchemaVersion >= ASSISTANT_EFFORT_SCALE_VERSION) createAssistantModelPreferenceRepository({ database, read: work => work(), mutate: () => { throw new Error("assistant-preference-readonly"); } }).get();
   if (families.has("settings")) try{readAppSettings(database, convertPreferences);}catch(error){throw new Error(`authority table settings failed native record validation: ${errorMessage(error)}`,{cause:error});}
@@ -358,7 +361,7 @@ export function validateAuthorityFamilies(context: StoredRowContext, workbookPay
 }
 
 /** Validates one stored row exactly as the whole-store check does. */
-export function validateStoredRow(context: StoredRowContext, table: AuthorityTableName, raw: Record<string, unknown>): void {
+export function validateStoredRow(context: StoredRowContext, table: RowValidatedTable, raw: Record<string, unknown>): void {
   const { database, read, expectedSchemaVersion, predecessorCustody, convertPreferences } = context;
       try {
         if (table === "database_states") {
@@ -404,7 +407,8 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
         }
         else if (table === "assistant_proposal_rows") AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
         else if (table === "assistant_applied_edits") {
-          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
+          const schema = expectedSchemaVersion >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION ? AUTHORITY_RECORD_SCHEMA_REGISTRY[table] : PredecessorAssistantAppliedEditRowSchema;
+          const row = schema.parse(raw);
           if (row.payload_json.turn.profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-edit-profile-mismatch");
         }
         else if (table === "assistant_session_claims") {
@@ -442,6 +446,7 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
+        else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "artifacts") {
           const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
           if (kind === "imported") importedArtifactFromRow(raw);

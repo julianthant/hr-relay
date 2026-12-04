@@ -1,3 +1,5 @@
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +11,7 @@ import { AuthorityDatabase, inspectAuthorityBackupReadOnly } from "../../../supp
 import { WorkbookLibraryError } from "../../../../src/backend/workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { bindOcrRoster } from "../../../../src/models/workflows/ocr/roster.js";
+import { bindOcrRoster } from "../../../../src/rules/spreadsheets/ocr-roster.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { encodeSavedWorkbook, RunWorkbookAllRowsReferenceSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
@@ -45,15 +47,15 @@ it("captures all roster data rows at the selected version and leaves keyed-empty
     service.operatorOperation(first.libraryId, "set-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: "ocr-roster", sharePoint: null } });
     const request = { mode: "all" as const, typeId: "ocr-roster", libraryId: first.libraryId, expectedVersion: 2,
       fields: ["eid", "fullName"] };
-    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request, snapshot: repository.snapshot(request) });
-    const captured = bindOcrRoster({ schemaHash: deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"), value: reference }, clock.now().toISOString());
-    assert.deepEqual(captured.rows.map(row => row.eid), ["10000001", "10000001", null]);
+    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request: { ...request, sheetId: "people" }, snapshot: service.snapshot({ ...request, kind: "selected-source", sheetId: "people", keys: [], keyFieldId: "eid", writableFields: [] }) });
+    const { roster: captured } = bindOcrRoster([{ schemaHash: deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"), value: reference }], clock.now().toISOString());
+    assert.deepEqual(captured.rows.map(row => row.eid), ["10000001", null]);
     assert.deepEqual(reference.snapshot.rows.map(row => row.matches[0].rowId), ["one", "two", "missing"]);
-    assert.deepEqual(repository.snapshot({ typeId: "ocr-roster", libraryId: first.libraryId, keys: [], fields: ["eid", "fullName"] }).rows, []);
+    assert.deepEqual(service.snapshot({ kind: "selected-source", mode: "keys", sheetId: "people", expectedVersion: 2, keyFieldId: "eid", writableFields: [], typeId: "ocr-roster", libraryId: first.libraryId, keys: [], fields: ["eid", "fullName"] }).rows, []);
     const current = service.read(first.libraryId);
     const changed = structuredClone(current.workbook); changed.sheets[0].rows[1].cells[1].value = "Example, Changed";
     service.save(first.libraryId, 2, changed);
-    assert.throws(() => repository.snapshot(request), { code: "WORKBOOK_VERSION_CONFLICT" });
+    assert.throws(() => service.snapshot({ ...request, kind: "selected-source", sheetId: "people", keys: [], keyFieldId: "eid", writableFields: [] }), { code: "WORKBOOK_VERSION_CONFLICT" });
     assert.equal(captured.rows[0].name, "Example, Avery");
     assert.equal(captured.workbookVersion, 2);
   } finally { database.close(); }
@@ -74,7 +76,6 @@ it("accounts separately for durable admission and atomic master settlement, pers
     const fingerprint = inspectAuthorityBackupReadOnly(f.path).authorityContentFingerprint;
     database.close(); database = f.open();
     assert.deepEqual(service().read(first.libraryId), second);
-    assert.deepEqual(service().history(first.libraryId), []);
     assert.deepEqual(database.inspectSchema(), inspection);
     assert.equal(inspectAuthorityBackupReadOnly(f.path).authorityContentFingerprint, fingerprint);
     assert.throws(() => database.withAuthorityTransaction(() => {
@@ -82,7 +83,6 @@ it("accounts separately for durable admission and atomic master settlement, pers
       throw new Error("rollback-workbook");
     }), /rollback-workbook/u);
     assert.equal(database.getMeta().authorityGeneration, 5);
-    assert.deepEqual(service().history(first.libraryId), []);
   } finally { database.close(); }
 });
 
@@ -108,7 +108,7 @@ it.each(["head", "creation-value", "creation-missing"])("refuses corrupt workboo
     && error.cause.code === "WORKBOOK_STORAGE_CORRUPT");
 });
 
-it("refuses a snapshot that names another library's valid workbook payload", async () => {
+it("refuses current content that names another library's valid workbook payload", async () => {
   const f = await fixture(), database = f.open();
   const service = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: database.authority.workbooks, clock });
   const first = service.create(workbook), second = service.create({ ...workbook, name: "Another.xlsx" });
@@ -116,12 +116,9 @@ it("refuses a snapshot that names another library's valid workbook payload", asy
   const raw = new DatabaseSync(f.path);
   try {
     const { payload_json } = raw.prepare("SELECT payload_json FROM workbook_library WHERE id=?").get(second.libraryId) ?? {};
-    const { sql } = raw.prepare("SELECT sql FROM sqlite_master WHERE name='workbook_library_snapshots_update'").get() ?? {};
-    if (typeof payload_json !== "string" || typeof sql !== "string") throw new Error("workbook corruption fixture is incomplete");
-    raw.exec("DROP TRIGGER workbook_library_snapshots_update");
-    assert.equal(raw.prepare(`UPDATE workbook_library_snapshots SET payload_json=json_set(payload_json,
-      '$.workbookDigest', json_extract(?, '$.workbookDigest')) WHERE workbook_id=?`).run(payload_json, first.libraryId).changes, 1);
-    raw.exec(sql);
+      if (typeof payload_json !== "string") throw new Error("workbook corruption fixture is incomplete");
+    assert.equal(raw.prepare(`UPDATE workbook_library SET payload_json=json_set(payload_json,
+      '$.workbookDigest', json_extract(?, '$.workbookDigest')) WHERE id=?`).run(payload_json, first.libraryId).changes, 1);
   } finally { raw.close(); }
   assert.throws(f.open, error => error instanceof Error && error.cause instanceof WorkbookLibraryError
     && error.cause.code === "WORKBOOK_STORAGE_CORRUPT");
@@ -154,7 +151,7 @@ it('accounts for workflow selections once, rolls them back atomically and valida
   assert.throws(f.open, /workflow_workbook_selections/u);
 });
 
-it('reuses frozen workbook reads and selected snapshots until authority changes', async () => {
+it('reuses frozen workbook reads until authority changes', async () => {
   const f = await fixture(), database = f.open();
   try {
     const repository = database.authority.workbooks;
@@ -166,8 +163,6 @@ it('reuses frozen workbook reads and selected snapshots until authority changes'
     assert.strictEqual(repository.list()[0], first);
     assert.strictEqual(repository.catalog(), repository.catalog());
     assert.equal(Reflect.set(repository.catalog()[0], 'name', 'Changed'), false);
-    assert.strictEqual(repository.libraryVersion(created.libraryId).workbook,
-      repository.libraryVersion(created.libraryId).workbook);
     assert.equal(Object.isFrozen(first), true);
     assert.equal(Object.isFrozen(first.workbook.sheets[0].rows[0].cells[0]), true);
     assert.equal(Reflect.set(first.workbook.sheets[0].rows[0].cells[0], 'value', 'Changed'), false);
@@ -177,9 +172,10 @@ it('reuses frozen workbook reads and selected snapshots until authority changes'
     date.setUTCFullYear(2040);
     assert.deepEqual(service.read(created.libraryId).workbook.sheets[0].rows[0].cells[1].value,
       new Date('2026-01-01T00:00:00.000Z'));
-    const selected = repository.libraryVersion(created.libraryId).workbook;
+    const selected = repository.read(created.libraryId)?.workbook;
+    assert.ok(selected);
     assert.equal(Reflect.set(selected.sheets[0].rows[0].cells[0], 'value', 'Changed'), false);
-    assert.equal(repository.libraryVersion(created.libraryId).workbook.sheets[0].rows[0].cells[0].value, 'Synthetic value');
+    assert.equal(repository.read(created.libraryId)?.workbook.sheets[0].rows[0].cells[0].value, 'Synthetic value');
   } finally { database.close(); }
 });
 
@@ -241,25 +237,22 @@ it('refreshes cached workbooks after own and cross-process commits and discards 
   } finally { database.close(); }
 });
 
-it('rechecks collections after diagnostic writes while reusing unchanged decoded rows', async () => {
+it('rechecks collections after unrelated authority writes while reusing unchanged decoded rows', async () => {
   const f = await fixture(), database = f.open();
   try {
     const repository = database.authority.workbooks;
     const service = createWorkbookLibraryService({ repository, sync: unexpectedWorkbookSync, clock });
     const created = service.create(workbook);
     const first = service.read(created.libraryId), list = repository.list(), catalog = repository.catalog();
-    const selected = repository.libraryVersion(created.libraryId).workbook;
+    const selected = repository.read(created.libraryId)?.workbook;
     const key = database.changeKey();
-    createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
-      category: 'http', phase: 'settled', area: 'storage', reason: 'slow-operation', code: 'read-snapshot',
-      durationMs: 123, correlationId: 'synthetic-slow-read',
-    });
+    commitFixtureHealthObservation(database, clock.now().toISOString());
     assert.notDeepEqual(database.changeKey(), key);
     assert.strictEqual(service.read(created.libraryId), first);
     assert.notStrictEqual(repository.list(), list);
     assert.strictEqual(repository.list()[0], first);
     assert.notStrictEqual(repository.catalog(), catalog);
-    assert.strictEqual(repository.libraryVersion(created.libraryId).workbook, selected);
+    assert.strictEqual(repository.read(created.libraryId)?.workbook, selected);
   } finally { database.close(); }
 });
 
@@ -272,10 +265,12 @@ it('reuses frozen wire records across diagnostic writes and refreshes edited wor
     assert.deepEqual(first, encodeSavedWorkbook(created));
     assert.strictEqual(service.listWire()[0], first);
     assert.equal(Reflect.set(first.workbook.sheets[0].rows[0].cells[0], 'value', 'Changed'), false);
-    createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
+    const diagnostics = captureLogs(database);
+    assert.equal(createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: 'test' }).emit({
       category: 'http', phase: 'settled', area: 'storage', reason: 'slow-operation', code: 'read-snapshot',
       durationMs: 123, correlationId: 'synthetic-wire-read',
-    });
+    }).state, 'queued');
+    assert.equal(diagnostics.debug().length, 1);
     assert.strictEqual(service.listWire()[0], first);
     service.save(created.libraryId, 1, { ...created.workbook, name: 'Edited.xlsx' });
     const edited = service.listWire()[0];

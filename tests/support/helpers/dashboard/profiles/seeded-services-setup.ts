@@ -52,6 +52,7 @@ import { createReceiptService } from "../../../../../src/backend/runs/trust/rece
 import { createProtectedSettingsRuntimeReader, readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { TimelineRepository } from "../../../../../src/models/events/timeline.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../../../src/backend/transports/http/request-identity.js";
 import type { DashboardAppDeps } from "../../../../../src/backend/transports/http/routes/api-types.js";
@@ -71,7 +72,7 @@ import { createCredentialStore } from "../../synthetic-storage-admission.js";
 export function createSeededServicesSetup({ createFixtureDashboardApp }: {
 createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">, after: Pick<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">) => ReturnType<typeof createDashboardApp>;
 }) {
-  function composeSeededServices({ database, clock, stateRoot, root, projection, spans, descriptors, runIds, selectionServices, productWorkflows, scripting, liveSettings }: {
+  function composeSeededServices({ database, timeline, clock, stateRoot, root, projection, spans, descriptors, runIds, selectionServices, productWorkflows, scripting, liveSettings }: {
    /** Opt-in: ordinary settings save through the production executor, the editor reads the store, and each commit rides the stream. */
    liveSettings?: boolean;
    /** Opt-in: run Work-Study through the real executor on a script the test holds (needs productWorkflows). */
@@ -80,6 +81,8 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
    productWorkflows?: boolean;
    selectionServices?: Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports">;
    database: AuthorityDatabase; clock: TestClock; stateRoot: string; root: string;
+   /** Reads the log files the seeded database publishes to. */
+   timeline: TimelineRepository;
    projection: ReturnType<typeof createRunQueueProjection>; spans: ReturnType<typeof createTimelineEmitter>;
    descriptors: {resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined}; runIds: Record<string,string>;
   }) {
@@ -100,8 +103,11 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       return descriptor === undefined ? undefined : { ...descriptor, gateNodes: gateNodeViewsOf(descriptor),
         writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
     };
-    const runDetailDeps = { runReader, timeline: database.authority.timelineEvents,
-      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader }),
+    const runDetailDeps = { runReader, timeline,
+      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {
+        resolve: (workflowId: string) => workflowId === personLookupDescriptor.id ? personLookupDescriptor
+          : scripting === undefined ? undefined : scriptedDescriptorOf(workflowId),
+      } }),
       stateRoot,
       projection,
       authority: {
@@ -186,7 +192,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
     const strictDescriptors = { resolve: (id: string) => { const descriptor = descriptors.resolve(id); if (descriptor === undefined) throw new Error(`seeded-descriptor-missing:${id}`); return descriptor; } };
     const trustNotifications = productWorkflows === true ? createTrustNotifications({ database, clock, ids: sequentialIdFactory("b"), reader: lifecycle }) : undefined;
     const productAppDeps = ({ observer }: NonNullable<typeof trustNotifications>) => {
-      const notificationTarget = createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
+      const notificationTarget = createNotificationTargetQuery({ descriptors, get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
         host: run => database.withAuthorityReadSnapshot(() => ocrHostRun(database.authority, run)),
         command: commandId => database.authority.commands.readForNotice(commandId),
         bulk: bulkCommandId => { const acceptance = database.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: database.authority.commands.listBulkChildren(bulkCommandId) }; } });

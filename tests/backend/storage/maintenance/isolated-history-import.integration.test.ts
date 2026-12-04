@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -16,7 +16,7 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { readQueueRecordMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
-import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
@@ -24,9 +24,12 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { importedLibraryId, importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import { openDashboardLogReader, openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { withUpgradedBackupCopy } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { RUN_EVIDENCE_SQL, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -41,7 +44,7 @@ import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { dropRunSearchFts, restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { dropRunSearchFts, restoreSchema36QueryIndexes, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { preAssistantFullAccessSnapshot, prePanelModeRetirementSnapshot } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -75,8 +78,8 @@ function initializeCopyConfig(copy: Awaited<ReturnType<typeof openCurrentWorld>>
 async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock) {
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(copy.workspace, name));
   const runtime = composeProfileRuntime({ admission: copy.machine, clock: at, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: at.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: at.now().toISOString() });
   assert.ok(active.state === "active");
   const lock = copy.admission.lifetime;
   assert.ok(lock instanceof RuntimeLifetimeLock);
@@ -93,7 +96,10 @@ async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorl
   cleanups.push(() => dashboard.stop());
   const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
   return { client: createDashboardClient({ baseUrl }), baseUrl, outbound, spawn,
-    debugRecords: () => runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 1000 }) };
+    debugRecords: () => {
+      const reader = openDashboardLogReader(copy.stateRoot, copy.admission.profileBinding, 2000);
+      try { return reader.page({ after: 0, limit: 1000 }); } finally { reader.close(); }
+    } };
 }
 
 it("preserves the migration error when closing the private import copy fails", async () => {
@@ -198,8 +204,10 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
   const historyPath = join(copy.stateRoot, "files", "imported-history.sqlite");
   const counts = (path: string) => withReadonlyAuthoritySnapshot(path, db => Object.fromEntries([
     "runs", "run_batches", "deleted_runs", "run_delegations", "delegation_dependencies", "run_search",
-    "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "timeline_events", "notifications",
-  ].map(name => [name, db.prepare(`SELECT count(*) AS count FROM ${name}`).get()?.count])));
+    "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "run_evidence", "notifications",
+  ].map(name => [name, db.prepare(name === "run_evidence" && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='run_evidence'").get() === undefined
+    // A backup older than schema 57 holds its run evidence in timeline_events.
+    ? `SELECT count(*) AS count FROM timeline_events WHERE ${RUN_EVIDENCE_SQL}` : `SELECT count(*) AS count FROM ${name}`).get()?.count])));
   expect(counts(historyPath)).toEqual(counts(backupPath));
   expect(withReadonlyAuthoritySnapshot(historyPath, database => database.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
     .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -338,10 +346,102 @@ it.each([false, true])("records a refused command with an open run (imported arc
 
   const conflict = await post("/api/v1/debug/errors", { ...report, surface: "settings" });
   expect(conflict.status).toBe(500);
-  const cause = debugRecords().find(row => row.payload.kind === "debug" && row.payload.event.reason === "debug-report-identity-conflict");
-  expect(cause).toMatchObject({ payload: { kind: "debug", event: {
-    category: "http", status: 500, method: "POST", route: "/api/v1/debug/errors", reason: "debug-report-identity-conflict",
-  } } });
+  await vi.waitFor(() => {
+    const cause = debugRecords().find(row => row.payload.kind === "debug" && row.payload.event.reason === "debug-report-identity-conflict");
+    expect(cause).toMatchObject({ payload: { kind: "debug", event: {
+      category: "http", status: 500, method: "POST", route: "/api/v1/debug/errors", reason: "debug-report-identity-conflict",
+    } } });
+  });
+});
+
+it("archives a schema-56 backup's historical step notes from its state.db timeline", async () => {
+  const source = await openCurrentWorld(), copy = await openCurrentWorld();
+  source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  initializeCopyConfig(copy, clock);
+  const run = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
+  source.database.authority.runs.enqueue(run);
+  const timeline = source.database.authority.timelineEvents;
+  const captured = captureLogs(source.database);
+  createTimelineEmitter({ repository: timeline, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic import" }));
+  const { runId, attempt, traceId } = run.envelope;
+  createNoteTimelineWriter({ repository: timeline, clock }).emitNote({ workflow: "person-lookup",
+    address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Historical step from schema 56" });
+  captured.unbind();
+  const note = captured.timeline().find(record => record.payload.kind === "note");
+  assert.ok(note);
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
+  const { manifest, manifestPath } = await takeBackup(source);
+  const backupPath = join(source.backupDirectory, manifest.backupFileName);
+  const predecessor = new DatabaseSync(backupPath);
+  try {
+    restoreSchema56LogTables(predecessor);
+    const sequence = Number(predecessor.prepare("SELECT seq FROM sqlite_sequence WHERE name='timeline_events'").get()?.seq);
+    // A schema-56 state.db holds the note among its timeline rows.
+    const columns = timelineEventColumns({ ...note, cursor: PositiveIntSchema.parse(sequence + 1) });
+    predecessor.prepare(`INSERT INTO timeline_events(${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(name => `:${name}`).join(",")})`).run(columns);
+  } finally { predecessor.close(); }
+  const verification = withReadonlyAuthoritySnapshot(backupPath, database => inspectNativeAuthority(database, 56));
+  const bytes = readFileSync(backupPath);
+  const withoutLogs: Record<string, unknown> = { ...manifest };
+  delete withoutLogs.logFiles;
+  writeFileSync(manifestPath, JSON.stringify({ ...withoutLogs, schemaVersion: 56, pageCount: verification.pageCount,
+    authorityContentFingerprint: verification.authorityContentFingerprint, byteSize: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"),
+    verification: { ...manifest.verification, schemaVersion: 56, pageCount: verification.pageCount,
+      authorityContentFingerprint: verification.authorityContentFingerprint } }));
+  await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath, binding: source.admission.profileBinding },
+    destination: copy.admission.profileBinding }, clock);
+  const archive = new DatabaseSync(join(copy.stateRoot, "files", "imported-history.sqlite"), { readOnly: true });
+  try {
+    expect(archive.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note' AND run_id=? AND payload_json LIKE '%Historical step from schema 56%'")
+      .get(runId)?.count).toBe(1);
+  } finally { archive.close(); }
+});
+
+it("imports the verified timeline when the original is replaced during archive materialization", async () => {
+  const source = await openCurrentWorld(), copy = await openCurrentWorld();
+  source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const run = runRecordOf({ seed: 606, enqueuedAt: clock.now().toISOString() });
+  source.database.authority.runs.enqueue(run);
+  const captured = captureLogs(source.database);
+  const { runId, attempt, traceId } = run.envelope;
+  createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({
+    workflow: "person-lookup", address: { runId, attempt, traceId, spanPath: traceId },
+    level: "step", message: "Verified source note",
+  });
+  captured.unbind();
+  const note = captured.timeline().find(record => record.payload.kind === "note");
+  assert.ok(note);
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
+  const { manifest, manifestPath } = await takeBackup(source);
+  const timeline = join(source.backupDirectory, `${manifest.backupFileName}.timeline.db`);
+  const replacement = join(source.backupDirectory, "replacement.sqlite");
+  copyFileSync(timeline, replacement);
+  {
+    using raw = new DatabaseSync(replacement);
+    assert.equal(raw.prepare("DELETE FROM timeline_events WHERE id=?").run(note.eventId).changes, 1);
+  }
+  const prepare: unknown = Reflect.get(DatabaseSync.prototype, "prepare");
+  assert.ok(typeof prepare === "function");
+  let replaced = false;
+  const swap = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+    if (!replaced && basename(this.location() ?? "").startsWith(".imported-history-")
+      && sql.startsWith("INSERT INTO timeline_events VALUES(")) {
+      renameSync(replacement, timeline);
+      replaced = true;
+    }
+    const statement: unknown = Reflect.apply(prepare, this, [sql]);
+    assert.ok(statement instanceof StatementSync);
+    return statement;
+  });
+  try {
+    await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath, binding: source.admission.profileBinding },
+      destination: copy.admission.profileBinding }, clock);
+  } finally { swap.mockRestore(); }
+  expect(replaced).toBe(true);
+  using archive = new DatabaseSync(join(copy.stateRoot, "files", "imported-history.sqlite"), { readOnly: true });
+  expect(archive.prepare("SELECT id FROM timeline_events WHERE kind='note' AND run_id=?").all(runId).map(row => row.id)).toEqual([note.eventId]);
 });
 
 it("refreshes imported runs beside copy-created runs and starts the dashboard on a schema-39 archive with no imported work or outbound requests", async () => {
@@ -351,10 +451,15 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   const sourceRun = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
   source.database.authority.runs.enqueue(sourceRun);
   const timeline = source.database.authority.timelineEvents;
+  // The source's note reaches its timeline.db, which the backup copies.
+  const captured = captureLogs(source.database);
   createTimelineEmitter({ repository: timeline, clock }).emit(runQueuedSpanEvent({ run: sourceRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic import" }));
   const { runId, traceId, attempt } = sourceRun.envelope;
   createNoteTimelineWriter({ repository: timeline, clock }).emitNote({ workflow: "person-lookup",
     address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Archived step from source" });
+  captured.unbind();
+  const sourceLogs = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { sourceLogs.reconcile(); sourceLogs.apply(captured.mutations); } finally { sourceLogs.close(); }
   const refresh = async () => {
     const backup = await takeBackup(source);
     return importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath, binding: source.admission.profileBinding },
@@ -425,7 +530,11 @@ it("keeps imported timeline folds through background polling and recovery", asyn
       ] }] });
   };
   const archived = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
+  const captured = captureLogs(source.database);
   seed(source.database, archived);
+  captured.unbind();
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
   const backup = await takeBackup(source);
   await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
     binding: source.admission.profileBinding }, destination: copy.admission.profileBinding }, clock);
@@ -484,9 +593,10 @@ it("keeps imported timeline folds through background polling and recovery", asyn
 it.each([41, 44])("loads every imported dashboard day with delegated runs and failed Lookup start evidence from a schema-%s archive", async version => {
   const sourceWorld = createOcrReviewWorld();
   cleanups.push(() => sourceWorld.cleanup());
+  const captures: ReturnType<typeof captureLogs>[] = [];
   const source = await sourceWorld.fixture({ coordinator: true, record: true, sessions: sessionFactoryHarness({
     ucpath: () => ({ ...healthyUcpathDriver(), async searchPersonOrg() { throw new Error("synthetic-lookup-failure"); } }),
-  }) });
+  }), onHarness: harness => { captures.push(captureLogs(harness.authority.database)); } });
   const { database, admission, parentRun, clock: sourceClock } = source;
   expect(database.authority.runs.listChildren(parentRun.envelope.runId).length).toBeGreaterThan(0);
   sourceClock.advanceWall(86_400_000);
@@ -499,6 +609,8 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   const days = new Set(database.authority.runs.listWorkflows().flatMap(workflow => database.authority.runs.listByWorkflow(workflow)
     .map(run => searchPartitionDay(new Date(run.envelope.enqueuedAt)))));
   expect(days.size).toBe(2);
+  const files = openLogDatabases(source.path, admission.stateRoot);
+  try { files.apply(captures.flatMap(captured => captured.mutations)); } finally { files.close(); }
   const directory = join(admission.stateRoot, "backups", "authority");
   const backup = await new AuthorityBackupService(admission, database, { directory }, sourceClock)
     .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });

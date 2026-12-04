@@ -34,6 +34,16 @@ the collision and preserves the previous archive. Refresh also updates local wor
 made in the copy. The command imports database history only. Browser profiles, credentials, Duo
 keys, and artifact files stay with their original installation.
 
+## Prove a stopped-profile upgrade
+
+Quit the development dashboard, then run `npx tsx scripts/profiles/disposable-upgrade.ts` from
+the checkout whose code you want to prove. On Windows, first run `npm run build:observer-policy`.
+The launcher copies the stopped development profile
+under the lifetime lock, prints the temporary path, and starts only the backend on port 3940.
+Inspect the schema and boot logs in the printed copy. Press Ctrl+C to stop the backend and keep
+the copy until its quit-time backup finishes. The copy can read the source keychain entries and
+refuses keychain changes and Duo signing.
+
 ## Fill history gaps with synthetic runs
 
 Sign in to the copy, quit the dashboard without signing out, then run

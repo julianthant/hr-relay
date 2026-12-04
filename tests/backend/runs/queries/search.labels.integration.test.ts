@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -8,7 +9,7 @@ import { measuredSearchService } from "../../../support/helpers/backend/cross-da
 import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
-it("does not publish raw renames without a Queue-approved title", async () => {
+it("displays safe operator names for unavailable workflows without indexing them", async () => {
   const profile = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-09-21T12:00:00Z"));
   const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "search-display-name" }, clock);
@@ -27,8 +28,9 @@ it("does not publish raw renames without a Queue-approved title", async () => {
     const search = measuredSearchService(database, { clock, sourceIdentity: database.getSourceDatabaseIdentity(),
       cursorSigningKey: new Uint8Array(32).fill(9), descriptors: { resolve: () => undefined } });
     const page = search.search({ q: "" });
-    assert.equal(page.results.find(row => row.runId === named.envelope.runId)?.displayTitle, undefined);
-    assert.equal(page.results.find(row => row.runId === unnamed.envelope.runId)?.displayTitle, undefined);
+    assert.equal(page.results.find(row => row.runId === named.envelope.runId)?.displayTitle, "Intake packet");
+    assert.equal(page.results.find(row => row.runId === unnamed.envelope.runId)?.displayTitle, UNAVAILABLE_WORKFLOW_LABEL);
+    assert.equal(page.results.find(row => row.runId === protectedRun.envelope.runId)?.displayTitle, UNAVAILABLE_WORKFLOW_LABEL);
     assert.ok(page.results.every(row => row.metadata.subject.state === "unavailable"));
     assert.equal(page.coverage.subjectUnavailable, 3);
     assert.equal(JSON.stringify(page).includes("Withheld operator name"), false);

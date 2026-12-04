@@ -11,8 +11,7 @@ const wiring = vi.hoisted(() => ({ changeLibrary: undefined as unknown as Return
 const make = (libraryId: string, name: string, state: { pinned: boolean; tags: string[]; origin?: unknown }) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: null },
   type: { id: 't', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
-  state: { libraryId, revision: 1, selectedVersionId: 'current', removed: false, origin: state.origin ?? { kind: 'local' }, pinned: state.pinned, tags: state.tags,
-    versions: [{ id: 'current', name: 'current', snapshotId: 'current', version: 1, savedAt: '2026-11-01T00:00:00Z', source: 'operator' }] } });
+  state: { libraryId, revision: 1, removed: false, origin: state.origin ?? { kind: 'local' }, pinned: state.pinned, tags: state.tags } });
 vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', () => ({
   useSpreadsheetWiringAdapter: () => ({ adapter: { changeLibrary: wiring.changeLibrary }, catalog: wiring.catalog, compatibility: undefined, catalogLoading: false,
     catalogError: undefined, openError: undefined, draft: undefined, pendingLibraries: [] }),

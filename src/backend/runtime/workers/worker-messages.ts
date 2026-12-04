@@ -1,10 +1,11 @@
+import { LogAppendReceiptSchema } from "../../storage/events/log-mutations.js";
 import { z } from "zod";
 import { WorkerRefusalStandingSchema } from "../../../models/preflight/preflight-contract.js";
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
-import { MirrorLogRecordSchema } from "../../storage/events/log-mutations.js";
+import { TimelineAppendSchema } from "../../../models/events/timeline.js";
 
 /** The worker family of the parent/child IPC pipe; lifetime transfer and Nominatim own their own kinds. */
 export const WORKER_MESSAGE_PREFIX = "worker-";
@@ -13,12 +14,12 @@ export const WorkerLogEnableSchema = z.strictObject({ kind: z.literal("worker-lo
 
 const logSequence = z.number().int().positive();
 export const WorkerLogMessageSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("worker-log-append"), seq: logSequence, row: MirrorLogRecordSchema }),
+  z.strictObject({ kind: z.literal("worker-log-append"), seq: logSequence, record: TimelineAppendSchema }),
   z.strictObject({ kind: z.literal("worker-log-flush"), requestId: z.uuid(), throughSeq: z.number().int().nonnegative(), final: z.literal(true).optional() }),
 ]);
 export type WorkerLogMessage = z.infer<typeof WorkerLogMessageSchema>;
 export const WorkerLogAckSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("worker-log-ack"), throughSeq: logSequence }),
+  z.strictObject({ kind: z.literal("worker-log-ack"), throughSeq: logSequence, rows: z.array(LogAppendReceiptSchema).min(1) }),
   z.strictObject({ kind: z.literal("worker-log-flushed"), requestId: z.uuid(), throughSeq: z.number().int().nonnegative() }),
 ]);
 export type WorkerLogAck = z.infer<typeof WorkerLogAckSchema>;

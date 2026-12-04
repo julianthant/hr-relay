@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { describe, it } from "vitest";
 import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { StartStepOmissionRefusedError, projectStartRows, projectStartSteps, resolveStartStepOmissions, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
@@ -8,15 +7,13 @@ import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { emergencyContactMemberModule } from "../../support/helpers/registered-workflows.js";
 
 const descriptor = WORKFLOW_MODULES.find(({ descriptor: candidate }) => String(candidate.id) === "emergency-contact")!.descriptor;
-const nodeDigest = (nodes: ReturnType<typeof descriptorRuntimeNodes>): string => createHash("sha256").update(JSON.stringify(nodes.map((node) =>
-  [String(node.id), node.kind, node.dependsOn.map(String), "dryRun" in node ? node.dryRun ?? null : null]))).digest("hex");
 
 describe("Emergency Contact Start run rows", () => {
   it("serves every OCR and Emergency Contact row as a switch", () => {
     const member = "emergency-contact-member";
     assert.deepEqual(projectStartRows(descriptor).map(({ key, label, kind, lockReason, members }) => ({ key, label, kind, lockReason: lockReason ?? null, members })), [
       { key: "ocr-source-pages", label: "Prepare source pages", kind: "switch", lockReason: null, members: [{ workflow: "ocr", step: "source-pages" }] },
-      { key: "read-emergency-contact", label: "Read emergency contact", kind: "switch", lockReason: null, members: [{ step: "read-document", nodes: ["read-document"] },
+      { key: "read-emergency-contact", label: "Read emergency contact", kind: "switch", lockReason: null, members: [{ step: "read-document", nodes: ["worksheet-row-choice", "read-roster-choice", "read-document"] },
         { workflow: "ocr", step: "page-readings" }] },
       { key: "ocr-group-records", label: "Group records for review", kind: "switch", lockReason: null, members: [{ workflow: "ocr", step: "review-records" }] },
       { key: "match-extracted-people", label: "Match extracted people", kind: "switch", lockReason: null, members: [{ step: "read-document", nodes: ["approved-records"] },
@@ -91,10 +88,28 @@ describe("Emergency Contact Start run rows", () => {
       (error: unknown) => error instanceof StartStepOmissionRefusedError && error.code === "unknown-step");
   });
 
-  it("plans nothing new and keeps today's node lists of the run and its member run", () => {
+  it("keeps the roster decision ahead of the OCR child and preserves the member graph", () => {
     assert.equal(resolveStartStepOmissions(descriptor, projectStartSteps(descriptor).map(({ key }) => key), undefined), undefined);
-    // Pins node identities, kinds, dependencies and dry-run stops with every switch on.
-    assert.equal(nodeDigest(descriptorRuntimeNodes(descriptor)), "6297f780d9c773cb801aa754b71a57d97da4fa443124f9df35466e3fab9458a7");
-    assert.equal(nodeDigest(descriptorRuntimeNodes(emergencyContactMemberModule.descriptor)), "1a39ed27f3b3a4f52b0a36182324a44b4f132ff5e44d5d5cdc0c7d2f1f066d64");
+    assert.deepEqual(descriptorRuntimeNodes(descriptor).map(node => [node.id, node.kind, node.dependsOn]), [
+      ["worksheet-row-choice", "gate", []], ["read-roster-choice", "task", ["worksheet-row-choice"]], ["read-document", "child-run", ["read-roster-choice"]],
+      ["approved-records", "task", ["read-document"]], ["members", "child-run", ["read-document", "approved-records"]],
+      ["read-result", "task", ["read-document", "members"]],
+    ]);
+    assert.deepEqual(descriptorRuntimeNodes(emergencyContactMemberModule.descriptor)
+      .map(node => [node.id, node.kind, node.dependsOn, "dryRun" in node ? node.dryRun : null]), [
+      ["reference-fields-start", "task", [], null],
+      ["reference-field-review-start", "gate", ["reference-fields-start"], null],
+      ["approved-record", "task", [], null],
+      ["map-contact", "task", ["approved-record"], null],
+      ["reference-fields-map-contact", "task", ["map-contact", "reference-fields-start", "reference-field-review-start"], null],
+      ["reference-field-review-map-contact", "gate", ["reference-fields-map-contact"], null],
+      ["read-contacts", "task", ["map-contact", "approved-record"], null],
+      ["reference-fields-read-contacts", "task", ["map-contact", "read-contacts", "reference-fields-start", "reference-field-review-start",
+        "reference-fields-map-contact", "reference-field-review-map-contact"], null],
+      ["reference-field-review-read-contacts", "gate", ["reference-fields-read-contacts"], null],
+      ["contact-plan", "task", ["map-contact", "read-contacts", "reference-field-review-read-contacts"], null],
+      ["contact-preview", "transaction", ["contact-plan"], "stop-after-prepare"],
+      ["onbase-filing", "child-run", [], null],
+    ]);
   });
 });

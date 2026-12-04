@@ -1,6 +1,7 @@
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
-import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -8,17 +9,18 @@ import type { z } from "zod";
 import { appendRunStateFact, RunStateFactSchema } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { claimEventOf, cleanReceiptOf, DAY, instantOffsetOf, receiptWithOutputOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
-import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../src/models/trust/evidence-identity.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const {world, runRecordOf, queuedEventOf, appendOther, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
-
+const {world, runRecordOf, queuedEventOf, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
+const folded = createLogFoldedProjectionWorld(profileFixtures.create);
 
 afterEach(cleanup);
+afterEach(folded.cleanup);
 
 /** The run-state fact another process records beside its spans; spans alone never move Queue state. */
 function appendOtherFact(w: DashboardWorld, runId: string, fact: z.input<typeof RunStateFactSchema>): void {
@@ -112,7 +114,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     });
   });
   it("serves the worker POOL block from authority — one entry per planned workflow, absent means version 0", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: workflow => ({ "person-lookup": personLookupDescriptor, separations: separationsDescriptor })[workflow] } });
     assert.deepEqual(w.projection.buildDashboardDayWire(DAY).workerPools, []);
     w.authority.putWorkerPool({
       workflow: "person-lookup", desiredWorkers: 2, plannedBy: "local-operator",
@@ -121,6 +123,11 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     w.authority.putWorkerPool({
       workflow: "separations", desiredWorkers: 1, plannedBy: "local-operator",
       plannedAt: instantOffsetOf(0), version: 1, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
+    });
+    // A pool of a workflow this build lacks is stored authority it cannot describe.
+    w.authority.putWorkerPool({
+      workflow: "retired-workflow", desiredWorkers: 4, plannedBy: "local-operator",
+      plannedAt: instantOffsetOf(0), version: 2, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
     });
     const day = w.projection.buildDashboardDayWire(DAY);
     assert.deepEqual(day.workerPools, [
@@ -177,13 +184,11 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     }]);
     // A childless row's empty list is a real answer, exactly as `actions` is.
     assert.deepEqual(linked.linkedRuns, []);
-    // A build that cannot resolve the descriptor labels the chip with what the
-    // run IS, never with a guessed pretty name.
     const unregistered = await world();
     queuedEventOf(unregistered, { seed: 1, shape: "operation" });
     queuedEventOf(unregistered, { seed: 4, shape: "single", parentSeed: 1 });
     const bare = unregistered.projection.queueSurface(uuidOf(1));
-    assert.equal(bare?.linkedRuns[0]?.label, "person-lookup");
+    assert.equal(bare?.linkedRuns[0]?.label, UNAVAILABLE_WORKFLOW_LABEL);
     // And the group names its members rather than only counting them.
     assert.deepEqual(group.memberPreview, { state: "present", value: "Ada Lovelace, Grace Hopper" });
   });
@@ -302,7 +307,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
 
 
   it("binds a close to the LAST OPEN entry at its identity — two executions at one span path stay two facts", async () => {
-    const w = await world();
+    const w = await folded.world();
     queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...ORDINAL_CLAIM }, claimGeneration: 1, version: 2 }));
     claimEventOf(w, 1);
@@ -311,7 +316,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
       traceId: traceOf(1), spanPath: `${traceOf(1)}/searching#1.1`, parentSpanPath: traceOf(1),
     };
     const line = (event: Record<string, unknown>, pid = 778): void => {
-      appendOther(w, event, pid);
+      folded.appendOther(w, event, pid);
     };
     const step = { attempt: 1, execution: base.spanPath } as const;
     line({ ...base, t: "span.started", kind: "task", ts: instantOffsetOf(0, 1_000), name: "searching" });

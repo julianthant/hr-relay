@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AssistantAcceptedTurnSchema, AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartsSchema,
   AssistantReplyPartSchema, AssistantSessionPartSchema, AssistantSessionViewSchema, AssistantValueSourceSchema,
   type AssistantAcceptedTurn, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
-import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -142,7 +142,7 @@ export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSc
   if (current === undefined) return refuse();
   const row = current.run, surface = QueueSurfaceWireSchema.parse(current.surface);
   if (row.envelope.runId !== stored.runId || surface.runId !== stored.runId || surface.itemId !== row.envelope.itemId
-    || surface.workflowId !== row.envelope.workflow || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
+    || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow) || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
   const eligible = surface.actions.filter(action => action.kind === "command" && action.command === "cancel");
   if (eligible.length > 1 || eligible.some(action => action.kind !== "command" || action.expectedVersion !== row.version)) refuse("ASSISTANT_READ_STALE");
   const stop = row.lifecycle.state === "terminal" || row.cancelRequested === true || TERMINAL_QUEUE_STATUSES.has(surface.status) || surface.status === "cancelling" || eligible.length === 0

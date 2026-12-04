@@ -1,13 +1,10 @@
 import { default as assert } from "node:assert/strict";
 import { describe } from "vitest";
 import { it } from "vitest";
-import { FileAcceptSpecSchema } from "../../../src/models/workflow/ingress.js";
+import * as ingress from "../../../src/models/workflow/ingress.js";
 import { InputParserSpecSchema } from "../../../src/models/workflow/ingress.js";
-import { UploadFieldSpecSchema } from "../../../src/models/workflow/ingress.js";
-import { assertFileAccepted } from "../../../src/models/workflow/ingress.js";
 import { parseInputRunText } from "../../../src/models/workflow/ingress.js";
 import { renderTextTemplate } from "../../../src/models/workflow/ingress.js";
-import { resolveUploadFields } from "../../../src/models/workflow/ingress.js";
 import { toRawSubmission } from "../../../src/models/workflow/ingress.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 import { z } from "zod";
@@ -39,6 +36,11 @@ const PARSER = InputParserSpecSchema.parse({
 });
 
 describe("run-surface ingress", () => {
+  it.each(["UploadedFileSchema", "resolveUploadFields", "assertFileAccepted"])(
+    "does not export the unused upload declaration %s",
+    (name) => assert.equal(Object.hasOwn(ingress, name), false),
+  );
+
   it("retains a declared workbook row source for a parser-emitted field", () => {
     const surface = { placeholder: "Employee IDs", parser: PARSER };
     const workbookRows = { typeId: "employee-roster", inputField: "emplId" };
@@ -137,65 +139,6 @@ describe("run-surface ingress", () => {
         { field: "documentName", value: { kind: "text", text: "packet.pdf" } },
       ]),
       /count segment "pages" received a text value/,
-    );
-  });
-
-  it("resolves upload fields and refuses undeclared, missing, and out-of-vocabulary values", () => {
-    const specs = [
-      UploadFieldSpecSchema.parse({ kind: "text", field: "documentName", label: "Document", required: true }),
-      UploadFieldSpecSchema.parse({ kind: "boolean", field: "keepNonHdh", label: "Keep non-HDH", initial: true }),
-      UploadFieldSpecSchema.parse({
-        kind: "select", field: "mode", label: "Mode", required: true,
-        options: [{ value: "sign", label: "Sign" }, { value: "upload", label: "Upload" }],
-      }),
-    ];
-    assert.deepEqual(resolveUploadFields(specs, [
-      { field: "documentName", value: { kind: "text", text: "packet.pdf" } },
-      { field: "mode", value: { kind: "text", text: "sign" } },
-    ]), [
-      { field: "documentName", value: { kind: "text", text: "packet.pdf" } },
-      { field: "keepNonHdh", value: { kind: "boolean", value: true } },
-      { field: "mode", value: { kind: "text", text: "sign" } },
-    ]);
-
-    assert.throws(
-      () => resolveUploadFields(specs, [{ field: "smuggled", value: { kind: "text", text: "x" } }]),
-      /undeclared field "smuggled"/,
-    );
-    assert.throws(
-      () => resolveUploadFields(specs, [{ field: "mode", value: { kind: "text", text: "sign" } }]),
-      /"documentName" is required/,
-    );
-    assert.throws(
-      () => resolveUploadFields(specs, [
-        { field: "documentName", value: { kind: "text", text: "packet.pdf" } },
-        { field: "mode", value: { kind: "text", text: "shred" } },
-      ]),
-      /out-of-vocabulary value "shred"/,
-    );
-    assert.throws(
-      () => resolveUploadFields(specs, [
-        { field: "documentName", value: { kind: "text", text: "a" } },
-        { field: "documentName", value: { kind: "text", text: "b" } },
-      ]),
-      /same field twice/,
-    );
-  });
-
-  it("refuses a file the accept list does not cover, and one over its byte limit", () => {
-    const accepts = [FileAcceptSpecSchema.parse({
-      mediaType: "application/pdf",
-      extensions: [".pdf"],
-      maxBytes: 1_000,
-    })];
-    assertFileAccepted(accepts, { fileName: "packet.PDF", mediaType: "application/pdf", byteLength: 900 });
-    assert.throws(
-      () => assertFileAccepted(accepts, { fileName: "packet.png", mediaType: "image/png", byteLength: 10 }),
-      /is not an accepted file/,
-    );
-    assert.throws(
-      () => assertFileAccepted(accepts, { fileName: "packet.pdf", mediaType: "application/pdf", byteLength: 1_001 }),
-      /over the 1000-byte limit/,
     );
   });
 });
@@ -441,7 +384,7 @@ describe("typed input controls", () => {
     assert.equal(parseTypedDate(text), iso);
   });
 
-  it.each(["", "8/3/2026", "2026-08-03", "02/30/2026", "02/29/2026", "13/01/2026", " 08/03/2026"])("refuses the typed date %j", (text) => {
+  it.each(["", "8/3/2026", "2026-08-03", "02/30/2026", "02/29/2026", "04/31/2028", "13/01/2026", " 08/03/2026"])("refuses the typed date %j", (text) => {
     assert.equal(parseTypedDate(text), undefined);
   });
 });

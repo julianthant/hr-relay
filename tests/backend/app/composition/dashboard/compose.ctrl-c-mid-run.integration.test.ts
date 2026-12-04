@@ -11,7 +11,8 @@ import { executeSettingsCommand } from "../../../../../src/backend/runs/commands
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { createQueueQueries } from "../../../../../src/dashboard/client/queries/queue-queries.js";
+import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
@@ -49,7 +50,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker";
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck";
 
 async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -106,7 +107,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const signedIn = PublicProfileStateSchema.parse(await signIn.json());
   assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-  return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, lockPort, output: () => output };
+  return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
 
 function verifiedShutdownBackup(stateRoot: string) {
@@ -245,15 +246,16 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
   const headers = { "x-relay-session": credential };
   const day = localDatePart(systemClock.now());
   const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { headers });
-  const db = new DatabaseSync(f.path, { readOnly: true });
   try {
+    using dashboard = new DatabaseSync(join(f.stateRoot, "dashboard.db"), { readOnly: true });
+    using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
     assert.equal(stream.status, 200);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
       workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
     }, credential)).json());
     assert.deepEqual(plan.refused, []);
     await startIdleWorkers(post, credential, 1);
-    const idle = db.prepare("SELECT 1 FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle' LIMIT 1");
+    const idle = dashboard.prepare("SELECT 1 FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle' LIMIT 1");
     await until(() => idle.get(), "the worker to finish its empty claim", diagnostics);
 
     const started = CommandResultSchema.parse(await (await post("commands", {
@@ -265,7 +267,7 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     assert.equal(started.state, "applied", JSON.stringify(started));
     const run = started.affectedTargets.find(target => target.family === "run");
     assert.ok(run);
-    const milestone = db.prepare(`SELECT MIN(occurred_at) AS instant FROM timeline_events
+    const milestone = timeline.prepare(`SELECT MIN(occurred_at) AS instant FROM timeline_events
       WHERE run_id=? AND kind=? AND (? != 'span.started' OR json_extract(payload_json,'$.payload.event.kind')='task')`);
     const at = (kind: string) => {
       const instant = milestone.get(run.runId, kind, kind)?.instant;
@@ -279,13 +281,11 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     const timing = JSON.stringify({ queued, claimed, firstTask, claimMs, firstTaskMs });
     assert.ok(0 <= claimMs && claimMs <= firstTaskMs && firstTaskMs <= 2_000, timing);
 
-    const client = createDashboardClient({ baseUrl: origin,
-      fetchImpl: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, ...headers } }) });
-    const queue = await client.dashboardDay(localDatePart(new Date(queued)));
+    const queueQueries = createQueueQueries(createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers }));
+    const queue = await queueQueries.dashboardDay(localDatePart(new Date(queued)));
     assert.equal(queue.queueSurfaces.find(row => row.runId === run.runId)?.status, "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
-    db.close();
     await stream.body?.cancel();
     writeFileSync(join(barrier, "release"), "");
     child.kill("SIGINT");
@@ -300,8 +300,8 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
   const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:2026-11-05`, { headers: { "x-relay-session": credential } });
   assert.equal(stream.status, 200);
   {
-    using state = new DatabaseSync(f.path, { readOnly: true });
-    const idle = state.prepare("SELECT count(DISTINCT worker_id) AS count FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle'");
+    using dashboard = new DatabaseSync(join(f.stateRoot, "dashboard.db"), { readOnly: true });
+    const idle = dashboard.prepare("SELECT count(DISTINCT worker_id) AS count FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle'");
     await until(() => idle.get()?.count === 2 || undefined, "both workers to finish their empty claims", diagnostics, 20_000);
   }
   // Model a busy dashboard whose workers finish handling the terminal interrupt first.
@@ -324,11 +324,17 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
   assert.doesNotMatch(output(), /unhandled-rejection|UnhandledPromiseRejection/iu);
   assert.doesNotMatch(output(), CUSTODY_FAULTS);
   using state = new DatabaseSync(f.path, { readOnly: true });
+  assert.equal(state.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('timeline_events','debug_events')").get(), undefined, diagnostics());
   using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
+  const manifest = verifiedShutdownBackup(f.stateRoot);
+  assert.ok("logFiles" in manifest && manifest.logFiles !== undefined, diagnostics());
+  const backupPath = join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.timeline.db`);
+  assert.equal(createHash("sha256").update(readFileSync(backupPath)).digest("hex"), manifest.logFiles.timeline.sha256, diagnostics());
+  using backup = new DatabaseSync(backupPath, { readOnly: true });
   const workerEnds = "SELECT id, payload_json FROM timeline_events WHERE kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='worker' ORDER BY cursor";
-  const ended = state.prepare(workerEnds).all();
+  const ended = timeline.prepare(workerEnds).all();
   assert.equal(ended.length, 2, diagnostics());
-  assert.deepEqual(timeline.prepare(workerEnds).all(), ended, diagnostics());
+  assert.deepEqual(backup.prepare(workerEnds).all(), ended, diagnostics());
 }, 180_000);
 
 it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and releases the lifetime port", async () => {
@@ -347,6 +353,29 @@ it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and rel
   verifiedShutdownBackup(f.stateRoot);
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
+}, 180_000);
+
+it("Ctrl+C cancels a held notification read, terminates the stuck navigation worker and releases both ports", async () => {
+  const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(false, "read-lane-stuck");
+  await until(() => output().includes("Notification source read held") || undefined, "the pending notification read", diagnostics);
+  assert.equal(child.kill("SIGINT"), true);
+  let exit: Awaited<typeof exited> | undefined;
+  void exited.then(result => { exit = result; });
+  await until(() => output().includes("Navigation worker exit 1") || undefined, "forced navigation worker exit", diagnostics, 10_000);
+  assert.match(output(), /Navigation worker close held/u);
+  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the navigation worker", diagnostics, 30_000),
+    { code: 1, signal: null }, diagnostics());
+  assert.deepEqual([...output().matchAll(/"message":"dashboard shutdown","phase":"([^"]+)"/gu)].map(match => match[1]),
+    ["closing transport", "stopping workers", "closing store", "backing up", "done"], diagnostics());
+  const spool = readFileSync(join(f.workspace, ".tracker", "data", "logs", "boot.jsonl"), "utf8");
+  assert.match(spool, /"reason":"read-lane-force-terminated"/u);
+  assert.doesNotMatch(spool + output(), /unhandled-rejection|uncaught-exception/iu);
+  verifiedShutdownBackup(f.stateRoot);
+  for (const releasedPort of [port, lockPort]) {
+    const released = await RuntimeLifetimeLock.acquire(releasedPort);
+    assert.equal(released.port, releasedPort);
+    await released.close();
+  }
 }, 180_000);
 
 it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C completes the verified backup before exiting 1 after %s fails", async fault => {

@@ -18,6 +18,60 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { PersonLookupCanonicalInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 
+/** Tables populated by the closure fixture, independent of the runtime registry. */
+export const CHECK_CLOSURE_TABLES = [
+  "artifacts",
+  "assistant_attachments",
+  "assistant_conversations",
+  "assistant_messages",
+  "assistant_model_preference",
+  "assistant_proposal_rows",
+  "assistant_proposals",
+  "assistant_session_claims",
+  "auth_leases",
+  "command_audits",
+  "commands",
+  "database_states",
+  "database_upgrades",
+  "delegation_dependencies",
+  "deleted_runs",
+  "diagnostic_files",
+  "diagnostic_snapshots",
+  "dryrun_results",
+  "exclusive_session_leases",
+  "gate_results",
+  "notification_states",
+  "notifications",
+  "ocr_approved_snapshots",
+  "ocr_review_revisions",
+  "ocr_source_uploads",
+  "run_batches",
+  "run_checkpoints",
+  "run_delegations",
+  "run_evidence",
+  "run_failures",
+  "run_receipts",
+  "run_requests",
+  "run_results",
+  "run_search",
+  "run_state_facts",
+  "runs",
+  "settings",
+  "settings_snapshots",
+  "workbook_creations",
+  "workbook_library",
+  "workbook_library_actions",
+  "workbook_library_state",
+  "workbook_operations",
+  "workbook_payloads",
+  "workbook_types",
+  "worker_pools",
+  "worker_slots",
+  "workflow_workbook_selections",
+  "write_attempts",
+  "write_intents",
+];
+
 type World = ReturnType<typeof createAuthorityAccountingTestWorld>;
 type RunningRun = ReturnType<World["prepareRunning"]>;
 
@@ -150,7 +204,7 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
   await mutate("run_delegations");
   await mutate("delegation_dependencies");
   for (const [table, nth] of [["dryrun_results", 0], ["artifacts", 0], ["artifacts", 1], ["artifacts", 2], ["notifications", 0],
-    ["notification_states", 0], ["timeline_events", 0], ["timeline_events", 1],
+    ["notification_states", 0], ["run_evidence", 0],
     ["assistant_conversations", 0], ["assistant_model_preference", 0]] as const) await mutate(table, nth);
   for (const table of ["assistant_proposal_rows", "assistant_session_claims"] as const) {
     caseFor(table).prepare?.(database);
@@ -234,7 +288,6 @@ function seedWorkbooks(database: AuthorityDatabase, world: World): void {
   const operations: readonly WorkbookOperation[] = [
     { operationId: "closure-save", source: { kind: "operator" }, at: at(),
       change: { kind: "save", expectedVersion: 1, workbook: encodeEditableWorkbook({ ...saved.workbook, name: "Settled.xlsx" }) } },
-    { operationId: "closure-version", source: { kind: "operator" }, at: at(), change: { kind: "version", expectedVersion: 2, name: "Reviewed" } },
   ];
   for (const operation of operations) database.authority.workbooks.enqueue(saved.libraryId, operation);
   database.authority.workbooks.drain(saved.libraryId);
@@ -242,7 +295,7 @@ function seedWorkbooks(database: AuthorityDatabase, world: World): void {
   const current = database.authority.workbooks.read(saved.libraryId);
   assert.ok(current);
   database.authority.workbooks.libraryAction(saved.libraryId, { operationId: "closure-rename", expectedVersion: current.version,
-    expectedRevision: state.revision, change: { kind: "rename-version", versionId: state.selectedVersionId, name: "Reviewed original" } }, CLOCK.now().toISOString());
+    expectedRevision: state.revision, change: { kind: "rename", name: "Reviewed.xlsx" } }, CLOCK.now().toISOString());
   database.authority.workbooks.putType({ id: "closure", name: "Closure type", keyFieldId: null, fields: ["roster.closure"], defaultWorkbookId: null });
   database.authority.workbooks.rememberLastUsed({ workflowId: "onboarding", acceptedCommandId: fixtureUuid("closure-last-used"), usedAt: at(),
     sources: [{ libraryId: saved.libraryId, sheetId: "sheet" }] });

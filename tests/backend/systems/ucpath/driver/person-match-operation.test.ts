@@ -45,9 +45,11 @@ describe("UCPath Match guarded decisions", () => {
     assert.throws(() => parsePersonMatchRows([row, row]), /incomplete or duplicated/);
     assert.throws(() => parsePersonMatchRows([]), /without a readable person/);
   });
-  it("accepts only the definitive no-person message", () => {
-    assert.doesNotThrow(() => assertPersonMatchNoResultsDialog("No matching person found. OK"));
-    for (const message of ["OK", "No prompt values", "System error", ""]) assert.throws(() => assertPersonMatchNoResultsDialog(message), /unrecognized search dialog/);
+  it("reads a search dialog as no match unless it reports an error", () => {
+    for (const message of ["No matching person found. OK", "No matching values were found. OK", "OK", ""]) assert.doesNotThrow(() => assertPersonMatchNoResultsDialog(message));
+    for (const message of ["System error\n OK", "Invalid value", "National ID is required", "You are not authorized", "Search timed out"]) {
+      assert.throws(() => assertPersonMatchNoResultsDialog(message), /UCPath Match returned an error dialog: \S/u);
+    }
   });
   it("checks surnames before every remaining Person Org identity, then restores the exact set", async () => {
     const calls: string[] = [];

@@ -96,7 +96,8 @@ export function createRunWorkerCapacity(deps: {
     const planned = desiredWorkers > activeCount;
     if (planned) {
       const outcome = await deps.kernel.executeWorkerPool({ commandId: runCapacityCommandId(request.commandId, "plan-worker-count", planIndex),
-        requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source, family: "worker-browser", type: "plan-worker-count",
+        requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source.startsWith("assistant") ? "worker-capacity" : request.source,
+        family: "worker-browser", type: "plan-worker-count",
         target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } }, true);
       if (outcome.state !== "applied" && outcome.state !== "already-applied") fail(`worker plan did not apply: ${JSON.stringify(outcome)}`, "refused");
     }

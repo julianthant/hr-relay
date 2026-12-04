@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import type { RunRecordServiceDependencies } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { SERVER_REGISTRY } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -25,7 +25,7 @@ it("gives the dashboard lifecycle the registered descriptor resolver needed for 
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active"); assert.ok(active.state === "active");
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
@@ -40,7 +40,7 @@ it("gives the dashboard lifecycle the registered descriptor resolver needed for 
     for (const [workflowId, module] of Object.entries(SERVER_REGISTRY)) assert.equal(resolve(workflowId), module.descriptor);
     assert.equal(resolve("unregistered-recovery-child"), undefined);
   } finally {
-    try { if (dashboard === undefined) await runtime.close(); else await dashboard.stop(); }
+    try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
     finally { await profile.close(); }
   }
 });

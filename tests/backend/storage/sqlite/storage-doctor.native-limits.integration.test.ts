@@ -29,13 +29,13 @@ it.each([
       for (let remaining = limit.count; remaining > 0; remaining -= 400) {
         const rows = Math.min(400, remaining);
         raw.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < ${String(rows)})
-          INSERT INTO timeline_events
+          INSERT INTO run_evidence
           (id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
-          SELECT lower(hex(randomblob(16))),'person-lookup',${runId},${workerId},'span.started','${NOW}','${NOW}','2026-10-10','ordinary','${sqlPayload}'
+          SELECT lower(hex(randomblob(16))),'person-lookup',${runId},${workerId},'gate.opened','${NOW}','${NOW}','2026-10-10','ordinary','${sqlPayload}'
           FROM seq`);
       }
       raw.exec("COMMIT");
-      assert.equal(raw.prepare("SELECT count(*) AS count FROM timeline_events").get()?.count, limit.count);
+      assert.equal(raw.prepare("SELECT count(*) AS count FROM run_evidence").get()?.count, limit.count);
       raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally { raw.close(); }
     const before = readFileSync(path);

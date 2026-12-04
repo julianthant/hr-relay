@@ -563,33 +563,30 @@ export const MISSING_REFERENCE_REASON = "Add a reference spreadsheet first.";
 export const MISSING_REFERENCE_TEXT = ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text;
 
 export function launchWorkbookReferences(requiredTypes: readonly string[], catalog: readonly WorkbookLibraryEntry[],
-  selections: Readonly<Record<string, { libraryId: string; versionId: string; sheetIds: readonly string[] }>>, submissionCount: number,
-  eligibleSources: readonly Readonly<{ libraryId: string; versionId: string; sheetId: string }>[], writable: boolean,
+  selections: Readonly<Record<string, { libraryId: string; sheetIds: readonly string[] }>>, submissionCount: number,
+  eligibleSources: readonly Readonly<{ libraryId: string; version: number; sheetId: string }>[],
   selectedRows?: { typeId: string; rows: readonly { sheetId: string; rowId: string }[] },
-  checks?: { typeId: string; picks: readonly Readonly<{ libraryId: string; versionId: string; sheetId: string }>[] }) {
+  checks?: { typeId: string; picks: readonly Readonly<{ libraryId: string; version: number; sheetId: string }>[] }) {
   if (requiredTypes.some(typeId => selections[typeId] === undefined)) throw new Error(MISSING_REFERENCE_TEXT);
   if (requiredTypes.length > 1 || selectedRows !== undefined && (selectedRows.rows.length !== submissionCount || !requiredTypes.includes(selectedRows.typeId))) throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
   const checkEntries = (index: number) => (checks?.picks ?? []).map(pick => {
     const entry = catalog.find(candidate => candidate.libraryId === pick.libraryId);
-    if (!entry || entry.state.removed || entry.state.origin.kind !== 'local' || !entry.state.versions.some(version => version.id === pick.versionId)
-      || !eligibleSources.some(source => source.libraryId === pick.libraryId && source.versionId === pick.versionId && source.sheetId === pick.sheetId))
+    if (!entry || entry.state.removed || entry.state.origin.kind !== 'local' || entry.version !== pick.version
+      || !eligibleSources.some(source => source.libraryId === pick.libraryId && source.version === entry.version && source.sheetId === pick.sheetId))
       throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
-    return WorkbookActiveSelectionSchema.parse({ typeId: checks?.typeId, entry: index + 1, libraryId: entry.libraryId, versionId: pick.versionId,
-      sheetId: pick.sheetId, expectedVersion: entry.version });
+    return WorkbookActiveSelectionSchema.parse({ typeId: checks?.typeId, entry: index + 1, libraryId: entry.libraryId, sheetId: pick.sheetId, expectedVersion: entry.version });
   });
   return Array.from({ length: submissionCount }, (_, index) => [...requiredTypes.flatMap(typeId => {
     const selection = selections[typeId];
     if (selection === undefined) throw new Error(ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text);
     const entry = catalog.find(entry => entry.libraryId === selection.libraryId);
+    const row = selectedRows?.typeId === typeId ? selectedRows.rows[index] : undefined;
     if (!entry || entry.state.removed || entry.state.origin.kind !== 'local'
-      || !entry.state.versions.some(version => version.id === selection.versionId)
-      || writable && entry.state.selectedVersionId !== selection.versionId
-      || selection.sheetIds.length === 0 || selectedRows?.typeId === typeId && selection.sheetIds.length > 1
-      || !selection.sheetIds.every(sheetId => eligibleSources.some(source => source.libraryId === selection.libraryId && source.versionId === selection.versionId && source.sheetId === sheetId)))
+      || selection.sheetIds.length === 0 || row !== undefined && !selection.sheetIds.includes(row.sheetId)
+      || !selection.sheetIds.every(sheetId => eligibleSources.some(source => source.libraryId === selection.libraryId && source.version === entry.version && source.sheetId === sheetId)))
       throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
-    return selection.sheetIds.map(sheetId => WorkbookActiveSelectionSchema.parse({ entry: index + 1, libraryId: entry.libraryId, versionId: selection.versionId,
-      sheetId, expectedVersion: entry.version,
-      ...(selectedRows?.typeId === typeId ? { selectedRow: { sheetId: selectedRows.rows[index].sheetId, rowId: selectedRows.rows[index].rowId } } : {}) }));
+    return selection.sheetIds.map(sheetId => WorkbookActiveSelectionSchema.parse({ entry: index + 1, libraryId: entry.libraryId, sheetId, expectedVersion: entry.version,
+      ...(row?.sheetId === sheetId ? { selectedRow: { sheetId, rowId: row.rowId } } : {}) }));
   }), ...checkEntries(index)]).flat();
 }
 

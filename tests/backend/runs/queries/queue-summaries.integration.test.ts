@@ -4,7 +4,7 @@ import { composeActivity } from "../../../../src/backend/app/composition/dashboa
 import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { registerActivityRoutes } from "../../../../src/backend/transports/http/routes/activity.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
-import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createSubjectTitleTestWorld } from "../../../support/helpers/backend/subject-title-world.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -43,7 +43,7 @@ import { atomicWriteCheckpoint } from "../../../support/helpers/timeline-write-f
 
 
 import { DatabaseSync } from "node:sqlite";
-import { activityDatePartAtInstant } from "../../../../src/models/dashboard/activity-volume.js";
+import { activityDatePartAtInstant } from "../../../../src/rules/activity/activity-volume.js";
 
 import { visitActivitySummaryRange } from "../../../../src/backend/runs/queries/activity-summaries.js";
 import { PACIFIC_TIME_ZONE } from "../../../../src/models/dashboard/search-calendar.js";
@@ -254,8 +254,9 @@ it("keeps deterministic cursor ties, day/status/workflow/system membership and c
     const selected = f.projection.buildDashboardDayWire("2026-09-09");
     assert.deepEqual(selected.queueSurfaces.map(row => row.runId), ids.slice(0, 3));
     assert.equal(selected.monthCounts.find(day => day.day === "2026-09-08")?.count, 1);
-    assert.equal(selected.workflowCounts.find(row => row.workflowId === "person-lookup")?.count, 3);
-    assert.equal(selected.queueSurfaces.filter(row => row.status === "queued" && row.workflowId === "person-lookup"
+    // The summary fixture registers no workflow, so rows serve the neutral ID while summary seeks keep the stored one.
+    assert.equal(selected.workflowCounts.find(row => row.workflowId === "unavailable-workflow")?.count, 3);
+    assert.equal(selected.queueSurfaces.filter(row => row.status === "queued" && row.workflowId === "unavailable-workflow"
       && row.resolvedInstances.some(instance => instance.system === "ucpath")).length, 3);
     assert.equal(selected.queueSurfaces.filter(row => row.resolvedInstances.some(instance => String(instance.system) === "unknown-system")).length, 0);
     let after: { localDay: string; runId: string } | undefined;

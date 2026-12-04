@@ -1,6 +1,6 @@
 # Repository governance
 
-The [Conventions](../AGENTS.md#conventions) own branch naming. The [root Git instructions](../AGENTS.md#git) own release policy.
+The [pull request instructions](../AGENTS.md#pr-instructions) own branch naming and release policy.
 
 ## Branch protection
 
@@ -18,20 +18,28 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production` |
 
-The [release instructions](../AGENTS.md#pr-and-release-flow) own production promotion and synchronization.
-Cursor Bugbot reviews pushes and only comments. The [PR flow](../AGENTS.md#pr-and-release-flow)
+The [release instructions](../AGENTS.md#pr-instructions) own production promotion and synchronization.
+Cursor Bugbot reviews pushes and only comments. The [PR flow](../AGENTS.md#pr-instructions)
 owns reviewer/coder responsibility, repairs and escalation. `needs-human` identifies work requiring
 the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs on pull requests into `main` and operator manual starts, with `portable`
 for staging releases and `release` for hotfix and manual releases. Production also runs CodeQL
 on pushes to `main`. Pull request runs are titled with their pull request title.
+
+`Mac Release` ([`release.yml`](../.github/workflows/release.yml)) builds Mac packages on `v*` tag
+pushes. Its publish job waits for approval in the `production` environment before signing the
+release manifest and uploading the release assets. The environment requires the operator as its
+sole reviewer, allows self-review, and admits tags matching `v*` with no branch rules.
+`RELEASE_SIGNING_KEY` is stored only as an environment secret there and is available only after
+approval. Dry-run tags use an ephemeral signing key and upload verification artifacts to the
+workflow run without requiring production approval.
 
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
@@ -57,7 +65,7 @@ reports `Full run not started` in the run summary.
 
 A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
 privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
-Its `full` job folds those results and writes the SHA and verdict to the run summary. A green full
+Its `full` job folds those results with the coverage result and writes the SHA and verdict to the run summary. A green full
 run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
@@ -66,15 +74,12 @@ requests include perf and smoke even for Markdown-only changes. Both jobs instal
 build the dashboard and use tmpfs; smoke runs `npm run test:smoke`, perf runs `npm run test:perf`.
 Draft Staging and Production pull requests run lint, static, privacy and affected unit shards.
 Manual releases omit perf and smoke and select all routine and native suites.
-No workflow runs coverage; `npm run test:coverage` stays local with unchanged floors.
+Development full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
 
 For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
 `full-proof` passes only when the pull request's head commit has a green full run.
 
-Task pull requests merge straight into `development`; unfinished work merges unwired (no
-nav entry or route until the feature's last task) and no flag framework exists. When the full run
-on `development` is red, nothing else merges into it until the failing task is reverted or fixed
-forward. A staging-to-main release passes `full-proof` only when the staging head, or one of its
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A red development full run holds changes under `src/` until the failing task is reverted or fixed. Docs-only tickets and repairs for that run may land with green task CI and a PUSH verdict at the same SHA. A staging-to-main release passes `full-proof` only when the staging head, or one of its
 parents, has a green full run and carries exactly the staging head's tree. The main-to-staging
 sync passes without a full run because main moves only through the production gate.
 
@@ -82,7 +87,7 @@ Production retains its five macOS native shards on hotfix and manual releases, s
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
 CI takes Node from `.node-version`, caches npm and preserves test timeouts, RAM and time-scale
-budgets. The [check rules](../AGENTS.md#checks) own placement and release authorization.
+budgets. The [check rules](../AGENTS.md#testing-instructions) own placement and release authorization.
 CodeQL runs in the full run, on hotfix pull requests and on pushes to main; `npm audit
 --omit=dev --audit-level=high` runs in the full run and on main pull requests. CodeQL default
 setup must be off.
@@ -98,8 +103,7 @@ the shared plan and job results in their `development` gate. The fast kind skips
 Development PRs use separate per-PR concurrency groups for metadata and fast checks. Staging
 and Production use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
 on the same branch.
-Development has no shared runner lane, so four ten-job runs fit the forty runner slots side by
-side. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
+Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
 `release-runners`. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
 perf, smoke and timing publication until the call finishes. Callees never reacquire admission.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
@@ -138,7 +142,7 @@ Repair failures through pull requests into `development`. Keep production data u
 ## Privacy check
 
 `npm run privacy:check` scans Git's index, including staged new files; unstaged edits and untracked
-files are outside its input. The [check rules](../AGENTS.md#checks) own pre-publication validation.
+files are outside its input. The [security rules](../AGENTS.md#security-considerations) own pre-publication validation.
 CI checks the checked-out commit through its index. Findings contain only paths and rule names.
 
 Private documents belong in ignored `.local-private/`. The scanner rejects roster formats, PDFs,
@@ -149,7 +153,7 @@ recognizable embedded text. The check does not inspect image pixels. Document ex
 digest-pinned.
 
 `scripts/verify/privacy-synthetic.json` pins the paths and content digests of the two existing
-synthetic document fixtures, and names source paths containing schema examples, mock scenes or
+synthetic document fixtures, and names source paths containing schema examples or
 placeholder guidance. Its token digests identify existing synthetic IDs and redaction canaries from
 those examples and tests. Both a known
 token and a test or named source location are required; fixture directories are never exempt from
@@ -157,5 +161,4 @@ content checks. Two redaction-test credential canaries are pinned by exact token
 New values fail even in test text; changing an approved binary fixture also fails. Changes to this
 list require independent review of synthetic provenance; do not generate allowances from unreviewed findings.
 
-Pattern checks cannot establish that every name, email, image or document is synthetic. The root
-check rules therefore include content inspection.
+The [security rules](../AGENTS.md#security-considerations) also require inspecting staged prose and images.

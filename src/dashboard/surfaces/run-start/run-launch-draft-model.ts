@@ -3,7 +3,6 @@ import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { StepOmissionForm } from "../../../models/workflow/step-omission.js";
 import type { TypedInputDraft } from "../../../models/workflow/ingress.js";
-import { ONBOARDING_ROSTER_TYPE_ID } from "../../../models/workflows/onboarding/roster.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import {
   defaultRerunSteps, initialRerunValueDrafts, partialRerunTypedInput, plainRerunInputText, rerunsInOneClick, type RerunValueDraft,
@@ -18,10 +17,10 @@ import type { WorkbookRowChoice } from "./run-workbook-rows-model.js";
 import { childStepViews, factDraft, includedRowCount, rowFieldsOpen, rowIncluded, preselectionBadge, retainedRowSteps, sourceTypedFacts, startRowsOf, type ManualRows, type StepRow } from "./run-steps-model.js";
 
 /** `sheetIds` holds at least one worksheet; more than one only where the workflow reads them all. */
-export type ReferenceSelection = Readonly<{ libraryId: string; versionId: string; sheetIds: readonly string[] }>;
-type WorksheetSource = Readonly<{ libraryId: string; versionId: string; sheetId: string }>;
-export type CheckPick = Readonly<{ versionId: string; sheetIds: readonly string[] }>;
-export type ReferenceDraft = Readonly<{ libraryId: string; versionId?: string }>;
+export type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[] }>;
+type WorksheetSource = Readonly<{ libraryId: string; version: number; sheetId: string }>;
+export type CheckPick = Readonly<{ sheetIds: readonly string[] }>;
+export type ReferenceDraft = Readonly<{ libraryId: string }>;
 
 /** Everything the operator has entered into the Run and Rerun dialog. The PDF files stay with their upload hook. */
 export type LaunchDraft = Readonly<{
@@ -80,7 +79,7 @@ export type LaunchRequestInputs = Readonly<{
   workbookRows: Readonly<{ state: string; fresh: boolean }>;
   library: Readonly<{ loading: boolean; refreshing: boolean; error: string | null; compatibility: unknown }>;
   spreadsheets: ReturnType<typeof namedSpreadsheets>;
-  versionSources: Readonly<{ state: string; sources: readonly WorksheetSource[] }>;
+  worksheetSources: readonly WorksheetSource[];
   checks: Readonly<{ pending: boolean; selections: readonly WorksheetSource[] }>;
   /** `startRequestFingerprint`: the request controls as the dialog resolves them. */
   request: string;
@@ -224,14 +223,9 @@ export function setLaunchField(draft: LaunchDraft, key: string, value: string): 
   return { ...draft, launchFields: { ...draft.launchFields, [key]: value } };
 }
 
-/** A new library or version pick invalidates the worksheet chosen under the old one. */
-export function pickReference(draft: LaunchDraft, typeId: string, libraryId: string, versionId: string | undefined): LaunchDraft {
-  return { ...draft, referenceDrafts: { ...draft.referenceDrafts, [typeId]: { libraryId, versionId } }, referenceSelections: omit(draft.referenceSelections, typeId) };
-}
-
-export function pickReferenceVersion(draft: LaunchDraft, typeId: string, versionId: string): LaunchDraft {
-  const picked = draft.referenceDrafts[typeId];
-  return picked === undefined ? draft : pickReference(draft, typeId, picked.libraryId, versionId);
+/** A new library pick invalidates the worksheet chosen under the old one. */
+export function pickReference(draft: LaunchDraft, typeId: string, libraryId: string): LaunchDraft {
+  return { ...draft, referenceDrafts: { ...draft.referenceDrafts, [typeId]: { libraryId } }, referenceSelections: omit(draft.referenceSelections, typeId) };
 }
 
 export function pickWorksheet(draft: LaunchDraft, typeId: string, selection: ReferenceSelection): LaunchDraft {
@@ -261,22 +255,17 @@ export function clearWorkbookRows(draft: LaunchDraft): LaunchDraft {
 const refusal = (code: Parameters<typeof createErrorCatalogFailure>[0]): Error =>
   new Error(formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text);
 
-/** CRM Doc Download reads every worksheet it is given. Onboarding shares its roster type but writes to one saved row. shortcut: named by roster type until the other workflows read every worksheet (#1028). */
-export function readsSeveralWorksheets(reference: RunStartWorkflow["workbookReference"]): boolean {
-  return reference?.id === ONBOARDING_ROSTER_TYPE_ID && reference.writableFields.length === 0;
-}
-
-/** The spreadsheets the source run was started with. Several can be picked again only as worksheets of one version, where the workflow reads several. */
+/** The spreadsheets the source run was started with, including their selected worksheets. */
 function spreadsheetPicks(snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): Pick<LaunchDraft, "referenceSelections" | "referenceDrafts" | "checkPicks"> {
   const picked = (typeId: string | undefined) => (snapshot.spreadsheets ?? []).filter(pick => pick.typeId === typeId);
   const [required, ...others] = picked(workflow.workbookReference?.id);
   const checkPicks: Record<string, CheckPick> = {};
-  for (const { libraryId, versionId, sheetId } of picked(workflow.workbookCheck?.id))
-    checkPicks[libraryId] = { versionId, sheetIds: [...(checkPicks[libraryId]?.sheetIds ?? []), sheetId] };
-  if (required === undefined || others.length > 0 && (!readsSeveralWorksheets(workflow.workbookReference)
-    || others.some(other => other.libraryId !== required.libraryId || other.versionId !== required.versionId))) return { referenceSelections: {}, referenceDrafts: {}, checkPicks };
-  const { typeId, libraryId, versionId } = required;
-  return { referenceSelections: { [typeId]: { libraryId, versionId, sheetIds: [required, ...others].map(pick => pick.sheetId) } }, referenceDrafts: { [typeId]: { libraryId, versionId } }, checkPicks };
+  for (const { libraryId, sheetId } of picked(workflow.workbookCheck?.id))
+    checkPicks[libraryId] = { sheetIds: [...(checkPicks[libraryId]?.sheetIds ?? []), sheetId] };
+  if (required === undefined || others.some(other => other.libraryId !== required.libraryId))
+    return { referenceSelections: {}, referenceDrafts: {}, checkPicks };
+  const { typeId, libraryId } = required;
+  return { referenceSelections: { [typeId]: { libraryId, sheetIds: [required, ...others].map(pick => pick.sheetId) } }, referenceDrafts: { [typeId]: { libraryId } }, checkPicks };
 }
 
 /** A step the typed input decides (its control sits on the Input stage or is unavailable) is neither switched nor typed on its row. */

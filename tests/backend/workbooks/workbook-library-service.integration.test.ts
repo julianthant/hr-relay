@@ -1,3 +1,4 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { z } from 'zod';
 import JSZip from 'jszip';
@@ -18,7 +19,7 @@ import type { EditableWorkbook } from "../../../src/models/dashboard/workbooks.j
 import { DatabaseSync } from "node:sqlite";
 import { Workbook, writeXlsx } from "@shbernal/ts-xlsx";
 import { afterEach, expect, it } from "vitest";
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { WorkbookLibraryError } from "../../../src/backend/workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -27,7 +28,7 @@ const databases: DatabaseSync[] = [];
 afterEach(() => { for (const database of databases.splice(0)) database.close(); });
 function fixture() {
   const database = new DatabaseSync(":memory:"); databases.push(database);
-  for (const statement of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(statement);
+  installCurrentWorkbookTables(database);
   const transaction = <T>(work: () => T): T => {
     database.exec("BEGIN IMMEDIATE");
     try { const result = work(); database.exec("COMMIT"); return result; }
@@ -51,7 +52,7 @@ function failure(work: () => unknown, code: WorkbookLibraryError["code"]) {
   expect(work).toThrowError(expect.objectContaining({ name: "WorkbookLibraryError", code }));
 }
 
-it("preserves all workbook data, typed dates, hidden cells and stable bindings through create/read/save/history", () => {
+it("preserves all workbook data, typed dates, hidden cells and stable bindings through create/read/save", () => {
   const f = fixture(), original = workbook();
   expect(f.service.list()).toEqual([]);
   const created = f.service.create(original);
@@ -65,20 +66,17 @@ it("preserves all workbook data, typed dates, hidden cells and stable bindings t
   expect(updated.savedAt).toBe("2026-10-12T12:00:01.000Z");
   expect(updated.workbook.sheets).toEqual(created.workbook.sheets);
   expect(f.service.list()).toEqual([updated]);
-  expect(f.service.history(created.libraryId)).toEqual([]);
   expect(f.database.prepare("SELECT stored.payload_json FROM workbook_library JOIN workbook_payloads AS stored ON stored.digest=json_extract(workbook_library.payload_json,'$.workbookDigest')").get()?.payload_json).toContain('"type":"date"');
 });
 
-it("refuses stale versions and identity changes without touching the current workbook or history", () => {
+it("refuses stale versions and identity changes without touching the current workbook or creation record", () => {
   const f = fixture(), created = f.service.create(workbook());
   const saved = f.service.save(created.libraryId, 1, created.workbook);
   failure(() => f.service.save(created.libraryId, 1, { ...created.workbook, name: "Stale.xlsx" }), "WORKBOOK_VERSION_CONFLICT");
   failure(() => f.service.save(created.libraryId, 2, { ...created.workbook, libraryId: "other" }), "WORKBOOK_INVALID");
   failure(() => f.service.save(created.libraryId, 2, { ...created.workbook, sheets: [] }), "WORKBOOK_INVALID");
   expect(f.service.read(created.libraryId)).toEqual(saved);
-  expect(f.service.history(created.libraryId)).toEqual([]);
   failure(() => f.service.read("missing"), "WORKBOOK_NOT_FOUND");
-  failure(() => f.service.history("missing"), "WORKBOOK_NOT_FOUND");
 });
 
 it("orders a populated library by saved time with stable identity tie breaking", () => {
@@ -114,7 +112,7 @@ it.each(malformed)("refuses %s before storage effects", (_name, change) => {
   const f = fixture();
   failure(() => f.service.create(change(workbook())), "WORKBOOK_INVALID");
   expect(f.service.list()).toEqual([]);
-  expect(f.database.prepare("SELECT COUNT(*) AS count FROM workbook_library_history").get()?.count).toBe(0);
+  expect(f.database.prepare("SELECT COUNT(*) AS count FROM workbook_operations WHERE receipt_json IS NOT NULL").get()?.count).toBe(0);
 });
 
 it("rolls back master and ownership changes when receipt publication fails", () => {
@@ -122,7 +120,6 @@ it("rolls back master and ownership changes when receipt publication fails", () 
   f.database.exec("CREATE TRIGGER injected_failure BEFORE UPDATE OF receipt_json ON workbook_operations BEGIN SELECT RAISE(ABORT,'injected'); END");
   failure(() => f.service.save(created.libraryId, 1, { ...created.workbook, name: "Changed.xlsx" }), "WORKBOOK_STORAGE_FAILED");
   expect(f.service.read(created.libraryId)).toEqual(created);
-  expect(f.service.history(created.libraryId)).toEqual([]);
 });
 
 it.each(["payload", "columns"])("refuses corrupt stored %s without replacing it", kind => {
@@ -132,21 +129,11 @@ it.each(["payload", "columns"])("refuses corrupt stored %s without replacing it"
 
   failure(() => f.service.read(created.libraryId), "WORKBOOK_STORAGE_CORRUPT");
   failure(() => f.service.list(), "WORKBOOK_STORAGE_CORRUPT");
-  failure(() => f.service.history(created.libraryId), "WORKBOOK_STORAGE_CORRUPT");
   const storedRow = f.database.prepare("SELECT * FROM workbook_library WHERE id=?");
   const beforeSave = storedRow.get(created.libraryId);
   expect(beforeSave).toBeDefined();
   failure(() => f.service.save(created.libraryId, 1, created.workbook), "WORKBOOK_STORAGE_CORRUPT");
   expect(storedRow.get(created.libraryId)).toStrictEqual(beforeSave);
-});
-
-it("retains manual named versions against update, delete and replacement", () => {
-  const f = fixture(), created = f.service.create(workbook());
-  f.service.operatorOperation(created.libraryId, 'manual', { kind: 'version', expectedVersion: 1, name: 'Reviewed' });
-  expect(() => f.database.prepare("DELETE FROM workbook_library_history WHERE workbook_id=?").run(created.libraryId)).toThrow('workbook-evidence-retained');
-  expect(() => f.database.prepare("UPDATE workbook_library_history SET version=9 WHERE workbook_id=?").run(created.libraryId)).toThrow('workbook-evidence-immutable');
-  expect(() => f.database.exec("INSERT OR REPLACE INTO workbook_library_history SELECT * FROM workbook_library_history")).toThrow('workbook-evidence-immutable');
-  expect(f.service.history(created.libraryId)).toEqual([created]);
 });
 
 it("distinguishes dates from date-like strings and omits undefined optionals without changing names", () => {
@@ -167,23 +154,12 @@ it("distinguishes dates from date-like strings and omits undefined optionals wit
   expect(restored.workbook.sheets[1].rows[0].cells[2].value).toBeNull();
 });
 
-it("validates named snapshots independently of the live master", () => {
-  const f = fixture(), first = f.service.create(workbook());
-  f.service.operatorOperation(first.libraryId, 'manual', { kind: 'version', expectedVersion: 1, name: 'Reviewed' });
-  const last = f.service.save(first.libraryId, 1, first.workbook);
-  f.database.exec("DROP TRIGGER workbook_library_history_immutable");
-  f.database.prepare("UPDATE workbook_library_history SET payload_json='{}' WHERE workbook_id=?").run(first.libraryId);
-  expect(f.service.read(first.libraryId)).toEqual(last);
-  failure(() => f.service.history(first.libraryId), "WORKBOOK_STORAGE_CORRUPT");
-});
-
 it("refuses a regressing clock without changing accepted versions", () => {
   const f = fixture(), first = f.service.create(workbook());
   f.clock.advanceWall(1000);
   f.service.save(first.libraryId, 1, first.workbook);
   f.clock.advanceWall(-500);
   failure(() => f.service.save(first.libraryId, 2, first.workbook), "WORKBOOK_INVALID");
-  expect(f.service.history(first.libraryId)).toEqual([]);
 });
 
 it("preserves the theme object emitted by XLSX imports", async () => {
@@ -347,7 +323,6 @@ it('validates native worksheet dimensions and references before allocating the e
   failure(() => f.service.save(created.libraryId, reopened.version, { ...reopened.workbook, unsupportedMetadata: false }), 'WORKBOOK_METADATA_UNSUPPORTED');
   expect(f.service.read(created.libraryId)).toEqual(reopened);
   expect(f.service.list()).toEqual([reopened]);
-  expect(f.service.history(created.libraryId)).toEqual([]);
   const wrongNamespace = await rewrite('xl/_rels/workbook.xml.rels', xml => xml.replace('http://schemas.openxmlformats.org/package/2006/relationships', 'https://example.com/wrong'));
   await expect(importSpreadsheet('Synthetic.xlsx', wrongNamespace)).rejects.toThrow('SPREADSHEET_WORKSHEET_REFERENCE_INVALID');
   for (const target of ['https://example.com/sheet.xml', 'https://relay.invalid/xl/worksheets/sheet1.xml', '//relay.invalid/xl/worksheets/sheet1.xml', 'worksheets/%2e%2e%2fsheet.xml', 'worksheets/sheet.xml#fragment']) {

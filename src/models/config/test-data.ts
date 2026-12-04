@@ -11,6 +11,11 @@ export const TEST_DATA_LOCAL_EXAMPLE_PATH = "config/test-data.local.example.json
 /** A private file larger than this is a defect, not a bigger configuration. */
 export const TEST_DATA_LOCAL_MAXIMUM_BYTES = 64_000;
 export const StartTestSubjectSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(64);
+export const PERSON_LOOKUP_CANARY = { workflowId: "person-lookup", testSubject: "person-lookup-canary" } as const;
+
+export function isOrdinaryPersonLookupCanary(input: { workflowId: string; testSubject?: string | undefined; dryRun: boolean }): boolean {
+  return !input.dryRun && input.workflowId === PERSON_LOOKUP_CANARY.workflowId && input.testSubject === PERSON_LOOKUP_CANARY.testSubject;
+}
 
 export const TestDataDocumentNumberReferenceSchema = z.strictObject({
   name: z.literal("separationsKualiFinalizationCanaryDocumentNumber"),
@@ -48,7 +53,7 @@ export const TestDataInputValueSchemas = Object.freeze({
   personLookupCanaryEid: EidSchema,
   emergencyContactCanaryPdf: DeclaredPrivatePathSchema,
   onboardingCanaryRosterRow: z.strictObject({
-    libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema, sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema,
+    libraryId: WorkbookIdSchema, expectedVersion: z.number().int().positive(), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema,
   }),
   workStudyCanaryEid: EidSchema,
   crmDocDownloadCanaryEid: EidSchema,

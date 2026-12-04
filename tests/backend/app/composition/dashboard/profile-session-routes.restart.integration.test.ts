@@ -14,7 +14,7 @@ import { createProfileSessionWorld, selectUnupgradedProfile } from "../../../../
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
-import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../../src/models/profiles/profile.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";

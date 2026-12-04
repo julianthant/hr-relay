@@ -1,8 +1,10 @@
+import { installCurrentWorkbookTables } from "../../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { configureWritableConnection } from "../../../../src/backend/storage/sqlite/authority-connection.js";
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, type WorkbookOperationState, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository, type WorkbookOperationState } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import type { WorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { WorkbookLibraryError } from "../../../../src/backend/workbooks/workbook-library-error.js";
 import { type WorkbookOperation, type WorkbookOperationReceipt } from "../../../../src/models/dashboard/workbooks.js";
@@ -34,7 +36,7 @@ afterEach(() => { databases.splice(0).forEach(database => database.close()); });
 
 interface Opened {
   database: DatabaseSync;
-  repository: ReturnType<typeof createWorkbookLibraryRepository>;
+  repository: WorkbookLibrary;
   service: ReturnType<typeof createWorkbookLibraryService>;
   id: string;
   operation?: WorkbookOperation;
@@ -65,7 +67,7 @@ function open(): Opened {
   const database = new DatabaseSync(":memory:");
   databases.push(database);
   configureWritableConnection(database, 5000);
-  for (const statement of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(statement);
+  installCurrentWorkbookTables(database);
   const tx = <T>(work: () => T): T => {
     database.exec("BEGIN IMMEDIATE");
     try { const value = work(); database.exec("COMMIT"); return value; }

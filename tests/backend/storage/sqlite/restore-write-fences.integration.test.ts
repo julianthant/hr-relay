@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, backup } from "node:sqlite";
 import { it } from "vitest";
 import {
   captureRestoreWriteFenceProof,
@@ -11,7 +11,14 @@ import {
 } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { UUID_5, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ATOMIC_WRITE_COMMIT, UUID_5, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { detachBoundFixtureWorkers } from "../../../support/helpers/synthetic-database-admission.js";
+import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { atomicWriteCheckpoint, currentAtomicWriteFixture, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
+import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
 
 const capture = (database: DatabaseSync) => captureRestoreWriteFenceProof(read => read(database));
 
@@ -199,4 +206,34 @@ it("owns a private indexed witness and removes it on disposal or a failed source
     throw new Error("unproved source close");
   }), /unproved source close/u);
   assert.deepEqual(ownIndexes(), before);
+});
+
+it("matches a schema-56 backup's evidence in timeline_events across the log cutover and refuses it changed", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  try {
+    const commit = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT);
+    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "restore-fence-cutover" },
+      manualClock(new Date("2026-09-08T12:00:00.000Z")));
+    try {
+      seedAtomicWriteOwner(database, commit, profile.path);
+      fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
+      database.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
+    } finally { detachBoundFixtureWorkers(database); database.close(); }
+    const backupPath = join(profile.stateRoot, "predecessor-backup.sqlite");
+    {
+      using source = new DatabaseSync(profile.path, { readOnly: true });
+      await backup(source, backupPath);
+    }
+    using predecessor = new DatabaseSync(backupPath);
+    restoreSchema56LogTables(predecessor);
+    assert.equal(predecessor.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='run_evidence'").get()?.n, 0);
+    using current = new DatabaseSync(profile.path, { readOnly: true });
+    using proof = capture(current);
+    assert.doesNotThrow(() => proof.assertPreservedBy(predecessor));
+    for (const row of predecessor.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='timeline_events'").all()) {
+      predecessor.exec(`DROP TRIGGER "${String(row.name)}"`);
+    }
+    predecessor.exec("UPDATE timeline_events SET recorded_at='2099-01-01T00:00:00.000Z' WHERE kind='operation-confirmed'");
+    assert.throws(() => proof.assertPreservedBy(predecessor), /restore-would-weaken-write-evidence:run_evidence/u);
+  } finally { await profile.close(); }
 });

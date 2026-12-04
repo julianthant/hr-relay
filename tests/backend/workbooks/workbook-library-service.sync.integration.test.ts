@@ -1,6 +1,7 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { createWorkbookLibraryService, type WorkbookSyncDownload } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 
@@ -13,7 +14,7 @@ afterEach(() => { for (const database of databases.splice(0)) database.close(); 
 
 function fixture(sync: WorkbookSyncDownload) {
   const database = new DatabaseSync(":memory:"); databases.push(database);
-  for (const statement of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(statement);
+  installCurrentWorkbookTables(database);
   const transaction = <Result>(work: () => Result): Result => {
     database.exec("BEGIN IMMEDIATE");
     try { const result = work(); database.exec("COMMIT"); return result; }
@@ -48,7 +49,6 @@ it("settles a downloaded master only after browser closure, preserves operator c
   const current = f.service.read(f.id);
   expect(current.workbook.sheets[0].rows[1].cells[1].value).toBe(null);
   expect(current.workbook.sheets[0].rows[2].cells.map(cell => cell.value)).toEqual(["002", "new"]);
-  expect(f.service.versions(f.id)).toEqual([]);
   expect(await f.service.sync(f.id, "sync", signal())).toEqual(receipt);
   expect(downloads).toBe(1);
 });

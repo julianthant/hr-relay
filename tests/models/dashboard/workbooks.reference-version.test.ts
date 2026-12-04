@@ -3,7 +3,8 @@ import { deriveSchemaHash } from '../../../src/models/validation/schema-bound-va
 import { canonicalJsonStringify } from '../../../src/rules/validation/canonical-json.js';
 import { sha256Hex } from '../../../src/rules/validation/sha256.js';
 import { FingerprintSchema } from '../../../src/rules/identity/ids.js';
-import { RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, bindRunWorkbookReference, parseRunWorkbookReference } from '../../../src/models/dashboard/workbooks.js';
+import { RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, HISTORICAL_WORKBOOK_SCHEMA_HASHES } from '../../../src/models/dashboard/workbooks-historical.js';
+import { bindRunWorkbookReference, parseRunWorkbookReference } from '../../../src/models/dashboard/workbooks.js';
 
 const reference = {
   request: { typeId: 'roster', libraryId: 'library', versionId: 'fall-hires', keys: ['10000001'], fields: ['eid'] },
@@ -12,6 +13,10 @@ const reference = {
     type: { id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid'], defaultWorkbookId: 'library' },
     rows: [{ key: '10000001', state: 'matched', matches: [{ sheetId: 'people', rowId: 'person', values: { eid: '10000001' } }] }] },
 };
+
+it('refuses to bind a new run to a named version', () => {
+  expect(() => bindRunWorkbookReference(reference.request, reference.snapshot)).toThrow();
+});
 
 it('retains a named version separately from the current workbook CAS revision', () => {
   expect(RunWorkbookNamedReferenceSchema.parse(reference)).toEqual(reference);
@@ -26,8 +31,8 @@ it('allows default selection while retaining the exact server-selected named ver
 
 it('retains named all-row identity under its own hash and refuses mismatched or unknown authority', () => {
   const request = { mode: 'all', typeId: 'roster', libraryId: 'library', versionId: 'fall-hires', expectedVersion: 3, fields: ['eid'] };
-  const bound = bindRunWorkbookReference(request, reference.snapshot);
-  expect(parseRunWorkbookReference(bound)).toEqual({ request, snapshot: reference.snapshot });
+  const bound = { schemaHash: HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedAll, value: { request, snapshot: reference.snapshot } };
+  expect(parseRunWorkbookReference(bound)).toMatchObject({ request: { mode: "all", expectedVersion: 3 }, snapshot: { version: 3 } });
   expect(RunWorkbookNamedAllRowsReferenceSchema.safeParse({ request, snapshot: { ...reference.snapshot, versionId: 'other' } }).success).toBe(false);
   expect(RunWorkbookNamedAllRowsReferenceSchema.safeParse({ request, snapshot: { ...reference.snapshot, versionName: undefined } }).success).toBe(false);
   expect(RunWorkbookNamedAllRowsReferenceSchema.safeParse({ request, snapshot: { ...reference.snapshot, version: 4 } }).success).toBe(false);
@@ -44,7 +49,9 @@ it.each([false, true])('reads the published selected-keyed schema without changi
   const digest = explicit ? '4edb16b0c834168a161f714c9e069d115e8232f7536e0266213f92267bde2fbb'
     : 'bf5316868a7ef4cf6428017b4dda605d8b9424368d4218e10737cab893f19b7a';
   expect(sha256Hex(bytes)).toBe(digest);
-  expect(parseRunWorkbookReference(bound)).toEqual(value);
+  const parsed = parseRunWorkbookReference(bound);
+  expect(parsed.snapshot).toMatchObject({ libraryId: "library", version: 3 });
+  expect(parsed.snapshot).not.toHaveProperty("versionName");
   expect(canonicalJsonStringify(bound)).toBe(bytes);
   expect(sha256Hex(canonicalJsonStringify(bound))).toBe(digest);
   expect(() => parseRunWorkbookReference({ ...bound, schemaHash: FingerprintSchema.parse('a'.repeat(64)) })).toThrow();

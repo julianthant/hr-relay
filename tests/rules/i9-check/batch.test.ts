@@ -51,15 +51,15 @@ it("retains both approved section coordinates for one operator-added I-9 person 
     snapshot: { ...snapshot, records: [{ ...manual, provenance: undefined }] } }] } })).toThrow("ocr-review-record-source-missing");
 });
 function reference(f: ReturnType<typeof fixture>) {
-  return WorkbookReferenceReadSchema.shape.reference.parse({ request: { typeId: "action-history", libraryId: "action-history", versionId: "earlier-version",
-    keys: f.people.people.map(person => person.eid), fields: [...I9_CHECK_REFERENCE.fields] }, snapshot: { libraryId: "action-history", version: 8, versionId: "earlier-version", versionName: "Fall review",
+  return WorkbookReferenceReadSchema.shape.reference.parse({ request: { typeId: "action-history", libraryId: "action-history", sheetId: "history", expectedVersion: 8,
+    keys: f.people.people.map(person => person.eid), fields: [...I9_CHECK_REFERENCE.fields] }, snapshot: { libraryId: "action-history", version: 8,
     type: { id: "action-history", name: "Action History", keyFieldId: "eid", fields: [...I9_CHECK_REFERENCE.fields], defaultWorkbookId: "action-history" }, worksheets: [{ sheetId: "history", name: "Action History" }],
     rows: f.people.people.map(person => ({ key: person.eid, state: "matched", matches: [{ sheetId: "history", rowId: `history-${person.eid}`,
       values: [{ fieldId: "eid", value: person.eid }, { fieldId: "ppsEid", value: "000012345" },
         { fieldId: "separationDate", value: { type: "date", value: "2024-01-01T00:00:00.000Z" } }, { fieldId: "roster.action", value: "TER" }] }] })),
   } });
 }
-it("groups sections from multiple PDFs into one person each while retaining source coordinates and immutable version facts", () => {
+it("groups sections from multiple PDFs into one person each while retaining source coordinates and the captured revision", () => {
   const f = fixture();
   expect(f.people.people).toHaveLength(2);
   expect(new Set(f.people.people.map(person => person.recordId)).size).toBe(2);
@@ -72,7 +72,7 @@ it("groups sections from multiple PDFs into one person each while retaining sour
     { eid: "10000001", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
     { eid: "10000002", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
   ]);
-  expect(prepared.reference.snapshot).toMatchObject({ versionId: "earlier-version", versionName: "Fall review" });
+  expect(prepared.reference.snapshot).toMatchObject({ version: 8 });
   expect(prepared.reference.snapshot.rows[0].matches[0]).toMatchObject({ sheetId: "history", rowId: "history-10000001" });
 });
 it("merges the same approved person across PDFs and refuses contradictory identifiers or incomplete source accounting", () => {
@@ -93,10 +93,10 @@ it("merges the same approved person across PDFs and refuses contradictory identi
 });
 it("rejects roster membership, malformed dates and missing fields rather than inventing retention facts", () => {
   const f = fixture(), facts = reference(f);
-  expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows: facts.snapshot.rows.toReversed() } }) })).toThrow("i9-check-reference-membership-mismatch");
+  expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows: facts.snapshot.rows.toReversed() } }) })).toThrow("reference must retain exact keys, fields and row membership");
   for (const field of ["eid", "ppsEid", "separationDate", "roster.action"]) {
     const rows = facts.snapshot.rows.map(row => ({ ...row, matches: row.matches.map(match => ({ ...match, values: match.values.filter(cell => cell.fieldId !== field) })) }));
-    expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows } }) })).toThrow("i9-check-reference-field-unavailable");
+    expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows } }) })).toThrow("reference must retain exact keys, fields and row membership");
   }
   const rows = facts.snapshot.rows.map(row => ({ ...row, matches: row.matches.map(match => ({ ...match, values: match.values.map(cell => cell.fieldId === "separationDate" ? { ...cell, value: "invalid" } : cell) })) }));
   expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows } }) })).toThrow("i9-check-roster-date-invalid");

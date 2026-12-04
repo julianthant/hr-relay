@@ -1,7 +1,7 @@
 # Guards and tests
 
 This reference describes test selection, runner containment, coverage policy and guard registration.
-[Root instructions](../../AGENTS.md#checks) own agent check schedules and runner authorization.
+[Root instructions](../../AGENTS.md#testing-instructions) own agent check schedules and runner authorization.
 [The codebase map](codebase-structure.md) owns source and test locations. The assigned brief owns
 acceptance scope and the gate schedule. A declared test, scenario ID, or guard is not evidence that
 it ran.
@@ -22,6 +22,7 @@ The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable 
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
+A run from the prebuilt bundle hashes its own `dist/backend/` generation and the packages it imports instead, without tsx.
 `scripts/dev/secure-env-bootstrap.ts` captures it before loading the application graph; a worker refuses
 to start when its id differs from its parent's. A missing source root, an unresolved required dependency
 or an unclassifiable import specifier stops startup by name. The id is stamped on each run envelope and
@@ -46,12 +47,17 @@ packaged mode. That packaging mode is not implemented by this source build.
 
 ## 1. Test layers and ownership
 
-The [root codebase instructions](../../AGENTS.md#codebase) own source mirroring and filenames.
+The [root codebase instructions](../../AGENTS.md#project-overview) own source mirroring and filenames.
 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and existing tracked source
 owners. It permits the exact `architecture/`, `mocks/`, `perf/`, `types/`, and `support/` subtrees
 to have their own organization. It rejects alternate test suffixes, unmatched source paths, and
-helpers that hide test registrations behind a helper-style name.
+helpers that hide test registrations behind a helper-style name. It also requires every `src/`
+source file over 400 lines to have a mirrored `<name>.test`, `<name>.integration.test`
+or `<name>.<topic>.(integration.)test` `.ts` file, or an entry in
+`tests/architecture/support/helpers/untwinned-sources.json` whose reason names the existing test
+file that covers it. An entry fails as stale once its file gains a mirrored test, drops to 400
+lines or under, or disappears.
 
 | Layer | Owner and selection | Evidence |
 | --- | --- | --- |
@@ -91,7 +97,7 @@ use the same zone, so reviewed local dates and times do not depend on the host's
 
 `vitest.config.ts` defines four named projects. `guard-manifest.test.ts` audits exact includes,
 excludes, reporters, and single ownership of the test corpus. Every project fails when empty.
-Cloud runs and coverage select unit, integration and architecture.
+Coverage uses the unit, integration, and architecture projects.
 
 | Project | Include | Exclude |
 | --- | --- | --- |
@@ -100,9 +106,7 @@ Cloud runs and coverage select unit, integration and architecture.
 | `architecture` | `tests/architecture/**/*.test.ts` | None |
 | `perf` | `tests/perf/**/*.test.ts` | None |
 
-There is no scenario project or current `tests/scenario/`
-corpus. Scenario declarations retained in workflow/contracts are graph metadata, not execution
-results. Role-derived scenario paths do not prove that a file exists.
+Scenario declarations in workflow contracts supply graph metadata. The configured Vitest projects are listed above. Role-derived scenario paths do not prove that a file exists.
 
 | Command | Exact package script or purpose |
 | --- | --- |
@@ -110,7 +114,7 @@ results. Role-derived scenario paths do not prove that a file exists.
 | `npm run test:unit -- <paths>` | `vitest run --project unit --passWithNoTests=false`. |
 | `npm run test:integration -- <paths>` | `vitest run --project integration --passWithNoTests=false`. |
 | `npm run test:architecture -- <paths>` | `vitest run --project architecture --passWithNoTests=false`. |
-| `npm run test:coverage` | Local only: `vitest run --coverage --project unit --project integration --project architecture`. No workflow runs coverage; floors are unchanged. |
+| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. Development full CI uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
 | `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
@@ -126,7 +130,7 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes.
+`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes and runs the `feasibility` plan on `feasibility/**` pushes.
 `pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
 fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
 affected integration shards (at most eight). Browser-facing Task pushes also select smoke.
@@ -136,19 +140,16 @@ line on Task PRs. Task PRs use the `development` result from the push at the hea
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
 `full.yml` (`Full`) runs the schedule and dispatch decisions for development and calls
 `checks.yml` with kind `full` when the decision starts a run.
-`staging.yml` (`Staging`) runs only on pull requests from `development` into `staging` and admits
-`checks.yml` with kind `portable`; its `staging` gate needs `names` and `checks`.
+`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For the sync, `full-proof` succeeds without looking up a full run.
 `production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
-manual starts with a required title. It calls `checks.yml` with kind `release`; the `production`
-gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
+manual starts with a required title. It calls `checks.yml` with kind `portable` for staging releases and `release` for hotfix and manual releases. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
 The callers share the same test job definitions and typed selection/result/timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
 `scripts/test/ci-files.ts` names the native
 files: `NATIVE_FILES` (storage closure, backup and restore proofs requiring native runners, unit and
 integration) and `SERIAL_FILES` (native browser process proofs that require file isolation). `scripts/test/ci-run.sh` lists a project through
-Vitest, selects the job's files with that script and passes the paths explicitly; Vitest 4.1.11's
-CLI exclusions do not reach these named projects. Local unit and integration projects exclude every
+Vitest, selects the job's files with that script, and passes the paths explicitly. Local unit and integration projects exclude every
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
 an excluded file on the Vitest command line prints that the variable is required and does not run
@@ -167,18 +168,17 @@ Other native files count half because two workers share them.
 | --- | --- | --- | --- |
 | unit | Ubuntu | 3 | unit files except `NATIVE_FILES`, plus `LINUX_NATIVE_FILES` |
 | architecture | Ubuntu | 2 | architecture files |
-| integration | Ubuntu | 30 | integration files except `NATIVE_FILES` and `SERIAL_FILES`, plus `LINUX_NATIVE_FILES` |
+| integration | Ubuntu | 30 | integration files except `NATIVE_FILES`, `SERIAL_FILES`, and `SERIAL_STORAGE_FILES`, plus `LINUX_NATIVE_FILES` |
 | perf | Ubuntu | 1 | `npm run test:perf` on ready Staging/Production pull requests |
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
-| native | macOS, operator-started full releases only | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
+| native | macOS on Development full, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
 Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
 admission and draft policy are described in [repository governance](../repository-governance.md).
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless
-of report order. CI merges successful groups into inherited timings and publishes `ci-timings` for the next run;
-omitted suites retain their prior measurements. When shard end times spread more than a minute,
+of report order. For plans that publish `ci-timings`, CI merges successful groups into inherited timings for the next run. Omitted suites retain their prior measurements. When shard end times spread more than a minute,
 also refresh the committed seed from a successful run:
 `gh run download <run-id> -n ci-timings -D <dir>` then copy its generated `ci-durations.json` to
 `scripts/test/ci-durations.json`. Corrupt reports and download failures fail CI.
@@ -186,15 +186,9 @@ A new test file requiring native platform proofs belongs in `NATIVE_FILES`, outs
 `LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. `npm run test:pc` sets that variable for its listing and remote run, so its unchanged filter still keeps them. `tests/scripts/test/ci-files.test.ts` pins the list.
 Both platforms select from this one list; platform refusals remain failures until their proof is implemented.
 
-### Pre-push tests on the PC
+### PC runner
 
-The PC runner executes the whole portable architecture suite and the unit and integration tests
-affected by the diff against `origin/development` in WSL Ubuntu. Before a push is cleared, the main Mac
-runs `npm run test:pc` without file arguments. A backend host runs
-`npx vitest run --project architecture`, then
-`npx vitest run --project unit --project integration --changed=origin/development` in the ticket checkout
-under its assigned test slot.
-The [root check rules](../../AGENTS.md#checks) and assigned local operations note govern its use:
+The optional PC runner can execute the portable architecture suite and the unit and integration tests affected by the diff against `origin/development` in WSL Ubuntu. The [root test instructions](../../AGENTS.md#testing-instructions) require agents to use GitHub Actions for tests, typecheck, and lint.
 
 ```sh
 export RELAY_TEST_HOST=user@your-wsl-tailnet-node
@@ -268,14 +262,14 @@ live lease. GitHub CI remains the merge gate.
 
 ### CI scheduling
 
-A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs put test temp on tmpfs and have 20-minute
+A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
 hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
 Vitest test and hook limits, test wait helpers and the browser deadlines tests pass to product code by it.
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
 
-PR filtering uses these rules. Static and privacy always run. Lint runs except on draft Development
+PR filtering uses these rules. Static and privacy run on the fast, portable, release, and full plans. Feasibility runs typecheck and architecture shards. Lint runs except on draft Development
 pull requests. Ready Staging and Production pull requests also run perf and smoke in separate
 Ubuntu jobs, including Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs for test temp, like an Ubuntu integration shard. Drafts and
@@ -294,23 +288,21 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development selects unit and architecture only; drafts select
-unit only. Staging PRs from `development` execute the portable plan plus perf and smoke.
-Valid `staging` or `hotfix/*` → `main` releases also select native work. Other heads into main omit
-native work and fail the required source-head check. Operator manual releases select all routine
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI.
 
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
-a Development edited event queues instead of cancelling. New pushes supersede older runs for the
-same key. Development has no shared admission lane; a run uses at most nineteen job slots. Staging admits one complete reusable call
+Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
+same key. Development has no shared admission lane. Staging admits one complete reusable call
 through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
 `cancel-in-progress: false`; no callee reacquires admission.
 
 `checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
-into the caller gate. Other kinds retain those summaries and release unit proofs. Selected portable
+into the caller gate. Portable, release, and full plans retain the suite summaries. Release and full plans add unit proofs. Selected portable
 suites require Ubuntu success; selected full-release unit/integration also require native
 success. Expected omissions must be exactly skipped; malformed selectors, matrix counts and
 missing outputs fail. The shared final job for portable and release plans uses one checkout/install to check proofs,
@@ -329,7 +321,7 @@ proves the selections give each file to exactly one job, so selected paths need 
 selection/history adapters and actual summary-shell failures for staging, source/head, Markdown
 and manual cases. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
-Coverage is local only through `npm run test:coverage`, with unchanged floors.
+Development full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
 
 ## 3. Private test temporary directory
 
@@ -412,7 +404,7 @@ and refusal arms, rather than sampling a few shapes.
 
 ## 4. Verification checklist
 
-The [root check rules](../../AGENTS.md#checks) own focused work, documentation-only validation,
+The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
 Coverage selects unit, integration and architecture without perf. The perf project runs without
@@ -470,7 +462,49 @@ the boundary for deliberate loss of protection.
 
 The workflow-ID guard (`no-workflow-id-branches`) admits registered ids in generic code only at the
 files listed with a reason for named ids; a new branch elsewhere, a stale entry or a missing reason fails.
+
+`composition-wiring-only` (`tests/architecture/app/composition-wiring-only.test.ts`) keeps files under
+`src/backend/app/composition/` to wiring. A SQL string in any case, a one-argument `prepare` or
+`exec` statement call, or a `withAuthorityTransaction` callback that does more than one call with
+plain references as arguments fails. A forwarded port such as
+`work => database.withAuthorityTransaction(work)` passes. Today's sites are frozen by identity (file,
+enclosing declarations and kind) with a reason each; a new site or a stale entry fails. `dashboard-refresh-boundary`
+also fails a function named `use*` declared in a surface or app `.tsx` file, exported or not; hooks
+live in the sibling `*-model.ts`.
+
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
+
+The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
+`tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
+ordinary roles and 1,500 for the named failure and migration catalogs. The CLI composition
+entry point has a 250-line budget. Functions under `src/` and `scripts/` have a 200-line budget,
+including nested code. Classes have a 15-method budget, including private methods, accessors,
+constructors and fields initialized with functions. An oversized item must match its frozen
+ceiling exactly. Lower the entry when the item shrinks and remove it when the item meets the
+budget or is deleted. Development checks reject higher entries or totals. The one-time role
+budget transition accepts new file and class ceilings measured on development and closes once
+development has the versioned baseline. Staging and production check their own checkout and
+baseline. See the [ordered role table](../../tests/architecture/tooling/source-size-ceilings.test.ts).
+
+The `folder-guides` guard (`tests/architecture/tooling/folder-guides.test.ts`) counts physical
+TypeScript lines in each folder and its descendants under `src/`, `scripts/`, and
+`tests/architecture/`. Over 10,000 lines requires an `AGENTS.md` or at least one immediate child
+folder over 2,000 lines with a guide in every such child. The repository `AGENTS.md` covers the
+aggregate `src/` and `scripts/` roots. Each repository-visible `AGENTS.md` has a limit of 200 lines,
+and each scanned folder over 2,000 lines needs its own row in the
+[codebase map](codebase-structure.md).
+
+The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-lock.test.ts`) reads
+`tests/architecture/tooling/helpers/module-interfaces.json`. Each entry names a module folder, its
+interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
+folder fails when it imports a private file through an import, export,
+`import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
+also fails a file under `src/` or `scripts/` whose statements are only binding imports and re-exports (a side-effect import makes it more), unless
+it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
+frozen entry that no longer matches fails. Architecture shards for development check each entry new
+to the manifest against development: a frozen re-export-only file must already only re-export there,
+and a frozen pair must already be an import there; a pair whose target development already listed as
+private is refused, so those lists only shrink.
 
 ### 5.1 Required source scanners
 
@@ -486,7 +520,7 @@ and its own violating scratch fixture. The scanners are not separate inventory g
 | `inline-selectors-workflows` | The preceding roots, paths containing `/tasks/` | Raw page/locator operations or types inside tasks. Driver recipe anchors own the separate driver selector boundary. |
 | `evaluate-named-fn` | Systems, processing, workflows | Named functions passed to `evaluate` or `evaluateAll`. |
 | `import-cycles` | `src` | Runtime import cycles. Erased type imports are excluded; value, mixed-value, side-effect imports and exports remain covered. |
-| `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports. |
+| `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports; backend imports from workflow files outside `tasks/` and from the dashboard; dashboard imports from the backend; cross-workflow imports except the listed parent-to-child delegations. |
 | `code-conventions` | `src` | Disallowed default exports, filenames, non-dashboard TSX, console calls, and raw control bytes. |
 | `frontend-tailwind-compliance` | `src/dashboard` | Palette literals, raw hex colors, arbitrary z-index, motion without reduced-motion handling, and images without alt text. `#245d9e` and `#ffffff` are allowed only in `src/dashboard/surfaces/shell/app-logo.ts`: they are the Baton app icon's fixed plate and white glyph. Any other hex there, or either color in another dashboard file, still fails. |
 
@@ -549,9 +583,7 @@ into a parent scope.
 
 ## 7. State gallery
 
-The mock scenes and `npm run mocks` are retired. Every dashboard state is a story in the gallery under
-`tests/smoke/`, run by the `smoke` job; [the gallery guide](../../src/dashboard/MOCKS.md) owns its rules, the
-retired-scene table and the shared mock fixtures under `tests/support/`. [Frontend/backend integration](frontend-backend-integration.md)
+The state gallery is under `tests/smoke/` and runs in the `smoke` job. [The gallery guide](../../src/dashboard/MOCKS.md) owns its rules, the shared mock fixtures under `tests/support/`. [Frontend/backend integration](frontend-backend-integration.md)
 owns wiring acceptance.
 
 ## 8. Behavior and safety test owners
@@ -564,7 +596,7 @@ names current test homes rather than duplicating every invariant or registered n
 | Declaration, graph, task effects and strict schemas | `tests/architecture/workflow-kit/` | `src/workflow-kit/`, `src/models/`, and registry composition under `src/backend/app/registries/`. |
 | Prepare/commit pairing, permanent key, atomic outbox, negative recovery, artifacts, receipts | `tests/architecture/runs/` | `src/backend/runtime/writes/`, `src/backend/runs/`, and `src/backend/storage/sqlite/`. |
 | Subject and identity approval, session leases, deadlines, Duo, worker teardown | `tests/architecture/runtime/` | `src/backend/runtime/{writes,gates,browser,workers,scheduling}/`. |
-| Native authority and lifecycle SQL, backups and stopped admission | `tests/architecture/storage/` | `src/backend/storage/{sqlite,admission,maintenance}/`. |
+| SQLite table ownership, transaction starts, lifecycle SQL, backups and stopped admission | `tests/architecture/storage/` | `src/backend/storage/{sqlite,admission,maintenance}/`. |
 | Semantic UI registry and UCPath identity extraction | `tests/architecture/systems/` | `src/backend/systems/<system>/driver/`. |
 | Intake mapping, canonical fields, OCR parity and provider boundaries | `tests/architecture/processing/` | `src/backend/processing/` and schema/registry owners. |
 | Served wire, component/module boundaries, counts, settings, connectivity | `tests/architecture/dashboard/` and `tests/architecture/runs/one-projection-counts.test.ts` | `src/backend/transports/http/`, `src/backend/runs/projections/`, and `src/dashboard/`. |
@@ -592,6 +624,17 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+
+The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
+each table's schema owner. Keep table SQL in the declaring module, the migration runner
+`migrations.ts`, or the shared capture-trigger writer `authority-change-log.ts`.
+`timeline_events` and `debug_events` retain their predecessor migration owners and their log
+database owner. Current `state.db` keeps durable run evidence in `run_evidence`.
+Start transactions through the authority connection owner
+`authority-database.ts`. Callers can use `withAuthorityTransaction` without taking ownership.
+The guard scans SQL strings under `src/` and pins existing cross-owner references, dynamic
+table identifiers, and outside transaction starts with reasons. Remove the corresponding pin
+when moving a use behind its owner.
 
 Focused tests establish the changed behavior, then lint and affected generated checks establish
 the candidate. Full acceptance uses the assigned final gate. Actual commands, exits, failures,
@@ -658,4 +701,4 @@ the new assertions. Durable receipt evidence is separate from terminal display s
 ## Not built yet
 
 - Wiring-base and per-workflow acceptance still need the operator's served-screen sign-off and admitted live evidence; fixture success cannot supply either.
-- Current workflows have no executable `tests/scenario/` rehearsal corpus; manifest-backed live proof must exist before it can be reported as run.
+- Rehearsal declarations require an admitted execution and a recorded result to establish live proof.

@@ -1,3 +1,10 @@
+import type { AuthorityConnection } from "./authority-repositories/connection.js";
+import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
+import { createNotificationRepository } from "./authority-repositories/notifications.js";
+import { createStartPlanRepository } from "./authority-repositories/start-plans.js";
+import { createDuoCeremonyLeaseRepository, writeDuoCeremonyLease } from "./authority-repositories/duo-ceremony-leases.js";
+import { createWorkerPoolRepository } from "./authority-repositories/worker-pools.js";
+import { createRunSessionRepository } from "./authority-repositories/run-sessions.js";
 import { readStartupFile, type StartupFile } from "./startup-file-proof.js";
 import { createDashboardSnapshotQuery } from "./authority-dashboard-snapshot.js";
 import type { LogMutation } from "../events/log-mutations.js";
@@ -12,7 +19,7 @@ import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availa
 import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementContext, runSettlementColumns } from "./run-settlement-row.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
-import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
+import { AuthenticatedRunContinuation, continuationDelegationGroups } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
@@ -23,6 +30,7 @@ import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/ar
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type RunRecordRefusal, type TableName } from "../../../models/config/authority.js";
 import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journal.js";
+import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord,ConfigSnapshotWriteSchema } from "../../../models/config/snapshot.js";
@@ -33,7 +41,6 @@ import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import { ConfirmationPublicationSchema,confirmationPublicationFromRow,confirmedOperationTimeline,reconstructConfirmedOperation,type ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, timelineCheckpointReference, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { NotificationFoldRequestSchema, NotificationRecordOutcomeSchema, NotificationRecordSchema, NotificationStateRequestSchema, notificationCollectionTarget, requireMutableNotification, type NotificationCollectionOperation, type NotificationRecord, type NotificationRecordOutcome } from "../../../models/notifications/notifications.js";
 import { StoredOcrExtractionSchema } from "../../../models/ocr/stored-extraction.js";
 import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
@@ -43,15 +50,14 @@ import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolat
 import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
 import { RunResultRecordSchema, readRunPreviewResult,createRunTerminalEvidenceResult,deriveCheckpointOutputDigest,deriveCheckpointProvenanceDigest,deriveTerminalFailureDigest,terminalDelegationDependencyRecord,terminalGateDependencyRecord,refreshedRunSettlement,terminalEvidenceResult,type RunResultRecord } from "../../../models/run/result.js";
 import { RunSessionRecordSchema } from "../../../models/run/session.js";
-import { StartPlanRecordSchema,isStartPlanExpired,type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
-import { WorkerPoolRecordSchema,workerPoolVersion,type WorkerPoolRecord } from "../../../models/run/worker-pool.js";
 import { CanonicalCrashRecoveryRequestSchema,RunClaimTokenSchema } from "../../../models/run/worker.js";
 import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { deriveBulkChildCommand,deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 import { CommandRowStateSchema } from "../../../rules/commands/command-lifecycle.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, BulkParentCommandRecordSchema, BulkRunCommandAcceptanceRecordSchema, CommandAuditRecordSchema, CommandIdentityConflictError, CommandIdReusedError, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, type StoredAuthorityCommandRecordSchema } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
@@ -87,7 +93,7 @@ import { createOcrReviewRepository } from "./ocr-review.js";
 import { createFailureResolutionRepository } from "./failure-resolution.js";
 import { createGeneratedArtifactRepository,generatedArtifactFromRow } from "./generated-artifacts.js";
 import { createImportedArtifactRepositories,importedArtifactFromRow } from "./imported-artifacts.js";
-import { initialFailureColumns, initialNotificationColumns, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
+import { initialFailureColumns, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
 import { deletionArtifactValues,executeNativeRunDeletion,prepareNativeRunDeletion } from "./native-run-deletion.js";
 import { createNotificationMetadataRepositories,validateNotificationMetadata } from "./notification-publications.js";
 import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
@@ -95,37 +101,39 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
-import { appendRunStateFact, createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
+import { appendRunStateFact, createRunStateFacts, runStateFactFromRow, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
-import { continuationDelegationGroups } from "./run-continuation-delegation.js";
-import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
+import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, type RunClaimOutcome, type RunUpdateOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
-import { TimelineRecordError, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
+import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
+import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
-import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType } from "./workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
+import { hasOnlyInitialWorkbookType } from "./workbook-migrations.js";
 import { DryRunScenarioResultSchema } from "../../../models/trust/dry-run-scenario-result.js";
 import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey, checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { ActorIdSchema, ArtifactIdSchema, BrowserSystemIdSchema, CommandIdSchema, DiagnosticBundleIdSchema, FailureFingerprintSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
-import { DuoCeremonyLeaseAcquireRequestSchema,DuoCeremonyLeaseRecordSchema,DuoCeremonyLeaseReleaseOutcomeSchema,DuoCeremonyLeaseTakeoverSchema,isDuoCeremonyLeaseLive,type DuoCeremonyLeaseAcquireRequest,type DuoCeremonyLeaseRecord,type DuoCeremonyLeaseReleaseOutcome } from "../../../rules/sessions/duo-ceremony-lease.js";
+import { BrowserSystemIdSchema, CommandIdSchema, FailureFingerprintSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
+import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { IdempotencyKeySchema,WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteAttemptRecord,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { WriteEvent } from "../../../rules/write-safety/write-transitions.js";
-import { isDuoCeremonyLeaseToken, mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
+import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { assertWorkflowRunResultAuthorization,workflowDelegationAccounting,descriptorRuntimeNodes,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
 import type { VerifiedBackup } from "./backup-service.js";
 import { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "./delegation-refresh.js";
 import { newDelegationAuthenticationMemo,type DelegationAuthenticationMemo,currentDelegationManifests,assertDelegationReplacement,authenticateCancellationSource,authenticateDelegationDependency,authenticateDelegationGroup,authenticateDescendantHome,memoizedDelegationGroup,childTerminalSettlement,delegationEdgeForChild,lifecycleChildEdge,prepareDelegationRetry,readDelegationCancellation,readDelegationEvidence,readDelegationInvocationEvidence,readDelegationReadiness,readQueueParents,readDelegationWait,readDelegationWaitState,retainedDelegationManifests } from "./delegation-authority.js";
 import { DelegationRetryRequestSchema,DelegationSettlementRequestSchema } from "./delegation-contracts.js";
+import { canTransitionMemberDependency } from "./member-dependency-transitions.js";
 import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
 import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
@@ -134,18 +142,17 @@ import { createAssistantRunWatchRepository } from "./assistant-run-watches.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, deriveAuthorityUpgradePlanDigest, isCurrentAuthoritySchemaVersion, migrationTableNames, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
-import { DiagnosticAttachmentStorageRecordSchema, type ArtifactOutboxStorageRecord, type DiagnosticAttachmentStorageRecord } from "./storage-records.js";
-import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
+import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
+import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport, type PermanentWriteResolution } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
-import { type AuthorityRepositories, type AuthorityWriteCommitHooks, type AuthorityTerminalizationHooks, type AuthorityLifecycleHooks, type SlowOperationHook, type EarlierRunEvents, type PendingLogoutServices, type ImmutableInsertResult, DiagnosticPurgeDispositionSchema, type CanonicalRunClaimOutcome, type RunRepository, type StartPlanRepository, type DuoCeremonyLeaseRepository, type DuoCeremonyLeaseAcquireOutcome, type WorkerPoolRepository, type RunSessionRepository } from "./authority-repositories.js";
+import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, CanonicalRunClaimOutcome, RunRepository } from "./authority-repositories.js";
 import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, JsonRowSchema, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion, CURRENT_READERS, readDelegationRefreshCommands } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { type StoredRow, validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
-
 /** Delegation reads one locked operation reuses: group proofs and invocation commands. */
 type DelegationOperationReads = {
   memo: DelegationAuthenticationMemo;
@@ -339,6 +346,7 @@ export class AuthorityDatabase implements Disposable {
   /** Nonzero while an outermost operation is being timed, and again while its hook runs. */
   #slowOperationDepth = 0;
 
+  readonly #repositoryConnection: AuthorityConnection;
   readonly authority: AuthorityRepositories;
 
   private constructor(
@@ -476,6 +484,18 @@ export class AuthorityDatabase implements Disposable {
       createRunSearchIndex(this.#database).installTracking();
     }
     if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#validatedExternalDataVersion = admittedDataVersion;
+    this.#repositoryConnection = {
+      admission: this.#admission,
+      prepare: (sql) => this.#database.prepare(sql),
+      readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
+      parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
+      authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
+      withAuthorityTransaction: (work) => this.withAuthorityTransaction(work),
+      afterAuthorityCommit: (publish) => this.afterAuthorityCommit(publish),
+      repositories: () => this.authority,
+      mintCeremonyToken: (lease) => mintDuoCeremonyLeaseToken(lease),
+      retireCeremonyToken: (token) => retireDuoCeremonyLeaseToken(token),
+    };
     this.authority = this.#buildAuthorityRepositories();
   }
 
@@ -679,9 +699,7 @@ export class AuthorityDatabase implements Disposable {
             auditId: audit.auditId, requestFingerprint: command.requestFingerprint, appliedVersion: updated.version });
           database.prepare("INSERT INTO run_results(run_id,workflow,attempt,result_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
             .run(result.runId, result.workflowId, result.attempt, result.resultDigest, canonicalJsonStringify(result), result.createdAt);
-          createTimelineRepository({ database, read: work => work(), mutate: work => work().result,
-            assertOwner: event => { if (event.scope.kind !== "run" || event.scope.runId !== updated.envelope.runId) throw new Error("timeline-lifecycle-owner-mismatch"); } })
-            .append({ schemaVersion: 1, eventId: lifecycleCommandId("timeline-lifecycle", commandId), workflow: updated.envelope.workflow,
+          appendPredecessorTimelineEvent(database, { schemaVersion: 1, eventId: lifecycleCommandId("timeline-lifecycle", commandId), workflow: updated.envelope.workflow,
               scope: { kind: "run", runId: updated.envelope.runId }, occurredAt: now, recordedAt: now, retentionDate: localDatePart(clock.now()),
               source: { kind: "native" }, payload: { kind: "span", event: { t: "span.ended", kind: "run", outcome: "cancelled",
                 pid: process.pid, ts: now, workflow: updated.envelope.workflow, runId: updated.envelope.runId, attempt: updated.envelope.attempt,
@@ -817,14 +835,15 @@ export class AuthorityDatabase implements Disposable {
     if (existsSync(path)) throw new Error("profile-database-initialization-already-exists");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-initialization" }, clock, undefined, undefined, undefined, undefined, "profile-initialization");
     database.close();
+    initializeLogDatabases(path, admission.stateRoot);
   }
-
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
     admission.assertProfileInitialization();
-    const database = new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock,
-      undefined, undefined, undefined, undefined, "profile-onboarding-debug");
-    try { write(database.authority.timelineEvents); }
-    finally { database.close(); }
+    const path = join(admission.stateRoot, "state.db");
+    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock, undefined, undefined, undefined, undefined, "profile-onboarding-debug");
+    const mutations: LogMutation[] = [];
+    try { database.bindLogPublisher(mutation => { mutations.push(mutation); }); write(database.authority.timelineEvents); } finally { database.close(); }
+    applyStoppedLogAppends(path, admission.stateRoot, mutations);
   }
 
   static sourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {
@@ -1252,17 +1271,15 @@ export class AuthorityDatabase implements Disposable {
       deleted: readonly DeletedRunRecord[];
     }> | undefined;
     const identity = withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
-      const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(database.prepare(`
-        SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest
-        FROM timeline_events WHERE ${INSPECTED_TIMELINE_KINDS}
-      `).get());
+      const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
+        database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
       if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
       // Confirmations survive ordinary retention. Compare their immutable content,
       // independently of mutable run versions and database-local delivery cursors.
       const confirmationsByRun = new Map<string, string[]>();
       const fenced = new Set<string>();
-      const page = database.prepare(`SELECT * FROM timeline_events WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
-      const runPage = database.prepare(`SELECT * FROM timeline_events WHERE run_id = ? AND cursor > ? AND cursor < ?
+      const page = database.prepare(`SELECT * FROM run_evidence WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
+      const runPage = database.prepare(`SELECT * FROM run_evidence WHERE run_id = ? AND cursor > ? AND cursor < ?
         AND kind <> 'run.queued' AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
       const earlier: EarlierRunEvents = (runId, before, each) => {
         for (let after = 0; ;) {
@@ -1335,7 +1352,8 @@ export class AuthorityDatabase implements Disposable {
         return { runId: row.run_id, value: row.id };
       }));
       // Same digest as the current side: parsed record content without its database-local cursor.
-      const confirmations = byRun(database.prepare("SELECT payload_json FROM timeline_events WHERE kind='operation-confirmed' ORDER BY cursor").all().flatMap((raw) => {
+      const evidence = version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION ? "run_evidence" : "timeline_events";
+      const confirmations = byRun(database.prepare(`SELECT payload_json FROM ${evidence} WHERE kind='operation-confirmed' ORDER BY cursor`).all().flatMap((raw) => {
         let parsed: ReturnType<typeof TimelineEventRecordSchema.safeParse>;
         try { parsed = TimelineEventRecordSchema.safeParse(JSON.parse(z.object({ payload_json: z.string() }).parse(raw).payload_json)); }
         catch { throw new TimelineRecordError(`preserved confirmation unreadable at schema ${String(version)}`); }
@@ -1344,7 +1362,7 @@ export class AuthorityDatabase implements Disposable {
         return record.scope.kind === "run"
           ? [{ runId: record.scope.runId, value: createHash("sha256").update(timelineAppendContent(record)).digest("hex") }] : [];
       }));
-      const fenced = new Set(database.prepare("SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM timeline_events WHERE kind='transaction.fenced'")
+      const fenced = new Set(database.prepare(`SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM ${evidence} WHERE kind='transaction.fenced'`)
         .all().map((raw) => z.object({ run_id: z.string() }).parse(raw).run_id));
       const runs = database.prepare("SELECT id, workflow, trace_id, version FROM runs ORDER BY id").all().map((raw) => {
         const row = z.object({ id: RunIdSchema, workflow: z.string(), trace_id: z.string(), version: z.number().int() }).parse(raw);
@@ -1725,9 +1743,17 @@ export class AuthorityDatabase implements Disposable {
     return Object.freeze({ database: fileIdentityObservation(this.#openedFileIdentity, { preserveSafeNumbers: true }) });
   }
 
+  /** A lost owner's fence unwinds its own savepoint, never releasing it, then returns the refusal. */
+  #unwindLostFence(work: () => PermanentWriteResolution): PermanentWriteResolution {
+    try { return this.withAuthorityTransaction(work); }
+    catch (error) { if (error instanceof WriteFenceLost) return error.resolution; throw error; }
+  }
+
   #failNativeClosure(errors: readonly unknown[]): never {
     const failure = retainAuthoritySourceClosure(errors, { database: this.#database, admission: this.#admission });
     this.#admission.retainSourceClosure(failure);
+    // The failed closure stays in custody; a lost owner's refusal still goes on unchanged.
+    if (isWorkerExecutionLost(errors[0])) throw errors[0];
     throw failure;
   }
 
@@ -2527,19 +2553,14 @@ export class AuthorityDatabase implements Disposable {
       const titles = new Map<string, string>();
       if (input.untitled.length > 0) {
         if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
-        // The search index retains the original queue publication, including its display title.
-        const rows = this.#database.prepare(`SELECT source.run_id AS runId,
-          json_extract(entry.value,'$.event.payload.event.runId') AS owner,
-          json_extract(entry.value,'$.event.payload.event.title') AS title
-          FROM json_each(?) selected CROSS JOIN run_search source ON source.run_id=selected.value
-          CROSS JOIN json_each(source.actor_source_json) entry
-          WHERE json_extract(entry.value,'$.kind')='queued' AND json_type(entry.value,'$.event.payload.event.title') IS NOT NULL
-          ORDER BY source.run_id,entry.key`).all(JSON.stringify(input.untitled));
-        const titleRow = z.strictObject({ runId: RunIdSchema, owner: RunIdSchema, title: z.string().min(1) });
-        for (const row of rows) {
-          const { runId, owner, title } = titleRow.parse(row);
-          if (owner !== runId) throw new Error("activity-run-title-owner-mismatch");
-          if (!titles.has(runId)) titles.set(runId, title);
+        // An indexed run's queue title is its admitted run-state fact.
+        const rows = this.#database.prepare(`SELECT fact.* FROM json_each(?) selected
+          CROSS JOIN run_search source ON source.run_id=selected.value
+          CROSS JOIN run_state_facts fact ON fact.run_id=source.run_id AND fact.kind='admitted'
+          ORDER BY fact.run_id,fact.cursor`).all(JSON.stringify(input.untitled));
+        for (const raw of rows) {
+          const { runId, fact } = runStateFactFromRow(raw);
+          if (fact.kind === "admitted" && fact.title !== null && fact.title !== "" && !titles.has(runId)) titles.set(runId, fact.title);
         }
       }
       return {
@@ -2673,11 +2694,12 @@ export class AuthorityDatabase implements Disposable {
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
 
-  #publishLogAfterCommit(mutation: LogMutation): void {
+  /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
+  #publishLogAfterCommit(mutation: LogMutation, required = false): void {
     const publish = this.#logPublisher;
-    if (publish !== undefined) this.afterAuthorityCommit(() => { publish(mutation); });
+    if (publish === undefined) { if (required) throw new Error("log-publisher-unavailable"); return; }
+    if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); }); else publish(mutation);
   }
-
 
   canonicalPerson(runId: string) {
     return this.withAuthorityReadSnapshot(() => {
@@ -2744,7 +2766,7 @@ export class AuthorityDatabase implements Disposable {
         : this.#database.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId);
       for (const row of duo) {
         const current = this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema);
-        this.#writeDuoCeremonyLease(DuoCeremonyLeaseRecordSchema.parse({ ...current, state: "released", releasedAt: now,
+        writeDuoCeremonyLease(this.#repositoryConnection, DuoCeremonyLeaseRecordSchema.parse({ ...current, state: "released", releasedAt: now,
           version: current.version + 1, updatedAt: now }), "update");
         released.push({ kind: "duo", id: current.credentialKey, generation: current.generation });
       }
@@ -3766,7 +3788,7 @@ export class AuthorityDatabase implements Disposable {
         for (const callback of callbacks) callback();
         return result;
       } catch (error) {
-        ownerLost = error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
+        ownerLost = isWorkerExecutionLost(error);
         throw error;
       } finally {
         // A lost owner writes nothing more, not even a slow-operation debug event.
@@ -3932,6 +3954,7 @@ export class AuthorityDatabase implements Disposable {
       this.#assertAdmissionLive();
 
       const slow = this.#beginSlowOperation("read-snapshot");
+      let ownerLost = false;
       try {
         const witnesses = new Map(outermostOperationProof()?.witnesses);
         this.#snapshotExternalDataVersion = readIntPragma(this.#database, "data_version");
@@ -3950,7 +3973,9 @@ export class AuthorityDatabase implements Disposable {
           this.#database.exec("COMMIT");
           return result;
         } catch (error) {
-          this.#database.exec("ROLLBACK");
+          ownerLost = isWorkerExecutionLost(error);
+          try { this.#database.exec("ROLLBACK"); }
+          catch (rollback) { this.#failNativeClosure([error, rollback]); }
           throw error;
         } finally {
           clearOperationProofSlots();
@@ -3961,9 +3986,12 @@ export class AuthorityDatabase implements Disposable {
           this.#projectionRowReads = undefined;
           this.#snapshotExternalDataVersion = undefined;
           this.#authorityDirty = false;
-          slow.finish();
+          slow.settled();
         }
-      } finally { slow.finish(); }
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (!ownerLost) slow.finish();
+      }
     });
   }
 
@@ -4075,257 +4103,6 @@ export class AuthorityDatabase implements Disposable {
     return Object.freeze(rows.map((row) => this.#parseNativeRow("run_failures",row,FailureRecordSchema)));
   }
 
-  #buildDiagnosticBundleRepository(): AuthorityRepositories["diagnosticBundles"] {
-    const readAttachments = (sql: string, parameter: string): readonly DiagnosticAttachmentStorageRecord[] => {
-      const rows = this.#database.prepare(sql).all(parameter);
-      return Object.freeze(rows.map((row) => this.#parseNativeRow("diagnostic_files",row,DiagnosticAttachmentStorageRecordSchema)));
-    };
-    const insert = (input: unknown, publication?: Readonly<{ publish(): DiagnosticBundle; committed(): void }>) => {
-        let record = DiagnosticBundleSchema.parse(input);
-        let json = canonicalJsonStringify(record);
-        return this.#authorityWrite("diagnostic_snapshots", () => {
-          const existing = this.#readRecord("diagnostic_snapshots", record.bundleId, DiagnosticBundleSchema);
-          if (existing !== undefined) {
-            if (canonicalJsonStringify(existing) !== json) {
-              throw new Error(`diagnostic bundle ${record.bundleId} already exists with different content`);
-            }
-            return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-          }
-          if (record.attachments.reduce((total, attachment) => total + attachment.byteLength, 0) > 50 * 1024 * 1024) throw new Error("diagnostic-bundle-size-exceeded");
-          if (record.retention.kind === "ordinary") {
-            const digests = new Map<string, number>();
-            const include = (digest: string, bytes: number) => {
-              const prior = digests.get(digest);
-              if (prior !== undefined && prior !== bytes) throw new Error("diagnostic-digest-byte-length-mismatch");
-              digests.set(digest, bytes);
-            };
-            for (const raw of this.#database.prepare(`SELECT f.digest, json_extract(f.payload_json,'$.attachment.byteLength') AS bytes
-              FROM diagnostic_files f JOIN diagnostic_snapshots s ON s.id=f.snapshot_id
-              WHERE s.retention_kind='ordinary' AND json_extract(s.payload_json,'$.availability.state') IS NOT 'purged'`).all()) {
-              const row = z.strictObject({ digest: FingerprintSchema, bytes: z.number().int().nonnegative() }).parse(raw);
-              include(row.digest, row.bytes);
-            }
-            for (const ref of pendingDiagnosticArtifacts(this.#admission)) include(ref.sha256, ref.bytes);
-            for (const attachment of record.attachments) include(attachment.digest, attachment.byteLength);
-            if ([...digests.values()].reduce((total, bytes) => total + bytes, 0) > 1024 * 1024 * 1024) throw new Error("diagnostic-ordinary-cap-exceeded");
-          }
-          if (publication !== undefined) {
-            const prepared = record;
-            record = DiagnosticBundleSchema.parse(publication.publish());
-            const comparable = ({ contentDigest: _digest, attachments, ...bundle }: DiagnosticBundle) => ({ ...bundle,
-              attachments: attachments.map(({ artifactId: _id, ...attachment }) => attachment) });
-            if (canonicalJsonStringify(comparable(prepared)) !== canonicalJsonStringify(comparable(record))) throw new Error("diagnostic-publication-payload-mismatch");
-            json = canonicalJsonStringify(record);
-            this.afterAuthorityCommit(publication.committed);
-          }
-          const result = this.#database.prepare(`
-            INSERT INTO diagnostic_snapshots
-              (id, run_id, origin_kind, failure_id, content_digest, retention_kind, purge_after, payload_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
-            record.bundleId,
-            record.runId,
-            record.origin.kind,
-            record.origin.kind === "operator-request" ? null : record.origin.failureId,
-            record.contentDigest,
-            record.retention.kind,
-            record.retention.kind === "ordinary" ? record.retention.purgeAfter : null,
-            json,
-            record.createdAt,
-          );
-          let changes = sqliteChanges(result.changes);
-          for (const attachment of record.attachments) {
-            const stored = DiagnosticAttachmentStorageRecordSchema.parse({
-              bundleId: record.bundleId,
-              attachment,
-              createdAt: record.createdAt,
-            });
-            const inserted = this.#database.prepare(`
-              INSERT INTO diagnostic_files
-                (id, snapshot_id, artifact_id, kind, digest, sensitivity, payload_json, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-              `${record.bundleId}:${attachment.artifactId}`,
-              record.bundleId,
-              attachment.artifactId,
-              attachment.kind,
-              attachment.digest,
-              attachment.sensitivity,
-              canonicalJsonStringify(stored),
-              record.createdAt,
-            );
-            changes += sqliteChanges(inserted.changes);
-          }
-          return { result: Object.freeze({ state: "inserted" as const, record }), changes };
-        });
-      };
-    return Object.freeze({
-      insert: (input: unknown) => insert(input),
-      insertPrepared: (input: unknown, publication: Readonly<{ publish(): DiagnosticBundle; committed(): void }>) => insert(input, publication),
-      get: (bundleId: string) => this.#readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
-      listByRun: (runId: string) => {
-        const rows = this.#database.prepare(`
-          SELECT * FROM diagnostic_snapshots WHERE run_id = ? ORDER BY created_at, id
-        `).all(RunIdSchema.parse(runId));
-        return Object.freeze(rows.map((row) => this.#parseNativeRow("diagnostic_snapshots",row,DiagnosticBundleSchema)));
-      },
-      listAttachments: (bundleId: string) => readAttachments(
-        "SELECT * FROM diagnostic_files WHERE snapshot_id = ? ORDER BY id",
-        DiagnosticBundleIdSchema.parse(bundleId),
-      ),
-      findByArtifact: (artifactId: string) => readAttachments(
-        "SELECT * FROM diagnostic_files WHERE artifact_id = ? ORDER BY id",
-        ArtifactIdSchema.parse(artifactId),
-      ),
-      listRetentionDue: (now: string) => {
-        const rows = this.#database.prepare(`
-          SELECT * FROM diagnostic_snapshots
-          WHERE retention_kind = 'ordinary' AND purge_after <= ?
-          ORDER BY purge_after, id
-        `).all(IsoInstantSchema.parse(now));
-        return Object.freeze(rows.map((row) => this.#parseNativeRow("diagnostic_snapshots",row,DiagnosticBundleSchema)));
-      },
-      purge: (bundleId: string, now: string) => {
-        const key = DiagnosticBundleIdSchema.parse(bundleId);
-        const instant = IsoInstantSchema.parse(now);
-        return this.#authorityWrite("diagnostic_snapshots", () => {
-          const existing = this.#readRecord("diagnostic_snapshots", key, DiagnosticBundleSchema);
-          if (existing === undefined) {
-            return { result: DiagnosticPurgeDispositionSchema.parse("absent"), changes: 0 };
-          }
-          if (existing.retention.kind !== "ordinary") {
-            throw new Error(`diagnostic bundle ${key} is pinned for ${existing.retention.reason} and is never purged by retention`);
-          }
-          if (Date.parse(existing.retention.purgeAfter) > Date.parse(instant)) {
-            throw new Error(`diagnostic bundle ${key} is retained until ${existing.retention.purgeAfter}; refusing to purge it at ${instant}`);
-          }
-          const attachments = this.#database.prepare(
-            "DELETE FROM diagnostic_files WHERE snapshot_id = ?",
-          ).run(key);
-          const bundle = this.#database.prepare(
-            "DELETE FROM diagnostic_snapshots WHERE id = ?",
-          ).run(key);
-          const removed = sqliteChanges(bundle.changes);
-          if (removed !== 1) throw new Error(`diagnostic bundle ${key} purge removed ${String(removed)} rows`);
-          return {
-            result: DiagnosticPurgeDispositionSchema.parse("purged"),
-            changes: removed + sqliteChanges(attachments.changes),
-          };
-        });
-      },
-    });
-  }
-
-
-  #buildNotificationRepository(): AuthorityRepositories["notifications"] {
-    const write = (record: NotificationRecord, mode: "insert" | "update"): void => {
-      const result = mode === "insert"
-        ? this.#database.prepare(`
-            INSERT INTO notifications
-              (id, actor_id, dedupe_fingerprint, status, seen_count, version, run_id, payload_json, publications_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(...Object.values(initialNotificationColumns(record)))
-        : this.#database.prepare(`
-            UPDATE notifications
-            SET status = ?, seen_count = ?, version = ?, payload_json = ?, updated_at = ?
-            WHERE id = ? AND version = ?
-          `).run(
-            record.status, record.count, record.version, canonicalJsonStringify(record), record.updatedAt,
-            record.notificationId, record.version - 1,
-          );
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) throw new Error(`notification ${record.notificationId} ${mode} affected ${String(changes)} rows`);
-    };
-    const findByDedupe = (actorId: string, dedupeFingerprint: string): NotificationRecord | undefined => {
-      const row = this.#database.prepare(`
-        SELECT * FROM notifications WHERE actor_id = ? AND dedupe_fingerprint = ?
-      `).get(ActorIdSchema.parse(actorId), FingerprintSchema.parse(dedupeFingerprint));
-      if (row === undefined) return undefined;
-      return this.#parseNativeRow("notifications",row,NotificationRecordSchema);
-    };
-    return Object.freeze({
-      create: (input: unknown) => {
-        const record = NotificationRecordSchema.parse(input);
-        const json = canonicalJsonStringify(record);
-        return this.#authorityWrite("notifications", () => {
-          const existing = this.#readRecord("notifications", record.notificationId, NotificationRecordSchema);
-          if (existing !== undefined) {
-            if (canonicalJsonStringify(existing) !== json) {
-              throw new Error(`notification ${record.notificationId} already exists with different content`);
-            }
-            return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-          }
-          write(record, "insert");
-          return { result: Object.freeze({ state: "inserted" as const, record }), changes: 1 };
-        });
-      },
-      fold: (input: unknown): NotificationRecordOutcome => {
-        const request = NotificationFoldRequestSchema.parse(input);
-        return this.#authorityWrite("notifications", () => {
-          const existing = findByDedupe(request.actorId, request.dedupeFingerprint);
-          if (existing === undefined) {
-            throw new Error(`notification fold found no row for ${request.actorId} fingerprint ${request.dedupeFingerprint}`);
-          }
-          requireMutableNotification(existing);
-          if (Date.parse(request.seenAt) < Date.parse(existing.lastSeenAt)) {
-            throw new Error(`notification ${existing.notificationId} cannot fold an observation older than its last seen instant`);
-          }
-          const { clearedAt: _cleared, ...uncleared } = existing;
-          const folded = NotificationRecordSchema.parse({
-            ...uncleared,
-            title: request.title,
-            summary: request.summary,
-            // A repeat is news again: the operator has not seen this occurrence, even one they cleared.
-            status: "unread",
-            snooze: existing.snooze,
-            count: existing.count + 1,
-            lastSeenAt: request.seenAt,
-            version: existing.version + 1,
-            updatedAt: request.seenAt,
-          });
-          write(folded, "update");
-          return {
-            result: NotificationRecordOutcomeSchema.parse({ state: "folded", notification: folded }),
-            changes: 1,
-          };
-        });
-      },
-      updateState: (input: unknown) => {
-        const request = NotificationStateRequestSchema.parse(input);
-        return this.#authorityWrite("notifications", () => {
-          const existing = this.#readRecord("notifications", request.notificationId, NotificationRecordSchema);
-          if (existing === undefined) throw new Error(`notification ${request.notificationId} does not exist`);
-          requireMutableNotification(existing);
-          if (existing.version !== request.expectedVersion) {
-            throw new Error(`notification ${request.notificationId} is at version ${String(existing.version)}, not ${String(request.expectedVersion)}`);
-          }
-          const updated = NotificationRecordSchema.parse({
-            ...existing,
-            status: request.status,
-            snooze: request.snooze,
-            ...(request.clearedAt === undefined ? {} : { clearedAt: request.clearedAt }),
-            version: existing.version + 1,
-            updatedAt: request.updatedAt,
-          });
-          write(updated, "update");
-          return { result: updated, changes: 1 };
-        });
-      },
-      collection: (actorId: string, operation: NotificationCollectionOperation) => notificationCollectionTarget(this.authority.notifications.listByActor(actorId), actorId, operation),
-      get: (notificationId: string) => this.#readRecord("notifications", notificationId, NotificationRecordSchema),
-      findByDedupe,
-      listByActor: (actorId: string, status?: unknown) => {
-        const rows = status === undefined
-          ? this.#database.prepare(`
-              SELECT * FROM notifications WHERE actor_id = ? ORDER BY created_at, id
-            `).all(ActorIdSchema.parse(actorId))
-          : this.#database.prepare(`
-              SELECT * FROM notifications WHERE actor_id = ? AND status = ? ORDER BY created_at, id
-            `).all(ActorIdSchema.parse(actorId), NotificationRecordSchema.shape.status.parse(status));
-        return Object.freeze(rows.map((row) => this.#parseNativeRow("notifications",row,NotificationRecordSchema)));
-      },
-    });
-  }
 
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
@@ -4378,12 +4155,12 @@ export class AuthorityDatabase implements Disposable {
         cursorOffset: () => this.#historyCursorOffset,
         database: this.#database,
         read: (work) => this.#withReadSnapshot(work),
-        mutate: (work) => this.#authorityWrite("timeline_events", work),
+        mutate: (work) => this.#authorityWrite("run_evidence", work),
         assertOwner: (record, appending) => assertTimelineOwner(this.#database, record, appending),
         assertDebugAppend: () => {
           if (this.#debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
         },
-        publishCommitted: mutation => this.#publishLogAfterCommit(mutation),
+        publishLog: (record, required) => this.#publishLogAfterCommit({ kind: "append", record }, required), publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
       }),
       runStateFacts: {
         list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
@@ -4420,7 +4197,7 @@ export class AuthorityDatabase implements Disposable {
           SELECT count(*) AS count FROM run_failures WHERE fingerprint = ?
         `).get(FailureFingerprintSchema.parse(fingerprint))).count,
       }),
-      diagnosticBundles: this.#buildDiagnosticBundleRepository(),
+      diagnosticBundles: createDiagnosticBundleRepository(this.#repositoryConnection),
 
 
       intakeSessions: imports.sessions,
@@ -4567,7 +4344,7 @@ export class AuthorityDatabase implements Disposable {
         this.#validateExternalQuerySources();
         const selected = selectTransactions(this.#database,input);
         const events = selected.map(record => {
-          const raw = this.#database.prepare("SELECT * FROM timeline_events WHERE id=?").get(record.eventId);
+          const raw = this.#database.prepare("SELECT * FROM run_evidence WHERE id=?").get(record.eventId);
           const publication = readConfirmationPublication(this.#database,record.operationId);
           if (publication === undefined) throw new Error("transaction-history-publication-missing");
           if (raw === undefined && (!authenticatedPublicationDeletion(this.#database,record.runId,publication)
@@ -4611,27 +4388,27 @@ export class AuthorityDatabase implements Disposable {
         },
       }),
       failureResolution: createFailureResolutionRepository({ database: this.#database, mutate: (work) => this.#authorityWrite("run_failures", work) }),
-      startPlans: this.#buildStartPlanRepository(),
-      duoCeremonyLeases: this.#buildDuoCeremonyLeaseRepository(),
+      startPlans: createStartPlanRepository(this.#repositoryConnection),
+      duoCeremonyLeases: createDuoCeremonyLeaseRepository(this.#repositoryConnection),
       exclusiveSessionLeases: createExclusiveSessionLeaseRepository({ database: this.#database,
         read: work => this.#withReadSnapshot(work), mutate: work => this.#authorityWrite("exclusive_session_leases", work) }),
       ocrReviews: createOcrReviewRepository({ database: this.#database,
         read: work => this.#withReadSnapshot(work), mutate: (table, work) => this.#authorityWrite(table, work) }),
-      workerPools: this.#buildWorkerPoolRepository(),
+      workerPools: createWorkerPoolRepository(this.#repositoryConnection),
       workerSlots: createWorkerSlotRepository({ database: this.#database, mutate: work => this.#authorityWrite("worker_slots", work) }),
-      runSessions: this.#buildRunSessionRepository(),
+      runSessions: createRunSessionRepository(this.#repositoryConnection),
       commands: Object.freeze({
         listRunResumes: (runId: string, expectedVersion: number) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
           AND json_extract(request_json,'$.type')='resume' AND json_extract(request_json,'$.target.runId')=?
           AND json_extract(request_json,'$.target.expectedVersion')=? ORDER BY id`).all(RunIdSchema.parse(runId), expectedVersion)
-          .map(row => CommandRequestSchema.parse(commandFromRow(row))),
+          .map(row => parseCommand(commandFromRow(row))),
         listRunBumpCommands: (runId: string) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
           AND json_extract(request_json,'$.type')='bump' AND json_extract(request_json,'$.target.runId')=? ORDER BY id`)
-          .all(RunIdSchema.parse(runId)).map(row => CommandRequestSchema.parse(commandFromRow(row))),
+          .all(RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row))),
 
         assertIdentity: (input: unknown, parentCommandId?: string) => this.#assertCommandIdentity(AuthorityCommandRecordSchema.parse(input), parentCommandId),
         insert: (input: unknown, parentCommandId?: string) => {
-          const record = CommandRequestSchema.parse(input);
+          const record = parseCommand(input);
           const json = canonicalJsonStringify(record);
           return this.#authorityWrite("commands", () => {
             this.#assertCommandIdentity(record, parentCommandId);
@@ -4692,7 +4469,7 @@ export class AuthorityDatabase implements Disposable {
           if (row === undefined) return undefined;
           const stored = commandFromRow(row);
           if (!("family" in stored)) return undefined;
-          const request = CommandRequestSchema.parse(stored);
+          const request = parseCommand(stored);
           const state = CommandRowStateSchema.parse(z.object({ state: z.string() }).parse(row).state);
           const audit = this.authority.commandAudits.findByCommand(request.commandId);
           return audit === undefined ? { request, state } : { request, state, result: audit.result };
@@ -4724,23 +4501,22 @@ export class AuthorityDatabase implements Disposable {
         parkedWriteChecks: (runId: string) => this.#database.prepare(`SELECT * FROM command_audits WHERE json_extract(payload_json,'$.request.type')='check-parked-write'
           AND json_extract(payload_json,'$.request.target.runId')=? ORDER BY created_at, id`).all(RunIdSchema.parse(runId))
           .map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
-        findSettingsHistory: (commandId: string) => {
-          const rows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
-          if (rows.length > 1) throw new Error("historical settings command has ambiguous audits");
-          const row = rows[0];
-          return row === undefined ? undefined : this.#parseNativeRow("command_audits",row,CommandAuditRecordSchema);
-        },
-        findByCommand: (commandId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM command_audits WHERE command_id = ? ORDER BY id
-          `).all(commandId);
-          if (rows.length > 1) {
-            throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
-          }
-          const row = rows[0];
-          if (row === undefined) return undefined;
-          return this.#parseNativeRow("command_audits",row,CommandAuditRecordSchema);
-        },
+        parkedWriteSelections: (runId: string, writeAttemptId: string) => this.#database.prepare(`SELECT * FROM command_audits
+          WHERE json_extract(payload_json,'$.request.type')='recheck-write' AND json_extract(payload_json,'$.request.source')='run-detail'
+            AND json_extract(payload_json,'$.result.state')='applied' AND json_type(payload_json,'$.request.payload.transactionId')='text'
+            AND json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.target.writeAttemptId')=? ORDER BY id`)
+          .all(RunIdSchema.parse(runId), WriteAttemptIdSchema.parse(writeAttemptId)).map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
+        ...(() => {
+          const read = (commandId: string, duplicateMessage: (count: number) => string) => {
+            const rows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
+            if (rows.length > 1) throw new Error(duplicateMessage(rows.length));
+            return rows[0] === undefined ? undefined : this.#parseNativeRow("command_audits", rows[0], CommandAuditRecordSchema);
+          };
+          return {
+            findSettingsHistory: (id: string) => read(id, () => "historical settings command has ambiguous audits"),
+            findByCommand: (id: string) => read(id, count => `command ${id} has ${String(count)} recorded audits; exactly one outcome may exist`),
+          };
+        })(),
       }),
       lifecycleJournal: Object.freeze({
         findRunResume: (runId: string, throughVersion?: number) => {
@@ -5006,7 +4782,7 @@ export class AuthorityDatabase implements Disposable {
           for (const manifest of retainedDelegationManifests(repositories, parentRunId)) {
             for (const { child, dependency } of repositories.dependencies.members(manifest.manifestId)) {
               const terminal = childTerminalSettlement(child, repositories);
-              if (terminal === undefined || dependency.state !== "active") continue;
+              if (terminal === undefined || !canTransitionMemberDependency(dependency.state, terminal.state)) continue;
               const settlement = refreshedRunSettlement(child, terminal.result);
               repositories.dependencies.settle({ commandId: lifecycleCommandId("delegation-settlement", {
                 dependencyId: dependency.dependencyId, childRunId: child.envelope.runId, childAttempt: child.envelope.attempt, resultDigest: terminal.result.resultDigest, ...(settlement === undefined ? {} : { settlement }) }),
@@ -5071,7 +4847,7 @@ export class AuthorityDatabase implements Disposable {
               || current.version !== request.expectedVersion + 1 || current.state !== request.state) throw new Error("delegation-settlement-replay-divergent");
             return current;
           }
-          if (current.version !== request.expectedVersion || current.state !== "active") throw new Error("delegation-dependency-cas-conflict");
+          if (current.version !== request.expectedVersion || !canTransitionMemberDependency(current.state, request.state)) throw new Error("delegation-dependency-cas-conflict");
           const expectedSettlement = refreshedRunSettlement(selected.child, terminal.result);
           if (canonicalJsonStringify(request.settlement ?? null) !== canonicalJsonStringify(expectedSettlement ?? null)) throw new Error("delegation-settlement-version-mismatch");
           const record = DependencyRecordSchema.parse({ ...current, state: request.state, ...(request.settlement === undefined ? {} : { settlement: request.settlement }), version: current.version + 1, updatedAt: request.now });
@@ -5217,7 +4993,7 @@ export class AuthorityDatabase implements Disposable {
           return Object.freeze(rows.map((row) => this.#parseNativeRow("run_checkpoints",row,RunCheckpointRecordSchema)));
         },
       }),
-      notifications: this.#buildNotificationRepository(),
+      notifications: createNotificationRepository(this.#repositoryConnection),
       ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {
         if (this.#transactionDepth === 0 || this.#transactionMode !== "authority") throw new Error("notification-metadata-transaction-required");
         return this.#authorityWrite(table, work);
@@ -5270,10 +5046,10 @@ export class AuthorityDatabase implements Disposable {
         fenceAttempt: (input: unknown) => {
           const { intent, attempt, claim } = WriteFenceInputSchema.parse(input);
           if (intent.status !== "attempting") throw new Error("write fence requires an attempting intent");
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             this.#assertBusinessWriteAdmission(intent);
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const existing = this.#findPermanentWriteIntent(intent.system, intent.idempotencyKey);
             if (existing !== undefined) {
               return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
@@ -5288,9 +5064,9 @@ export class AuthorityDatabase implements Disposable {
           if (intent.status !== "attempting") {
             throw new Error(`re-fence of ${intent.writeIntentId} must present an attempting intent, not ${intent.status}`);
           }
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const stored = this.#readWrite(intent.writeIntentId, {});
             if (canonicalJsonStringify(stored.intent.status === "observed-present" ? null : stored.intent.occurrence ?? null)
               !== canonicalJsonStringify(intent.occurrence ?? null)) {
@@ -5464,7 +5240,7 @@ export class AuthorityDatabase implements Disposable {
               WHERE json_extract(intent.payload_json, '$.runId') = ?
             `),
             confirmedOperations: count(`
-              SELECT count(*) AS count FROM timeline_events
+              SELECT count(*) AS count FROM run_evidence
               WHERE run_id = ? AND json_extract(payload_json, '$.payload.kind') = 'operation-confirmed'
             `),
           });
@@ -5509,9 +5285,9 @@ export class AuthorityDatabase implements Disposable {
   #nextWorkflowRunNumber(workflow: string): number {
     const row = MaxRunNumberRowSchema.parse(this.#database.prepare(`
       SELECT max(run_number) AS run_number FROM (
-        SELECT run_number FROM runs WHERE workflow = ?
+        SELECT max(run_number) AS run_number FROM runs WHERE workflow = ?
         UNION ALL
-        SELECT run_number FROM deleted_runs WHERE workflow = ?
+        SELECT max(run_number) FROM deleted_runs WHERE workflow = ?
       )
     `).get(WorkflowIdSchema.parse(workflow), workflow));
     const highest = row.run_number;
@@ -5820,7 +5596,6 @@ export class AuthorityDatabase implements Disposable {
             );
           }
 
-
           if (record.sessionId !== undefined) {
             const session = this.#readRecord("run_batches", record.sessionId, RunSessionRecordSchema);
             if (session === undefined) {
@@ -5975,8 +5750,7 @@ export class AuthorityDatabase implements Disposable {
           for (const { id } of this.#database.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) assertConfirmationPublication(this.#database, String(id));
           const prepared = prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref));
           const record = executeNativeRunDeletion(this.#database,prepared,step => this.#lifecycleHooks?.afterDeleteStep?.({runId:request.runId,step}));
-          // Debug entries are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
-          this.#database.prepare("DELETE FROM debug_events WHERE run_id=?").run(request.runId);
+          // The run's log rows are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
           this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [request.runId] });
           return {result:record,changes:1 + record.removed.reduce((sum,entry) => sum + entry.rows,0)};
         });
@@ -6173,325 +5947,9 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  #writeStartPlan(record: StartPlanRecord, mode: "insert" | "update"): void {
-    const json = canonicalJsonStringify(record);
-    this.#authorityWrite("run_requests", () => {
-      const result = mode === "insert"
-        ? this.#database.prepare(`
-          INSERT INTO run_requests (
-            id, workflow, actor_id, consumed_by, expires_at, version, payload_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          record.startPlanId, record.workflowId, record.plannedBy, record.consumedBy?.commandId ?? null,
-          record.expiresAt, record.version, json, record.createdAt,
-        )
-        : this.#database.prepare(`
-          UPDATE run_requests SET consumed_by = ?, expires_at = ?, version = ?, payload_json = ?
-          WHERE id = ? AND version = ?
-        `).run(
-          record.consumedBy?.commandId ?? null, record.expiresAt, record.version, json,
-          record.startPlanId, record.version - 1,
-        );
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) throw new Error(`start plan ${record.startPlanId} ${mode} affected ${String(changes)} rows`);
-      return { result: undefined, changes };
-    });
-  }
 
-  #buildStartPlanRepository(): StartPlanRepository {
-    return Object.freeze({
-      create: (input: unknown) => {
-        const record = StartPlanRecordSchema.parse(input);
-        if (record.consumedBy !== undefined) {
-          throw new Error(`start plan ${record.startPlanId} cannot be created already consumed`);
-        }
-        const json = canonicalJsonStringify(record);
-        return this.withAuthorityTransaction(() => {
-          const existing = this.#readRecord("run_requests", record.startPlanId, StartPlanRecordSchema);
-          if (existing !== undefined) {
-            if (canonicalJsonStringify(existing) !== json) {
-              throw new Error(`start plan id ${record.startPlanId} already exists with different content`);
-            }
-            return Object.freeze({ state: "existing" as const, record: existing });
-          }
-          this.#writeStartPlan(record, "insert");
-          return Object.freeze({ state: "inserted" as const, record });
-        });
-      },
-      get: (startPlanId: string) => this.#readRecord("run_requests", startPlanId, StartPlanRecordSchema),
-      consume: (input: unknown) => {
-        const request = StartPlanConsumeRequestSchema.parse(input);
-        return this.withAuthorityTransaction(() => {
-          const plan = this.#readRecord("run_requests", request.startPlanId, StartPlanRecordSchema);
-          if (plan === undefined) throw new Error(`start plan ${request.startPlanId} does not exist`);
-          const mismatched = [
-            ["descriptor", plan.descriptorFingerprint, request.descriptorFingerprint],
-            ["config", plan.configFingerprint, request.configFingerprint],
-            ["ingress schema", plan.ingressSchemaHash, request.ingressSchemaHash],
-            ["canonical-input schema", plan.canonicalInputSchemaHash, request.canonicalInputSchemaHash],
-            ["input", plan.inputFingerprint, request.inputFingerprint],
-          ].find(([, planned, presented]) => planned !== presented);
-          if (mismatched !== undefined) {
-            return StartPlanConsumeOutcomeSchema.parse({
-              state: "refused",
-              code: "fingerprint-mismatch",
-              message: `start plan ${request.startPlanId} was planned against a different ${String(mismatched[0])}; re-plan before starting`,
-            });
-          }
-          // Consumption advances the exact reviewed revision once; replay binds the consumed revision.
-          const confirmationVersion = plan.consumedBy === undefined ? plan.version : plan.version - 1;
-          if (request.expectedVersion !== confirmationVersion) {
-            return StartPlanConsumeOutcomeSchema.parse({
-              state: "refused",
-              code: "version-mismatch",
-              message: `start plan ${request.startPlanId} confirmation expected revision ${String(confirmationVersion)} but received ${String(request.expectedVersion)}; re-plan before starting`,
-            });
-          }
-          if (plan.consumedBy !== undefined) {
 
-            return StartPlanConsumeOutcomeSchema.parse(plan.consumedBy.commandId === request.commandId
-              ? { state: "already-consumed", plan }
-              : {
-                state: "refused",
-                code: "spent",
-                message: `start plan ${request.startPlanId} was already consumed by command ${plan.consumedBy.commandId}`,
-              });
-          }
-          if (isStartPlanExpired(plan, Date.parse(request.now))) {
-            return StartPlanConsumeOutcomeSchema.parse({
-              state: "refused",
-              code: "expired",
-              message: `start plan ${request.startPlanId} expired at ${plan.expiresAt}`,
-            });
-          }
-          const consumed = StartPlanRecordSchema.parse({
-            ...plan,
-            consumedBy: { commandId: request.commandId, consumedAt: request.now },
-            version: plan.version + 1,
-            updatedAt: request.now,
-          });
-          this.#writeStartPlan(consumed, "update");
-          return StartPlanConsumeOutcomeSchema.parse({ state: "consumed", plan: consumed });
-        });
-      },
-    });
-  }
 
-  #readDuoCeremonyLease(credentialKey: string): DuoCeremonyLeaseRecord | undefined {
-    return this.#readRecord("auth_leases", credentialKey, DuoCeremonyLeaseRecordSchema);
-  }
-
-  #writeDuoCeremonyLease(record: DuoCeremonyLeaseRecord, mode: "insert" | "update"): void {
-    const json = canonicalJsonStringify(record);
-    this.#authorityWrite("auth_leases", () => {
-      const result = mode === "insert"
-        ? this.#database.prepare(`
-          INSERT INTO auth_leases (
-            credential_key, generation, holder_worker_id, holder_system, state, expires_at,
-            version, payload_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          record.credentialKey, record.generation, record.holder.workerId ?? null, record.holder.system,
-          record.state, record.expiresAt, record.version, json, record.updatedAt,
-        )
-        : this.#database.prepare(`
-          UPDATE auth_leases SET
-            generation = ?, holder_worker_id = ?, holder_system = ?, state = ?, expires_at = ?,
-            version = ?, payload_json = ?, updated_at = ?
-          WHERE credential_key = ? AND version = ?
-        `).run(
-          record.generation, record.holder.workerId ?? null, record.holder.system, record.state,
-          record.expiresAt, record.version, json, record.updatedAt, record.credentialKey, record.version - 1,
-        );
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) {
-        throw new Error(`Duo ceremony lease generation ${String(record.generation)} ${mode} affected ${String(changes)} rows`);
-      }
-      return { result: undefined, changes };
-    });
-  }
-
-  #buildDuoCeremonyLeaseRepository(): DuoCeremonyLeaseRepository {
-    return Object.freeze({
-      acquire: (input: unknown): DuoCeremonyLeaseAcquireOutcome => {
-        const request: DuoCeremonyLeaseAcquireRequest = DuoCeremonyLeaseAcquireRequestSchema.parse(input);
-        return this.withAuthorityTransaction(() => {
-          const nowMs = Date.parse(request.now);
-          const existing = this.#readDuoCeremonyLease(request.credentialKey);
-          if (existing !== undefined && isDuoCeremonyLeaseLive(existing, nowMs)) {
-            return Object.freeze({ state: "held" as const, holder: existing });
-          }
-          const tookOver = existing !== undefined && existing.state === "held"
-            ? DuoCeremonyLeaseTakeoverSchema.parse({ generation: existing.generation, holder: existing.holder })
-            : null;
-          const lease = DuoCeremonyLeaseRecordSchema.parse({
-            credentialKey: request.credentialKey,
-            generation: (existing?.generation ?? 0) + 1,
-            holder: request.workerId === undefined ? { commandId: request.commandId, system: request.system } : { workerId: request.workerId, system: request.system },
-            state: "held",
-            acquiredAt: request.now,
-            expiresAt: new Date(nowMs + request.ttlMs).toISOString(),
-            version: (existing?.version ?? 0) + 1,
-            createdAt: existing?.createdAt ?? request.now,
-            updatedAt: request.now,
-          });
-          this.#writeDuoCeremonyLease(lease, existing === undefined ? "insert" : "update");
-          const token = mintDuoCeremonyLeaseToken({
-            credentialKey: lease.credentialKey,
-            generation: lease.generation,
-            holder: lease.holder,
-            expiresAt: lease.expiresAt,
-          });
-          return Object.freeze({ state: "acquired" as const, lease, token, tookOver });
-        });
-      },
-      release: (input: Readonly<{ token: unknown; now: string }>): DuoCeremonyLeaseReleaseOutcome => {
-        if (!isDuoCeremonyLeaseToken(input.token)) {
-          throw new Error("Duo ceremony lease token was not minted by the Duo ceremony lease store; refusing to release");
-        }
-        const token = input.token;
-        const now = IsoInstantSchema.parse(input.now);
-        return this.withAuthorityTransaction(() => {
-          // Retire FIRST: a token whose release is attempted twice, or whose
-          // row has moved on, must refuse at the next helper either way.
-          retireDuoCeremonyLeaseToken(token);
-          const current = this.#readDuoCeremonyLease(token.credentialKey);
-          if (current === undefined) {
-            throw new Error(`Duo ceremony lease generation ${String(token.generation)} has no row to release; the token names a lease authority never wrote`);
-          }
-          if (current.generation !== token.generation || current.state !== "held") {
-            return DuoCeremonyLeaseReleaseOutcomeSchema.parse({ state: "superseded", current });
-          }
-          const released = DuoCeremonyLeaseRecordSchema.parse({
-            ...current,
-            state: "released",
-            releasedAt: now,
-            version: current.version + 1,
-            updatedAt: now,
-          });
-          this.#writeDuoCeremonyLease(released, "update");
-          return DuoCeremonyLeaseReleaseOutcomeSchema.parse({ state: "released", lease: released });
-        });
-      },
-      get: (credentialKey: string) => this.#readDuoCeremonyLease(FingerprintSchema.parse(credentialKey)),
-    });
-  }
-
-  #writeWorkerPool(record: WorkerPoolRecord, mode: "insert" | "update"): void {
-    const json = canonicalJsonStringify(record);
-    this.#authorityWrite("worker_pools", () => {
-      const result = mode === "insert"
-        ? this.#database.prepare(`
-          INSERT INTO worker_pools (workflow, desired_workers, version, payload_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).run(record.workflow, record.desiredWorkers, record.version, json, record.createdAt, record.updatedAt)
-        : this.#database.prepare(`
-          UPDATE worker_pools SET desired_workers = ?, version = ?, payload_json = ?, updated_at = ?
-          WHERE workflow = ? AND version = ?
-        `).run(record.desiredWorkers, record.version, json, record.updatedAt, record.workflow, record.version - 1);
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) {
-        throw new Error(`worker pool ${record.workflow} ${mode} affected ${String(changes)} rows`);
-      }
-      return { result: undefined, changes };
-    });
-  }
-
-  #buildWorkerPoolRepository(): WorkerPoolRepository {
-    const read = (workflow: string): WorkerPoolRecord | undefined =>
-      this.#readRecord("worker_pools", WorkflowIdSchema.parse(workflow), WorkerPoolRecordSchema);
-    const retirementSchema = z.strictObject({ workerId: WorkerIdSchema, requestedBy: ActorIdSchema, now: IsoInstantSchema });
-    return Object.freeze({
-      plan: (input: unknown): WorkerPoolPlanOutcome => {
-        const request = WorkerPoolPlanRequestSchema.parse(input);
-        return this.withAuthorityTransaction(() => {
-          const existing = read(request.workflow);
-          const currentVersion = workerPoolVersion(existing);
-          if (currentVersion !== request.expectedVersion) {
-            return WorkerPoolPlanOutcomeSchema.parse({
-              state: "conflict",
-              currentVersion,
-              message: existing === undefined
-                ? `worker pool ${request.workflow} has no row yet (version 0), not version ${String(request.expectedVersion)}`
-                : `worker pool ${request.workflow} is at version ${String(currentVersion)}, not ${String(request.expectedVersion)}`,
-            });
-          }
-          const pool = WorkerPoolRecordSchema.parse({
-            workflow: request.workflow,
-            desiredWorkers: request.desiredWorkers,
-            plannedBy: request.requestedBy,
-            plannedAt: request.now,
-            version: currentVersion + 1,
-            createdAt: existing?.createdAt ?? request.now,
-            updatedAt: request.now,
-          });
-          this.#writeWorkerPool(pool, existing === undefined ? "insert" : "update");
-          return WorkerPoolPlanOutcomeSchema.parse({ state: "applied", pool });
-        });
-      },
-      retireMember: (input: unknown): WorkerPoolRecord => {
-        const request = retirementSchema.parse(input);
-        return this.withAuthorityTransaction(() => {
-          const slot = this.authority.workerSlots.retire({ workerId: request.workerId, now: request.now });
-          const current = read(slot.workflow);
-          if (current === undefined) throw new Error("worker-pool-missing-for-active-slot");
-          const pool = WorkerPoolRecordSchema.parse({
-            ...current,
-            desiredWorkers: current.desiredWorkers - 1,
-            plannedBy: request.requestedBy,
-            plannedAt: request.now,
-            version: current.version + 1,
-            updatedAt: request.now,
-          });
-          this.#writeWorkerPool(pool, "update");
-          return pool;
-        });
-      },
-      get: read,
-      list: () => Object.freeze(this.#database.prepare(`
-        SELECT * FROM worker_pools ORDER BY workflow
-      `).all().map((row) => this.#parseNativeRow("worker_pools",row,WorkerPoolRecordSchema))),
-    });
-  }
-
-  #buildRunSessionRepository(): RunSessionRepository {
-    return Object.freeze({
-      list: () => Object.freeze(this.#database.prepare("SELECT * FROM run_batches ORDER BY id").all().map((row) => this.#parseNativeRow("run_batches",row,RunSessionRecordSchema))),
-      setGrouping: (sessionId: string, expectedVersion: number, groupInQueue: boolean) => this.#authorityWrite("run_batches", () => {
-        const current = this.#readRecord("run_batches", RunSessionIdSchema.parse(sessionId), RunSessionRecordSchema);
-        if (current === undefined) throw new Error(`workflow batch ${sessionId} does not exist`);
-        if (current.version !== expectedVersion) throw new Error(`workflow batch ${sessionId} version conflict`);
-        const record = RunSessionRecordSchema.parse({ ...current, groupInQueue, version: current.version + 1 });
-        const result = this.#database.prepare(`UPDATE run_batches SET group_in_queue = ?, version = ?, payload_json = ? WHERE id = ? AND version = ?`)
-          .run(record.groupInQueue ? 1 : 0, record.version, canonicalJsonStringify(record), sessionId, expectedVersion);
-        if (sqliteChanges(result.changes) !== 1) throw new Error(`workflow batch ${sessionId} version conflict`);
-        return { result: record, changes: 1 };
-      }),
-      insert: (input: unknown) => {
-        const record = RunSessionRecordSchema.parse(input);
-        const json = canonicalJsonStringify(record);
-        return this.#authorityWrite("run_batches", () => {
-          const existing = this.#readRecord("run_batches", record.sessionId, RunSessionRecordSchema);
-          if (existing !== undefined) {
-            if (canonicalJsonStringify(existing) !== json) {
-              throw new Error(`run session ${record.sessionId} already exists with different content`);
-            }
-            return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-          }
-          const result = this.#database.prepare(`
-            INSERT INTO run_batches (id, workflow, started_at, payload_json, created_at, group_in_queue, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).run(record.sessionId, record.workflow, record.startedAt, json, record.createdAt, record.groupInQueue ? 1 : 0, record.version);
-          return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-        });
-      },
-      get: (sessionId: string) =>
-        this.#readRecord("run_batches", RunSessionIdSchema.parse(sessionId), RunSessionRecordSchema),
-      listByWorkflow: (workflow: string) => Object.freeze(this.#database.prepare(`
-        SELECT * FROM run_batches WHERE workflow = ? ORDER BY started_at, id
-      `).all(WorkflowIdSchema.parse(workflow)).map((row) => this.#parseNativeRow("run_batches",row,RunSessionRecordSchema))),
-    });
-  }
 
   #requireWriteIntent(writeIntentId: string): WriteIntentRecord {
     const current = this.#readRecord("write_intents", writeIntentId, WriteIntentRecordSchema);
@@ -6540,7 +5998,7 @@ export class AuthorityDatabase implements Disposable {
     }
     try { this.#assertCurrentExecution(intent.runId, claim); }
     catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") return { reason: "lost" };
+      if (isWorkerExecutionLost(error)) return { reason: "lost" };
       throw error;
     }
     return undefined;
@@ -6689,4 +6147,20 @@ export class AuthorityDatabase implements Disposable {
 
   }
 
+}
+
+/** The owner check's refusal, or the typed refusal a caller raised from it with that refusal as its cause. */
+function isWorkerExecutionLost(error: unknown): boolean {
+  const lost = (value: unknown) => value instanceof WorkerControlRefusal && value.message === "worker-execution-lost";
+  return lost(error) || error instanceof Error && !(error instanceof AggregateError) && lost(error.cause);
+}
+
+class WriteFenceLost extends WorkerControlRefusal {
+  constructor(readonly resolution: PermanentWriteResolution) { super("worker-execution-lost"); }
+}
+
+function fenceRefusal(refusal: RunRecordRefusal): PermanentWriteResolution {
+  const resolution = PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+  if (refusal.reason === "lost") throw new WriteFenceLost(resolution);
+  return resolution;
 }

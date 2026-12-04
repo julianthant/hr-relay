@@ -67,7 +67,7 @@ it("keyboard quit confirms without a run list and retains an uncertain request w
     await act(async () => f.button("Keep working").click());
     assert.equal(f.sent.length, 0);
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", ctrlKey: true, cancelable: true })));
-    await act(async () => f.button("Pause all and quit").click());
+    await act(async () => f.button("Quit").click());
     assert.equal(f.sent.length, 1);
     const request = f.sent[0]; assert.ok(request.family === "application" && request.type === "pause-all-and-quit");
     assert.equal(request.payload.confirmed, true);
@@ -195,7 +195,7 @@ it("quit stays disabled while a pause is pending", async () => {
   const f = await mount("pause-pending");
   try {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
-    assert.equal(f.button("Pause all and quit").disabled, true);
+    assert.equal(f.button("Quit").disabled, true);
   } finally { await f.close(); }
 });
 

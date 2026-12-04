@@ -19,7 +19,8 @@ import type { NotificationDestination } from "../../../src/dashboard/surfaces/no
 import { WorkflowBootstrapPrimitiveSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { NotificationTargetSchema } from "../../../src/models/notifications/notification-target.js";
-import { QueueSurfaceWireSchema, NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { CommandResultSchema, NotificationCommandRequestSchema, RunCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";

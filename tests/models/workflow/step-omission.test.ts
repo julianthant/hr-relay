@@ -80,6 +80,26 @@ describe("step omission facts schema", () => {
 });
 
 describe("planStepOmissions", () => {
+  it.each([
+    ["us-date", "02/29/2028", "02/29/2026", "04/31/2028"],
+    ["iso-date", "2028-02-29", "2026-02-29", "2028-04-31"],
+  ] as const)("refuses impossible %s facts by field and preserves a valid leap day", (kind, leapDay, ...invalidDates) => {
+    const view = graph({
+      stepOmissions: [{ ...READING, form: { fields: [{ key: "value", label: "Day", kind }] } }, WRITING],
+    });
+    for (const value of invalidDates) {
+      const plan = planStepOmissions(view, [{ step: "reading", facts: { value } }]);
+      assert.deepEqual(plan.refusals, [{
+        code: "facts-invalid", step: "reading", message: 'step "reading" omission facts are invalid at: value',
+      }]);
+      assert.equal(plan.asserted.size, 0);
+    }
+
+    const plan = planStepOmissions(view, [{ step: "reading", facts: { value: leapDay } }]);
+    assert.deepEqual(plan.refusals, []);
+    assert.deepEqual(plan.asserted.get("fold")?.facts, { value: leapDay });
+  });
+
   it("asserts what a producer rebuilds, omits the rest, and never touches a gate", () => {
     const plan = planStepOmissions(graph(), [{ step: "reading", facts: { value: "typed" } }]);
     assert.deepEqual(plan.refusals, []);

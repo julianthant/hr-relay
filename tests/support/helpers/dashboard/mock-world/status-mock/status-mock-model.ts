@@ -17,9 +17,9 @@ export const STATUS_MOCK_UNKNOWN_COMMAND = { inFlightKey: "mock-pause-all", labe
 /** Mock-only: a rejected and a conflicted single command plus a partly applied bulk Retry, so their sticky toasts and the Review dialog have something to show. */
 const mockUuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const STATUS_MOCK_COMMAND_RESULTS: readonly CommandResultFeedEntry[] = [
-  { id: mockUuid(901), targetRunId: mockUuid(4), expectedVersion: 3, subject: "EID 10000001", workflowLabel: "Person Lookup", actionLabel: "Retry", clock: "9:41 AM", actorId: "mock-actor",
+  { id: mockUuid(901), targetRunId: mockUuid(4), partitionDay: "2026-08-03", expectedVersion: 3, subject: "EID 10000001", workflowLabel: "Person Lookup", actionLabel: "Retry", clock: "9:41 AM", actorId: "mock-actor",
     settlement: { kind: "refused", reason: "conflict", problem: "conflict", message: "This run changed while you were looking at it.", currentVersion: 4 } },
-  { id: mockUuid(902), targetRunId: mockUuid(5), expectedVersion: 2, subject: "Morrow, Bea", workflowLabel: "Person Lookup", actionLabel: "Cancel run", clock: "9:42 AM", actorId: "mock-actor",
+  { id: mockUuid(902), targetRunId: mockUuid(5), partitionDay: "2026-08-03", expectedVersion: 2, subject: "Morrow, Bea", workflowLabel: "Person Lookup", actionLabel: "Cancel run", clock: "9:42 AM", actorId: "mock-actor",
     settlement: { kind: "refused", reason: "rejected", problem: "invalid-state", message: "The run already finished.", code: "invalid-state" } },
 ];
 export const STATUS_MOCK_BULK_OUTCOME: BulkBatchOutcome = {

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { PageBreadcrumbs, PageHeading, Skeleton, dsIcon, dsRadius, useToasts } from '../../../ds/ui.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
@@ -6,18 +6,18 @@ import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-i
 import { MappingGrid } from './sheets-v2-grid.js';
 import { sameHeaderWorksheets } from '../../../../rules/spreadsheets/column-mapping.js';
 import { datasetOf, mappingOf, matchedCount, stamp, syncFailureWhy, type Field, type Mapping, type Sheet } from './sheets-v2-model.js';
-import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
+import { PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
 
 /** The opened sheet's page. Its breadcrumbs, name, source line and actions come from the library row, so they show at once
  * and stay mounted while the content below goes from the opening frame to the grid or to the read failure. */
-export function SheetDetail({ sheet, onBack, onVersion, onMenu, children }: { sheet: Sheet; onBack: () => void; onVersion: () => void; onMenu: (action: MenuAction) => void; children: ReactNode }) {
+export function SheetDetail({ sheet, onBack, onMenu, children }: { sheet: Sheet; onBack: () => void; onMenu: (action: MenuAction) => void; children: ReactNode }) {
   return <div className="min-w-0">
     <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
       {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
       {sheet.sharePoint ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a> : <span>{sheet.run ? 'Run output' : 'Imported'}</span>}
       <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
-      actions={<><V2Button look="plain" className="max-w-48 tabular-nums" aria-label={`Versions, now ${sheet.versionName}`} onClick={onVersion}><span className="min-w-0 truncate">{sheet.versionName}</span></V2Button><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
+      actions={<><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
     {children}
   </div>;
 }
@@ -26,9 +26,11 @@ export function SheetDetail({ sheet, onBack, onVersion, onMenu, children }: { sh
 export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false }: { document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void; copying?: boolean }) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
-  return <MappingGrid key={worksheet.id} fields={fields} dataset={datasetOf(worksheet)} mapping={mappingOf(worksheet, fields)} onMap={patch => onMap(worksheet.id, patch)}
+  const dataset = useMemo(() => datasetOf(worksheet), [worksheet]);
+  const mapping = mappingOf(worksheet, fields);
+  return <MappingGrid key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={patch => onMap(worksheet.id, patch)}
     copy={{ count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
-    worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, mappingOf(item, fields)) })), current: worksheet.name,
+    worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 

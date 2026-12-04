@@ -3,9 +3,9 @@ import { describe,it,vi } from "vitest";
 import { applyDashboardDayPatch } from "../../../../src/dashboard/client/queries/day-state.js";
 import { lookupBatchId, queueBatches, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { RunSessionRecordSchema } from "../../../../src/models/run/session.js";
-import { workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";
-
+import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
 
 describe("session origin projection", () => {
   it.each([
@@ -16,7 +16,8 @@ describe("session origin projection", () => {
     { name: "native operation", workflow: "person-lookup", grouped: true, shape: "operation", itemScope: "session", layout: "items" },
     { name: "presented operation", workflow: "person-lookup", grouped: true, shape: "single", itemScope: "session", layout: "items", child: true },
   ] as const)("serves item identity and layout for $name", async (input) => {
-    const w = await makeWorld({ queueCapabilities: workflowQueueCapabilities });
+    const w = await makeWorld({ queueCapabilities: workflowQueueCapabilities,
+      descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) } });
     try {
       const batch = RunSessionRecordSchema.parse({ sessionId: runUuidOf(70), workflow: input.workflow,
         origin: { kind: "start-plan", startPlanId: runUuidOf(71), actorId: "local-operator" },
@@ -82,7 +83,7 @@ describe("session origin projection", () => {
 
 describe("batch presentation publication", () => {
   it.each(["command", "span"] as const)("keeps every rendered batch consistent when a %s update beats the poll", async (trigger) => {
-    const w = await makeWorld();
+    const w = await makeLogFoldedWorld();
     try {
       const batch = RunSessionRecordSchema.parse({ sessionId: runUuidOf(70), workflow: "person-lookup",
         origin: { kind: "start-plan", startPlanId: runUuidOf(71), actorId: "local-operator" },

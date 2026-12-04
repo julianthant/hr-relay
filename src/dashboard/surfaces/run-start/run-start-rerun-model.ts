@@ -13,9 +13,10 @@ export function defaultRerunSteps(snapshot: RerunValuesSnapshot, workflow: RunSt
   return workflow.steps.map(step => step.key);
 }
 
-/** A finished run with nothing failed in it, members included, reruns in one click; anything else picks its steps first. */
+/** A finished run with nothing failed in it, members included, reruns in one click; anything else picks its steps first.
+ * Spreadsheets rebind to current content, so the operator confirms them in the dialog. */
 export function rerunsInOneClick(snapshot: RerunValuesSnapshot): boolean {
-  return snapshot.source.outcome === "done" && snapshot.failedMembers === undefined
+  return snapshot.source.outcome === "done" && snapshot.failedMembers === undefined && !snapshot.spreadsheets?.length
     && [...snapshot.steps, ...(snapshot.children ?? []).flatMap(child => child.steps)].every(step => step.state !== "failed" && step.nodes.every(node => node.state !== "failed"));
 }
 

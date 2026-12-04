@@ -62,7 +62,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/dashboard/compose.js"),
-    import("../../src/backend/app/composition/storage-compose.js"),
+    import("../../src/backend/app/composition/profile-runtime.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
@@ -72,9 +72,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     try {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
       try {
-        const selected = owner.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+        const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
         if (selected.state !== "active") throw new Error("run-detail-bench-copy-sign-in-required");
-        const { database } = owner.selectedContext(selected.token);
+        const { database } = owner.storage.selectedContext(selected.token);
         const history = database.dashboardHistory();
         if (history === database) throw new Error("run-detail-bench-copy-history-required");
         const run = history.authority.runs.listPage({ offset: 0, limit: 100 }).find(candidate =>
@@ -96,7 +96,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
           return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }
-      } finally { await owner.close(); }
+      } finally { await owner.logout.close(); }
     } finally { admission.release(); }
   } finally { await lock.close(); }
 }

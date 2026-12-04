@@ -79,8 +79,17 @@ export function statusCount(counts: readonly StatusCountWire[], status: QueueSta
 export function workflowStatusCounts(
   counts: readonly WorkflowCountWire[],
   workflowId: string,
+  additionalWorkflows?: ReadonlySet<string>,
 ): readonly StatusCountWire[] {
-  return counts.find((entry) => String(entry.workflowId) === workflowId)?.statusCounts ?? [];
+  if (additionalWorkflows === undefined || additionalWorkflows.size === 0) {
+    return counts.find((entry) => entry.workflowId === workflowId)?.statusCounts ?? [];
+  }
+  const totals = new Map<StatusCountWire["status"], number>();
+  for (const entry of counts) {
+    if (entry.workflowId !== workflowId && !additionalWorkflows.has(entry.workflowId)) continue;
+    for (const { status, count } of entry.statusCounts) totals.set(status, (totals.get(status) ?? 0) + count);
+  }
+  return [...totals].map(([status, count]) => ({ status, count }));
 }
 
 

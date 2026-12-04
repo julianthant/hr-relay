@@ -19,7 +19,7 @@ import type { ActionDescriptorWire } from "../../../../src/models/dashboard/acti
 import type { WorkbookActiveSelectionSchema } from "../../../../src/models/dashboard/workbook-library.js";
 import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandRequestSchema, GateArmAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -32,6 +32,7 @@ import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { protectedSecretSource } from "../protected-secret-source.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
 /** The queue row's own cancel descriptor, as the run's row actions serve it. */
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
@@ -68,8 +69,7 @@ export function createReferenceCheckWriteWorld() {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
-      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: saved.libraryId, versionId: library.libraryVersion(saved.libraryId).version.id,
-        sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
+      return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: saved.libraryId, sheetId: "sheet", expectedVersion: library.read(saved.libraryId).version };
     };
     const start = (input: unknown, picks: readonly z.infer<typeof WorkbookActiveSelectionSchema>[], dryRun = false,
       extra: Readonly<Pick<Parameters<typeof execution.start>[2], "stepOmissions" | "selectedStepKeys" | "protectedSubmissionBindings">
@@ -101,7 +101,10 @@ export function createReferenceCheckWriteWorld() {
     };
     const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
     const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-    const events = (run: RunRecord) => database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
+    const events = (run: RunRecord) => {
+      using logs = bindFixtureLogFiles(database, h.authority.profile, true);
+      return logs.reader.page({ runId: run.envelope.runId });
+    };
     /** The check's observed Logs lines, in the order the run recorded them. */
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"

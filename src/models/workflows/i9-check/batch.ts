@@ -29,8 +29,8 @@ export const I9_CHECK_PERSON_EXAMPLE = I9CheckPersonSeedSchema.parse({
     recordId: `${I9_CHECK_START_EXAMPLE.documents[0].document.sha256}#i9#1`, sourcePage: 1 }],
 });
 export const I9_CHECK_REFERENCE_EXAMPLE = WorkbookReferenceReadSchema.shape.reference.parse({
-  request: { typeId: "action-history", libraryId: "reference-library", versionId: "selected-version", keys: [I9_CHECK_PERSON_EXAMPLE.eid], fields: [...I9_CHECK_REFERENCE.fields] },
-  snapshot: { libraryId: "reference-library", version: 1, versionId: "selected-version", versionName: "Selected version",
+  request: { typeId: "action-history", libraryId: "reference-library", sheetId: "history", expectedVersion: 1, keys: [I9_CHECK_PERSON_EXAMPLE.eid], fields: [...I9_CHECK_REFERENCE.fields] },
+  snapshot: { libraryId: "reference-library", version: 1,
     type: { id: "action-history", name: "Action History", keyFieldId: "eid", fields: [...I9_CHECK_REFERENCE.fields], defaultWorkbookId: "reference-library" },
     worksheets: [{ sheetId: "history", name: "Action History" }], rows: [{ key: I9_CHECK_PERSON_EXAMPLE.eid, state: "missing", matches: [] }],
   },
@@ -42,9 +42,11 @@ export const I9_CHECK_BATCH_TASK_POLICY = {
   freshness: { defaultMaxAgeMs: Infinity, defaultOverride: "forbidden" }, provenance: { default: "derived" }, scenarios: [],
 } as const;
 
+export const I9CheckReferenceSourcesSchema = WorkbookReferenceReadSchema.shape.sources.min(2).optional();
+
 export const I9CheckBatchRowsSchema = z.strictObject({
   batchKey: FingerprintSchema, personCount: z.number().int().positive(), tracker: I9CheckRowsSchema,
-  reference: WorkbookReferenceReadSchema.shape.reference,
+  reference: WorkbookReferenceReadSchema.shape.reference, referenceSources: I9CheckReferenceSourcesSchema,
   people: z.array(z.strictObject({ eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1), result: ReadRetentionRow.output })).min(1),
 }).refine(value => value.personCount === value.people.length && value.personCount === value.tracker.rows.length
   && new Set(value.people.map(person => person.eid)).size === value.personCount

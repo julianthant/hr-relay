@@ -11,7 +11,7 @@ vi.mock('../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-clie
   return { exportSheetInWorker: writeWorkbookCsv, exportSpreadsheetInWorker: writeWorkbookXlsx };
 });
 afterEach(disposeHttpRouteHarness);
-it('registers attachments and versioned updates through the existing HTTP routes and SQLite library', async () => {
+it('registers attachments and updates through the HTTP routes and SQLite library and serves only the current save', async () => {
   const h = await harness(), writes: string[] = [];
   const client = createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: async (url, init) => {
     if (init?.method === 'POST') writes.push(new URL(String(url)).pathname);
@@ -29,17 +29,13 @@ it('registers attachments and versioned updates through the existing HTTP routes
   const updated = await port.register(updateRequest);
   assert.equal(updated.state, 'confirmed'); if (updated.state !== 'confirmed') throw new Error('missing update');
   assert.equal(updated.file.version, 2); assert.equal((await port.open(updated.file)).name, 'Autumn onboarding-updated.csv');
-  assert.equal((await port.open(attached.file)).name, 'Autumn onboarding.csv');
-  assert.deepEqual(await client.workbookHistory(first.libraryId), []);
+  await assert.rejects(port.open(attached.file), /SPREADSHEET_CHANGED_SINCE_SAVED/, 'an earlier save is not served from later contents');
   assert.equal((await port.register(updateRequest)).state, 'confirmed');
   const later = structuredClone(changed); later.sheets[0].rows[1].cells[0].value = 'Third';
   await client.workbookSave(first.libraryId, 2, later);
-  assert.equal((await port.open(attached.file)).sheets[0].rows[1].cells[0].value, 'Original');
-  assert.equal((await port.open(updated.file)).sheets[0].rows[1].cells[0].value, 'Second');
-  const originalDownload = await port.download(attached.file), updatedDownload = await port.download(updated.file);
-  assert.match(await originalDownload.blob.text(), /Original/); assert.doesNotMatch(await originalDownload.blob.text(), /Second|Third/);
-  assert.match(await updatedDownload.blob.text(), /Second/); assert.doesNotMatch(await updatedDownload.blob.text(), /Original|Third/);
-  assert.deepEqual(await client.workbookHistory(first.libraryId), []);
+  for (const file of [attached.file, updated.file]) await assert.rejects(port.download(file), /SPREADSHEET_CHANGED_SINCE_SAVED/);
+  const currentText = await (await port.download({ ...updated.file, version: 3 })).blob.text();
+  assert.match(currentText, /Third/); assert.doesNotMatch(currentText, /Original|Second/);
   const generated = await port.register({ operationId: 'generated', status: 'Generated', workbook: { ...newEditableWorkbook(), name: 'Onboarding results.csv' } });
   assert.equal(generated.state, 'confirmed');
   assert.deepEqual(writes, ['/api/v1/workbooks', `/api/v1/workbooks/${first.libraryId}/save`, `/api/v1/workbooks/${first.libraryId}/save`, '/api/v1/workbooks']);

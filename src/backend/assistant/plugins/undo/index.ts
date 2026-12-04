@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SETTINGS_SCHEMA_HASH, SettingsPatchSchema, deriveRawSettingsPatchFingerprint, isRetiredSettingsPath } from "../../../../models/config/settings.js";
 import type { AssistantReplyPart } from "../../../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { encodeEditableWorkbook, WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookMetadataSchema, WorkbookRevisionSchema } from "../../../../models/dashboard/workbooks.js";
+import { encodeEditableWorkbook, WorkbookCellChangeSchema, WorkbookMetadataSchema } from "../../../../models/dashboard/workbooks.js";
 import { WorkbookLibraryChangeSchema, type WorkbookLibraryEntry } from "../../../../models/dashboard/workbook-library.js";
 import { NotificationCommandRequestSchema, SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -29,7 +29,6 @@ type UndoDeps = Pick<AssistantPluginDeps, "edits" | "appliedEdits" | "settingsRe
 const MAX_CHOICES = 20;
 const List = z.strictObject({}).meta({ required: [] });
 const Selection = z.strictObject({ edit: referenceSchema("U") });
-const NamedVersionRecord = z.strictObject({ id: WorkbookIdSchema, name: z.string(), sourceVersionId: WorkbookIdSchema });
 const Labels = { spreadsheets: "Spreadsheet edit", settings: "Setting edit", notifications: "Notification edit" } as const;
 const Listed = z.strictObject({ items: z.array(Selection.extend({ label: z.enum(Object.values(Labels)) })).max(MAX_CHOICES),
   notice: z.enum(["latest-unsupported", "more-matches"]).optional() });
@@ -42,7 +41,7 @@ function undoable(edit: AssistantAppliedEdit): boolean {
   const details = edit.details;
   if (details.kind === "settings") return details.path !== "preferences.assistantFullAccess" && !isRetiredSettingsPath(details.path);
   if (details.kind === "notifications") return details.prior.status !== details.next.status && same(details.prior.snooze, details.next.snooze);
-  return details.command !== "delete-version" && (details.command !== "save" || details.location.kind === "cell" || details.attachment !== undefined);
+  return details.command !== "save" || details.location.kind === "cell" || details.attachment !== undefined;
 }
 
 const normalize = (value: string) => value.trim().replace(/\s+/gu, " ").toLowerCase();
@@ -56,11 +55,9 @@ function targetNames(edit: AssistantAppliedEdit, notificationTitle: (edit: Assis
     return title === undefined ? ["notification"] : ["notification", title, `notification ${title}`];
   }
   const names = details.command === "rename" ? [z.string().parse(details.prior), z.string().parse(details.next)]
-    : [label.replace(/^Changed (?:the (?:type of|link for|version of|saved revision of) )?|^(?:Renamed|Named) a version of /u, "")
+    : [label.replace(/^Changed (?:the (?:type of|link for|version of|saved revision of|contents of) )?|^(?:Renamed|Named) a version of /u, "")
       .replace(/, worksheet \d+, row \d+, column \d+$/u, "")];
-  const named = details.command === "create-version" ? NamedVersionRecord.safeParse(details.next) : undefined;
   return ["spreadsheet", "workbook", ...names, ...(names.some(name => /\btracker$/iu.test(name)) ? ["tracker"] : []),
-    ...(named?.success ? ["named version", "version creation", named.data.name.trim()] : []),
     ...(details.attachment === undefined ? [] : ["attachment", "attachment save", "saved attachment"])];
 }
 
@@ -137,8 +134,7 @@ function reverseNotice(details: NoticeEdit, edits: AssistantEditOwner, owner: Ed
 }
 
 function sheetChange(details: SheetEdit, entry: WorkbookLibraryEntry, types: ReturnType<ReturnType<UndoDeps["workbooks"]>["types"]>) {
-  const { prior, next, location } = details;
-  const version = (id: JsonValue) => entry.state.versions.find(row => row.id === id);
+  const { prior, next } = details;
   switch (details.command) {
     case "rename":
       return { change: { kind: "rename", name: prior }, current: entry.name, before: display(next), after: display(prior) };
@@ -152,76 +148,37 @@ function sheetChange(details: SheetEdit, entry: WorkbookLibraryEntry, types: Ret
       if (before === undefined || after === undefined) return stale();
       return { change: { kind: "metadata", metadata }, current: entry.metadata, before, after };
     }
-    case "use-version": {
-      const before = version(next)?.name, after = version(prior)?.name;
-      if (before === undefined || after === undefined) return stale();
-      return { change: { kind: "use-version", versionId: prior }, current: entry.state.selectedVersionId, before, after };
-    }
-    case "rename-version": {
-      if (location.kind !== "version") return refused();
-      const current = version(location.versionId);
-      if (current === undefined) return stale();
-      return { change: { kind: "rename-version", versionId: location.versionId, name: prior }, current: current.name, before: display(next), after: display(prior) };
-    }
     default: return refused();
   }
 }
 
-function reverseCreatedVersion(details: SheetEdit, current: WorkbookLibraryEntry, entry: () => WorkbookLibraryEntry,
-  edits: AssistantEditOwner, owner: EditOwner): Reversal {
-  const version = (id: string) => current.state.versions.find(row => row.id === id);
-  const action = (from: WorkbookLibraryEntry, change: z.infer<typeof WorkbookLibraryChangeSchema>, operationId = owner.id) =>
-    edits.workbooks().localLibraryAction(details.libraryId, { operationId, expectedVersion: from.version,
-      expectedRevision: from.state.revision, change }, owner.at);
-  let from = current, removed, selectedId = current.state.selectedVersionId;
-  if (details.command === "create-version") {
-    const named = NamedVersionRecord.parse(details.next);
-    if (details.location.kind !== "version" || details.location.versionId !== named.id || details.prior !== null) return stale();
-    removed = version(named.id);
-    const source = version(named.sourceVersionId);
-    if (removed === undefined || source === undefined || removed.name !== named.name.trim() || removed.snapshotId !== source.snapshotId
-      || removed.version !== source.version || removed.id === selectedId) return stale();
-  } else {
-    const prior = WorkbookRevisionSchema.parse(details.prior), next = WorkbookRevisionSchema.parse(details.next);
-    if (details.attachment === undefined || details.location.kind !== "workbook" || next !== current.version || prior + 1 !== next
-      || selectedId !== `revision:${String(next)}`) return stale();
-    removed = version(selectedId);
-    if (removed === undefined || removed.version !== next) return stale();
-    // An original import starts both counters at one. Equal counters rule out catalogue-only actions.
-    const original = version("original");
-    const historicalId = original?.source === "import" && original.version === 1 && current.state.revision === next
-      ? (prior === 1 ? original.id : `revision:${String(prior)}`) : undefined;
-    const priorId = details.attachment.priorSelectedVersionId
-      ?? (historicalId !== undefined && version(historicalId)?.version === prior ? historicalId : undefined);
-    if (priorId === undefined || priorId === selectedId || version(priorId) === undefined) {
-      throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");
-    }
-    selectedId = priorId;
-    const restoredSelection = action(current, { kind: "use-version", versionId: selectedId }, `${owner.id}:restore`);
-    from = entry();
-    restored(from.state.revision === restoredSelection.result.revision && from.version === current.version + 1
-      && from.state.selectedVersionId === selectedId);
-  }
-  const write = action(from, { kind: "delete-version", versionId: removed.id });
-  const saved = entry();
-  restored(saved.version === from.version && saved.state.revision === write.result.revision && saved.state.selectedVersionId === selectedId
-    && same(saved.state.versions, current.state.versions.filter(row => row.id !== removed.id)));
-  return { details: { ...details, command: "delete-version", location: { kind: "version", versionId: removed.id },
-    ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: details.next, next: details.prior },
-    before: removed.name, after: "Removed" };
+function localEntry(library: ReturnType<UndoDeps["workbooks"]>, libraryId: string): WorkbookLibraryEntry {
+  const row = library.catalog().find(item => item.libraryId === libraryId);
+  if (row === undefined || row.state.removed || row.state.origin.kind !== "local") return stale();
+  return row;
+}
+
+function restorePriorWorkbook(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
+  const { libraryId, next, location } = details, priorWorkbook = details.attachment?.priorWorkbook, current = localEntry(library, libraryId);
+  if (priorWorkbook === undefined || location.kind !== "workbook" || next !== current.version || priorWorkbook.libraryId !== libraryId) return stale();
+  const write = edits.workbooks().operatorOperation(libraryId, owner.id, { kind: "save", expectedVersion: current.version, workbook: priorWorkbook });
+  if (write.state !== "applied") return refused();
+  const saved = localEntry(library, libraryId);
+  const readback = encodeEditableWorkbook(library.read(libraryId).workbook);
+  restored(saved.version === write.version && canonicalJsonStringify(readback) === canonicalJsonStringify(priorWorkbook));
+  return { details: { kind: "spreadsheets", command: "save", libraryId, location,
+    ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: current.version, next: saved.version },
+    before: "Attachment contents", after: "Previous contents" };
 }
 
 function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
+  if (details.command === "prior-unproved") throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");
   const { libraryId, prior, next, location } = details;
-  const entry = () => {
-    const row = library.catalog().find(item => item.libraryId === libraryId);
-    if (row === undefined || row.state.removed || row.state.origin.kind !== "local") return stale();
-    return row;
-  };
+  const entry = () => localEntry(library, libraryId);
   const current = entry();
   if (current.version !== details.ownerRevision.version || current.state.revision !== details.ownerRevision.revision) return stale();
-  if (details.command === "create-version" || (details.command === "save" && details.attachment !== undefined)) {
-    return reverseCreatedVersion(details, current, entry, edits, owner);
+  if (details.command === "save" && details.attachment?.priorWorkbook !== undefined) {
+    return restorePriorWorkbook(details, library, edits, owner);
   }
   const result = (command: SheetEdit["command"], saved: WorkbookLibraryEntry, before: string, after: string): Reversal => ({
     details: { ...details, command, ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: next, next: prior }, before, after,
@@ -247,7 +204,7 @@ function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbook
   const saved = entry();
   const reversed = { ...details, prior: next, next: prior };
   restored(saved.state.revision === write.result.revision && same(sheetChange(reversed, saved, types).current, prior));
-  if (change.kind !== "rename" && change.kind !== "metadata" && change.kind !== "rename-version" && change.kind !== "use-version") return refused();
+  if (change.kind !== "rename" && change.kind !== "metadata") return refused();
   return result(change.kind, saved, inverse.before, inverse.after);
 }
 
@@ -310,8 +267,7 @@ export function undoPlugin(deps: UndoDeps): AssistantPlugin {
           const prefix: AssistantReplyPart = { ...reply, runs: [{ kind: "plain", text: first.text.slice(0, -4) + ": " }, ...reply.runs.slice(1)] };
           return prefix;
         } catch (error) {
-          if (error instanceof WorkbookLibraryError && (error.code === "WORKBOOK_VERSION_CONFLICT"
-            || error.code === "WORKBOOK_VERSION_IN_USE")) return stale();
+          if (error instanceof WorkbookLibraryError && error.code === "WORKBOOK_VERSION_CONFLICT") return stale();
           throw error;
         }
       };

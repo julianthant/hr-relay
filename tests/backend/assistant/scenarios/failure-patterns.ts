@@ -48,7 +48,7 @@ export const failurePatterns: AssistantScenario = {
     },
   }, {
     message: "Why are Separations failing this week?",
-    provider: [call(7), { tool: "propose_run_action", args: { run: "[[R1.g1]]", action: "cancel" } }],
+    provider: [call(7), { tool: "propose_run_action", args: { run: "[[R1.g1]]", action: "cancel", check: null } }],
     check({ envelope, proposalStarts, sessionStarts }) {
       assert.ok(envelope.kind === "result" && envelope.result.state === "no-reply");
       assert.equal(envelope.result.reason, "ASSISTANT_INVALID");

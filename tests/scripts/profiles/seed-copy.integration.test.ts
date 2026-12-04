@@ -9,20 +9,25 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { queryActivitySummaries } from "../../../src/backend/runs/queries/activity-summaries.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { importIsolatedProfileData } from "../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { historyArchivePath } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { openReadOnlyDatabase } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { timelineEventFromRow } from "../../../src/backend/storage/sqlite/timeline-repository.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
 import { RunStateChips } from "../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
-import { projectRunLogs, readRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { runPanelSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NEEDS_DUO_LABEL, isNeedsDuo, isStarting, queueBatches } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
@@ -34,10 +39,13 @@ import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workfl
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
+import { RUN_PANEL_BATCH_LIMIT } from "../../../src/models/dashboard/run-panel-batch.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../src/models/workflows/person-lookup/input.js";
 import { WorkStudyCanonicalInput } from "../../../src/models/workflows/work-study/input.js";
 import { manualClock, type Clock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -50,7 +58,8 @@ import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtu
 
 const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
 const cleanups: (() => void | Promise<void>)[] = [];
-const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => (workflowSources as Record<string, string>)[descriptor.id] === "served");
+const sources = WorkflowSourcePolicySchema.parse(workflowSources);
+const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => servesWorkflowRuns(sources[descriptor.id]));
 const hasBrowsers = (workflowId: string) => WORKFLOW_MODULES.some(({ descriptor }) => descriptor.id === workflowId && workflowProjections(descriptor).systems.length > 0);
 const fixtureInstant = "2026-11-24T20:00:00.000Z";
 afterEach(async () => { try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); } finally { vi.unstubAllGlobals(); } });
@@ -62,8 +71,8 @@ async function openSeededDashboard(workspace: string, clock: Clock) {
   cleanups.push(() => machine.release());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   const realFetch = globalThis.fetch, outbound: string[] = [];
   vi.stubGlobal("fetch", ((url, options) => {
@@ -170,9 +179,12 @@ it.each([
   const imported = runRecordOf({ seed: 602, enqueuedAt: clock.now().toISOString(), displayName: "Imported example" });
   source.database.authority.runs.enqueue(imported);
   const { runId, workflow, attempt, traceId } = imported.envelope;
-  createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({ workflow,
-    address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Imported example step" });
-  const importedTimeline = source.database.authority.timelineEvents.page({ runId, limit: 20 });
+  const importedTimeline = (() => {
+    using logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
+    createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({ workflow,
+      address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Imported example step" });
+    return logs.reader.page({ runId, limit: 20 });
+  })();
   expect(importedTimeline).toHaveLength(1);
   const importedNotice = { ...NOTIFICATION, links: [{ kind: "run", runId: imported.envelope.runId }] };
   source.database.authority.notifications.create(importedNotice);
@@ -201,19 +213,22 @@ it.each([
         try {
           const history = native.dashboardHistory();
           const { runs, notifications } = history.authority;
+          using archive = openReadOnlyDatabase(historyArchivePath(copy.stateRoot), 250);
+          const page = archive.prepare("SELECT * FROM timeline_events WHERE run_id=? ORDER BY cursor LIMIT ?");
+          const timeline = (id: string, limit: number) => page.all(id, limit).map(timelineEventFromRow);
           expect(native.authority.runs.listWorkflows()).toEqual([]);
           expect(native.authority.runs.listNonTerminal()).toEqual([]);
           expect(native.authority.runs.listParkedAtGate()).toEqual([]);
           expect(native.authority.notifications.listByActor("local-operator")).toEqual([]);
           expect(runs.get(imported.envelope.runId)).toEqual(retained);
           expect(notifications.get(importedNotice.notificationId)).toEqual(importedNotice);
-          expect(history.authority.timelineEvents.page({ runId, limit: 20 })).toEqual(importedTimeline);
+          expect(timeline(runId, 20)).toEqual(importedTimeline);
           const generated = runs.listWorkflows().flatMap(workflow => runs.listByWorkflow(workflow)).filter(row => row.envelope.runId !== imported.envelope.runId);
           const notices = notifications.listByActor("local-operator").filter(row => row.notificationId !== importedNotice.notificationId);
           const analytics = startDays.map(from => queryActivitySummaries(history,
             { from, to, generatedAt: clock.now().toISOString() },
             { ledger: createTransactionHistory(history.authority), descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(row => row.descriptor.id === id)?.descriptor } }));
-          const timelines = generated.map(row => history.authority.timelineEvents.page({ runId: row.envelope.runId, limit: 200 }));
+          const timelines = generated.map(row => timeline(row.envelope.runId, 200));
           return { generated, notices, analytics, timelines };
         } finally { native.close(); }
       } finally { admission.release(); }
@@ -259,13 +274,15 @@ it.each([
   expect(seeded.analytics.map(report => report.days.length)).toEqual([7, 30, 90]);
   expect(seeded.generated.every(row => row.displayName?.startsWith("Synthetic ") === true && row.envelope.dryRun === (row.lifecycle.state !== "parked-write"))).toBe(true);
   const workStudyEid = WorkStudyCanonicalInput.parse(canonicalInputSamples(WorkStudyCanonicalInput)[0]).emplId;
+  const sampleEids = new Map([["work-study", workStudyEid], ["ucpath-check", PERSON_LOOKUP_EXAMPLE_EID]]);
   for (const { descriptor } of WORKFLOW_MODULES) {
     const runs = seeded.generated.filter(row => row.envelope.workflow === descriptor.id);
     for (const { input } of runs) {
       expect(descriptor.canonicalInput.parse(descriptor.input.parse(input.raw))).toEqual(input.parsed.value);
       const values = JSON.stringify([input.raw, input.parsed.value]);
       expect(values).not.toMatch(/\b(?:\d{9}|\d{3}-\d{2}-\d{4})\b/u);
-      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(descriptor.id === "work-study" ? [workStudyEid, workStudyEid] : []);
+      const eid = sampleEids.get(descriptor.id);
+      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(eid === undefined ? [] : [eid, eid]);
     }
     const outcomes = runs.flatMap(({ lifecycle }) => lifecycle.state === "terminal" ? [lifecycle.outcome] : []);
     for (const outcome of ["done", "failed", "cancelled", "interrupted"]) expect(outcomes, descriptor.id).toContain(outcome);
@@ -285,19 +302,27 @@ const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Runn
 /** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
   rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
+  const panels = new Map<string, Awaited<ReturnType<typeof client.runPanels>>[number]>();
+  for (let start = 0; start < generated.length; start += RUN_PANEL_BATCH_LIMIT) {
+    const ids = generated.slice(start, start + RUN_PANEL_BATCH_LIMIT).map(run => run.envelope.runId);
+    for (const panel of await client.runPanels(ids)) panels.set(panel.detail.runId, panel);
+  }
   for (const run of generated) {
     const row = rows.get(run.envelope.runId), name = run.displayName ?? "";
     assert.ok(row !== undefined, name);
+    const panel = panels.get(run.envelope.runId);
+    assert.ok(panel !== undefined, name);
     const state = name.split(" ").at(-1) ?? "";
     expect(renderToStaticMarkup(createElement(RunStateChips, { row })).replace(/<[^>]*>/gu, " "), name).toContain(HEADER_STATUS[state]);
     expect(isStarting(row), name).toBe(false);
     expect(isNeedsDuo(row), name).toBe(state === "needs-duo");
     if (run.claimGeneration === 0) {
       expect(state, name).toBe("queued");
-      expect((await client.runDetail(run.envelope.runId)).runId).toBe(run.envelope.runId);
+      expect(panel.detail.runId).toBe(run.envelope.runId);
       continue;
     }
-    const logs = await readRunLogs(client, { row, workflowLabel: row.workflowId }, new AbortController().signal);
+    assert.equal(panel.detail.rowRevision, row.rowRevision, name);
+    const logs = runPanelSnapshot(row, panel);
     expect(logs.detail.runId).toBe(run.envelope.runId);
     const { steps } = projectRunLogs(logs, client);
     expect(steps.map(step => step.time), name).not.toContain("—");
@@ -373,10 +398,12 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   assert.ok(day.workerAuthority.state === "present");
   expect(day.workerAuthority.members.filter(member => cards.some(card => card.workerId === member.workerId))).toEqual([]);
   const boot = await client.bootstrap();
-  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability);
+  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability, "served");
+  expect(catalog.find(entry => entry.id === "ucpath-check")?.launch.state).toBe("unavailable");
   const sessions = sessionsFromDay(day, catalog, clock.now().toISOString());
   assert.ok(sessions.state === "ready", JSON.stringify(sessions));
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
+  expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
   // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");

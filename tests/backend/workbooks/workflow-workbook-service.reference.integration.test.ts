@@ -1,14 +1,15 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { createWorkbookLibraryService, readRetainedWorkbookReference } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { createWorkbookLibraryAdapter } from "../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { createProviderClient } from "../../../src/backend/processing/providers/provider-client.js";
 import { readWorkbookReferenceTask } from "../../../src/backend/processing/workbooks/tasks/read-reference.js";
 import { ReadWorkbookReference, WorkbookReferenceReadRequestSchema, decodeWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
-import { RunWorkbookNamedReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../../src/models/workflows/onboarding/roster.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../src/models/workflows/crm-doc-download/documents.js";
@@ -26,9 +27,9 @@ const databases: DatabaseSync[] = [];
 afterEach(() => { for (const database of databases.splice(0)) database.close(); });
 const runId = "00000000-0000-4000-8000-000000000001", signal = new AbortController().signal;
 
-async function fixture(duplicate = false) {
+function fixture(duplicate = false) {
   const database = new DatabaseSync(":memory:"); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
   const transaction = <T>(work: () => T) => { database.exec("BEGIN IMMEDIATE");
     try { const result = work(); database.exec("COMMIT"); return result; } catch (cause) { database.exec("ROLLBACK"); throw cause; } };
@@ -36,25 +37,22 @@ async function fixture(duplicate = false) {
   const clock = manualClock(new Date("2026-11-03T00:00:00Z"));
   const service = createWorkbookLibraryService({ repository, clock, sync: unexpectedWorkbookSync });
   const reference = crmDocumentReferenceFixture();
-  const workbook = service.create(crmDocumentWorkbookFixture(duplicate));
+  const workbook = service.create(crmDocumentWorkbookFixture(duplicate, false));
   service.putType({ ...reference.snapshot.type, defaultWorkbookId: null });
   service.operatorOperation(workbook.libraryId, "type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: ONBOARDING_ROSTER_TYPE_ID, sharePoint: null } });
   service.putType({ ...reference.snapshot.type, defaultWorkbookId: workbook.libraryId });
-  await service.libraryAction(workbook.libraryId, { operationId: "older", expectedRevision: repository.libraryState(workbook.libraryId).revision,
-    expectedVersion: service.read(workbook.libraryId).version, change: { kind: "create-version", name: "Earlier named roster", from: { kind: "version", versionId: "original" }, useNow: false } }, signal);
-  const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: workbook.libraryId, versionId: "older", keys: ["two@example.test"], fields: [...CRM_DOCUMENT_ROSTER_FIELDS] };
-  const bound = { schemaHash: deriveSchemaHash(RunWorkbookNamedReferenceSchema, "output"), value: RunWorkbookNamedReferenceSchema.parse({ request, snapshot: repository.snapshot(request) }) };
+  const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId: workbook.libraryId, sheetId: "july", expectedVersion: 2,
+    keys: ["two@example.test"], fields: [...CRM_DOCUMENT_ROSTER_FIELDS] };
+  const snapshot = service.snapshot({ ...request, kind: "selected-source", mode: "keys", keyFieldId: "email", writableFields: [] });
+  const bound = { schemaHash: deriveSchemaHash(RunWorkbookReferenceSchema, "output"), value: RunWorkbookReferenceSchema.parse({ request, snapshot }) };
   const command = { typeId: ONBOARDING_ROSTER_TYPE_ID, keys: crmDocumentReferenceKeys(CRM_DOCUMENT_RECORDS_FIXTURE) };
   return { database, repository, clock, service, workbook, bound, command };
 }
 
-it("reads EID-learned emails from an explicit older version after editable-head changes without changing the captured selection", async () => {
-  const f = await fixture(), edited = structuredClone(f.workbook.workbook);
-  const firstName = edited.sheets[0]?.rows[1]?.cells[1]; assert.ok(firstName); firstName.value = "Editable head";
-  f.service.save(f.workbook.libraryId, f.service.read(f.workbook.libraryId).version, edited);
-  assert.notEqual(f.repository.libraryState(f.workbook.libraryId).selectedVersionId, "older");
+it("reads EID-learned emails from the exact captured content revision", () => {
+  const f = fixture();
   const output = readRetainedWorkbookReference(f.repository, f.bound, f.command), reference = decodeWorkbookReference(output.reference);
-  assert.equal(reference.snapshot.versionId, "older"); assert.equal(reference.snapshot.versionName, "Earlier named roster");
+  assert.equal(reference.snapshot.version, f.bound.value.snapshot.version);
   assert.deepEqual(reference.snapshot.rows.map(row => [row.key, row.state]), [["one@example.test", "matched"], ["two@example.test", "matched"], ["other@example.test", "missing"]]);
   assert.equal(reference.snapshot.rows[0]?.matches[0]?.values.firstName, "Legal");
   assert.equal(output.sources.length, 1);
@@ -63,19 +61,19 @@ it("reads EID-learned emails from an explicit older version after editable-head 
   assert.deepEqual(f.bound.value.snapshot.rows.map(row => row.key), ["two@example.test"]);
 });
 
-it("preserves duplicate and missing row states and refuses unavailable or corrupted retained versions", async () => {
-  const f = await fixture(true), reference = decodeWorkbookReference(readRetainedWorkbookReference(f.repository, f.bound, f.command).reference);
+it("preserves duplicate and missing rows and refuses stale or corrupted content", () => {
+  const f = fixture(true), reference = decodeWorkbookReference(readRetainedWorkbookReference(f.repository, f.bound, f.command).reference);
   assert.equal(reference.snapshot.rows[0]?.state, "ambiguous"); assert.equal(reference.snapshot.rows[2]?.state, "missing");
   const corrupted = structuredClone(f.bound), sheet = corrupted.value.snapshot.worksheets[0]; assert.ok(sheet); sheet.name = "Changed";
   assert.throws(() => readRetainedWorkbookReference(f.repository, corrupted, f.command), error => error instanceof Error && "code" in error && error.code === "WORKBOOK_STORAGE_CORRUPT");
-  await f.service.libraryAction(f.workbook.libraryId, { operationId: "delete", expectedRevision: f.repository.libraryState(f.workbook.libraryId).revision,
-    expectedVersion: f.service.read(f.workbook.libraryId).version, change: { kind: "delete-version", versionId: "older" } }, signal);
-  assert.throws(() => readRetainedWorkbookReference(f.repository, f.bound, f.command), error => error instanceof Error && "code" in error && error.code === "WORKBOOK_REVISION_UNAVAILABLE");
+  const current = f.service.read(f.workbook.libraryId);
+  f.service.save(f.workbook.libraryId, current.version, { ...current.workbook, name: "Edited roster" });
+  assert.throws(() => readRetainedWorkbookReference(f.repository, f.bound, f.command), { code: "WORKBOOK_VERSION_CONFLICT" });
   for (const extra of [{ libraryId: "caller" }, { versionId: "original" }, { fields: ["email"] }]) assert.equal(WorkbookReferenceReadRequestSchema.safeParse({ ...f.command, ...extra }).success, false);
 });
 
 it("workbooks/read-reference — executes the real provider client/task and records every immutable reference leaf", async () => {
-  const f = await fixture(), { fixtureWorkflow } = createSearchWorkflowDefinitionFixtures();
+  const f = fixture(), { fixtureWorkflow } = createSearchWorkflowDefinitionFixtures();
   const { descriptor } = compileFixtureWorkflow(fixtureWorkflow("reference-fixture", ({ task, result }) => {
     const read = task({ id: "reference", contract: ReadWorkbookReference, replay: "checkpoint" }, [], () => f.command);
     return { steps: [[{ key: "reference", label: "Reference" }, [read]]], result: result(ReadWorkbookReference.output, [read], ({ outputs }) => outputs.reference) };
@@ -89,7 +87,7 @@ it("workbooks/read-reference — executes the real provider client/task and reco
     upstreamEvidence: { checkpoints: [] }, clock: f.clock, onRecord: () => undefined });
   const output = await readWorkbookReferenceTask.impl.run({ input: f.command, ctx: { signal, providers: { "workbooks.library": client },
     log: { debug() {}, info() {}, warn() {} }, fail: (code, message): never => { throw new Error(`${code}: ${message}`); }, recordData: collector.recordData } });
-  assert.equal(output.reference.snapshot.versionId, "older");
+  assert.equal(output.reference.snapshot.version, f.bound.value.snapshot.version);
   for (const leaf of evidenceLeaves(output)) classifyEvidenceLeaf({ kind: "task-output", taskId: ReadWorkbookReference.id }, leaf.path);
   assert.ok(collector.finalizeRead(output).provenance.every(field => field.source === "live"));
 });

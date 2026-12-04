@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { SQLITE_MIGRATIONS } from '../../../../src/backend/storage/sqlite/migrations.js';
 import { createWorkbookLibraryRepository } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
-import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, bindRunWorkbookReference } from '../../../../src/models/dashboard/workbooks.js';
+import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema } from '../../../../src/models/dashboard/workbooks-historical.js';
 import { deriveSchemaHash } from '../../../../src/models/validation/schema-bound-value.js';
 
 function source() {
@@ -30,9 +30,6 @@ it('initializes the empty named catalogue without changing a numeric workbook re
     apply(database);
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('read-only proof'); } });
     expect(repository.read('library')).toEqual(record);
-    expect(repository.libraryVersion('library').workbook).toEqual(record.workbook);
-    expect(repository.libraryState('library').versions).toHaveLength(1);
-    expect(() => database.exec("UPDATE workbook_library_snapshots SET payload_json='{}'")).toThrow(/workbook-library-snapshot-immutable/u);
   } finally { database.close(); }
 });
 
@@ -47,7 +44,7 @@ it.each(['unknown', 'altered', 'keyed', 'all'] as const)('refuses incompatible c
       type: { id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid'], defaultWorkbookId: 'library' }, rows: [] };
     const request = mode === 'keyed' ? { typeId: 'roster', keys: [], fields: ['eid'] }
       : { mode: 'all', typeId: 'roster', libraryId: 'library', expectedVersion: 1, fields: ['eid'] };
-    const retained = bindRunWorkbookReference(request, snapshot);
+    const retained = { value: { request, snapshot } };
     database.prepare('INSERT INTO run_requests(id,workflow,actor_id,expires_at,version,payload_json,created_at) VALUES(?,?,?,?,?,?,?)')
       .run('plan', 'workflow', 'local-operator', '2026-11-03T00:00:00Z', 1,
         JSON.stringify({ planned: [{ workbookReferences: [{ ...retained, schemaHash }] }] }), '2026-11-02T00:00:00Z');

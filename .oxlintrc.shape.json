@@ -1,0 +1,56 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "react", "vitest"],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "complexity": ["error", 15],
+    "import/no-default-export": "error",
+    "max-depth": ["error", 3],
+    "max-lines-per-function": ["error", { "max": 50, "skipBlankLines": true, "skipComments": true, "IIFEs": true }],
+    "max-nested-callbacks": ["error", 3],
+    "max-params": ["error", 4],
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }],
+    "vitest/no-focused-tests": "error",
+    "vitest/no-identical-title": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*"],
+      "rules": { "import/max-dependencies": ["error", { "max": 20, "ignoreTypeImports": true }] }
+    },
+    {
+      "files": ["src/backend/app/composition/**/*"],
+      "rules": { "import/max-dependencies": "off" }
+    },
+    {
+      "files": ["src/dashboard/**/*"],
+      "rules": {
+        "react/jsx-max-depth": ["error", { "max": 6 }],
+        "react/no-unstable-nested-components": "error",
+        "react/only-export-components": "error"
+      }
+    },
+    {
+      "files": ["**/*.tsx"],
+      "rules": {
+        "max-lines-per-function": ["error", { "max": 100, "skipBlankLines": true, "skipComments": true, "IIFEs": true }]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "rules": {
+        "max-lines-per-function": "off",
+        "max-nested-callbacks": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/perf/frontend/vite.config.ts",
+        "tests/support/helpers/dashboard/smoke/gallery-teardown.ts"
+      ],
+      "rules": { "import/no-default-export": "off" }
+    }
+  ]
+}

@@ -2,10 +2,11 @@ import { debugEventLevel } from "../../../../../src/models/events/timeline.js";
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
-import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../../src/models/dashboard/activity-population.js";
+import {
+  ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
+  ACTIVITY_MEDIAN_ABSENT_REASON,
+} from "../../../../../src/models/dashboard/activity.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
-import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
-import { ACTIVITY_MEDIAN_ABSENT_REASON } from "../../../../../src/models/dashboard/activity.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
 
@@ -106,7 +107,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 });
 
-import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness, json } from "../../../../support/helpers/backend/http-route-harness.js";
+import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, faultAuthoritySnapshot, harness, json } from "../../../../support/helpers/backend/http-route-harness.js";
 afterEach(disposeHttpRouteHarness);
 
 it("returns 404 for the three retired dashboard reads", async () => {
@@ -151,6 +152,7 @@ it("serves selected population reads and maps malformed, foreign and stale selec
 
 it("logs population failure metadata without retaining the caught value and serves catalog text", async () => {
   const h = await harness();
+  const logs = { debug: () => faultAuthoritySnapshot(h).debug };
   const detail = "activity-query-unavailable-detail";
   const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot").mockImplementation(() => { throw new Error(detail); });
   let response: Response;
@@ -161,7 +163,7 @@ it("logs population failure metadata without retaining the caught value and serv
   assert.equal(body.code, "DASHBOARD_READ_FAILED");
   assert.equal(body.message, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
   assert.equal(JSON.stringify(body).includes(detail), false);
-  const events = h.database.authority.timelineEvents.debugPage({ limit: 500 });
+  const events = logs.debug();
   const diagnostic = events.find(row => row.payload.kind === "debug" && row.payload.event.code === "DASHBOARD_READ_FAILED");
   assert.ok(diagnostic);
   assert.equal(diagnostic.payload.kind, "debug");

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createServer, Server } from "node:net";
 import { afterEach, it, vi } from "vitest";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { composeStorageCommand, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
@@ -11,8 +12,8 @@ vi.mock("node:net", async importOriginal => {
   const net = await importOriginal<typeof import("node:net")>();
   return { ...net, createServer: vi.fn() };
 });
-vi.mock("../../../../src/backend/app/composition/storage-compose.js", async importOriginal => {
-  const composition = await importOriginal<typeof import("../../../../src/backend/app/composition/storage-compose.js")>();
+vi.mock("../../../../src/backend/transports/cli/storage-command.js", async importOriginal => {
+  const composition = await importOriginal<typeof import("../../../../src/backend/transports/cli/storage-command.js")>();
   return { ...composition, composeStorageCommand: vi.fn() };
 });
 const originalArgv = [...process.argv];

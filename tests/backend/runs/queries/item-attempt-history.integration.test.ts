@@ -10,6 +10,7 @@ import { makeWorld,runRecordOf,uuidOf } from "../../../support/helpers/backend/d
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 
 const profileFixtures = createProfileFixtureSet();
+const registered = { resolve: () => ({}) };
 afterAll(() => profileFixtures.close());
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -34,7 +35,7 @@ describe("same-item attempt history", () => {
 
     const history = createItemAttemptHistoryQuery({
       database: world.database,
-      reader: sqliteRunReader(world.database, world.clock),
+      reader: sqliteRunReader(world.database, world.clock), descriptors: registered,
     }).read(first.envelope.runId, { limit: 50 });
     assert.equal(history.state, "available");
     if (history.state !== "available") throw new Error("attempt one history unavailable");
@@ -78,7 +79,7 @@ describe("same-item attempt history", () => {
     const tombstone=database.authority.deletedRuns.get(first.envelope.runId);assert.ok(tombstone);
     assert.equal(tombstone.runId,first.envelope.runId);
 
-    const history = createItemAttemptHistoryQuery({ database, reader });
+    const history = createItemAttemptHistoryQuery({ database, reader, descriptors: registered });
     const firstPage = history.read(second.envelope.runId, { limit: 1 });
     assert.equal(firstPage.state, "available");
     if (firstPage.state !== "available") throw new Error("attempt history unavailable");
@@ -128,7 +129,7 @@ describe("same-item attempt history", () => {
       }
       const query = createItemAttemptHistoryQuery({
         database: world.database,
-        reader: sqliteRunReader(world.database, world.clock),
+        reader: sqliteRunReader(world.database, world.clock), descriptors: registered,
       });
       const selectedRunId = uuidOf(1);
       const seen: string[] = [];
@@ -157,7 +158,7 @@ describe("same-item attempt history", () => {
     }
     const query = createItemAttemptHistoryQuery({
       database: world.database,
-      reader: sqliteRunReader(world.database, world.clock),
+      reader: sqliteRunReader(world.database, world.clock), descriptors: registered,
     });
     assert.deepEqual(query.read(uuidOf(1), { limit: 50 }), {
       schemaVersion: 1,
@@ -184,7 +185,7 @@ describe("same-item attempt history", () => {
     });
     const query = createItemAttemptHistoryQuery({
       database: world.database,
-      reader: sqliteRunReader(world.database, world.clock),
+      reader: sqliteRunReader(world.database, world.clock), descriptors: registered,
     });
     assert.throws(() => query.read(run.envelope.runId, { limit: 25 }), /attempt-history-authority-collision/u);
   });
@@ -195,7 +196,7 @@ it("refuses malformed supplied cursors before reading authority or a run", async
   const actualReader = sqliteRunReader(world.database, world.clock);
   const read = vi.fn(actualReader.read); const reader = { ...actualReader, read };
   const snapshot = vi.spyOn(world.database, "withAuthorityReadSnapshot");
-  const query = createItemAttemptHistoryQuery({ database: world.database, reader });
+  const query = createItemAttemptHistoryQuery({ database: world.database, reader, descriptors: registered });
   for (const json of ["{", "{}", "null"]) {
     const result = query.read(uuidOf(890), { limit: 50, cursor: Buffer.from(json).toString("base64url") });
     assert.equal(result.state, "refused"); if (result.state !== "refused") throw new Error("cursor not refused");

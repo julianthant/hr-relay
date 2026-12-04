@@ -68,16 +68,32 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor) {
     const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: fields.length, hidden: [], headerRow: 1,
       columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
       rows: [{ id: "header", cells: fields.map(value => ({ value })) }] }] });
-    return { libraryId: saved.libraryId, versionId: library.libraryVersion(saved.libraryId).version.id, sheetId: "people", expectedVersion: library.read(saved.libraryId).version };
+    return { libraryId: saved.libraryId, sheetId: "people", expectedVersion: library.read(saved.libraryId).version };
   };
   const plan = (workbookReferences?: readonly Record<string, unknown>[]) => service.plan({ workflowId: String(descriptor.id), submissions: [{ value: "fixture" }], dryRun: false,
     ...(workbookReferences === undefined ? {} : { workbookReferences }) });
-  return { sheet, plan };
+  const save = (libraryId: string) => {
+    const current = library.read(libraryId);
+    return library.save(libraryId, current.version, { ...current.workbook, name: "Updated roster" });
+  };
+  return { sheet, plan, save };
 }
 const types = (wire: Awaited<ReturnType<typeof harnessFor>>["plan"] extends (...args: never[]) => infer Plan ? Plan : never) =>
   wire.planned.map(planned => (planned.workbookReferences ?? []).map(reference => [reference.type.id, reference.type.name, reference.type.fields]));
 
 describe("optional reference check picks in a start plan", () => {
+  it("captures the current revision without a named version and refuses the previous revision after a save", async () => {
+    const h = await harnessFor(checkOnly);
+    const { libraryId, sheetId, expectedVersion } = h.sheet("Fall roster", ["eid"]);
+    const pick = { entry: 1, typeId: "reference-check", libraryId, sheetId, expectedVersion };
+    const [reference] = h.plan([pick]).planned[0]?.workbookReferences ?? [];
+    assert.deepEqual(reference, { libraryId, version: expectedVersion, worksheets: [{ sheetId, name: "People" }],
+      type: { id: "reference-check", name: "Fall roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null } });
+    const saved = h.save(libraryId);
+    assert.deepEqual(h.plan([pick]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
+    assert.equal(h.plan([{ ...pick, expectedVersion: saved.version }]).planned[0]?.workbookReferences?.[0]?.version, saved.version);
+  });
+
   it("plans a workflow that declares only the check with no pick at all", async () => {
     const h = await harnessFor(checkOnly);
     const wire = h.plan();

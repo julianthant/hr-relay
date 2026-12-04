@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
-import { composeProfileRuntime, initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -201,9 +202,9 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
     const machine = acquireEntrypointAdmission(profile.workspace, "shared", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
     try {
-      const session = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: now });
+      const session = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: now });
       assert.equal(session.state, "active");
-    } finally { await runtime.close("shutdown"); machine.release(); }
+    } finally { await runtime.logout.close("shutdown"); machine.release(); }
     for (const path of stages) assert.equal(existsSync(path), false, path);
     if (unsafeLink !== undefined) assert.equal(lstatSync(unsafeLink).isSymbolicLink(), true);
     if (restoreStage !== undefined) {
@@ -262,10 +263,10 @@ it.skipIf(process.platform === "win32")("keeps an unsafe backup stage without ho
     const machine = acquireEntrypointAdmission(first.workspace, "shared", restart);
     const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
     try {
-      const signIn = (email: string) => runtime.session.signIn({ email, password: "disposable-fixture-password", at: now });
+      const signIn = (email: string) => runtime.storage.session.signIn({ email, password: "disposable-fixture-password", at: now });
       assert.throws(() => signIn("second@ucsd.edu"), { code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
       assert.equal(signIn("fixture@ucsd.edu").state, "active");
-    } finally { await runtime.close("shutdown"); machine.release(); }
+    } finally { await runtime.logout.close("shutdown"); machine.release(); }
     assert.equal(lstatSync(unsafe).isSymbolicLink(), true);
     assert.deepEqual(readFileSync(second.path), authority);
   } finally { await restart?.close(); await first.close(); }

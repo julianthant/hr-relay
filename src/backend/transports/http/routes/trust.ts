@@ -22,7 +22,7 @@ import type { DashboardApp } from "./api-types.js";
 const BundlePathSchema = z.strictObject({ bundleId: DiagnosticBundleIdSchema });
 const BundleAttachmentPathSchema = BundlePathSchema.extend({ artifactId: ArtifactIdSchema });
 const ArtifactPathSchema = z.strictObject({ artifactId: ArtifactIdSchema });
-const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: SectionNameSchema });
+const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: SectionNameSchema.or(z.literal("explain")) });
 
 export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
   // Failure responses are private evidence too. Install after the capture Host
@@ -111,6 +111,11 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
   app.get("/api/v1/runs/:runId/:section", async (c) => {
     const { runId, section } = SectionPathSchema.parse(c.req.param());
     const { cursor } = RunSectionQuerySchema.parse(rawRouteQuery(c.req.url));
+    if (section === "explain") {
+      c.header("cache-control", "no-store");
+      if (cursor !== undefined || deps.explainReleaseLookup === undefined) throw new SectionUnavailableError("Release Person Lookup evidence is unavailable.");
+      return c.json(deps.explainReleaseLookup(runId));
+    }
     return c.body(await readRunSectionBody(
       deps.runDetail,
       runId,

@@ -77,6 +77,34 @@ describe("matchRosterSubjects — the redesigned composition, every arm", () => 
     assert.equal(match.mismatch, "none");
   });
 
+  it("refuses a name-only match when the mixed-script surnames differ", () => {
+    const [match] = matchRosterSubjects(
+      [{ subjectId: SUBJECT_ID, name: "Mira 林" }],
+      [row(2, "10998801", "Mira 森")],
+    );
+    assert.deepEqual(match, {
+      subjectId: SUBJECT_ID,
+      matchedEid: null,
+      matchConfidence: 0.7,
+      tier: "high",
+      mismatch: "no-match",
+    });
+  });
+
+  it("selects the roster row with the exact non-Latin surname", () => {
+    const [match] = matchRosterSubjects(
+      [{ subjectId: SUBJECT_ID, name: "Mira 林" }],
+      [row(2, "10998801", "Mira 森"), row(3, "10555555", "林, Mira")],
+    );
+    assert.deepEqual(match, {
+      subjectId: SUBJECT_ID,
+      matchedEid: "10555555",
+      matchConfidence: 1,
+      tier: "high",
+      mismatch: "none",
+    });
+  });
+
   it("refuses a top-score tie between two distinct EIDs as ambiguous", () => {
     const [match] = matchRosterSubjects([{ subjectId: SUBJECT_ID, name: "John Doe" }], roster);
     assert.ok(match !== undefined);

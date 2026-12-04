@@ -16,10 +16,12 @@ import { useApplicationLifecycle } from "../state/application-lifecycle-model.js
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
-import { workflowSource, type WorkflowComposition } from "./workflow-sources.js";
+import { readWorkflowSource, servesWorkflowRuns, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
+import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import { useViewState, type RouteSetter } from "./navigation/view-route-model.js";
-import { buildWorkflowCatalog, servedLaunchWorkflows } from "../surfaces/workflows/workflow-catalog-model.js";
+import { servedLaunchWorkflows, useWorkflowCatalogs } from "../surfaces/workflows/workflow-catalog-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
@@ -29,7 +31,8 @@ import { resolveDateSelection, routeForStartedRun } from "./navigation/date-stat
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { PanelRight } from "lucide-react";
 import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
-import { CommandRequestSchema, BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
 type FrontendBootstrapWire,
@@ -52,7 +55,6 @@ ConfirmCommandDialog,
 type ActionTarget,
 type PendingCommand,
 } from "../surfaces/shared/actions/actions.js";
-import { CommandRecovery } from "../surfaces/shared/actions/command-recovery.js";
 import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
 import { formatTime } from "../lib/date-format.js";
@@ -126,7 +128,6 @@ const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch
 const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
 const RunLaunchHost = runLaunchHost.Component;
 const RenameRunDialog = renameRunDialog.Component;
-
 
 const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
 
@@ -223,9 +224,9 @@ export function LoadedApp({
   const workflows = useMemo(() => parseWorkflows(boot.workflows), [boot.workflows]);
   const launchableWorkflows = useMemo(() => launchWorkflows(workflows), [workflows]);
   const workflowComposition = useMemo(() => composeWorkflows(launchableWorkflows), [composeWorkflows, launchableWorkflows]);
-  const workflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
+  const { workflowCatalog, servedWorkflowCatalog } = useWorkflowCatalogs(launchableWorkflows, workflowComposition.sources, boot.featureAvailability);
   const dataSources = workflowComposition.dataSources ?? workflowComposition.sources;
-  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).includes("served");
+  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).some(servesWorkflowRuns);
   const dayRequested = (hasServedWorkflows || workflowComposition.sessionsHarness === undefined) && dateSelection.state === "valid" ? day : undefined;
   // A run whose Logs the harness preview draws reads no panel; every other selected run rides the day's first connection, so a
   // cold link opens one stream. The preview covers every row with `logsChildRows`, else top-level rows only: there the row is
@@ -256,10 +257,14 @@ export function LoadedApp({
 
   const { selectedWorkflowId: chosenWorkflowId, setSelectedWorkflowId: requestActiveWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(workflows.some(flow => workflowSource(flow.id, workflowComposition.sources) === "served")
     ? workflows.filter(flow => workflowSource(flow.id, workflowComposition.sources) === "served") : workflowCatalog);
-  const workflowSurfaces = useMemo(() => shownDay?.queueSurfaces.filter(row => row.parent !== null || workflowSource(row.workflowId, dataSources) === "served"), [shownDay, dataSources]);
+  const shownRunRows = useMemo(() => shownDay?.queueSurfaces.map(row =>
+    row.workflowUnavailable !== true && storedRunWorkflowSource(row, dataSources) === "unavailable"
+      ? { ...row, workflowUnavailable: true as const, actions: [] } : row), [shownDay, dataSources]);
+  const workflowSurfaces = useMemo(() => shownRunRows?.filter(row => storedRunWorkflowSource(row, dataSources) !== "hidden"), [shownRunRows, dataSources]);
+  const unavailableRunScopes = useMemo(() => new Set<string>(workflowSurfaces?.filter(row => row.workflowUnavailable === true && isQueueTopLevel(row)).map(row => row.workflowId)), [workflowSurfaces]);
   const shownQueueRows = workflowSurfaces ?? NO_QUEUE_ROWS;
   const queueRows = dayWire === undefined ? NO_QUEUE_ROWS : shownQueueRows;
-  const selectedRow = dayWire?.queueSurfaces.find(row => row.runId === route.run);
+  const selectedRow = dayWire === undefined ? undefined : shownRunRows?.find(row => row.runId === route.run);
   // A stream reset names a new day stream, so the row held from before it is never shown again.
   const dayStream = dayState.stream ?? dayState.request;
   const logIdentity = useMemo(() => ({ client, authorityEpoch, actorId: boot.actor.id, day, runId: route.run, dayStream }), [client, authorityEpoch, boot.actor.id, day, route.run, dayStream]);
@@ -267,13 +272,14 @@ export function LoadedApp({
   if (selectedRow !== undefined) retainedLogRow.current = { identity: logIdentity, row: selectedRow };
   else if (dayResource.state !== "loading" || retainedLogRow.current?.identity !== logIdentity) retainedLogRow.current = undefined;
   // Back to a kept day with its run open shows that run's kept row; its logs stay display-only until the day is fresh.
-  const heldLogRow = selectedRow === undefined && dayResource.state === "loading" ? retainedLogRow.current?.row ?? keptDay?.queueSurfaces.find(row => row.runId === route.run) : undefined;
+  const heldLogRow = selectedRow === undefined && dayResource.state === "loading" ? retainedLogRow.current?.row ?? shownRunRows?.find(row => row.runId === route.run) : undefined;
   // A held row carries no command authority: its actions are dropped and Logs gets no action handler until the day is fresh.
   const heldLogView = useMemo(() => heldLogRow === undefined ? undefined : { ...heldLogRow, actions: [] }, [heldLogRow]);
   const logRow = selectedRow ?? heldLogView;
-  const activeWorkflowId = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, dayWire?.queueSurfaces ?? NO_QUEUE_ROWS)) ?? route.view?.workflow ?? chosenWorkflowId;
+  const requestedWorkflowId = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, shownRunRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
+  const activeWorkflowId = requestedWorkflowId !== undefined && !unavailableRunScopes.has(requestedWorkflowId) ? requestedWorkflowId : chosenWorkflowId;
   const queueWorkflowAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
-    || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
+    || unavailableRunScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
   const authority: DashboardAuthority = useMemo(() => Object.freeze({ epoch: authorityEpoch, profileTarget, catalog: workflowCatalog,
     now: clock.now, today, day, dayState,
     selection: Object.freeze({ route, workflowId: activeWorkflowId }) }), [authorityEpoch, profileTarget, workflowCatalog, clock, today, day, dayState, route, activeWorkflowId]);
@@ -299,14 +305,12 @@ export function LoadedApp({
   /** the run whose name is being edited; `null` while the dialog is shut */
   const [pendingRename, setPendingRename] = useState<(PendingRename & { readonly scope: CommandExecutionScope }) | null>(null);
   /** Keep partial batch results until dismissed so every outcome can be read. */
-type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: RetainedCommandRequest };
   const [bulkReview, setBulkReview] = useState(false);
   const [openedBulk, setOpenedBulk] = useState<BulkBatchOutcome | null>(null);
   const [noticeRead, setNoticeRead] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeCleared, setNoticeCleared] = useState<ReadonlySet<string>>(() => new Set());
   const [bulkOutcome, setBulkOutcome] = useState<BulkBatchOutcome | null>(() => workflowComposition.harness?.bulkOutcome ?? null);
   const [, refreshCommandRecovery] = useState(0);
-  const [pendingRecovery, setPendingRecovery] = useState<string | null>(null);
   const commandLabels = useRef(new Map<string, string>());
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -367,18 +371,18 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     window.addEventListener("keydown", quit);
     return () => window.removeEventListener("keydown", quit);
   }, [quitting, applicationBusy]);
-  const recoveryEntries: readonly UncertainCommandEntry[] = executor.retainedAttempts().flatMap<UncertainCommandEntry>(attempt => {
+  const recoveryEntries: readonly CommandRecoveryEntry[] = executor.retainedAttempts().flatMap<CommandRecoveryEntry>(attempt => {
     const request = attempt.request;
     if (attempt.state === "pending" && attempt.scope.client === commandScope.client && attempt.scope.authority === commandScope.authority && attempt.scope.dayRequest === commandScope.dayRequest) return [];
     if (attempt.scope.actorId !== commandScope.actorId || !attemptUnresolved(attempt)) return [];
     if ("targets" in request && request.type === "bump") return [];
-    if (!("targets" in request) && request.family === "application") return [{ request, inFlightKey: request.commandId,
+    if (!("targets" in request) && request.family === "application") return [{ inFlightKey: request.commandId,
       label: commandLabels.current.get(request.commandId) ?? request.type,
       targets: request.payload.targets.map(target => ({ ...target, title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? target.runId })) }];
     if (!("targets" in request) && request.family !== "run" && request.family !== "gate" && request.family !== "workflow-batch") return [];
-    if (!("targets" in request) && request.family === "workflow-batch") return [{ request, inFlightKey: request.commandId, label: "Queue grouping", targets: [], detail: `Batch ${request.target.batchId} · revision ${request.target.expectedVersion} · grouping ${request.payload.groupInQueue ? "on" : "off"}` }];
+    if (!("targets" in request) && request.family === "workflow-batch") return [{ inFlightKey: request.commandId, label: "Queue grouping", targets: [], detail: `Batch ${request.target.batchId} · revision ${request.target.expectedVersion} · grouping ${request.payload.groupInQueue ? "on" : "off"}` }];
     const targets = "targets" in request ? request.targets : [request.target];
-    return [{ request, inFlightKey: request.commandId, label: commandLabels.current.get(request.commandId) ?? request.type,
+    return [{ inFlightKey: request.commandId, label: commandLabels.current.get(request.commandId) ?? request.type,
       targets: targets.map(target => ({ runId: target.runId, expectedVersion: target.expectedVersion,
         title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? `run ${target.runId}` })) }];
   });
@@ -396,18 +400,21 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   }, [requestActiveWorkflowId, toast, dayWire]);
 
   const workflowLabels = useMemo(() => {
-    const labels = new Map(workflowCatalog.map(workflow => [workflow.id, workflow.label]));
-    for (const row of shownDay?.queueSurfaces ?? []) {
+    const labels = new Map(servedWorkflowCatalog.map(workflow => [workflow.id, workflow.label]));
+    for (const row of shownRunRows ?? []) {
       if (row.parent !== null) labels.set(row.parent.workflowId, row.parent.label);
       for (const link of row.linkedRuns) labels.set(link.workflowId, link.label);
       if (row.surfaceKind === "operation") for (const member of row.recordMembers?.members ?? []) labels.set(member.target.workflowId, member.target.label);
     }
+    for (const row of shownRunRows ?? []) {
+      if (row.workflowUnavailable === true) labels.set(row.workflowId, UNAVAILABLE_WORKFLOW_LABEL);
+    }
     return labels;
-  }, [workflowCatalog, shownDay]);
+  }, [servedWorkflowCatalog, shownRunRows]);
   const workflowLabelOf = useCallback((workflowId: string): string => workflowLabels.get(workflowId) ?? workflowId, [workflowLabels]);
   const scopedStatusCounts = useMemo(
-    () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId),
-    [shownDay, activeWorkflowId],
+    () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId, unavailableRunScopes),
+    [shownDay, activeWorkflowId, unavailableRunScopes],
   );
 
   /** Use the status vocabulary for filter text so labels and empty states agree. */
@@ -466,7 +473,8 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
           || detail.header.traceId !== owner.traceId || detail.header.attempt !== owner.attempt
           || detail.rowRevision !== owner.rowRevision || detail.panelKind !== owner.panelKind) return refuse();
         return await resolveRunNavigation(client,{ kind: "run",runId: target.runId,day: target.partitionDay },origin,(id,row) => {
-          if (id !== target.workflowId || row.panelKind !== target.panelKind || row.parent === null && !canSelectWorkflowId(id)) return false;
+          if (id !== target.workflowId || row.panelKind !== target.panelKind
+            || row.parent === null && !canSelectWorkflowId(id) && storedRunWorkflowSource(row, dataSources) !== "unavailable") return false;
           if (!parent) return row.parent?.runId === owner.runId && row.parent.workflowId === owner.workflowId && row.parent.panelKind === owner.panelKind && row.parent.partitionDay === day;
           if (owner.parent?.runId !== row.runId || owner.parent.workflowId !== row.workflowId || owner.parent.partitionDay !== target.partitionDay) return false;
           const reciprocal = row.linkedRuns.find(link => link.runId === owner.runId);
@@ -489,7 +497,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         else void resolve().then(open);
       });
     });
-  },[client,commandScope,day,dayWire,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
+  },[client,commandScope,day,dayWire,dataSources,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
   const assistantNavigation = useRef(0);
   const openAssistantTarget = useCallback((target: AssistantDataTarget): void => {
     const request = ++assistantNavigation.current;
@@ -532,7 +540,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     }));
   }, [setRoute, day, dayWire, leaveSettings]);
 
-  const executeShell = useCallback(async (request: RetainedCommandRequest, label: string, plan?: BulkVerbPlan, replay = false): Promise<boolean> => {
+  const executeShell = useCallback(async (request: RetainedCommandRequest, label: string, plan?: BulkVerbPlan): Promise<boolean> => {
     if (!commandLabels.current.has(request.commandId)) commandLabels.current.set(request.commandId, label);
     let confirmed = false;
     const options: CommandExecutionOptions = {
@@ -570,7 +578,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
             if (folded.kind === "refused") {
               const surface = dayWire?.queueSurfaces.find(row => row.runId === request.target.runId);
               const entry = commandResultFeedEntry({ settlement: { ...folded, problem: outcome.feedback.text },
-                targetRunId: request.target.runId, expectedVersion: request.target.expectedVersion, commandId: request.commandId,
+                targetRunId: request.target.runId, partitionDay: day, expectedVersion: request.target.expectedVersion, commandId: request.commandId,
                 subject: surface?.title ?? `run ${request.target.runId}`, workflowLabel: workflowLabelOf(surface?.workflowId ?? activeWorkflowId),
                 actionLabel: label, clock: formatTime(clock.now()), actorId: request.requestedBy });
               if (entry !== undefined) setCommandResults(previous => [entry, ...previous].slice(0, 4));
@@ -584,13 +592,13 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         }
       },
     };
-    const execution = replay ? executor.replay(request.commandId, options) : executor.execute(request, options);
+    const execution = executor.execute(request, options);
     refreshCommandRecovery(value => value + 1);
     await execution;
     return confirmed;
-  }, [commandScope, commandFeedback, executor, client, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
+  }, [commandScope, commandFeedback, executor, client, day, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
-  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused") ?? [];
+  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true) ?? [];
   const resumeAll = () => {
     if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
@@ -601,10 +609,10 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   };
 
   const quitApplication = () => {
-    if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
+    if (application === undefined || application.state !== "ready" || application.quitUnavailable === true || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
     const targets = application.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
-    void executeShell(CommandRequestSchema.parse({ ...envelope, family: "application", type: "pause-all-and-quit",
+    void executeShell(parseCommand({ ...envelope, family: "application", type: "pause-all-and-quit",
       target: { runtimeGeneration: application.runtimeGeneration }, payload: { targets, confirmed: true } }), "Quit requested").then(lifecycle.refresh);
   };
 
@@ -614,15 +622,15 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && (attempt.request.family === "run" || attempt.request.family === "gate")
       && attempt.request.target.runId === target.runId && attempt.request.type === action.command);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return Promise.resolve(); }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return Promise.resolve(); }
     const composed = composeCommandRequest(action, target, { actorId: commandScope.actorId, source: answers.source ?? "queue",
-      commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(),
-      ...(answers.renameAnswer === undefined ? {} : { renameAnswer: answers.renameAnswer }) });
+      commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(), renameAnswer: answers.renameAnswer,
+      queueMemberRetry: action.key === "retry-member" ? dayWire?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
     if (composed.state === "refused") { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})).text }); return Promise.resolve(); }
-    const request = CommandRequestSchema.safeParse(composed.request);
+    const request = safeParseCommand(composed.request);
     if (!request.success) { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_DISPATCH_FAILED", {})).text }); return Promise.resolve(); }
     return executeShell(request.data, action.label);
-  }, [commandScope.actorId, clock, executor, executeShell, toast]);
+  }, [commandScope.actorId, clock, dayWire, executor, executeShell, toast]);
 
   const runAction = useCallback(
     (action: ActionDescriptorWire, target: ActionTarget, source: "queue" | "run-detail" = "queue"): Promise<void | boolean> | void => {
@@ -645,7 +653,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         }
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -658,7 +666,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === target.runId);
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -702,12 +710,12 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   const setBatchGrouping = useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return; }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return; }
     const request = WorkflowBatchCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: clock.now(),
       requestedBy: boot.actor.id, source: "dashboard", family: "workflow-batch", type: "set-batch-grouping",
       target: { batchId: batch.id, expectedVersion: batch.version }, payload: { groupInQueue } });
     await executeShell(request, "Queue grouping");
-  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId]);
+  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId, toast]);
 
   const renameQueueTitle = useCallback((runId: string, name: string) => {
     const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === runId);
@@ -725,7 +733,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     void dispatchCommand(action, { runId: surface.runId, expectedVersion: action.expectedVersion }, { renameAnswer: next, source: "queue" });
   }, [dayWire, dispatchCommand, toast]);
   const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
-    allRows: shownDay?.queueSurfaces, attemptHistory: shownDay?.attemptHistory, rows: shownQueueRows, activeWorkflowId, kept: dayWire === undefined, filter, selectedRunId: route.run,
+    allRows: shownRunRows, attemptHistory: shownDay?.attemptHistory, rows: shownQueueRows, activeWorkflowId, kept: dayWire === undefined, filter, selectedRunId: route.run,
     openWells, now: clock.now, sort, selectRun, openRelatedRun, selectedMember: route.view?.queueMember, openMember: openQueueMember, onWells,
     setBatchGrouping, runQueueAction, renameTitle: renameQueueTitle,
   });
@@ -814,7 +822,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   useEffect(() => { document.title = `${pageName} — Relay`; }, [pageName]);
   const servedWorkflowCounts = useMemo(() => {
     const childWorkflows = new Set(shownDay?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || workflowSource(count.workflowId, dataSources) === "served");
+    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
   const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
@@ -841,7 +849,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   const commandNotices: readonly NotificationItem[] = [
     // A command whose outcome is unknown still waits on the operator, so it cannot be cleared.
     ...shownRecovery.map((entry): NotificationItem => ({ id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, title: recoveryTitle(entry), subject: "", workflow: "",
-      detail: `${recoveryDetail(entry)}. Review the original request to recover its result.`, tone: "warning", age: "Just now", read: false, action: "Review", destination: { kind: "local-recovery", key: entry.inFlightKey } })),
+      detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } })),
     ...commandResults.map((entry): NotificationItem => ({ id: `command-result:${entry.id}`, kind: "command", priority: true, title: commandResultTitle(entry), subject: "", workflow: "",
       detail: commandResultDetail(entry), tone: entry.settlement.reason === "conflict" ? "warning" : "danger", age: entry.clock, read: false,
       action: entry.settlement.reason === "conflict" ? "Refresh row" : "Open run", destination: { kind: "local-command-result", id: entry.id } })),
@@ -871,23 +879,20 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     } };
   const servedNeedsYou = railInbox?.state.state === "ready" ? railInbox.state.items.filter(item => !item.read && item.priority === true).length : 0;
   useEffect(() => { assistantNeeds.report(servedNeedsYou); }, [servedNeedsYou]);
-  const canOpenRegisteredWorkflow = useCallback((id: string) => workflows.some(flow => flow.id === id), [workflows]);
+  const canOpenRegisteredWorkflow = useCallback((id: string, row: QueueSurfaceWire) =>
+    storedRunWorkflowSource(row, dataSources) === "unavailable" || workflows.some(flow => flow.id === id), [dataSources, workflows]);
   const notificationContext = useRef({ day, rows: queueRows, canOpenRegisteredWorkflow, canSelectWorkflowId });
   notificationContext.current = { day, rows: queueRows, canOpenRegisteredWorkflow, canSelectWorkflowId };
   const notificationNavigation = useRef(0);
   const openNotification = useCallback((requested: NotificationDestination, opened: () => void, refused: (message: string) => void) => {
     const request = ++notificationNavigation.current;
-    const destination = commandResultRun(requested);
-    if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
-    if (destination.kind === "local-recovery") { setPendingRecovery(destination.key); opened(); return; }
+    const resolved = commandResultRun(requested);
+    if (resolved === undefined) { refused(notificationTargetUnavailable()); return; }
+    const consumed = resolved.kind === "local-command-result" ? resolved.id : undefined;
+    const entry = consumed === undefined ? undefined : commandResults.find(result => result.id === consumed);
+    const destination: NotificationDestination = entry === undefined ? resolved : { kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay };
+    if (destination.kind === "local-command-result") { opened(); return; }
     if (destination.kind === "local-bulk-result") { setBulkReview(true); opened(); return; }
-    if (destination.kind === "local-command-result") {
-      const entry = commandResults.find(result => result.id === destination.id);
-      setCommandResults(previous => previous.filter(result => result.id !== destination.id));
-      if (entry !== undefined) selectRun(entry.targetRunId);
-      opened();
-      return;
-    }
     if (destination.kind === "bulk-result" && (destination.type === "cancel" || destination.type === "retry" || destination.type === "resume")) {
       const rows = notificationContext.current.rows;
       const title = (runId: string) => rows.find(row => row.runId === runId)?.title ?? "Earlier run";
@@ -909,7 +914,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     const context = notificationContext.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === context.day
       ? context.rows.find(item => item.runId === destination.runId) : undefined;
-    if (row !== undefined && !context.canOpenRegisteredWorkflow(row.workflowId)) {
+    if (row !== undefined && !context.canOpenRegisteredWorkflow(row.workflowId, row)) {
       refused(formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_WORKFLOW_UNAVAILABLE", {})).text);
       return;
     }
@@ -922,6 +927,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       setLaunchOpen(false);
       onFilter(["all"]);
       setRoute({ ...result.route, view: { ...result.route.view, queueFilter: ["all"] } });
+      if (consumed !== undefined) setCommandResults(previous => previous.filter(entry => entry.id !== consumed));
       opened();
       requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
     };
@@ -938,7 +944,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       });
     });
     return;
-  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, selectRun, workflowComposition]);
+  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, workflowComposition]);
 
   const onInboxNotification = useCallback((destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => {
     openNotification(destination, opened, refused);
@@ -963,7 +969,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     <ServedClockContext.Provider value={clock}>
     <OperatorLabelContext.Provider value={boot.actor.label}>
     <DashboardCommandBindingProvider binding={commandBinding}>
-    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={workflowCatalog}
+    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={servedWorkflowCatalog}
       binding={dayRequested === undefined ? undefined : { client, executor, scope: commandScope, dayState, day, now: clock.now, workflowId: activeWorkflowId }}>
     <div
       data-mock-ready={ready ? "true" : "loading"}
@@ -1004,7 +1010,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
         {dayResource.state !== "failed" && (streamDown || lifecycle.resource.state === "failed")
           ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
-        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, id => workflowCatalog.find(entry => entry.id === id)?.label ?? id)
+        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
         <div className="flex min-h-0 flex-1">
@@ -1020,19 +1026,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
             onSettingsExitGuardChange={onSettingsExitGuardChange} onSettingsSaved={notice => toast({ tone: "success", ...notice })} onSettingsSaveProblem={problem => toast(problem)} theme={theme} onToggleTheme={onToggleTheme}>
           <>
           {}
-          <CommandRecovery
-            entries={shownRecovery}
-            pendingKey={pendingRecovery}
-            onReview={setPendingRecovery}
-            onReplay={(entry) => {
-              setPendingRecovery(null);
-              const retained = recoveryEntries.find(candidate => candidate.inFlightKey === entry.inFlightKey);
-              if (retained === undefined) return;
-              const request = retained.request;
-              const plan: BulkVerbPlan | undefined = "targets" in request && (request.type === "retry" || request.type === "cancel" || request.type === "resume") ? { verb: request.type, label: retained.label, eligible: retained.targets, skipped: [], unavailable: [] } : undefined;
-              void executeShell(request, retained.label, plan, true);
-            }}
-          />
+          {shownRecovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
           <BulkCommandFeedback bulkOutcome={openedBulk ?? bulkOutcome} reviewing={bulkReview} onReviewed={() => { setBulkReview(false); if (openedBulk === null) setBulkOutcome(null); setOpenedBulk(null); }} onSelectRun={runId => {
             if (openedBulk === null) { selectRun(runId); return; }
             const runDay = openedBulk.days?.get(runId);
@@ -1083,7 +1077,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
             {route.run !== undefined && logRow !== undefined && dateSelection.state === "valid" ? (
               LogPreview !== undefined && (logRow.parent === null || workflowComposition.harness?.logsChildRows === true)
               ? <LogPreview selection={{ row: logRow, workflowLabel: workflowLabelOf(logRow.workflowId) }} onAction={logAction} />
-              : <LogSample key={`${route.run}:${route.view?.logFailure?.failureId ?? ""}`} confirm={confirmLogDecision} onAction={logAction}
+              : <LogSample key={`${route.run}:${route.view?.logFailure?.failureId ?? ""}`} confirm={confirmLogDecision} onAction={logRow.workflowUnavailable === true ? undefined : logAction}
                 reviewOpen={route.section === "review"} reviewFocus={route.view?.queueMember?.kind === "record" ? route.view.queueMember.record : undefined}
                 onOpenLinked={openRelatedRun} onReview={() => setRoute(current => ({ ...current, section: "review" }))} onLogs={() => setRoute(current => ({ ...current, section: "logs" }))}
                 initialStepId={route.view?.logFailure?.runId === route.run ? route.view.logFailure.failureId : undefined} selection={{ row: logRow, workflowLabel: workflowLabelOf(logRow.workflowId) }} />
@@ -1110,7 +1104,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, workflowComposition.sources)) ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />
@@ -1139,7 +1133,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       /></Suspense>
       </PanelBoundary>
 
-      <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
+      <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && application.quitUnavailable !== true && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
 
       {/* Destructive commands use their served blast-radius confirmation before dispatch. */}
       <ConfirmCommandDialog

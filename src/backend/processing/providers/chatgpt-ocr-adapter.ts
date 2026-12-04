@@ -6,11 +6,14 @@ import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artif
 import type { ProviderCallOptions } from "../../../workflow-kit/providers.js";
 import type { ProviderRequestEnvelope } from "../../../models/providers/providers.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import { SubmittedExtractionSchema } from "../../../models/ocr/extraction.js";
+import { SubmittedExtractionSchema, admitOcrExtraction } from "../../../models/ocr/extraction.js";
+import { buildExtractionInstruction } from "../../../models/ocr/instruction.js";
 import { OCR_EXTRACTION_REQUEST_HASH, OCR_EXTRACTION_RESPONSE_HASH, OcrExtractionRequestSchema } from "../../../models/processing/ocr/extract-form-page.js";
 import { ProviderAdapterOutcomeSchema } from "../../../models/providers/providers.js";
 import { ChatGptAccountError, ChatGptResourceClosureUnprovedError, type ChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
+import { createChatGptOcrTestService } from "../../accounts/chatgpt-ocr-test.js";
 import { ChatGptCredentialError } from "../../storage/configuration/chatgpt-credential-repository.js";
+import { CHATGPT_OCR_PROVIDER_POLICY } from "./chatgpt-ocr-policy.js";
 
 export const CHATGPT_OCR_PROVIDER_ID = "chatgpt-subscription";
 export const CHATGPT_OCR_MODEL = "gpt-6.1-sol";
@@ -95,11 +98,11 @@ export function createChatGptOcrAdapter(deps: ChatGptOcrPageDependencies) {
   const reader = createChatGptOcrPageReader(deps);
   return Object.freeze({
     capability: "ocr.extract" as const,
-    policy: Object.freeze({ kind: "chatgpt-subscription-only" as const, timeoutMs: 120_000 }),
+    policy: CHATGPT_OCR_PROVIDER_POLICY,
     async invoke(request: ProviderRequestEnvelope, options: ProviderCallOptions) {
       const capturedAt = deps.clock.now().toISOString();
       const outcome = (response: unknown, providerRequestId?: string) => ProviderAdapterOutcomeSchema.parse({ response,
-        evidence: { summary: "ChatGPT subscription OCR page extraction", capturedAt, ...(providerRequestId === undefined ? {} : { providerRequestId }) } });
+        evidence: { summary: "OpenAI OCR page extraction", capturedAt, ...(providerRequestId === undefined ? {} : { providerRequestId }) } });
       try {
         if (request.capability !== "ocr.extract" || request.payload.schemaHash !== OCR_EXTRACTION_REQUEST_HASH)
           return outcome({ state: "invalid-response", reason: "OCR request contract does not match." });
@@ -115,4 +118,15 @@ export function createChatGptOcrAdapter(deps: ChatGptOcrPageDependencies) {
       }
     },
   });
+}
+
+export function createChatGptOcrPageTest(deps: Omit<ChatGptOcrPageDependencies, "artifacts">) {
+  return createChatGptOcrTestService({ assertCurrent: deps.assertCurrent, dispatch: async (input, signal, artifacts) => {
+    const reader = createChatGptOcrPageReader({ ...deps, artifacts });
+    const { submitted } = await reader.readPage({ ...input, instruction: buildExtractionInstruction(input.formType) }, signal);
+    deps.assertCurrent();
+    const result = admitOcrExtraction(submitted);
+    if (!result.admitted) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+    return result.extraction;
+  } });
 }

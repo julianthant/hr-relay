@@ -55,7 +55,6 @@ export const AuthorityTableNameSchema = z.enum([
   "notifications",
   "notification_states",
   "artifacts",
-  "timeline_events",
   "diagnostic_snapshots",
   "diagnostic_files",
   "dryrun_results",
@@ -65,20 +64,19 @@ export const AuthorityTableNameSchema = z.enum([
   "workbook_types",
   "workbook_operations",
   "workbook_library",
-  "workbook_library_history",
   "workbook_library_state",
   "workbook_library_actions",
-  "workbook_library_snapshots",
   "workbook_payloads",
-  "debug_events",
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
   ...ASSISTANT_CHAIN_TABLES,
   "assistant_run_watches",
   "run_state_facts",
+  "run_evidence",
 ]);
 
 /** The change log every connection reads after another connection commits; derived, never evidence: outside the registry, fingerprints and inspection lists, and rebaselined at open. */
+export const RETIRED_WORKBOOK_TABLES = ["workbook_library_history", "workbook_library_snapshots"] as const;
 export const CHANGE_LOG_TABLE = "authority_changes";
 /** Which rows name which run inside their JSON, derived from those rows by triggers; outside the registry like the change log. */
 export const RUN_REFERENCES_TABLE = "run_references";

@@ -10,7 +10,7 @@ import {
   UCPATH_SMART_HR_REASON_CODE_SELECT, UcpathTerminationTargetSchema,
 } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { IsoInstantSchema, type ElementId } from "../../../../../src/rules/identity/ids.js";
-import { assertTerminationReceipt } from "../../../../../src/rules/separations/termination-receipt.js";
+import { assertTerminationReceipt } from "../../../../../src/rules/separations/index.js";
 import {
   TERMINATION_IDEMPOTENCY_KEY,
   TERMINATION_NODE,

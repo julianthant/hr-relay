@@ -7,7 +7,7 @@ kualiDepartmentOptionCode,
 kualiDepartmentOptionDescription,
 resolveKualiDepartmentOption,
 sameDepartmentCode,
-} from "../../../src/rules/separations/department-option.js";
+} from "../../../src/rules/separations/index.js";
 
 /** The department list preserves `000719`'s double space. */
 const LIVE_OPTIONS: readonly string[] = Object.freeze([

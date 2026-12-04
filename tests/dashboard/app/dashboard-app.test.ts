@@ -7,7 +7,6 @@ import { ProtectedSettingsApplyInputSchema } from "../../../src/models/config/pr
 import { syntheticSettingsAuthority } from "../../support/helpers/dashboard/settings-harness.js";
 import { ApplicationLifecycleSchema } from "../../../src/models/dashboard/application-lifecycle.js";
 import { CommandRequestSchema, deriveSettingsCommandFingerprint, ProtectedSettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
-import { URL as FileURL } from "node:url";
 // @vitest-environment jsdom
 import { FIXTURE_EDITABLE_SETTINGS as FIXTURE_EDITABLE_SETTINGS_m1 } from "../../support/helpers/dashboard/mock-world/fixture-settings.js";
 import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m1 } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -31,11 +30,10 @@ import { FrontendBootstrapWireSchema as FrontendBootstrapWireSchema_m1 } from ".
 import { CalendarWireSchema as CalendarWireSchema_m1 } from "../../../src/models/dashboard/calendar.js";
 import { DashboardDayWireSchema as DashboardDayWireSchema_m1 } from "../../../src/models/dashboard/projection.js";
 // @vitest-environment jsdom
-import { default as assert_m2,default as assert_m3 } from 'node:assert/strict';
-import { readFileSync as readFileSync_m3 } from "node:fs";
+import assert_m2 from 'node:assert/strict';
 import { act as act_m2,createElement as createElement_m2 } from 'react';
 import { createRoot as createRoot_m2,type Root as Root_m2 } from 'react-dom/client';
-import { afterEach as afterEach_m2,describe as describe_m2,describe as describe_m3,it as it_m2,it as it_m3 } from 'vitest';
+import { afterEach as afterEach_m2,describe as describe_m2,it as it_m2 } from 'vitest';
 import { DashboardApp as DashboardApp_m2 } from '../../../src/dashboard/app/dashboard-app.js';
 import { createDashboardClient as createDashboardClient_m2 } from '../../../src/dashboard/client/index.js';
 import { DashboardClientProvider as DashboardClientProvider_m2 } from '../../../src/dashboard/state/client-context.js';
@@ -817,7 +815,7 @@ async function mount(options: { boot?: Promise<Response>; bootFailure?: boolean;
       if (options.bootFailure) return Response.json({ code: 'FIXTURE_UNAVAILABLE', message: 'Synthetic boot unavailable' }, { status: 503 });
     }
     if (options.accountless === true && url.endsWith("/profile/state")) return Response.json({ ...FIXTURE_ACTIVE_PROFILE_STATE, account: undefined });
-    if (url.endsWith("/settings/editable") && options.settingsRead !== undefined) return Response.json(options.settingsRead());
+    if (url.endsWith("/settings/editable") && options.settingsRead !== undefined) return Response.json(await options.settingsRead());
     if (url.includes('/events/v1?')) {
       const body = new ReadableStream<Uint8Array>({ start(controller) {
         streams.push(controller);
@@ -886,7 +884,12 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
   for (const stored of [false, true]) it_m2(`settles an ordinary save whose reply was lost from its read-back (${stored ? "stored" : "not stored"})`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
-    const h = await mount({ search: "settings=performance", settingsRead: authority.read, command: body => {
+    const readback = Promise.withResolvers<void>(); disposers.push(() => readback.resolve());
+    const h = await mount({ search: "settings=performance", settingsRead: async () => {
+      const document = authority.read();
+      if (stored && commands.length > 0) await readback.promise;
+      return document;
+    }, command: body => {
       commands.push(body);
       if (stored) authority.execute(CommandRequestSchema.parse(body));
       return Promise.reject(new Error("private-transport-sentinel"));
@@ -906,8 +909,16 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
     });
     await act_m2(async () => input.blur()); await settle();
     assert_m2.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
-    if (stored) await act_m2(async () => { await new Promise(resolve => setTimeout(resolve, 3000)); });
-    else await settledToast(/Settings weren't saved/u);
+    if (stored) {
+      const row = input.closest("[data-settings-path]");
+      assert_m2.ok(row);
+      assert_m2.ok(row.querySelector('[role="status"][aria-label="Saving"]'));
+      await act_m2(async () => readback.resolve());
+      await vi_m1.waitFor(async () => {
+        await settle();
+        assert_m2.equal(row.querySelector('[role="status"][aria-label="Saving"]') === null, true);
+      }, { timeout: 3000 });
+    } else await settledToast(/Settings weren't saved/u);
     const toasts = liveToasts();
     assert_m2.equal(toasts.length, stored ? 0 : 1, stored ? "a save found by reading back shows no message" : "one failure toast");
     if (!stored) assert_m2.match(toasts[0]?.textContent ?? "", /The previous value is back\./u);
@@ -987,7 +998,12 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
   for (const landed of [true, false]) it_m2(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
-    const h = await mount({ accountless: true, search: "settings=credentials", settingsRead: authority.read, command: body => {
+    const readback = Promise.withResolvers<void>(); disposers.push(() => readback.resolve());
+    const h = await mount({ accountless: true, search: "settings=credentials", settingsRead: async () => {
+      const document = authority.read();
+      if (landed && commands.length > 0) await readback.promise;
+      return document;
+    }, command: body => {
       commands.push(body);
       const command = ProtectedSettingsCommandRequestSchema.parse(body);
       if (landed || commands.length > 1) {
@@ -1016,11 +1032,18 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await act_m2(async () => input.blur()); await settle();
+      return input;
     };
-    await type("private-credential-sentinel");
+    const input = await type("private-credential-sentinel");
     assert_m2.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
-    if (landed) await act_m2(async () => { await new Promise(resolve => setTimeout(resolve, 3000)); });
-    else await settledToast(/Credentials weren't saved/u);
+    if (landed) {
+      assert_m2.equal(input.disabled, true, "the credential stays locked during read-back");
+      await act_m2(async () => readback.resolve());
+      await vi_m1.waitFor(async () => {
+        await settle();
+        assert_m2.equal(input.disabled, false, "the credential unlocks after read-back");
+      }, { timeout: 3000 });
+    } else await settledToast(/Credentials weren't saved/u);
     assert_m2.equal(liveToasts().length, landed ? 0 : 1, landed ? "a save found by reading back shows no message" : "one failure toast");
     assert_m2.equal(commands.length, 1, "a lost reply is read back, never resent");
     assert_m2.doesNotMatch(document.body.textContent ?? "", /unconfirmed|outcome is uncertain|Command result|private-credential-sentinel|private-transport-sentinel/u);
@@ -1082,13 +1105,7 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
     await h.deliver(DashboardDayWireSchema_m2.parse({ ...FIXTURE_DAY_WIRE_m2, snapshotCursor: "pc:200", queueSurfaces: FIXTURE_DAY_WIRE_m2.queueSurfaces.filter(entry => entry.runId !== candidate.runId) }));
     assert_m2.equal(h.host.querySelector(`[data-demo-row-id="${candidate.runId}"]`) === null, true);
     assert_m2.ok([...document.querySelectorAll('[data-slot="toast"]')].some(toast => toast.textContent?.includes("Delete run: outcome unknown")), "the lost response stays visible as a sticky toast");
-    const bell = h.host.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert_m2.ok(bell);
-    await act_m2(async () => bell.click()); await settle();
-    const review = [...document.querySelectorAll<HTMLButtonElement>("button.notice-main")].find(entry => entry.textContent?.includes("Delete run: outcome unknown"));
-    assert_m2.ok(review, "the Priority notification offers the original request for review");
-    await act_m2(async () => review.click());
-    assert_m2.ok([...document.querySelectorAll('[role="dialog"]')].some(dialog => dialog.textContent?.includes("Recover previous Delete run")));
-    assert_m2.equal(commands.length, 1, "reviewing recovery must not dispatch a second command");
+    assert_m2.equal(commands.length, 1, "a lost response must not dispatch a second command");
   });
   it_m2('serves registered workflows, mocks the other previews, and serves Sessions', async () => {
     const h = await mount({ workflowComposition: servedSessionMocks });
@@ -1149,44 +1166,6 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
     await h.deliver(withTitle('After reconnect', 'pc:201', 201));
     assert_m2.match(h.host.textContent ?? '', /After reconnect/u);
     assert_m2.doesNotMatch(h.host.textContent ?? '', /Before disconnect/u);
-  });
-});
-}
-
-{
-
-const APP = readFileSync_m3(new FileURL("../../../src/dashboard/app/dashboard-app.tsx", import.meta.url), "utf8");
-const OVERLAY = readFileSync_m3(new FileURL("../../../src/dashboard/ds/primitives/base-toast.tsx", import.meta.url), "utf8");
-
-function sourceSlice(source: string, start: string, end: string, label: string): string {
-  const from = source.indexOf(start);
-  const to = source.indexOf(end, from);
-  assert_m3.ok(from >= 0 && to > from, `could not read ${label} from its source boundary`);
-  return source.slice(from, to);
-}
-
-describe_m3("shell and queue structural fidelity", () => {
-
-  it_m3("places the theme root outside both providers", () => {
-    const rootStart = APP.indexOf("<div\n      data-app-root=\"\"");
-    const tooltipStart = APP.indexOf("<TooltipProvider delayDuration={200}>", rootStart);
-    const toastStart = APP.indexOf("<ToastProvider>", tooltipStart);
-    const toastEnd = APP.indexOf("</ToastProvider>", toastStart);
-    const tooltipEnd = APP.indexOf("</TooltipProvider>", toastEnd);
-    const rootEnd = APP.indexOf("</div>", tooltipEnd);
-
-    assert_m3.ok(rootStart >= 0, "the app root must be a real outer DOM node");
-    assert_m3.ok(rootStart < tooltipStart && tooltipStart < toastStart, "providers must be descendants of the root");
-    assert_m3.ok(toastEnd < tooltipEnd && tooltipEnd < rootEnd, "the root must close after both providers");
-    assert_m3.match(OVERLAY, /pointer-events-none fixed top-3 left-1\/2 w-\[320px\]/u, "the fixed toast viewport is top centre, 12px from the top and 320px wide");
-  });
-
-  it_m3("retains the desktop canvas floor and internal viewport clip", () => {
-    const root = sourceSlice(APP, "<div\n      data-app-root=\"\"", ">\n    <TooltipProvider", "the app root opening tag");
-    for (const token of ["h-screen", "min-h-[var(--ds-h-desktop-min)]", "min-w-[var(--ds-w-desktop-min)]", "overflow-hidden"]) {
-      assert_m3.ok(root.includes(token), `the desktop canvas must retain ${token}`);
-    }
-    assert_m3.doesNotMatch(root, /min-h-0/u, "min-h-0 belongs to the root's flex child, not the demo root");
   });
 });
 }

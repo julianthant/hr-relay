@@ -10,7 +10,7 @@ import { i9CheckStartRosterReferenceDefinition } from "./steps/roster-reference/
 import { i9CheckStartRetentionDefinition } from "./steps/retention/step.js";
 
 export const i9CheckStartWorkflow = defineWorkflow({
-  id: "i9-check-start", requiredWorkbookFields: [...I9_CHECK_REFERENCE.fields], workbookReference: { id: I9_CHECK_REFERENCE.typeId, keyFieldId: "eid", mode: "keys", writableFields: [] }, workbookCheck: EMPLOYEE_REFERENCE_CHECK, version: 1, code: "ip",
+  id: "i9-check-start", requiredWorkbookFields: [...I9_CHECK_REFERENCE.fields], workbookReference: { id: I9_CHECK_REFERENCE.typeId, keyFieldId: "eid", mode: "keys", writableFields: [] }, workbookCheck: EMPLOYEE_REFERENCE_CHECK, version: 2, code: "ip",
   label: "I-9 Check", icon: "ClipboardCheck", category: "separation",
   summary: "Reads attached I-9 PDFs, reviews their people, checks retention in UCPath and saves one results workbook with a row per approved person.",
   input: I9CheckStartInput, canonicalInput: I9CheckStartCanonicalInput, inputSubject: "document",
@@ -31,7 +31,7 @@ export const i9CheckStartWorkflow = defineWorkflow({
   enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["i9-check-start/pdfs"], details: [
     { key: "people", label: "People", source: { nodeId: "read-rows", fieldPath: "personCount" }, display: "text" },
-    { key: "reference", label: "Reference version", source: { nodeId: "read-rows", fieldPath: "reference.snapshot.versionName" }, display: "text" },
+    { key: "reference", label: "Reference spreadsheet", source: { nodeId: "read-rows", fieldPath: "reference.snapshot.type.name" }, display: "text" },
   ],
   nodePurposes: [...i9CheckStartDocumentsDefinition.nodePurposes, ...i9CheckStartRosterReferenceDefinition.nodePurposes, ...i9CheckStartRetentionDefinition.nodePurposes],
   artifactProjections: [{ id: "i9-check-tracker", source: { nodeId: "publish-results", fieldPath: "tracker" }, keyFields: ["batchKey"], sink: "xlsx-retention", blocking: true }],

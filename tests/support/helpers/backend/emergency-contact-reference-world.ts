@@ -4,23 +4,25 @@ import { randomUUID } from "node:crypto";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunGate, resolveGateArmAnswer } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
+import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { GateDecisionWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME, UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { CommandRequestSchema, GateArmAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
+import { correctOcrField } from "../../fixtures/ocr/source-pages.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
-import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-harness.js";
+import { sessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 import { createOcrReviewWorld } from "./ocr-review-world.js";
 import { CANCEL_ROW_ACTION } from "./reference-check-write-world.js";
+import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
 /** Two approved records on two pages: Avery is 10800000, Blake is 10800001. */
-export const EMERGENCY_CONTACT_PEOPLE = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, emplId: String(10800000 + index),
-  contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
+const EMERGENCY_CONTACT_PEOPLE = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, emplId: String(10800000 + index),
+  correctedContactName: `Released Contact ${String(index)}` }));
 
 /** Runs an Emergency Contact PDF with two approved people through OCR release to its members against real library spreadsheets. */
 export function createEmergencyContactReferenceWorld() {
@@ -47,26 +49,24 @@ export function createEmergencyContactReferenceWorld() {
         return active;
       };
       return { ...base,
-        async searchPersonOrg(input) {
-          assert.ok("name" in input);
-          const person = EMERGENCY_CONTACT_PEOPLE.find(candidate => candidate.employeeName === input.name); assert.ok(person);
-          const candidate = { emplId: person.emplId, name: input.name, department: "Housing Dining Hospitality", jobTitle: "Fixture employee", employeeStatus: "active", hdh: true,
-            hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
-          return SearchPersonOrgOutputSchema.parse({ results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
-        },
         readEmergencyContacts: input => forSubject(input).readEmergencyContacts(input),
         stageEmergencyContact: (input, plan) => forSubject(input).stageEmergencyContact(input, plan),
         saveEmergencyContact: (input, capability) => forSubject(input).saveEmergencyContact(input, capability),
         read: id => id === UCPATH_CONTACT_DISPLAYED_NAME && active !== undefined ? active.read(id) : base.read(id),
       };
-    }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
-    const f = await world.fixture({ coordinator: true, member: childWorkflowModuleOf("emergency-contact", "emergency-contact-member"), record: true, release: true, pageCount: 2, reviewedPages: EMERGENCY_CONTACT_PEOPLE, operatorEvidence: true,
+    } });
+    const f = await world.fixture({ coordinator: true, member: childWorkflowModuleOf("emergency-contact", "emergency-contact-member"), record: true, release: true, pageCount: 2, operatorEvidence: true,
       ...(filing === undefined ? { onbaseFiling: "skip" } : { onbaseFiling: "file", documentBytes: filing.bytes }),
       sessions, ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }), ...(options.checks === undefined ? {} : { checks: options.checks }),
       screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+    // Review supplies both identities while preserving the original page bindings.
     for (const [index, person] of EMERGENCY_CONTACT_PEOPLE.entries()) {
       const command = f.command("correct-ocr-record", index + 1, index);
-      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: person.emplId } }).state, "applied");
+      assert.ok(command.payload.fields);
+      const extraction = { ...f.reading.extraction, record: command.payload.fields };
+      const named = { ...extraction, record: correctOcrField(extraction, "employee.name", person.employeeName) };
+      const fields = correctOcrField(named, "contact.name", person.correctedContactName);
+      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, fields, assertedEid: person.emplId } }).state, "applied");
     }
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
     const signal = () => new AbortController().signal;
@@ -76,7 +76,10 @@ export function createEmergencyContactReferenceWorld() {
       .map(child => [String(Reflect.get(Reflect.get(child.input.parsed.value as object, "record") as object, "assertedEid")), child]));
     const member = (emplId: string) => { const run = members().get(emplId); assert.ok(run, emplId); return current(run); };
     const execute = async () => (await f.canonical.execute(f.parentRun, signal())).run;
-    const events = (run: RunRecord) => f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
+    const events = (run: RunRecord) => {
+      using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile, true);
+      return readTimelineRecords(logs.reader, 0, run.envelope.runId).records;
+    };
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
       && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);

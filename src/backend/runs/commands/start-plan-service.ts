@@ -14,7 +14,8 @@ import type { ProtectedInputBinding } from "../../../models/write-safety/protect
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 
 import { StartPlanIngressSchema, StartPlanWireSchema, type StartPlanIngress, type StartPlanWire } from "../../../models/dashboard/start-plan.js";
-import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { isOrdinaryPersonLookupCanary } from "../../../models/config/test-data.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -92,6 +93,15 @@ function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: R
       .filter(reference => parseRunWorkbookReference(reference).request.typeId === descriptor.workbookReference?.id);
     if (canonicalJsonStringify(required(source.input.workbookReferences)) !== canonicalJsonStringify(required(planned.workbookReferences)))
       throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original workbook references.");
+  }
+}
+
+function assertTestSubjectWorkflow(ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor | undefined): void {
+  if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
+  if (ingress.dryRun && !supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+  if (!ingress.dryRun && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" || node.kind === "child-run"
+    || (node.kind === "task" && node.dryRun === "stop-before-publish"))) {
+    throw new RerunRefusedError("invalid-value", "Release Person Lookup requires a transaction-free workflow.");
   }
 }
 
@@ -284,9 +294,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
           const retained = parseRunWorkbookReference(reference);
           const snapshot = retained.snapshot;
           const { libraryId, version, worksheets, type } = snapshot;
-          const versionId = "versionId" in snapshot ? snapshot.versionId : undefined;
-          const versionName = "versionName" in snapshot ? snapshot.versionName : undefined;
-          return { libraryId, version, ...(versionId === undefined ? {} : { versionId }), ...(versionName === undefined ? {} : { versionName }), ...("selectedRow" in retained.request && retained.request.selectedRow !== undefined ? { selectedRow: retained.request.selectedRow } : {}), worksheets, type };
+          return { libraryId, version, ...("selectedRow" in retained.request && retained.request.selectedRow !== undefined ? { selectedRow: retained.request.selectedRow } : {}), worksheets, type };
         }) }),
         ...(planned.outputs === undefined ? {} : { outputs: planned.outputs }),
         logicalKey: planned.itemId,
@@ -324,11 +332,11 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       let admitted: Awaited<ReturnType<NonNullable<StartPlanServiceDeps["admitTestSubject"]>>> | undefined;
       if (ingress.testSubject !== undefined) {
         assertAdmission();
-        if (!ingress.dryRun || ingress.rerunSource !== undefined || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
+        if ((!ingress.dryRun && !isOrdinaryPersonLookupCanary(ingress)) || ingress.rerunSource !== undefined
+          || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined) {
           throw new RerunRefusedError("invalid-value", "A test subject requires one new dry-run submission.");
-        const descriptor = deps.descriptors.resolve(ingress.workflowId);
-        if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
-        if (!supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+        }
+        assertTestSubjectWorkflow(ingress, deps.descriptors.resolve(ingress.workflowId));
         admitted = await deps.admitTestSubject(ingress, signal);
       }
       await prepare(input, signal);

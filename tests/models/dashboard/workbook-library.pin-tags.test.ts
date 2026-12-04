@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import { WorkbookLibraryChangeSchema, WorkbookLibraryStateSchema } from '../../../src/models/dashboard/workbook-library.js';
 
-const state = { libraryId: 'roster', revision: 1, selectedVersionId: 'original', removed: false, origin: { kind: 'local' },
-  versions: [{ id: 'original', snapshotId: '["roster","original"]', name: 'Original version', version: 1, savedAt: '2026-11-02T00:00:00.000Z', source: 'import' }] };
+const state = { libraryId: 'roster', revision: 1, removed: false, origin: { kind: 'local' } };
 
 it('requires pin and manual tags on every library state', () => {
   assert.equal(WorkbookLibraryStateSchema.safeParse(state).success, false);

@@ -1,7 +1,41 @@
 /** Shell smoke: every sidebar destination, the collapsed sidebar, search, notifications and browser history on the seeded backend. */
-import type { Page, Request } from "@playwright/test";
+import { test as browserTest, type Page, type Request } from "@playwright/test";
 import { DATA_PAGE_LABELS, DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { expect, SEEDED_PREFERENCE_WRITE, test, watchPageDiagnostics } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+
+browserTest("navigating away from a pending read produces no page diagnostic", async ({ page }) => {
+  const seen = watchPageDiagnostics(page);
+  const origin = "http://smoke.test";
+  const readUrl = `${origin}/pending-read`;
+  await page.route(`${origin}/page-*`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
+  // Leave the read pending so replacing the document has to cancel it.
+  await page.route(readUrl, () => undefined);
+  await page.goto(`${origin}/page-before`);
+  const started = page.waitForRequest(readUrl);
+  const failed = page.waitForEvent("requestfailed", request => request.url() === readUrl);
+  await page.evaluate(url => { void fetch(url).catch(() => undefined); }, readUrl);
+  await started;
+  await page.goto(`${origin}/page-after`);
+  expect((await failed).failure()?.errorText).toBe("net::ERR_ABORTED");
+  expect(seen).toEqual([]);
+});
+
+browserTest("HTTP 500 and connection failures on reads produce page diagnostics", async ({ page }) => {
+  const seen = watchPageDiagnostics(page);
+  const origin = "http://smoke.test";
+  const readUrl = `${origin}/failed-read`;
+  const resetUrl = `${origin}/reset-read`;
+  await page.route(`${origin}/`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
+  await page.route(readUrl, route => route.fulfill({ status: 500 }));
+  await page.route(resetUrl, route => route.abort("connectionreset"));
+  await page.goto(`${origin}/`);
+  expect(await page.evaluate(async url => (await fetch(url)).status, readUrl)).toBe(500);
+  expect(seen).toContain(`http 500: GET ${readUrl}`);
+  const failed = page.waitForEvent("requestfailed", request => request.url() === resetUrl);
+  await page.evaluate(url => { void fetch(url).catch(() => undefined); }, resetUrl);
+  await failed;
+  expect(seen).toContain(`requestfailed: ${resetUrl} net::ERR_CONNECTION_RESET`);
+});
 
 /** Search reads each query after a pause, and closing or retyping cancels the read still open; a step waits for the read it started. */
 function nextSearchRead(page: Page): Promise<Request> {
@@ -13,6 +47,28 @@ async function openSearch(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await read;
 }
+
+test("the themed shell places notifications at the top center and clips its desktop canvas", async ({ dashboard, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await dashboard.open();
+  const root = page.locator("[data-app-root]");
+  await expect(root).toHaveAttribute("data-demo-theme", /^(dark|light)$/u);
+  const viewport = root.locator('[data-slot="toast-viewport"]');
+  await expect(viewport).toHaveCSS("color-scheme", (await root.getAttribute("data-demo-theme")) ?? "");
+  await expect(viewport).toHaveCSS("position", "fixed");
+  await expect(viewport).toHaveCSS("pointer-events", "none");
+  expect(await viewport.evaluate(element => {
+    const { x, y, width } = element.getBoundingClientRect();
+    return { center: x + width / 2, top: y, width };
+  })).toEqual({ center: 640, top: 12, width: 320 });
+
+  await expect(root).toHaveCSS("height", "800px");
+  await page.setViewportSize({ width: 900, height: 650 });
+  await expect(root).toHaveCSS("width", "1024px");
+  await expect(root).toHaveCSS("height", "720px");
+  await expect(root).toHaveCSS("overflow-x", "hidden");
+  await expect(root).toHaveCSS("overflow-y", "hidden");
+});
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`shell at ${viewport.width}x${viewport.height}`, () => {
@@ -36,7 +92,10 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 test("the collapsed sidebar still opens a workflow and a data page", async ({ dashboard, failures, page }) => {
   failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
   await dashboard.open();
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  await collapse.hover();
+  await expect(page.getByRole("tooltip", { name: "Collapse sidebar" })).toBeAttached();
+  await collapse.click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   await dashboard.openWorkflow("Separations");
   await dashboard.openDataPage("Explorer");
@@ -119,6 +178,8 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.open();
   await dashboard.openWorkflow("Separations");
   await dashboard.openDataPage("Analytics");
+  const exportReport = page.getByRole("button", { name: "Export", exact: true });
+  await expect(exportReport).toBeEnabled();
   // Opening Settings lands on General, then the section link adds its own entry.
   await dashboard.settleReads();
   await page.goBack();
@@ -131,7 +192,10 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.settleReads();
   await page.goForward();
   await expect(dashboard.pageHeading("Analytics")).toBeVisible();
+  await expect(exportReport).toBeEnabled();
   await dashboard.settleReads();
   await page.reload();
   await expect(dashboard.pageHeading("Analytics")).toBeVisible();
+  await expect(exportReport).toBeEnabled();
+  await dashboard.settleReads();
 });

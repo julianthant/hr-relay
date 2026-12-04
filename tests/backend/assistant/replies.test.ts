@@ -21,18 +21,18 @@ const accepted = () => AssistantAcceptedTurnSchema.parse({ profileId: randomUUID
 const digest = (value: string) => sha256Hex(canonicalJsonStringify(value));
 
 it("resolves only this context's bound facts, in order, keeping wording literal and repeated handles deterministic", () => {
-  const table = createAssistantReferenceTable(4), token = table.issue("V", "field", "new");
-  const binding: ServerReplyBinding = { kind: "value-only", reference: token, entry: table.resolve(token, ["V"]), value: "new", previous: "old",
+  const table = createAssistantReferenceTable(4), token = table.issue("T", "field", "new");
+  const binding: ServerReplyBinding = { kind: "value-only", reference: token, entry: table.resolve(token, ["T"]), value: "new", previous: "old",
     source: { kind: "operator", profileId: randomUUID(), conversationId: randomUUID(), messageId: randomUUID(), at, valueFingerprint: digest("new") } };
   const parts = resolveAssistantReply(`**literal** https://example.invalid ${token} and ${token}`, table, [binding]);
   assert.deepEqual(parts, [{ kind: "text", runs: [{ kind: "plain", text: "**literal** https://example.invalid " },
     { kind: "value", value: "new", previous: "old", source: binding.source }, { kind: "plain", text: " and " },
     { kind: "value", value: "new", previous: "old", source: binding.source }] }]);
   assert.ok(Object.isFrozen(parts));
-  for (const text of ["[[V1.g3]]", "[[V9.g4]]", "[[X1.g4]]"]) assert.throws(() => resolveAssistantReply(text, table, [binding]));
+  for (const text of ["[[T1.g3]]", "[[T9.g4]]", "[[X1.g4]]"]) assert.throws(() => resolveAssistantReply(text, table, [binding]));
   assert.throws(() => resolveAssistantReply(token, table, []));
-  const foreign = createAssistantReferenceTable(4), foreignToken = foreign.issue("V", "other", "other");
-  assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, entry: foreign.resolve(foreignToken, ["V"]) }]));
+  const foreign = createAssistantReferenceTable(4), foreignToken = foreign.issue("T", "other", "other");
+  assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, entry: foreign.resolve(foreignToken, ["T"]) }]));
   assert.throws(() => resolveAssistantReply(token, table, [binding, { ...binding, value: "forged" }]));
   assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, value: "forged" }]));
   assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, source: { kind: "operator", profileId: randomUUID(), conversationId: randomUUID(), messageId: randomUUID(), at, valueFingerprint: "0".repeat(64) } }]));

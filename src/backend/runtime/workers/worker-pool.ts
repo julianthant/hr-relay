@@ -24,6 +24,7 @@ export interface WorkerProcessPort {
   disconnect(): void;
   onDisconnect(listener: () => void): void;
   onExit(listener: (code: number | null, signal: string | null) => void): void;
+  reconcileExit?(fact: WorkerExitFact): Promise<void>;
   onError(listener: (error: Error) => void): void;
   onWorkerMessage(listener: (message: unknown) => void): void;
 }
@@ -108,6 +109,11 @@ interface PendingReply {
   timer: MonotonicDeadlineHandle;
 }
 
+type ExitSettlement = Readonly<{ fact: WorkerExitFact }> & Readonly<
+  | { state: "pending" | "settled" }
+  | { state: "failed"; cause: unknown }
+>;
+
 interface MemberRecord {
   readonly member: WorkerPoolMember;
   readonly lifetimeId: string;
@@ -125,8 +131,7 @@ interface MemberRecord {
   failureCode: ErrorCatalogCode | undefined;
   setupRefusal: WorkerSetupRefusalCode | undefined;
   held: WorkerMemberView["held"];
-  exit: WorkerMemberView["exit"];
-  settlementFailure: unknown;
+  exit: ExitSettlement | undefined;
   readonly stopFailures: unknown[];
   readonly pending: Map<string, PendingReply>;
   requestSequence: number;
@@ -143,6 +148,14 @@ interface MemberRecord {
   ready: ((error: Error | undefined) => void) | undefined;
 }
 
+async function settleWorkerExit(deps: WorkerPoolDependencies, record: MemberRecord, fact: WorkerExitFact): Promise<ExitSettlement> {
+  try {
+    if (record.port.reconcileExit !== undefined) await record.port.reconcileExit(fact);
+    await deps.settleExit(record.member, fact);
+    return { fact, state: "settled" };
+  } catch (cause) { return { fact, state: "failed", cause }; }
+}
+
 export function createWorkerPool(deps: WorkerPoolDependencies) {
   const timeouts = { readyMs: WORKER_READY_TIMEOUT_MS, gracefulMs: WORKER_GRACEFUL_STOP_TIMEOUT_MS,
     sigtermMs: WORKER_SIGTERM_TIMEOUT_MS, exitObservationMs: WORKER_EXIT_OBSERVATION_TIMEOUT_MS, ...deps.timeouts };
@@ -151,11 +164,15 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   const at = () => IsoInstantSchema.parse(deps.clock.now().toISOString());
   const after = (ms: number, run: () => void): MonotonicDeadlineHandle => deps.scheduler.schedule(deps.clock.monotonicMs() + ms, run);
 
-  const view = (record: MemberRecord): WorkerMemberView => Object.freeze({
-    member: record.member, lifetimeId: record.lifetimeId, version: record.version, state: record.state, directive: record.directive, pid: record.port.pid,
-    startedAt: record.startedAt, activity: record.activity, browsers: Object.freeze([...record.browsers.values()]), exit: record.exit, held: record.held,
-    ...(record.browserSystems === undefined ? {} : { browserSystems: record.browserSystems }),
-  });
+  const view = (record: MemberRecord): WorkerMemberView => {
+    const exit = record.exit;
+    return Object.freeze({
+      member: record.member, lifetimeId: record.lifetimeId, version: record.version, state: record.state, directive: record.directive, pid: record.port.pid,
+      startedAt: record.startedAt, activity: record.activity, browsers: Object.freeze([...record.browsers.values()]), held: record.held,
+      exit: exit === undefined || exit.state === "pending" ? undefined : { ...exit.fact, settlement: exit.state },
+      ...(record.browserSystems === undefined ? {} : { browserSystems: record.browserSystems }),
+    });
+  };
   const changed = (record: MemberRecord): void => {
     record.version += 1;
     try { deps.onChange?.(view(record)); }
@@ -172,30 +189,28 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
 
   // The OS exit event is the only proof of death; nothing else moves a spawned member to exited.
   const onExit = async (record: MemberRecord, code: number | null, signal: string | null): Promise<void> => {
-    record.state = "exited"; record.held = undefined;
     const identity = { code, signal, at: at() };
     const fact: WorkerExitFact = record.stopping !== undefined
       ? { ...identity, outcome: "stopped", ...(record.stopReason === undefined ? {} : { reason: record.stopReason }) }
       : record.setupRefusal !== undefined && code === 1 && signal === null
         ? { ...identity, outcome: "setup-refused", failureCode: record.setupRefusal }
         : { ...identity, outcome: "crashed", ...(record.failureCode === undefined ? {} : { failureCode: record.failureCode }) };
-    try {
-      cancelTimers(record);
-      refreshIdleTimers(record.member.workflowId);
-      rejectPending(record, new WorkerPoolError("WORKER_EXITED"));
-      record.ready?.(fact.outcome === "setup-refused" ? new WorkerSetupRefusedError(fact.failureCode) : new WorkerPoolError("WORKER_EXITED"));
-      await deps.settleExit(record.member, fact);
-      record.exit = { ...fact, settlement: "settled" };
-    } catch (error) {
-      record.settlementFailure = error;
-      record.exit = { ...fact, settlement: "failed" };
-      deps.onFault?.(record.member, error, record.port.pid);
-    }
-    changed(record);
-  };
-  const finishExit = (record: MemberRecord): void => {
-    record.resolveSettled();
+    record.state = "exited";
+    record.held = undefined;
+    record.exit = { fact, state: "pending" };
+    cancelTimers(record);
+    refreshIdleTimers(record.member.workflowId);
+    rejectPending(record, new WorkerPoolError("WORKER_EXITED"));
+    record.ready?.(fact.outcome === "setup-refused" ? new WorkerSetupRefusedError(fact.failureCode) : new WorkerPoolError("WORKER_EXITED"));
+    record.ready = undefined;
     record.resolveExited();
+    try {
+      changed(record);
+    } finally {
+      const exit = record.exit = await settleWorkerExit(deps, record, fact);
+      try { if (exit.state === "failed") deps.onFault?.(record.member, exit.cause, record.port.pid); }
+      finally { changed(record); }
+    }
   };
 
   const observeExit = (record: MemberRecord): void => {
@@ -249,6 +264,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   /** Bounded escalation; resolves when the OS exit is observed or the observation window closes. */
   const escalate = (record: MemberRecord, reason: WorkerStopReason, immediate: boolean): Promise<void> => {
     if (record.stopping !== undefined) return record.stopping;
+    if (record.state === "exited") return record.exited;
     record.stopReason = reason;
     record.state = "stopping";
     record.stopping = record.exited;
@@ -273,6 +289,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   };
 
   const receive = (record: MemberRecord, raw: unknown): void => {
+    if (record.state === "exited") return;
     const parsed = WorkerChildMessageSchema.safeParse(raw);
     if (!parsed.success) {
       record.port.disconnect();
@@ -298,7 +315,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       refreshIdleTimers(record.member.workflowId);
       record.ready?.(undefined); record.ready = undefined;
     } else if (message.kind === "worker-activity") {
-      if (record.state === "exited") return;
       record.activity = message.activity; changed(record);
       refreshIdleTimers(record.member.workflowId);
     } else if (message.kind === "worker-browser") {
@@ -355,11 +371,10 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     if (record === undefined || record.lifetimeId !== target.lifetimeId || record.version !== target.expectedVersion) throw new WorkerPoolError("WORKER_TARGET_STALE");
     return record;
   };
-  const settlementOf = (record: MemberRecord) => record.exit?.settlement;
-  const exitFact = (record: MemberRecord): WorkerExitFact => {
-    if (record.exit === undefined || record.held !== undefined) throw new WorkerPoolError("WORKER_EXIT_UNOBSERVED");
-    if (record.exit.settlement === "failed") throw new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED", { cause: record.settlementFailure });
-    return record.exit;
+  const exitFact = (record: MemberRecord): WorkerExitFact & { settlement: "settled" } => {
+    if (record.exit === undefined || record.exit.state === "pending" || record.held !== undefined) throw new WorkerPoolError("WORKER_EXIT_UNOBSERVED");
+    if (record.exit.state === "failed") throw new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED", { cause: record.exit.cause });
+    return { ...record.exit.fact, settlement: "settled" };
   };
 
   const takeStopFailures = (reason: WorkerStopReason): unknown[] => [...records.values()]
@@ -368,6 +383,8 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   const stopRecord = async (record: MemberRecord, reason: WorkerStopReason): Promise<WorkerExitFact> => {
     const ownsStop = record.state !== "exited" && record.stopping === undefined;
     if (record.state !== "exited") await escalate(record, reason, false);
+    // Escalation proves only OS exit. A stop also needs the exit settlement.
+    if (record.state === "exited") await record.settled;
     const fact = exitFact(record);
     if (ownsStop && record.stopFailures.length) throw new AggregateError(record.stopFailures.splice(0), "worker stop reporting failed");
     return fact;
@@ -426,28 +443,26 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     async start(member: WorkerPoolMember): Promise<WorkerMemberView> {
       const exiting = records.get(member.workerId);
       // An observed exit stays reserved until its first settlement finishes; a failure stays the member's refusal.
-      if (exiting?.state === "exited" && exiting.exit === undefined) {
+      if (exiting?.exit?.state === "pending") {
         await exiting.settled;
-        if (settlementOf(exiting) !== "settled") throw new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED", { cause: exiting.settlementFailure });
+        exitFact(exiting);
       }
       const prior = records.get(member.workerId);
       if (prior !== undefined && (prior.state !== "exited" || prior.settling)) throw new WorkerPoolError(prior.held === undefined ? "WORKER_ALREADY_RUNNING" : "WORKER_EXIT_UNOBSERVED");
-      if (prior?.exit?.settlement === "failed") {
+      if (prior?.exit?.state === "failed") {
         prior.settling = true;
-        try { await deps.settleExit(prior.member, prior.exit); prior.exit = { ...prior.exit, settlement: "settled" }; prior.settlementFailure = undefined; changed(prior); }
-        catch (error) { prior.settlementFailure = error; prior.settling = false; throw new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED", { cause: error }); }
+        try { prior.exit = await settleWorkerExit(deps, prior, prior.exit.fact); exitFact(prior); changed(prior); }
+        catch (error) { prior.settling = false; throw error; }
       }
       // A settled prior stays reserved until its replacement is published, so a start from onChange cannot spawn twice.
       let port: WorkerProcessPort;
       try { port = deps.spawn(member); }
       catch (error) { if (prior !== undefined) prior.settling = false; throw error; }
-      let resolveExited!: () => void;
-      const exited = new Promise<void>(resolve => { resolveExited = resolve; });
-      let resolveSettled!: () => void;
-      const settled = new Promise<void>(resolve => { resolveSettled = resolve; });
+      const exited = Promise.withResolvers<void>(), settled = Promise.withResolvers<void>();
       const record: MemberRecord = { member, lifetimeId: deps.ids.uuid(), port, startedAt: at(), version: 0, state: "starting", directive: "run", settling: false,
-        activity: undefined, browsers: new Map(), browserSystems: undefined, stopReason: undefined, failureCode: undefined, setupRefusal: undefined, held: undefined, exit: undefined, settlementFailure: undefined, stopFailures: [],
-        pending: new Map(), requestSequence: 0, timers: [], idleSince: undefined, idleTimer: undefined, stopping: undefined, exited, resolveExited, settled, resolveSettled, ready: undefined };
+        activity: undefined, browsers: new Map(), browserSystems: undefined, stopReason: undefined, failureCode: undefined, setupRefusal: undefined, held: undefined, exit: undefined, stopFailures: [],
+        pending: new Map(), requestSequence: 0, timers: [], idleSince: undefined, idleTimer: undefined, stopping: undefined, exited: exited.promise, resolveExited: exited.resolve,
+        settled: settled.promise, resolveSettled: settled.resolve, ready: undefined };
       records.set(member.workerId, record);
       const readiness = new Promise<Error | undefined>(resolve => { record.ready = resolve; });
       if (port.pid === undefined) {
@@ -455,18 +470,13 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
         const failure = await new Promise<Error>(resolve => { port.onError(resolve); });
         cancelTimers(record);
         record.state = "exited";
-        record.exit = { code: null, signal: null, at: at(), outcome: "crashed", settlement: "settled" };
+        record.exit = { fact: { code: null, signal: null, at: at(), outcome: "crashed" }, state: "settled" };
         changed(record); record.resolveSettled(); record.resolveExited();
         throw new WorkerPoolError("WORKER_START_FAILED", { cause: failure });
       }
       port.onExit((code, signal) => {
         if (record.state === "exited") return;
-        void onExit(record, code, signal).then(() => finishExit(record), (error: unknown) => {
-          // A failed observer must wake the drain. Only settleExit can prove a settled member.
-          if (record.exit === undefined) record.settlementFailure = new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED", { cause: error });
-          record.stopFailures.push(error);
-          finishExit(record);
-        });
+        void onExit(record, code, signal).catch((error: unknown) => { record.stopFailures.push(error); }).finally(() => { record.resolveSettled(); });
       });
       port.onDisconnect(() => { if (record.state !== "exited") rejectPending(record, new WorkerPoolError("WORKER_EXITED")); });
       port.onError(error => { if (record.state !== "exited") fault(record, error); });
@@ -482,6 +492,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       if (failure === undefined) return view(record);
       await record.exited;
       if (record.held !== undefined) throw new WorkerPoolError("WORKER_EXIT_UNOBSERVED", { cause: failure });
+      await record.settled;
       throw failure;
     },
 
@@ -518,7 +529,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     async stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> {
       // Sweep until quiet: a Start that was waiting on a first settlement may publish a member mid-shutdown.
       for (;;) {
-        const open = [...records.values()].filter(record => record.state === "exited" ? record.exit === undefined && record.settlementFailure === undefined : record.held === undefined);
+        const open = [...records.values()].filter(record => record.state === "exited" ? record.exit?.state === "pending" : record.held === undefined);
         if (open.length === 0) break;
         await Promise.all(open.map(record => record.state === "exited" ? record.settled : escalate(record, reason, false)));
       }

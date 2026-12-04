@@ -1,6 +1,6 @@
 /** Spreadsheets surface stories: the library's read, its two tables, every row action and what comes of it, a spreadsheet opened with its
  * Columns panel, worksheet list and Use for all, and import as a menu, a draft page and a SharePoint link. The real page runs on an in-page library server that answers the reads and applies the
- * library actions. Cell editing and Undo do not exist in the page, and versions is a dialog, so neither has a story. */
+ * library actions. */
 import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
@@ -20,7 +20,7 @@ function scene(title: string, input: Scene = {}): Story {
 
 const SHEET = "Onboarding list.xlsx";
 const TAGLESS = "Imported contacts.xlsx";
-const click = (name: string | RegExp, role: "button" | "menuitem" | "radio" | "link" = "button") => async (page: Page): Promise<void> => {
+const click = (name: string | RegExp, role: "button" | "menuitem" | "link" = "button") => async (page: Page): Promise<void> => {
   await page.getByRole(role, { name, exact: typeof name === "string" }).first().click();
 };
 const then = (...steps: readonly ((page: Page) => Promise<void>)[]) => async (page: Page): Promise<void> => { for (const step of steps) await step(page); };
@@ -57,7 +57,7 @@ const TABLE = {
 
 const pin = (sheet = SHEET) => then(loaded, click(`Pin ${sheet}`));
 const tagMenu = (sheet = SHEET) => then(loaded, click(`Add a tag to ${sheet}`));
-type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete" | "versions" | "version-new" | "version-rename" | "version-delete";
+type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete";
 const ROW = {
   pin: scene("A spreadsheet pinned with its row pin", { play: pin(), story: { ready: 'ul[aria-label="Pinned"] >> text="Onboarding list.xlsx"' } }),
   sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text="Synced Department roster.xlsx"' } }),
@@ -66,13 +66,9 @@ const ROW = {
   rename: act("Rename", 'role=dialog'),
   tags: scene("A row's tag menu", { play: tagMenu(), story: { ready: 'role=menu' } }),
   delete: act("Delete", 'role=dialog'),
-  versions: scene("A spreadsheet's versions", { play: then(loaded, click(/^Versions of Department roster/)), story: { ready: 'role=dialog' } }),
-  "version-new": scene("A new version's name and source", { play: then(loaded, click(/^Versions of Department roster/), click("New version")), story: { ready: 'role=dialog' } }),
-  "version-rename": scene("A version's new name", { play: then(loaded, click(/^Versions of Department roster/), click("Rename Original")), story: { ready: 'role=dialog' } }),
-  "version-delete": scene("A version delete confirm", { play: then(loaded, click(/^Versions of Department roster/), click("Delete Original")), story: { ready: 'role=dialog' } }),
 } satisfies Record<Row, Story>;
 
-type Outcome = "cloned" | "clone-refused" | "renamed" | "tagged" | "linked" | "deleted" | "version-used" | "refused" | "pending" | "sync-failed" | "synced";
+type Outcome = "cloned" | "clone-refused" | "renamed" | "tagged" | "linked" | "deleted" | "refused" | "pending" | "sync-failed" | "synced";
 const done = (...steps: readonly ((page: Page) => Promise<void>)[]) => then(...steps);
 const OUTCOME = {
   cloned: scene("A clone added", { play: done(menu("Clone"), click("Clone", "button")), story: { ready: 'text=/Cloned/' } }),
@@ -82,9 +78,8 @@ const OUTCOME = {
     story: { ready: `li[aria-label="${TAGLESS}"] >> text="Priority" >> visible=true` } }),
   linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
-  "version-used": scene("A version put in use", { play: done(loaded, click(/^Versions of Department roster/), click(/Version 2|v2/, "radio"), click("Use version"), click("Use version")), story: { ready: 'ul[aria-label="Pinned"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Couldn\'t save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/The library change is not yet confirmed/' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Library change not confirmed/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: "text=/Couldn't sync Hiring tracker.xlsx/" } }),
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text="Synced Hiring tracker.xlsx"' } }),
 } satisfies Record<Outcome, Story>;
@@ -136,10 +131,9 @@ const KNOWN_BREAKS = {
     "outcome/cloned": ["named-and-focusable"],
    "outcome/deleted": ["named-and-focusable"],
    "outcome/linked": ["named-and-focusable"],
-   "outcome/pending": ["named-and-focusable", "word-limits"],
+   "outcome/pending": ["named-and-focusable"],
    "outcome/refused": ["named-and-focusable"],
    "outcome/renamed": ["named-and-focusable"],
-   "outcome/version-used": ["named-and-focusable"],
    "outcome/sync-failed": ["named-and-focusable"],
    "outcome/tagged": ["named-and-focusable"],
     "row/pin": ["named-and-focusable"],

@@ -55,7 +55,7 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   let planned: unknown;
   const dialog = await h.openDialog(h.stubClient({
     workbookList: async () => [], workbookCatalog: async () => repository.catalog(), workbookTypes: async () => repository.types(),
-    workbookLibraryVersion: async (libraryId: string, versionId?: string) => repository.libraryVersion(libraryId, versionId),
+    workbookOpen: async (libraryId: string) => library.read(libraryId),
     workbookCompatibility: async () => library.compatibility([{ id: crm.id, label: crm.label, requiredWorkbookFields: crm.requiredWorkbookFields, workbookReference: crm.workbookReference }]),
     submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return StartPlanWireSchema.parse(planner.plan(planned)); },
     executeCommand: async input => CommandResultSchema.parse(f.kernel.execute(StartCommandRequestSchema.parse(input))),

@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { assertLiveProfileDatabaseBinding, readProfileDatabaseBinding } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";

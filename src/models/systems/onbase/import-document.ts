@@ -12,13 +12,16 @@ export const ONBASE_DISPLAYED_EID = ObservationIdSchema.parse("onbase.import.dis
 export const ONBASE_IMPORT_BUTTON = ElementIdSchema.parse("onbase.import.save");
 export const ONBASE_IMPORT_STAGED = PageStateIdSchema.parse("onbase.import.staged");
 const text = z.string().trim().min(1);
-export const OnbaseInputSchema = z.strictObject({
-  ucpathId: EidSchema,
-  document: ArtifactRefSchema.extend({ mediaType: z.literal("application/pdf"), bytes: z.number().int().positive().max(50_000_000) }),
-  sourcePage: z.number().int().positive(),
-  fallback: z.strictObject({ lastName: text.optional(), firstName: text.optional(), middleName: text.optional(), suffix: text.optional(),
-    departmentName: text.optional(), departmentCode: text.optional(), viceChancellor: text.optional(), viceChancellorCode: text.optional() }).optional(),
-});
+export function createOnbaseInputSchema(fallbackText: z.ZodString) {
+  return z.strictObject({
+    ucpathId: EidSchema,
+    document: ArtifactRefSchema.extend({ mediaType: z.literal("application/pdf"), bytes: z.number().int().positive().max(50_000_000) }),
+    sourcePage: z.number().int().positive(),
+    fallback: z.strictObject({ lastName: fallbackText.optional(), firstName: fallbackText.optional(), middleName: fallbackText.optional(), suffix: fallbackText.optional(),
+      departmentName: fallbackText.optional(), departmentCode: fallbackText.optional(), viceChancellor: fallbackText.optional(), viceChancellorCode: fallbackText.optional() }).optional(),
+  });
+}
+export const OnbaseInputSchema = createOnbaseInputSchema(text);
 export type OnbaseInput = z.output<typeof OnbaseInputSchema>;
 export const OnbaseTargetSchema = OnbaseInputSchema.extend({ pageSha256: FingerprintSchema });
 export type OnbaseTarget = z.output<typeof OnbaseTargetSchema>;

@@ -22,16 +22,16 @@ const BOUNDARY_SCHEMA_ROOTS = [
 const EXISTING_NON_STRICT_BOUNDARY_SCHEMAS = new Map<string, readonly string[]>([
   ["src/backend/storage/sqlite/authority-change-log.ts:SingletonImageSchema", ["$"]],
   ["src/models/config/test-data.ts:TestDataSharedConfigSchema", ["$.subjects"]],
-  ["src/models/dashboard/assistant.ts:AssistantInferenceRequestSchema", [
+  ["src/models/dashboard/assistant/messages.ts:AssistantInferenceRequestSchema", [
     "$.input[]|2|0", "$.input[]|2|0.summary[]", "$.input[]|2|1", "$.input[]|2|1.content[]",
   ]],
-  ["src/models/dashboard/assistant.ts:AssistantInferenceResultSchema", [
+  ["src/models/dashboard/assistant/messages.ts:AssistantInferenceResultSchema", [
     "$.output[]|0", "$.output[]|0.summary[]", "$.output[]|1", "$.output[]|1.content[]",
   ]],
-  ["src/models/dashboard/assistant.ts:AssistantInputItemSchema", [
+  ["src/models/dashboard/assistant/messages.ts:AssistantInputItemSchema", [
     "$|2|0", "$|2|0.summary[]", "$|2|1", "$|2|1.content[]",
   ]],
-  ["src/models/dashboard/assistant.ts:AssistantResponseItemSchema", [
+  ["src/models/dashboard/assistant/messages.ts:AssistantResponseItemSchema", [
     "$|0", "$|0.summary[]", "$|1", "$|1.content[]",
   ]],
 ]);
@@ -40,38 +40,53 @@ function isSchemaName(name: string): boolean {
   return name.endsWith("Schema");
 }
 
-function hasSchemaBinding(name: ts.BindingName): boolean {
-  if (ts.isIdentifier(name)) return isSchemaName(name.text);
-  return name.elements.some(element => ts.isBindingElement(element) && hasSchemaBinding(element.name));
+function schemaBindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return isSchemaName(name.text) ? [name.text] : [];
+  return name.elements.flatMap(element => ts.isBindingElement(element) ? schemaBindingNames(element.name) : []);
 }
 
-function mightExportSchema(path: string): boolean {
+function schemaExportInfo(path: string): { bindings: Set<string>; mayReexport: boolean } {
   const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
-  return source.statements.some(statement => {
-    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
-      const clause = statement.exportClause;
-      return clause === undefined || (ts.isNamedExports(clause) && clause.elements.some(
-        specifier => !specifier.isTypeOnly && isSchemaName(specifier.name.text),
-      ));
-    }
-    return ts.isVariableStatement(statement)
-      && !!statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)
-      && statement.declarationList.declarations.some(({ name }) => hasSchemaBinding(name));
+  const bindings = new Set(source.statements.flatMap(statement =>
+    ts.isVariableStatement(statement) && statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)
+      ? statement.declarationList.declarations.flatMap(({ name }) => schemaBindingNames(name)) : [],
+  ));
+  const mayReexport = source.statements.some(statement => {
+    if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) return false;
+    const clause = statement.exportClause;
+    return clause === undefined || (ts.isNamedExports(clause) && clause.elements.some(
+      specifier => !specifier.isTypeOnly && isSchemaName(specifier.name.text),
+    ));
   });
+  return { bindings, mayReexport };
 }
 
 async function discoverBoundarySchemas(): Promise<ReadonlyMap<string, z.core.$ZodType>> {
   const schemas = new Map<string, z.core.$ZodType>();
+  const bindingNames = new Map<z.core.$ZodType, Set<string>>();
+  const reexports: Array<{ file: string; name: string; schema: z.core.$ZodType }> = [];
   for (const file of gitVisibleFiles(BOUNDARY_SCHEMA_ROOTS)) {
     if ((!file.endsWith(".ts") && !file.endsWith(".tsx")) || file.endsWith(".d.ts")) continue;
     const path = join(REPO_ROOT, file);
-    if (!mightExportSchema(path)) continue;
+    const { bindings, mayReexport } = schemaExportInfo(path);
+    if (bindings.size === 0 && !mayReexport) continue;
     const moduleExports: unknown = await import(pathToFileURL(path).href);
     assert.ok(moduleExports !== null && typeof moduleExports === "object", `${file}: expected a module namespace`);
     const entries: [string, unknown][] = Object.entries(moduleExports);
     for (const [name, value] of entries) {
-      if (isSchemaName(name) && value instanceof z.core.$ZodType) schemas.set(`${file}:${name}`, value);
+      if (!isSchemaName(name) || !(value instanceof z.core.$ZodType)) continue;
+      if (!bindings.has(name)) {
+        reexports.push({ file, name, schema: value });
+        continue;
+      }
+      schemas.set(`${file}:${name}`, value);
+      const names = bindingNames.get(value) ?? new Set<string>();
+      names.add(name);
+      bindingNames.set(value, names);
     }
+  }
+  for (const { file, name, schema } of reexports) {
+    if (!bindingNames.get(schema)?.has(name)) schemas.set(`${file}:${name}`, schema);
   }
   return schemas;
 }

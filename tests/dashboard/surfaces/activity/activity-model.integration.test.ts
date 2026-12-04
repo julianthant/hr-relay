@@ -7,7 +7,7 @@ parseActivityRange,
 resolveActivityWho,
 type QueueRowIdentity,
 } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
-import { buildActivityVolumeBoundarySkeleton } from "../../../../src/models/dashboard/activity-volume.js";
+import { buildActivityVolumeBoundarySkeleton } from "../../../../src/rules/activity/activity-volume.js";
 import {
 ACTIVITY_MEDIAN_ABSENT_REASON,
 ActivityReportWireSchema,

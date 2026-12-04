@@ -7,7 +7,7 @@ import { ArtifactCollectionManifestSchema, NamedArtifactOutputSchema, type Artif
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
-import { retainAuthoritySourceClosure } from "../source-closure.js";
+import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { ArtifactSinkConflictError, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 export type NamedFilePublicationPoint = "staged" | "prepared" | "published" | "directory-synced";
@@ -71,18 +71,19 @@ export function createNamedFileOutputSink(options: Readonly<{
       }
       const orderedParents = [...parents].sort((a, b) => a.length - b.length);
       const identities = new Map<string, { dev: number | bigint; ino: number | bigint }>();
+      const assertParent = async (path: string, create: boolean) => {
+        let current = await optionalStat(path);
+        const previous = identities.get(path);
+        if (current === undefined && previous !== undefined) throw new Error("named-file-output-directory-custody-changed");
+        if (current === undefined && create) { await mkdir(path, { mode: 0o700 }); current = await asyncFileStatus(path); }
+        if (current === undefined) return;
+        if (!current.isDirectory() || current.isSymbolicLink() || await realpath(path) !== path
+          || previous !== undefined && (previous.dev !== current.dev || previous.ino !== current.ino)) throw new Error("named-file-output-directory-custody-changed");
+        identities.set(path, { dev: current.dev, ino: current.ino });
+      };
       const assertParents = async (create: boolean) => {
         await request.assertCurrent();
-        for (const path of orderedParents) {
-          let current = await optionalStat(path);
-          const previous = identities.get(path);
-          if (current === undefined && previous !== undefined) throw new Error("named-file-output-directory-custody-changed");
-          if (current === undefined && create) { await mkdir(path, { mode: 0o700 }); current = await asyncFileStatus(path); }
-          if (current === undefined) continue;
-          if (!current.isDirectory() || current.isSymbolicLink() || await realpath(path) !== path
-            || previous !== undefined && (previous.dev !== current.dev || previous.ino !== current.ino)) throw new Error("named-file-output-directory-custody-changed");
-          identities.set(path, { dev: current.dev, ino: current.ino });
-        }
+        for (const path of orderedParents) await assertParent(path, create);
         await request.assertCurrent();
       };
       await assertParents(false);
@@ -92,28 +93,47 @@ export function createNamedFileOutputSink(options: Readonly<{
         throw new Error("named-file-output-collection-manifest-mismatch");
       }
       const staged: Array<typeof target.files[number] & { stage: string; identity: { dev: number | bigint; ino: number | bigint } }> = [];
-      for (const [index, file] of target.files.entries()) {
-        const bytes = "fileName" in target.output ? manifest : await verifiedBytes(options.artifacts, file.artifact, request);
-        const stage = join(target.directory, `.relay-${request.row.outboxId}-${String(index)}.tmp`);
-        await assertParents(false);
-        const handle = await open(stage, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        let primary: { error: unknown } | undefined;
-        let identity;
-        try { identity = await asyncDescriptorStatus(handle); await handle.writeFile(bytes); await handle.sync(); }
-        catch (error) { primary = { error }; }
-        try { await handle.close(); }
-        catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, stage } }); }
-        if (primary !== undefined) throw primary.error;
-        if (identity === undefined) throw new Error("named-file-output-stage-identity-unavailable");
-        staged.push({ ...file, stage, identity });
-      }
-      const assertStage = async (file: typeof staged[number]) => {
+      const assertStageIdentity = async (file: typeof staged[number]) => {
         const current = await asyncFileStatus(file.stage);
         if (!current.isFile() || current.isSymbolicLink() || current.dev !== file.identity.dev || current.ino !== file.identity.ino
-          || privateFileNumber(current.nlink) !== 1 || !(await matchesArtifact(file.stage, file.artifact))) throw new Error("named-file-output-staged-bytes-changed");
+          || privateFileNumber(current.nlink) !== 1) throw new Error("named-file-output-staged-bytes-changed");
       };
-      await options.fault?.("staged"); await assertParents(false);
-      for (const file of staged) await assertStage(file);
+      const assertStage = async (file: typeof staged[number]) => {
+        await assertStageIdentity(file);
+        if (!(await matchesArtifact(file.stage, file.artifact))) throw new Error("named-file-output-staged-bytes-changed");
+      };
+      try {
+        for (const [index, file] of target.files.entries()) {
+          const bytes = "fileName" in target.output ? manifest : await verifiedBytes(options.artifacts, file.artifact, request);
+          const stage = join(target.directory, `.relay-${request.row.outboxId}-${String(index)}.tmp`);
+          await assertParents(false);
+          const handle = await open(stage, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+          let primary: { error: unknown } | undefined;
+          let identity;
+          try { identity = await asyncDescriptorStatus(handle); await handle.writeFile(bytes); await handle.sync(); }
+          catch (error) { primary = { error }; }
+          try { await handle.close(); }
+          catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, stage } }); }
+          if (identity !== undefined) staged.push({ ...file, stage, identity });
+          if (primary !== undefined) throw primary.error;
+          if (identity === undefined) throw new Error("named-file-output-stage-identity-unavailable");
+        }
+        await options.fault?.("staged"); await assertParents(false);
+        for (const file of staged) await assertStage(file);
+      } catch (error) {
+        if (hasUnprovedSourceClosure(error)) throw error;
+        try {
+          for (const file of staged) {
+            await request.assertCurrent();
+            await assertParent(target.directory, false);
+            await assertStageIdentity(file);
+            await unlink(file.stage);
+          }
+        } catch (cleanup) {
+          throw new AggregateError([error, cleanup], `${String(error)} (named-file-output-stage-cleanup-failed)`, { cause: cleanup });
+        }
+        throw error;
+      }
       request.prepare(target.output.artifact); await options.fault?.("prepared"); await assertParents(true); request.assertPrepared(target.output.artifact);
       for (const file of staged) {
         await assertParents(false); await assertStage(file); request.assertPrepared(target.output.artifact);

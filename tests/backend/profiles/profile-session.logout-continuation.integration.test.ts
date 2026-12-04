@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../src/backend/profiles/registry.js";
@@ -25,15 +25,15 @@ async function fixture(withForeign = false) {
     const runtime = composeProfileRuntime({ admission: originalMachine, clock, hostFacts: { primaryDisplay: null },
       onboardingDuo: syntheticOnboardingDuo() });
     try {
-      const foreign = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath({ email: "foreign@ucsd.edu", password: "foreign-fixture-password",
+      const foreign = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ email: "foreign@ucsd.edu", password: "foreign-fixture-password",
         firstName: "Other", lastName: "Fixture", createdAt: "2026-10-22T11:59:00.000Z" })));
       assert.equal(foreign.state, "active"); if (foreign.state !== "active") throw new Error("actual foreign fixture signup required");
-      await runtime.drainForLogout(foreign.token);
-      const pending = runtime.session.logOut(foreign.token, { at: fields.at });
+      await runtime.logout.drainForLogout(foreign.token);
+      const pending = runtime.storage.session.logOut(foreign.token, { at: fields.at });
       assert.equal(pending.state, "cancelling"); if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("foreign logout intent required");
-      await runtime.awaitClosurePreparation(foreign.profileId);
-      assert.equal(runtime.session.resumeLogout(pending.operationId).state, "signed-out");
-    } finally { await runtime.close(); }
+      await runtime.logout.awaitClosurePreparation(foreign.profileId);
+      assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
+    } finally { await runtime.logout.close(); }
   }
   const source = createProfileSession({ machineRoot: originalMachine.stateRoot, admission: originalMachine, clock,
     onboardingDuo: syntheticOnboardingDuo(),
@@ -52,11 +52,11 @@ async function fixture(withForeign = false) {
   await source.closeOnboarding(); source.close(); database.close(); sourceOwner.release(); originalMachine.release(); await originalLifetime.close();
   const lifetime = await RuntimeLifetimeLock.acquire(originalLifetime.port), machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
   const owners: { close(): Promise<void> }[] = [];
-  const runtimeBySession = new Map<ReturnType<typeof createProfileSession>, ReturnType<typeof composeProfileRuntime>>();
+  const logoutBySession = new Map<ReturnType<typeof createProfileSession>, ReturnType<typeof composeProfileRuntime>["logout"]>();
   const open = (observe = true) => {
     if (observe) {
       const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-      owners.push(runtime); runtimeBySession.set(runtime.session, runtime); return runtime.session;
+      owners.push(runtime.logout); logoutBySession.set(runtime.storage.session, runtime.logout); return runtime.storage.session;
     }
     const session = createProfileSession({ machineRoot: machine.stateRoot, admission: machine, clock });
     owners.push({ async close() { await session.closeOnboarding(); session.close(); } }); return session;
@@ -70,8 +70,8 @@ async function fixture(withForeign = false) {
     async finish(session: ReturnType<typeof createProfileSession>, authorization: ReturnType<ReturnType<typeof createProfileSession>["authorizeLogoutContinuation"]>) {
       if (authorization.state !== "authorized") throw new Error("genuine continuation required");
       assert.equal(authorization.resume().state, "cancelling");
-      const runtime = runtimeBySession.get(session); assert.ok(runtime);
-      await runtime.awaitClosurePreparation(active.profileId);
+      const logout = logoutBySession.get(session); assert.ok(logout);
+      await logout.awaitClosurePreparation(active.profileId);
       assert.ok(pending.operationId);
       assert.equal(session.resumeLogout(pending.operationId).state, "signed-out");
     },

@@ -8,7 +8,7 @@ import { retainCleanShutdownBackups, resumeShutdownBackupRetirement } from "../.
 import { backupLogPaths, verifyBackupBytesAtPath, verifyBackupManifestAtPath, type VerifiedBackup } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 vi.mock("../../../../src/backend/storage/admission/admission-identity.js", () => ({ requireRuntimeAdmission: (input: unknown) => input }));
@@ -28,7 +28,8 @@ vi.mock("node:fs", async actual => {
 });
 
 /** `firstGeneration` numbers the six backups from it; `sameInstant` gives them one creation time, as a frozen clock does. */
-function fixture(firstGeneration = 0, sameInstant = false, withLogs = false) {
+function fixture(firstGeneration = 0, sameInstant = false, withLogs = false,
+  order?: (index: number) => { authorityGeneration: number; createdAt: string }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-backup-retention-"))), directory = join(root, "backups", "authority");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const proofs = new Map<string, VerifiedBackup>();
@@ -38,15 +39,17 @@ function fixture(firstGeneration = 0, sameInstant = false, withLogs = false) {
     authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding: { installationId, profileId } }) };
   // @ts-expect-error This pure filesystem test replaces issued admission and native verification.
   const retain = (fresh = newest()) => retainCleanShutdownBackups(admission, clock, fresh);
-  const newest = () => { const proof = [...proofs.values()].find(value => value.manifest.authorityGeneration === firstGeneration + 4); assert.ok(proof); return proof; };
+  const newest = () => { const proof = [...proofs.values()][4]; assert.ok(proof); return proof; };
   // @ts-expect-error This pure filesystem test replaces issued admission and native verification.
   const resume = () => resumeShutdownBackupRetirement(admission, clock);
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding: { installationId, profileId } });
   for (let index = 0; index < 6; index++) {
-    const backupFileName = `authority-g${firstGeneration + index}-20261101000000000-${randomUUID()}${index === 5 ? "" : ".shutdown"}.sqlite`;
-    const observed = { applicationId: AUTHORITY_APPLICATION_ID, schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, installationId, profileId, pageCount: 1, authorityGeneration: firstGeneration + index, authorityContentFingerprint: digest };
+    const { authorityGeneration, createdAt } = order?.(index) ?? { authorityGeneration: firstGeneration + index,
+      createdAt: new Date(Date.parse("2026-11-01T12:00:00.000Z") + (sameInstant ? 0 : index * 1000)).toISOString() };
+    const backupFileName = `authority-g${authorityGeneration}-${createdAt.replace(/\D/gu, "")}-${randomUUID()}${index === 5 ? "" : ".shutdown"}.sqlite`;
+    const observed = { applicationId: AUTHORITY_APPLICATION_ID, schemaVersion: withLogs ? CURRENT_AUTHORITY_SCHEMA_VERSION : LOG_DATABASE_CUTOVER_VERSION - 1, installationId, profileId, pageCount: 1, authorityGeneration, authorityContentFingerprint: digest };
     const manifest = AuthorityBackupManifestSchema.parse({ ...observed, kind: "hrauto-authority-backup", manifestVersion: 4, backupFileName,
-      sourceDatabaseIdentity: sourceIdentity, createdAt: new Date(Date.parse("2026-11-01T12:00:00.000Z") + (sameInstant ? 0 : index * 1000)).toISOString(), byteSize: 2, sha256: digest,
+      sourceDatabaseIdentity: sourceIdentity, createdAt, byteSize: 2, sha256: digest,
       ...(withLogs ? { logFiles: { timeline: { byteSize: 2, sha256: digest }, dashboard: { byteSize: 2, sha256: digest } } } : {}),
       verification: { ...observed, state: "verified", observedFrom: "backup-copy", observedAt: clock.now().toISOString(), quickCheck: "ok", foreignKeyViolations: 0, invariantViolations: [], exactTableRegistry: true } });
     const backupPath = join(directory, backupFileName), manifestPath = `${backupPath}.manifest.json`;
@@ -54,13 +57,14 @@ function fixture(firstGeneration = 0, sameInstant = false, withLogs = false) {
     if (withLogs) for (const path of backupLogPaths(backupPath)) writeFileSync(path, "db", { mode: 0o600 });
     proofs.set(manifestPath, { backupPath, manifestPath, manifest });
   }
-  const before = new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))]));
+  const snapshot = () => new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))]));
+  const before = snapshot();
   vi.mocked(verifyBackupManifestAtPath).mockImplementation(async (_owner, path) => {
     const proof = proofs.get(path.endsWith(".retiring") ? path.slice(0, -".retiring".length) : path); assert.ok(proof);
     return { ...proof, manifestPath: path };
   });
   vi.mocked(verifyBackupBytesAtPath).mockClear();
-  return { retain, resume, directory, clock, proofs, before, close() {
+  return { retain, resume, directory, clock, proofs, before, snapshot, close() {
     faults.target = ""; vi.restoreAllMocks(); vi.mocked(verifyBackupManifestAtPath).mockReset(); vi.mocked(verifyBackupBytesAtPath).mockClear(); rmSync(root, { recursive: true });
   } };
 }
@@ -73,6 +77,39 @@ it("keeps the highest generation as the fresh backup when every backup has one c
     for (const proof of f.proofs.values()) if (proof.manifest.backupFileName.includes(".shutdown")) {
       assert.equal(remaining.includes(proof.manifest.backupFileName), proof.manifest.authorityGeneration >= 10, proof.manifest.backupFileName);
     }
+  } finally { f.close(); }
+});
+
+it("settles the new backup after a backward correction while keeping backups whose order is unproved", async () => {
+  const f = fixture(0, false, true, index => ({
+    authorityGeneration: Math.min(index, 3),
+    createdAt: index === 4 ? "2026-11-01T11:00:00.000Z" : `2026-11-01T12:00:0${index}.000Z`,
+  }));
+  try {
+    f.clock.setWall(new Date("2026-11-01T11:00:01.000Z"));
+    await f.retain();
+    assert.deepEqual(f.snapshot(), f.before);
+  } finally { f.close(); }
+});
+
+it("keeps shutdown backups tied on creation time and generation", async () => {
+  const f = fixture(0, false, true, () => ({ authorityGeneration: 7, createdAt: "2026-11-01T12:00:00.000Z" }));
+  try {
+    await f.retain();
+    assert.deepEqual(f.snapshot(), f.before);
+  } finally { f.close(); }
+});
+
+it("prunes only backups with three verified keepers when time and generation disagree", async () => {
+  const f = fixture(0, false, true, index => ({
+    authorityGeneration: index === 1 ? 10 : index === 4 ? 12 : index,
+    createdAt: `2026-11-01T12:00:0${index}.000Z`,
+  }));
+  const oldest = [...f.proofs.values()][0];
+  assert.ok(oldest);
+  try {
+    await f.retain();
+    assert.deepEqual(f.snapshot(), new Map([...f.before].filter(([name]) => !name.startsWith(oldest.manifest.backupFileName))));
   } finally { f.close(); }
 });
 
@@ -120,6 +157,19 @@ it("resumes a shutdown backup retirement interrupted between its log companions"
     await f.retain();
     assert.equal(readdirSync(f.directory).length, 16);
     assert.equal(readdirSync(f.directory).some(name => name.startsWith(doomed.manifest.backupFileName)), false);
+  } finally { f.close(); }
+});
+
+it("finishes an interrupted retirement when its verified keepers are ahead of the corrected clock", async () => {
+  const f = fixture(0, false, true);
+  const doomed = [...f.proofs.values()][1];
+  assert.ok(doomed);
+  faults.target = ".sqlite.dashboard.db";
+  try {
+    await assert.rejects(f.retain(), /interrupted shutdown backup retirement/u);
+    f.clock.setWall(new Date("2026-11-01T11:00:00.000Z"));
+    await f.resume();
+    assert.deepEqual(f.snapshot(), new Map([...f.before].filter(([name]) => !name.startsWith(doomed.manifest.backupFileName))));
   } finally { f.close(); }
 });
 

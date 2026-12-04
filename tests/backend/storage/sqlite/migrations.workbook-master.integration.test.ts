@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { SQLITE_MIGRATIONS } from '../../../../src/backend/storage/sqlite/migrations.js';
-import { createWorkbookLibraryRepository, WORKBOOK_MASTER_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_MASTER_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 
 const at = '2026-11-02T00:00:00.000Z';
 const databases: DatabaseSync[] = [];
@@ -41,7 +42,6 @@ it('upgrades a contiguous schema-12 history whose latest record is the live revi
   const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('read-only proof'); } });
   expect(repository.read('library')).toEqual(revision(2, 'Saved.xlsx'));
   expect(repository.creation('library')).toEqual(revision(1, 'Before.xlsx'));
-  expect(repository.revision('library', 1)).toEqual(revision(1, 'Before.xlsx'));
 });
 
 it.each([

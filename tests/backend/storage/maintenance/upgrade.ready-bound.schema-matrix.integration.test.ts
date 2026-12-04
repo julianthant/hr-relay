@@ -17,7 +17,17 @@ import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/stora
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
-import { assertGrantTableRetired, hostFacts, readyBoundEight, rawEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, readyBoundEight, rawEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+
+type TableRows = ReturnType<typeof rawEight>[string];
+
+function assertRetainedRows(table: string, before: TableRows, after: TableRows | undefined, sourceVersion: number): void {
+  if (table === "database_states") assert.deepEqual(after?.map(row => ({ ...row })), before.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+  else if (table === "runs") assert.deepEqual(after?.map(row => ({ ...row })), before.map(row => ({ ...row, pause_state: null })));
+  else if (table === "database_upgrades") assert.deepEqual(after?.slice(0, before.length), before);
+  else if (table === "run_search") assert.deepEqual(after?.map(row => ({ ...row })), before.map(row => ({ ...row, ocr_subject_terms: null })));
+  else assert.deepEqual(after?.map(row => sourceVersion < 16 ? prePreferencesSettingsRow(table, row) : { ...row }), before.map(row => ({ ...row })));
+}
 
 it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supported schema %s to the current version with exact source proof", async sourceVersion => {
   const f = await readyBoundEight("idle", sourceVersion);
@@ -33,12 +43,9 @@ it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supporte
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path);
     for (const [table, rows] of Object.entries(before)) {
-      if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
+      if (table === "timeline_events" || table === "debug_events") assertRelocatedFixtureLogRows(f.path, table, rows);
       else if (table === "run_results" || table === "run_receipts") assertUpgradedRunSettlementRows(table, after[table] ?? [], before);
-      else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, ocr_subject_terms: null })));
-      else assert.deepEqual(after[table]?.map(row => sourceVersion < 16 ? prePreferencesSettingsRow(table, row) : { ...row }), rows.map(row => ({ ...row })));
+      else assertRetainedRows(table, rows, after[table], sourceVersion);
     }
     const fresh = f.machine.admitProfile(f.binding.profileId);
     try { assert.equal(fresh.profileMaintenanceSchemaVersion(), CURRENT_AUTHORITY_SCHEMA_VERSION); }
@@ -67,8 +74,7 @@ it.each([11, 12] as const)('upgrades populated schema %s workbooks without repla
       try {
         assert.deepEqual(database.authority.workbooks.read(first.libraryId), second);
         assert.deepEqual(database.authority.workbooks.creation(first.libraryId), first);
-        assert.deepEqual(database.authority.workbooks.versions(first.libraryId).map(({ name, provenance }) => ({ name, provenance })), [
-          { name: 'Saved revision 1', provenance: 'migration' }, { name: 'Saved revision 2', provenance: 'migration' }]);
+
         assert.equal(database.authority.workbooks.metadata(first.libraryId).typeId, 'general');
         assert.equal(inspectAuthorityBackupReadOnly(admission, f.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       } finally { database.close(); }

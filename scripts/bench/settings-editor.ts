@@ -21,7 +21,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
   const [{ applicationDataWorkspace }, { composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
-    import("../../src/backend/app/composition/storage-compose.js"),
+    import("../../src/backend/app/composition/profile-runtime.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
@@ -37,9 +37,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
       const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });
       try {
-        const selected = owner.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+        const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
         if (selected.state !== "active") throw new Error("settings-editor-bench-copy-sign-in-required");
-        const context = owner.selectedContext(selected.token);
+        const context = owner.storage.selectedContext(selected.token);
         const lanes = createComposedDashboardReadHost({ admission: context.admission, database: context.database, clock: systemClock });
         try {
           // Each read alternates the fiscal year, so the main-thread document is built every time rather than reused.
@@ -80,7 +80,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             editorCpuMs: stats(samples.map(sample => sample.editorCpuMs)), buildCpuMs: stats(build),
             gate: { measure: "buildCpuMs", limitMs: 5, everySampleBuilt: build.every(ms => ms > 0), pass: build.every(ms => ms > 0) && Math.max(...build) <= 5 }, samples };
         } finally { await lanes.close(); }
-      } finally { await owner.close(); }
+      } finally { await owner.logout.close(); }
     } finally { admission.release(); }
   } finally { await lock.close(); }
 }

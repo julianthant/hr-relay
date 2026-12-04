@@ -94,14 +94,13 @@ export interface AssistantScenario {
 }
 
 function scenarioRoster(at: string, saved: boolean): ReturnType<NonNullable<Parameters<typeof composeAssistant>[0]["workbooks"]>> {
-  const name = "Synthetic roster", libraryId = "scenario-roster", versionId = "scenario-version", sheet = { id: "people", name: "People" };
+  const name = "Synthetic roster", libraryId = "scenario-roster", sheet = { id: "people", name: "People" };
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: at, rowCount: 1, worksheets: [sheet],
     metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null },
     type: { id: OCR_ROSTER_TYPE_ID, name: "OCR roster", keyFieldId: "eid", fields: OCR_ROSTER_FIELDS, defaultWorkbookId: null },
-    state: { libraryId, revision: 1, selectedVersionId: versionId, removed: false, pinned: false, tags: [], origin: { kind: "local" },
-      versions: [{ id: versionId, name: "Reviewed", snapshotId: "synthetic-roster-snapshot", version: 1, savedAt: at, source: "operator" }] } });
+    state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
   const acceptedCommandId = randomUUID();
-  return { catalog: () => [entry], compatibility: workflows => projectWorkbookCompatibility(workflows, [{ libraryId, versionId,
+  return { catalog: () => [entry], compatibility: workflows => projectWorkbookCompatibility(workflows, [{ libraryId, version: entry.version,
     origin: entry.state.origin, removed: false, sheets: [{ ...sheet, mappings: OCR_ROSTER_FIELDS.map((fieldId, column) => ({ fieldId, column, basis: "manual" })) }] }],
   saved ? [{ workflowId: "emergency-contact", revision: 1, acceptedCommandId, usedAt: at, sources: [{ libraryId, sheetId: sheet.id }] }] : []) };
 }
@@ -317,7 +316,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           },
           readPlugins: () => scenario.chain === true ? [chainPeople]
             : activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
-            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
+            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
               appliedEdits: { clock, list: unused }, facts }, activity.readForModel, scenario.failurePatterns),
           service: { account, clock, actorId: "local-operator", owner, activity,

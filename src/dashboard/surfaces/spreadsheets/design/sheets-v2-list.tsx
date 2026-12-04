@@ -5,9 +5,9 @@ import { LoadingRegion } from '../../shared/loading/loading.js';
 import { type Sheet, stamp } from './sheets-v2-model.js';
 import { PinButton, SheetMenu, SyncStatus, TagMenu, TagsFit, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
-export interface RowActions { open: (id: string) => void; version: (id: string) => void; menu: (id: string, action: MenuAction) => void; logs: (sheet: Sheet) => void; tags: (id: string, tags: readonly string[]) => void; bank: readonly string[] }
+export interface RowActions { open: (id: string) => void; menu: (id: string, action: MenuAction) => void; logs: (sheet: Sheet) => void; tags: (id: string, tags: readonly string[]) => void; bank: readonly string[] }
 
-const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_150px_112px_64px]';
+const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_150px_64px]';
 const LINK = 'inline-flex max-w-full items-center gap-1 hover:text-ui-primary hover:underline';
 function SourceCell({ sheet }: { sheet: Sheet }) {
   if (sheet.sharePoint) return <>
@@ -28,7 +28,6 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     </div>
     <TagsFit sheet={sheet} after={<TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />
     <div className="min-w-0 text-ui-muted"><SourceCell sheet={sheet} /></div>
-    <div className="min-w-0" onClick={stop}><V2Button look="plain" className="-ml-3 max-w-full tabular-nums" aria-label={`Versions of ${sheet.name}, now ${sheet.versionName}`} onClick={() => actions.version(sheet.id)}><span className="min-w-0 truncate">{sheet.versionName}</span></V2Button></div>
     <div className="flex justify-end" onClick={stop}><PinButton sheet={sheet} onClick={() => actions.menu(sheet.id, 'pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={action => actions.menu(sheet.id, action)} /></div>
   </li>;
 }
@@ -36,7 +35,7 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
 export function SheetTable({ title, sheets, actions, limit }: { title: string; sheets: readonly Sheet[]; actions: RowActions; limit?: number }) {
   const [expanded, setExpanded] = useState(false);
   const shown = limit && !expanded ? sheets.slice(0, limit) : sheets;
-  const heads = ['Spreadsheet', 'Tags', 'Source', 'Version'];
+  const heads = ['Spreadsheet', 'Tags', 'Source'];
   const body = <>
     <div className="overflow-hidden sv2-card border border-ui-stroke bg-[var(--ds-card-bg)]">
       <div className={`${COLS} sv2-head bg-ui-table text-ui-muted`}>{heads.map(head => <div key={head}>{head}</div>)}<div /></div>

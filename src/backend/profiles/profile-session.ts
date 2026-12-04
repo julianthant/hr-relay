@@ -23,7 +23,7 @@ import { ProfileSessionRefusedError } from "./profile-errors.js";
 
 import { operatorFailureSentence,type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { assertFinishedProfileOnboarding,deriveProfileNames,DuoReenrolOperationSchema,LogoutOperationSchema,ProfileAuthoritySnapshotSchema,ProfileNameValidationError,profileDetailsPatch,type DuoReenrolOperation,type LogoutOperation,type ProfileDetailsChange,type ProfileRegistryRow,type ProfileAuthoritySnapshot,type ProfileOperation,type SignUpOperation } from "../../models/profiles/profile.js";
-import type { ProfileOnboardingMethod } from "../../models/profiles/public-profile.js";
+import type { ProfileBusyCounts, ProfileOnboardingMethod } from "../../models/profiles/public-profile.js";
 import { DuoReenrolStateSchema,ProfileOnboardingStateSchema,profileAccount,type DuoReenrolState,type ProfileAccount,type ProfileOnboardingState } from "../../models/profiles/public-profile.js";
 import type { DuoKeyChange, DuoReenrolCommitIntent } from "../../models/config/duo-credential-store.js";
 import type { DuoKeyChangeResult } from "../../models/profiles/public-profile.js";
@@ -48,12 +48,13 @@ import type { SettingsRuntimeSnapshot } from "../runtime/settings/settings-runti
 
 export interface ProfileActivity {
   hasUnquiescedWork(profileId: string): boolean;
+  busyCounts?(profileId: string): ProfileBusyCounts | undefined;
   requestCancellation?(profileId: string): void;
 }
 
 /**
  * The profile runtime's fence for a Duo re-enrolment commit. Inside one authority write transaction it proves that the profile
- * holds no run, write, lease, artifact, worker child or command, then runs body there to set the commit hold. Body publishes
+ * holds no run, write, lease, artifact, worker holding a run or command, then runs body there to set the commit hold. Body publishes
  * nothing: a machine operation published inside a profile transaction changes the registry that transaction's admission observed.
  */
 export interface ProfileIdleFence {
@@ -75,6 +76,7 @@ export interface ProfileRefusal {
   readonly state: "refused";
   readonly code: ErrorCatalogCode;
   readonly message: string;
+  readonly busyCounts?: ProfileBusyCounts | undefined;
   readonly operationId?: string;
 }
 
@@ -89,6 +91,7 @@ export interface ProfileCancelling {
   readonly state: "cancelling";
   readonly code: ErrorCatalogCode;
   readonly message: string;
+  readonly busyCounts?: ProfileBusyCounts | undefined;
   readonly operationId?: string;
 }
 
@@ -97,12 +100,13 @@ function refusal(code: ErrorCatalogCode, operationId?: string): ProfileRefusal {
   return { state: "refused", code, message: operatorFailureSentence(code), ...(operationId === undefined ? {} : { operationId }) };
 }
 
-function cancelling(operationId?: string): ProfileCancelling {
+function cancelling(operationId?: string, busyCounts?: ProfileBusyCounts): ProfileCancelling {
   return {
     state: "cancelling",
     code: "PROFILE_LOGOUT_BLOCKED",
     message: operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"),
     ...(operationId === undefined ? {} : { operationId }),
+    ...(busyCounts === undefined ? {} : { busyCounts }),
   };
 }
 
@@ -594,9 +598,10 @@ export function createProfileSession(input: {
     input.prepareLogoutContinuation?.(operation);
     const closure = quiescence(profileId);
     if (closure !== "idle") {
+      const busyCounts = closure === "busy" ? input.activity?.busyCounts?.(profileId) : undefined;
       if (closure === "busy") input.activity?.requestCancellation?.(profileId);
       if (operation.settlement === undefined) writeOperation({ ...operation, phase: closure === "busy" ? "cancelling" : "incomplete" });
-      return cancelling(operation.operationId);
+      return cancelling(operation.operationId, busyCounts);
     }
     if (input.prepareLogoutContinuation !== undefined) return cancelling(operation.operationId);
     return refusal("PROFILE_LOGOUT_BLOCKED", operation.operationId);
@@ -746,7 +751,14 @@ export function createProfileSession(input: {
     withProfileLock(machineRoot, () => {
       const operation = authorize();
       if (operation.commit !== undefined || commitHolds.has(operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
-      onboarding.beginTransition(operationId);
+      try { onboarding.beginTransition(operationId); }
+      catch (error) {
+        // Another request draining this draft is a wait; it carries the counts of work that started since that request's idle proof.
+        if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
+          throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: input.activity?.busyCounts?.(operation.profileId) });
+        }
+        throw error;
+      }
     });
     try { await onboarding.drain(operationId).catch(retainOnboardingBrowserFailure); }
     finally { onboarding.endTransition(operationId); }
@@ -926,15 +938,16 @@ export function createProfileSession(input: {
      * the draft committable; once an effect starts the profile stays closed until one reconciliation proves the outcome.
      */
     async commitDuoReenrol(token: string, operationId: string): Promise<ActiveProfileSession> {
-      const initial = requireReenrol(token, operationId);
+      const { session: initial, operation: draft } = requireReenrol(token, operationId), fence = input.idleFence;
       onboarding.assertBrowserAvailable(operationId);
-      if (reenrolState(initial.operation).step !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+      if (fence === undefined || reenrolState(draft).step !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+      // Keep the setup browser open on a busy refusal. The final fence rechecks after the awaited browser drain.
+      withProfileLock(machineRoot, () => fence.withIdleProfile(initial.profileId, () => undefined));
       onboarding.beginTransition(operationId);
       try { await onboarding.drain(operationId).catch(retainOnboardingBrowserFailure); }
       finally { onboarding.endTransition(operationId); }
       return withProfileLock(machineRoot, () => {
-        const { session, operation } = requireReenrol(token, operationId), profileId = session.profileId, fence = input.idleFence;
-        if (fence === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+        const { session, operation } = requireReenrol(token, operationId), profileId = session.profileId;
         const intent = prepareDuoReenrolCommit(operation);
         // The hold is set in the transaction that proved the profile idle; from then on every session and context of it refuses, and
         // the swap below runs synchronously, so nothing enters between the proof and the swap.
@@ -1148,7 +1161,7 @@ export function createProfileSession(input: {
       }
       return unproved;
     },
-    signIn(fields: { readonly email: string; readonly password: string; readonly at: string }, mountedToken?: string): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
+    signIn(fields: { readonly email: string; readonly password: string; readonly at: string }, mountedToken?: string, reportSwitchBusy = false): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
       const at = IsoInstantSchema.parse(fields.at);
       admission.assertWritable();
       admission.lifetime.assertRuntimeAvailable();
@@ -1156,9 +1169,16 @@ export function createProfileSession(input: {
         const identified = verifiers.identify(fields.email);
         if (identified === "unknown") return refusal("PROFILE_SIGN_IN_REFUSED");
         const mounted = mountedToken === undefined ? undefined : requireSession(mountedToken);
-        if (mounted !== undefined && ("state" in mounted || identified.profileId !== mounted.profileId)) return refusal("PROFILE_SIGN_IN_REFUSED");
+        if (mounted !== undefined && "state" in mounted) return refusal("PROFILE_SIGN_IN_REFUSED");
         const row = registry.read().profiles.find((entry) => entry.profileId === identified.profileId);
         if (row === undefined) return refusal("PROFILE_SIGN_IN_REFUSED");
+        if (mounted !== undefined && identified.profileId !== mounted.profileId) {
+          if (reportSwitchBusy && checkLoginPassword(row.profileId, fields.password, at)) {
+            const closure = input.sessionChange?.(mounted.profileId);
+            if (closure?.state === "refused" && closure.busyCounts !== undefined) return closure;
+          }
+          return refusal("PROFILE_SIGN_IN_REFUSED");
+        }
         if (row.registration.onboardingCompletion === undefined) return refusal("PROFILE_TRANSITION_BLOCKED");
         const pending = openLogout(row.profileId);
         if (row.lifecycle === "cancelling" || pending !== undefined) return cancelling(pending?.operationId);
@@ -1253,6 +1273,10 @@ export function createProfileSession(input: {
       admission.lifetime.assertRuntimeAvailable();
       withProfileLock(machineRoot, () => {
         const identified = verifiers.identify(fields.email);
+        if (identified !== "unknown" && identified.profileId !== expected.profileId && checkLoginPassword(identified.profileId, fields.password, at)) {
+          const busyCounts = input.activity?.busyCounts?.(expected.profileId);
+          if (busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
+        }
         if (identified === "unknown" || identified.profileId !== expected.profileId
           || !checkLoginPassword(expected.profileId, fields.password, at)) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
         const selected = registry.read();

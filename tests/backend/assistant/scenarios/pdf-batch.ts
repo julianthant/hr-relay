@@ -57,7 +57,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
       const reply = parts(observation), rows = reply.find(part => part.kind === "bullets");
       assert.deepEqual(rows?.items, scans.map(({ name }, index) => [{ kind: "value", value: name },
         { kind: "plain", text: ` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}` }]));
-      assert.match(JSON.stringify(reply), /Synthetic roster · People \(Reviewed\)/u);
+      assert.match(JSON.stringify(reply), /Synthetic roster · People/u);
       assert.match(JSON.stringify(reply), /Skip OnBase filing\./u);
       assert.match(JSON.stringify(reply), /Reply yes to start all 10 runs\./u);
       assert.equal(observation.proposalStarts, 0);

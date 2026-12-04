@@ -11,8 +11,7 @@ import {
   type ItemAttemptHistoryResponse,
   type ItemAttemptHistoryRun,
 } from "../../../models/dashboard/item-attempt-history.js";
-import { RunIdSchema } from "../../../rules/identity/ids.js";
-import { DateOnlySchema } from "../../../rules/identity/ids.js";
+import { DateOnlySchema, RunIdSchema, type WorkflowId } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { RunRecordService } from "../lifecycle/run-record-service.js";
@@ -20,7 +19,7 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { systemIdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
-import { defineLaneRead, type DashboardReadLanes, type DashboardReadOptions } from "../../storage/sqlite/dashboard-read-host.js";
+import { storedWorkflowView } from "./stored-run-read.js";
 
 const laneReaders = new WeakMap<AuthorityDatabase, RunRecordService>();
 
@@ -32,19 +31,6 @@ export function createRunReadLaneReader(database: AuthorityDatabase): RunRecordS
     laneReaders.set(database, reader);
   }
   return reader;
-}
-
-const attemptHistoryLaneRead = defineLaneRead(import.meta.url, "item-attempt-history", {
-  lane: "navigation", priority: "interactive",
-  args: z.strictObject({ runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
-  run({ history }, { runId, request }): ServedRunProjection<ItemAttemptHistoryResponse> {
-    return createItemAttemptHistoryQuery({ database: history, reader: createRunReadLaneReader(history) }).read(runId, request);
-  },
-});
-
-export async function readItemAttemptHistoryBody(lanes: DashboardReadLanes, runId: string,
-  request: ItemAttemptHistoryRequest, options: DashboardReadOptions): Promise<string> {
-  return (await lanes.read(attemptHistoryLaneRead, { runId: RunIdSchema.parse(runId), request }, options)).body;
 }
 
 type HistoryRun = Extract<ItemAttemptHistoryRun, { disposition: "live" }>;
@@ -134,8 +120,15 @@ function selectedAbsentOf(runId: string) {
 export function createItemAttemptHistoryQuery(input: {
   readonly database: AuthorityDatabase;
   readonly reader: Pick<RunRecordService, "read">;
+  readonly descriptors: { resolve(workflowId: string): unknown };
 }) {
-  const { database, reader } = input;
+  const { database, reader, descriptors } = input;
+  // A retired workflow's runs are served under the neutral ID; only the stored-run boundary sees the stored one.
+  const servedWorkflow = (workflowId: WorkflowId) => {
+    const view = storedWorkflowView(id => descriptors.resolve(id), workflowId);
+    return view.state === "registered" ? workflowId : view.workflowId;
+  };
+  const servedRun = <Entry extends { workflowId: WorkflowId }>(entry: Entry): Entry => ({ ...entry, workflowId: servedWorkflow(entry.workflowId) });
 
   const serve = (value: z.input<typeof ItemAttemptHistoryResponseSchema>, run?: RunRecord) =>
     serveRunProjection(ItemAttemptHistoryResponseSchema, value, run, id => database.authority.runs.get(id));
@@ -180,7 +173,7 @@ export function createItemAttemptHistoryQuery(input: {
       }
       if (existence.state === "deleted" && existence.tombstone.itemId === null) {
         return serve({
-          schemaVersion: 1, state: "unavailable", selected: selectedDeletedOf(existence.tombstone),
+          schemaVersion: 1, state: "unavailable", selected: servedRun(selectedDeletedOf(existence.tombstone)),
           reason: "item-identity-unknown",
         });
       }
@@ -190,7 +183,7 @@ export function createItemAttemptHistoryQuery(input: {
       if (itemId === null) {
         throw new Error(`attempt-history-item-identity-missing:${runId}`);
       }
-      if (cursor !== undefined && (cursor.workflowId !== workflowId || cursor.itemId !== itemId)) {
+      if (cursor !== undefined && cursor.itemId !== itemId) {
         return serve({
           schemaVersion: 1, state: "refused", selectedRunId: runId,
           reason: "cursor-item-mismatch",
@@ -262,7 +255,6 @@ export function createItemAttemptHistoryQuery(input: {
         ? cursorEncode({
           schemaVersion: 1,
           selectedRunId: runId,
-          workflowId,
           itemId,
           authorityGeneration,
           offset: nextOffset,
@@ -273,9 +265,9 @@ export function createItemAttemptHistoryQuery(input: {
       return serve({
         schemaVersion: 1,
         state: "available",
-        selected,
-        item: { workflowId, itemId },
-        page: { limit: request.limit, offset, totalEntries: entries.length, entries: pageEntries, nextCursor },
+        selected: servedRun(selected),
+        item: { workflowId: servedWorkflow(workflowId), itemId },
+        page: { limit: request.limit, offset, totalEntries: entries.length, entries: pageEntries.map(servedRun), nextCursor },
       }, existence.state === "present" ? existence.run : undefined);
     });
   }

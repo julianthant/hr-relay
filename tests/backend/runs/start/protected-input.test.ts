@@ -1,10 +1,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { admitProtectedInput } from "../../../../src/backend/runs/start/protected-input.js";
+import { admitProtectedInput, createCanaryEvidenceRedactor } from "../../../../src/backend/runs/start/protected-input.js";
 import { readProfileIdentity } from "../../../../src/models/config/secrets.js";
+import { RunInputStorageSchema } from "../../../../src/models/run/record.js";
 import { valueFreeProtectedData, valueFreeProtectedInput } from "../../../../src/models/write-safety/protected-input.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
+import { RUN_INPUT } from "../../../support/fixtures/phase1f-run-fixtures.js";
+
+it("drops Person Lookup canary employee IDs from evidence fields", () => {
+  const eid = "10000001";
+  const redact = createCanaryEvidenceRedactor(RunInputStorageSchema.parse({ ...RUN_INPUT, parsed: {
+    ...RUN_INPUT.parsed, value: { ...RUN_INPUT.parsed.value, emplId: eid },
+    protectedBindings: [{ kind: "test-data-local", inputPath: "emplId", name: "personLookupCanaryEid",
+      sourceId: "00000000-0000-4000-8000-000000000001" }],
+  } }));
+  const diagnostic = { key: "observation", state: "allowed", classification: "safe-diagnostic", transform: "allow" } as const;
+  assert.deepEqual(redact({ ...diagnostic, value: { result: `Found ${eid}` } }),
+    { key: "observation", state: "redacted", classification: "direct-identifier", transform: "drop" });
+  assert.deepEqual(redact({ ...diagnostic, value: "Lookup complete" }), { ...diagnostic, value: "Lookup complete" });
+});
 
 describe("admitted profile timekeeper input", () => {
   it("binds the full profile name without a stored timekeeper credential and keeps it out of public projections", () => {

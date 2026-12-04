@@ -141,10 +141,8 @@ async function skippedGateRerunSource(h: Harness) {
   assert.equal((await h.execute(queued)).state, "failed");
   const run = h.fresh(queued);
   const { runId } = run.envelope;
-  const rows = h.database.authority.timelineEvents.page({ runId });
-  const skip = rows.find(({ payload }) => payload.kind === "span" && payload.event.t === "span.ended"
-    && payload.event.kind === "task" && payload.event.spanPath.includes("/approval#")
-    && payload.event.outcome === "skipped" && payload.event.notRunReason === "condition-false");
+  const skip = h.database.authority.runStateFacts.list(runId).find(({ fact }) => fact.kind === "step-finished"
+    && fact.execution.includes("/approval#") && fact.outcome === "skipped" && fact.notRunReason === "condition-false");
   assert.ok(skip);
   assert.deepEqual(h.database.authority.gateResults.listByRun(runId), []);
   const source = { runId, expectedVersion: run.version, intent: "rerun" as const,
@@ -168,9 +166,9 @@ it("refuses a rerun when the conditional gate has neither a result nor a recorde
   const h = await harness(gateTransaction, [1]);
   const { source, skip } = await skippedGateRerunSource(h);
   const repositories = h.database.authority;
-  const timelineEvents = repositories.timelineEvents;
-  assert.throws(() => previewRerunWarnings({ ...repositories, timelineEvents: {
-    ...timelineEvents, page: request => timelineEvents.page(request).filter(row => row.eventId !== skip.eventId),
+  const { runStateFacts } = repositories;
+  assert.throws(() => previewRerunWarnings({ ...repositories, runStateFacts: {
+    ...runStateFacts, list: runId => runStateFacts.list(runId).filter(row => row.cursor !== skip.cursor),
   } }, h.descriptor, source), error => error instanceof RerunRefusedError && error.code === "invalid-value");
 });
 

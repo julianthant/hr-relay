@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it,vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
-import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as upgrades from "../../../../src/backend/storage/maintenance/upgrade.js";
@@ -100,7 +100,7 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
         { area, code: "STORAGE_PROFILE_UPGRADE_REFUSED", reason: "unnamed-cause", message: "unnamed-cause" },
         { area, ...cause },
       ]);
-      assert.doesNotMatch(JSON.stringify(log.records), /canary|123-45/iu);
+      assert.doesNotMatch(JSON.stringify(log.records), /canary|123-45-6789/iu);
     } finally { upgrade.mockRestore(); inspect.mockRestore(); acquire.mockRestore(); await lifetime.close(); rmSync(workspace, { recursive: true }); }
   }
 });

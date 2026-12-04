@@ -5,7 +5,7 @@ import { afterEach, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
-import { WorkbookLibraryEntrySchema, WorkbookLibraryVersionViewSchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
@@ -23,16 +23,12 @@ const onboardingFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: onboar
 const libraryEntry = (libraryId: string, name: string, worksheets: readonly string[], pinned = false) => WorkbookLibraryEntrySchema.parse({ libraryId, name, version: 2, updatedAt: "2026-11-01T00:00:00Z", rowCount: 1,
   worksheets: worksheets.map(id => ({ id, name: id })), metadata: { typeId: "any", sharePoint: null },
   type: { id: "any", name: "Any", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: libraryId },
-  state: { libraryId, revision: 1, selectedVersionId: "v", removed: false, pinned, tags: [], origin: { kind: "local" },
-    versions: [{ id: "v", name: "v6", snapshotId: "s", version: 2, savedAt: "2026-11-01T00:00:00Z", source: "operator" }, { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" }] } });
-const oldView = (libraryId: string, sheets: readonly string[]) => WorkbookLibraryVersionViewSchema.parse({ libraryId, version: { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" },
-  workbook: { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: sheets.map(id => ({ id, name: id, width: 1, hidden: [],
-    columnBindings: [{ id: "c", sourceColumn: 0, sourceHeader: "EID", fieldId: "eid", basis: "manual" }], rows: [{ id: "header", cells: [{ value: "EID" }] }] })) } });
-const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, versionId: "v", origin: { kind: "local" as const }, removed: false,
+  state: { libraryId, revision: 1, removed: false, pinned, tags: [], origin: { kind: "local" } } });
+const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, version: 2, origin: { kind: "local" as const }, removed: false,
   sheets: Object.entries(sheets).map(([id, fields]) => ({ id, name: id, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: "manual" as const })) })) });
 function reads(entries: readonly ReturnType<typeof libraryEntry>[], sources: ReturnType<typeof source>[], workflows: Parameters<typeof projectWorkbookCompatibility>[0] = []) {
   const compatibility = projectWorkbookCompatibility(workflows, sources);
-  return { workbookList: async () => [], workbookCatalog: async () => entries, workbookCompatibility: async () => compatibility, workbookTypes: async () => [], workbookLibraryVersion: async (libraryId: string, versionId: string) => { assert.equal(versionId, "old"); return oldView(libraryId, libraryId === "roster" ? ["Earlier"] : ["Sheet1"]); } };
+  return { workbookList: async () => [], workbookCatalog: async () => entries, workbookCompatibility: async () => compatibility, workbookTypes: async () => [] };
 }
 const roster = libraryEntry("roster", "Contact roster", ["First", "Second"], true);
 const tracker = libraryEntry("tracker", "I-9 tracker", ["Sheet1"]);
@@ -55,7 +51,7 @@ async function add(region: string, name: string) {
 }
 async function start(dialog: Awaited<ReturnType<typeof h.openDialog>>) { await dialog.type(h.TYPED); await dialog.press("Next"); await dialog.press("Start run"); }
 
-it("offers the library spreadsheets that fit in the picker and leaves out one without the key column; a picked row shows its version and update date", async () => {
+it("offers the library spreadsheets that fit in the picker and leaves out one without the key column; a picked row shows its name and no version", async () => {
   await h.openDialog(h.stubClient({ ...served }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
   await h.settle();
   assert.match(text(), /References/u);
@@ -68,8 +64,7 @@ it("offers the library spreadsheets that fit in the picker and leaves out one wi
   assert.equal(text().includes("Notes"), false);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await add("References", "I-9 tracker");
-  assert.match(text(), /I-9 tracker/u); assert.match(text(), /v6 · [A-Z][a-z]{2} \d/u);
-  assert.equal(text().includes("Sheet1 · v6"), false, "the worksheet list lives in the picker, not the row");
+  assert.match(text(), /I-9 tracker/u); assert.equal(/\bv[56]\b/u.test(text()), false, "the row names no version");
 });
 
 it("picks and removes a row in place; the optional check starts with no pick and sends each pick with its declaration", async () => {
@@ -83,7 +78,7 @@ it("picks and removes a row in place; the optional check starts with no pick and
   await click("Remove I-9 tracker");
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Remove I-9 tracker"), false);
   await dialog.press("Next"); await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "v", sheetId: "Second", expectedVersion: 2 }]);
+  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", sheetId: "Second", expectedVersion: 2 }]);
 });
 
 it("plans again without a check removed after its expired plan was rebuilt", async () => {
@@ -92,7 +87,7 @@ it("plans again without a check removed after its expired plan was rebuilt", asy
     submitStartPlan: async input => {
       const request = StartPlanRequestSchema.parse(input); planned.push(request);
       const plan = h.planResponse(`5a000000-0000-4000-8000-00000000000${String(planned.length)}`);
-      const references = (request.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion, versionId: chosen.versionId, versionName: "v6",
+      const references = (request.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion,
         worksheets: [{ sheetId: chosen.sheetId, name: chosen.sheetId }], type: roster.type }));
       return StartPlanWireSchema.parse({ ...plan, planned: plan.planned.map(entry => references.length === 0 ? entry : { ...entry, workbookReferences: references }) });
     },
@@ -109,20 +104,6 @@ it("plans again without a check removed after its expired plan was rebuilt", asy
   assert.equal(planned.length, 3, "Start planned again");
   assert.equal(planned[1].workbookReferences?.length, 1);
   assert.equal(planned[2].workbookReferences, undefined);
-});
-
-it("offers the version select on a picked row and sends the named version's worksheet", async () => {
-  let planned: StartPlanRequest | undefined;
-  const dialog = await h.openDialog(h.stubClient({ ...served, submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),
-    { workflows: [lookup], panelWorkflowId: lookup.workflowId });
-  await h.settle(); await add("References", "Contact roster");
-  const trigger = h.buttons().find(button => h.buttonName(button) === "Contact roster version"); assert.ok(trigger);
-  await act(async () => { trigger.click(); });
-  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("v5")); assert.ok(option);
-  await act(async () => { option.click(); }); await h.settle(); await h.settle();
-  assert.match(text(), /Earlier/u);
-  await dialog.type(h.TYPED); await dialog.press("Next"); await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "old", sheetId: "Earlier", expectedVersion: 2 }]);
 });
 
 it("picks several worksheets of one spreadsheet as separate references", async () => {
@@ -190,12 +171,11 @@ it("gives each workflow in the list one title with its full name", async () => {
   assert.ok(entry.querySelector("[title]") === null);
 });
 
-it("keeps a workflow that cannot read several reference worksheets on a single pick", async () => {
+it("offers only the worksheet that maps the required reference fields", async () => {
   await h.openDialog(h.stubClient({ ...rosterLookupReads() }), { workflows: [rosterLookup], panelWorkflowId: rosterLookup.workflowId });
   await h.settle(); await add("References", "Contact roster");
-  await click("Contact roster worksheet, First");
-  assert.equal(worksheetItems("menuitemcheckbox").length, 0);
-  assert.equal(worksheetItems("menuitemradio").length, 1);
+  await click("Contact roster worksheets, First");
+  assert.deepEqual(worksheetItems("menuitemcheckbox").map(option => [option.textContent, option.getAttribute("aria-checked")]), [["First", "true"]]);
 });
 
 it("draws the Add spreadsheet menu as the mock does: Pinned first, the mock's empty text, search finds the rest", async () => {
@@ -271,8 +251,8 @@ it("sends the lookup roster and the extra check picks the two old fields sent, f
   assert.ok(h.buttons().some(button => h.buttonName(button) === "Remove I-9 tracker"));
   await dialog.press("Next"); await dialog.press("Start run");
   assert.deepEqual(planned?.workbookReferences, [
-    { entry: 1, libraryId: "roster", versionId: "v", sheetId: "First", expectedVersion: 2 },
-    { typeId: "reference-check", entry: 1, libraryId: "tracker", versionId: "v", sheetId: "Sheet1", expectedVersion: 2 },
+    { entry: 1, libraryId: "roster", sheetId: "First", expectedVersion: 2 },
+    { typeId: "reference-check", entry: 1, libraryId: "tracker", sheetId: "Sheet1", expectedVersion: 2 },
   ]);
 });
 
@@ -311,8 +291,10 @@ it("says None added in the References card until a spreadsheet is picked, and ag
   await h.settle();
   const card = () => document.body.querySelector('[role="region"][aria-label="References"]')?.textContent ?? "";
   assert.match(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await add("References", "Contact roster");
   assert.doesNotMatch(card(), /None added/u);
+  assert.doesNotMatch(card(), /Needs Employee ID/u);
   await click("Remove Contact roster");
   assert.match(card(), /None added/u);
 });

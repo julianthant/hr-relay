@@ -156,7 +156,7 @@ it("admits every registered run read through its declared response producer", ()
     ["", ["readRunDetailBody"]],
     ["/attempt-history", ["readRunAttemptHistoryBody"]],
     ["/log-search", ["readRunLogSearchBody"]],
-    ["/:section", ["readRunSectionBody"]],
+    ["/:section", ["deps.explainReleaseLookup", "readRunSectionBody"]],
     ["/api/v1/search", ["deps.search.search", "deps.searchPage"]],
     ["/api/v1/dashboard", ["deps.queue.day"]],
     ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
@@ -289,19 +289,19 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
     statesSwept.add(record.lifecycle.state);
     // BOTH compositions: the trust seam is optional, so a section it gates is
     // reachable only if some real composition supplies it — and one does.
-    for (const section of availableSections(row, record)) reachable.add(section);
-    for (const section of availableSections(row, record, trust)) reachable.add(section);
+    for (const section of availableSections(true, record)) reachable.add(section);
+    for (const section of availableSections(true, record, trust)) reachable.add(section);
   }
 
   const record = runRecordOf({ seed: 1 });
   const ocr = runRecordOf({ seed: 1, workflow: "ocr" });
-  for (const section of availableSections(row, ocr, trust, undefined, true)) reachable.add(section);
-  const reference = bindRunWorkbookReference({ typeId: "roster", keys: [], fields: [] }, {
+  for (const section of availableSections(true, ocr, trust, undefined, true)) reachable.add(section);
+  const reference = bindRunWorkbookReference({ typeId: "roster", libraryId: "roster-workbook", sheetId: "roster-sheet", expectedVersion: 1, keys: [], fields: [] }, {
     libraryId: "roster-workbook", version: 1, worksheets: [{ sheetId: "roster-sheet", name: "Roster" }],
     type: { id: "roster", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null }, rows: [],
   });
   const withWorkbook = RunRecordSchema.parse({ ...record, input: { ...record.input, workbookReferences: [reference] } });
-  for (const section of availableSections(row, withWorkbook, trust)) reachable.add(section);
+  for (const section of availableSections(true, withWorkbook, trust)) reachable.add(section);
 
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open({ path: profile.path,

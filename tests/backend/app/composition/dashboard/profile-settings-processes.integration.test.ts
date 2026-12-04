@@ -6,9 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { afterEach, it, vi } from "vitest";
 import { createProfileSettingsProcesses } from "../../../../../src/backend/app/composition/dashboard/profile-settings-processes.js";
-import { composeSelectedProfileStorage } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
-import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import { commitFixtureHealthObservation } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
@@ -39,14 +39,11 @@ it("leaves a Settings worker commit in the WAL while the dashboard read host own
   await lanes.ready;
   assert.equal(database.autoCheckpointPages(), 0);
 
-  const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock: systemClock });
-  database.withAuthorityTransaction(() => {
-    for (let index = 0; index < 32; index++) {
-      notes.emitNote({ workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" },
-        level: "step", message: "w".repeat(192 * 1024) });
-    }
-  });
-  assert.ok(statSync(`${profile.path}-wal`).size > 32 + 1_000 * (4096 + 24), "the WAL exceeds SQLite's default checkpoint threshold");
+  const wal = `${profile.path}-wal`, autoCheckpointBytes = 32 + 1_000 * (4096 + 24);
+  for (let index = 0; index < 1_200 && statSync(wal).size <= autoCheckpointBytes; index++) {
+    commitFixtureHealthObservation(database, systemClock.now().toISOString());
+  }
+  assert.ok(statSync(wal).size > autoCheckpointBytes, "the WAL exceeds SQLite's default checkpoint threshold");
 
   const settings = createProfileSettingsProcesses(profile.admission, profile.lifetime, profileEpoch, hostFacts, assertCurrent);
   cleanups.push(() => settings.closeCommands());

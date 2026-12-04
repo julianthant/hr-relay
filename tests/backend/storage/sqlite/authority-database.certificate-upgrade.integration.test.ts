@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/storage-compose.js";
+import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { upgradeEvidenceSchemas } from "../../../../src/backend/storage/maintenance/evidence-schema-upgrade.js";
@@ -23,7 +23,7 @@ import { assertAssistantHistoryRetirable } from "../../../../src/backend/storage
 import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { AuthorityEvidenceSchemaUpgradeRecordSchema } from "../../../../src/models/config/authority.js";
-import { RunWorkbookReferenceSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { evidenceSchemaSourceDigest } from "../../../../src/models/storage/evidence-schema-admission.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";

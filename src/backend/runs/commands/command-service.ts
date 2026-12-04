@@ -6,7 +6,6 @@ import {
   AssistantModelPreferenceCommandRequestSchema,
   BulkRunCommandRequestSchema,
   BulkRunCommandResponseSchema,
-  CommandRequestSchema,
   CommandResultSchema,
   needsWorkerCapacity,
   type BulkRunCommandOutcome,
@@ -16,6 +15,7 @@ import {
   type CommandResult,
   type RunWorkerStartupFailure,
 } from "../../../rules/commands/commands.js";
+import { parseCommand, safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { CommandKernel } from "./command-kernel.js";
 import type { RunQueueProjection } from "../projections/run-queue-projection.js";
 import { errorText } from "../lifecycle/support.js";
@@ -27,6 +27,7 @@ export interface DashboardCommandServiceDeps {
   readonly kernel: CommandKernel;
   readonly executeOrdinarySettings?: (command: Extract<CommandRequest, { family: "settings"; type: "apply-settings" }>) => Promise<CommandResult>;
   readonly projection: Pick<RunQueueProjection, "ingestAuthority" | "refreshRun">;
+  readonly reportProjectionFailure?: (error: unknown) => void;
   readonly startWorkerCapacity?: RunWorkerCapacity;
   readonly quitAccepted?: () => void;
   readonly commandNotices?: Pick<NotificationInbox, "record">;
@@ -109,6 +110,14 @@ const CAPACITY_AFTER_COMMIT = {
   "notification-clear": "none",
 } as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
 
+function publishProjection(update: () => void, reportFailure: DashboardCommandServiceDeps["reportProjectionFailure"]): void {
+  try { update(); }
+  catch (error) {
+    if (reportFailure === undefined) throw error;
+    reportFailure(error);
+  }
+}
+
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
   function executeOne(input: unknown, parentCommandId?: string): CommandResult {
     const result = deps.kernel.execute(input, parentCommandId);
@@ -116,37 +125,37 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
     return result;
   }
   function publish(input: unknown, result: CommandResult): void {
-      if (result.state !== "applied") return;
-      // The kernel already validated the request exhaustively; this re-parse
-      // only recovers the typed view the emission step dispatches on.
-      const request = CommandRequestSchema.parse(input);
-      if (CAPACITY_AFTER_COMMIT[request.type] === "publish") {
-        const capacity = deps.startWorkerCapacity;
-        if (capacity !== undefined) capacity.detach(Promise.resolve().then(async () => {
-          await Promise.all(capacity.queuedWorkflows(result, request.type === "cancel" || request.type === "stop-worker").map((workflow, index) =>
-            inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
-        }));
-      }
-      if (request.family === "application") {
-        for (const target of request.payload.targets) deps.projection.refreshRun(target.runId);
-        return;
-      }
+    if (result.state !== "applied") return;
+    // Queue publication starts after the kernel settles the command.
+    const request = parseCommand(input);
+    if (CAPACITY_AFTER_COMMIT[request.type] === "publish") {
+      const capacity = deps.startWorkerCapacity;
+      if (capacity !== undefined) capacity.detach(Promise.resolve().then(async () => {
+        await Promise.all(capacity.queuedWorkflows(result, request.type === "cancel" || request.type === "stop-worker").map((workflow, index) =>
+          inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
+      }));
+    }
+    const project = (update: () => void) => publishProjection(update, deps.reportProjectionFailure);
+    if (request.family === "application") {
+      for (const { runId } of request.payload.targets) project(() => deps.projection.refreshRun(runId));
+      return;
+    }
 
-      if (request.family === "start" || (request.family === "intake" && request.type === "enqueue-intake-manifest")
-        || (request.family === "run" && request.type === "retry")) {
-        deps.projection.ingestAuthority();
-        return;
-      }
+    if (request.family === "start" || (request.family === "intake" && request.type === "enqueue-intake-manifest")
+      || (request.family === "run" && request.type === "retry")) {
+      project(() => deps.projection.ingestAuthority());
+      return;
+    }
 
-      if (request.family === "gate" || request.family === "run" && request.type === "resolve-workbook-reference-row") {
-        deps.projection.ingestAuthority();
-        return;
-      }
-      if (request.family === "ocr-review") deps.projection.refreshRun(request.target.runId);
+    if (request.family === "gate" || request.family === "run" && request.type === "resolve-workbook-reference-row") {
+      project(() => deps.projection.ingestAuthority());
+      return;
+    }
+    if (request.family === "ocr-review") project(() => deps.projection.refreshRun(request.target.runId));
 
-      if (request.family === "run" && SPANLESS_RUN_TYPES.has(request.type)) {
-        deps.projection.refreshRun(request.target.runId);
-      }
+    if (request.family === "run" && SPANLESS_RUN_TYPES.has(request.type)) {
+      project(() => deps.projection.refreshRun(request.target.runId));
+    }
   }
 
   // Choose sync or async execution by envelope family; malformed input still reaches kernel validation.
@@ -193,7 +202,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       publish(input, result);
       return result;
     }
-    const parsed = CommandRequestSchema.safeParse(input);
+    const parsed = safeParseCommand(input);
     if (parsed.success && parsed.data.family === "application") {
       const result = executeOne(input);
       if (result.state === "applied" && parsed.data.type === "pause-all-and-quit") deps.quitAccepted?.();
@@ -259,7 +268,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
         let result: CommandResult;
         try {
           result = executeOne(child, request.bulkCommandId);
-          const typed = CommandRequestSchema.parse(child);
+          const typed = parseCommand(child);
           if (deps.startWorkerCapacity !== undefined && (result.state === "applied" || result.state === "already-applied") && needsWorkerCapacity(typed)) {
             const workflow = deps.startWorkerCapacity.workflowOf(typed);
             if (workflow !== undefined) {
@@ -268,7 +277,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
             }
           }
         } catch (error) {
-          // Report an untyped throw per run and continue the remaining targets; it is not a target refusal.
+          // A thrown child stops the batch with an indeterminate outcome.
           results.push({ outcome: "errored", runId: target.runId, commandId, detail: errorText(error) });
           break;
         }

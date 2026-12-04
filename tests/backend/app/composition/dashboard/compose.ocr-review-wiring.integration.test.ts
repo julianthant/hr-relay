@@ -5,7 +5,7 @@ import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createCommandKernel, type CommandKernelDependencies } from "../../../../../src/backend/runs/commands/command-kernel.js";
 import { readOcrReviewAuthority, requireCurrentOcrSnapshot } from "../../../../../src/backend/runs/lifecycle/ocr-review-authority.js";
@@ -30,7 +30,7 @@ it("allows current OCR edits and approval through the dashboard while refusing p
   const profile = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
@@ -65,7 +65,7 @@ it("allows current OCR edits and approval through the dashboard while refusing p
     assert.equal(kernel.execute(f.command("discard-ocr-record", 2)).state, "rejected");
     assert.deepEqual(requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, consent.payload.result.value, f.resolve), approved);
   } finally {
-    try { if (dashboard === undefined) await runtime.close(); else await dashboard.stop(); }
+    try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
     finally { await profile.close(); }
   }
 });

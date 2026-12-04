@@ -44,14 +44,21 @@ describe("verified native online backups", () => {
     const source = {
       getMeta: () => database.getMeta(),
       getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
-      onlineBackupTo: async (destinationPath: string) => {
+      onlineBackupTo: (destinationPath: string) => {
         copies += 1;
-        const pages = await database.onlineBackupTo(destinationPath);
-        if (copies === 1) database.authority.notifications.create(NOTIFICATION);
-        return pages;
+        return database.onlineBackupTo(destinationPath);
       },
     };
-    const service = new AuthorityBackupService(admissionFor(directory), source, { directory }, CLOCK);
+    let advanced = false;
+    const clock = { ...CLOCK, now: () => {
+      // The manifest clock is read after the paired snapshot has been verified.
+      if (copies === 1 && !advanced) {
+        advanced = true;
+        database.authority.notifications.create(NOTIFICATION);
+      }
+      return CLOCK.now();
+    } };
+    const service = new AuthorityBackupService(admissionFor(directory), source, { directory }, clock);
     const first = service.request({ trigger: "interval", requiredGeneration: 1 });
     const second = service.request({ trigger: "schema-migration", requiredGeneration: 1 });
     assert.equal(first, second);

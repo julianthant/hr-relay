@@ -9,9 +9,9 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 const forbidden = (): never => { throw new Error("Unexpected live workbook or write access"); };
-const repository: WorkbookLibraryRepository = { lastUsed: forbidden, rememberLastUsed: forbidden, create: forbidden, read: forbidden, revision: forbidden, list: forbidden, listWithType: forbidden, save: forbidden,
-  history: forbidden, creation: forbidden, versions: forbidden, types: forbidden, putType: forbidden, metadata: forbidden,
-  enqueue: forbidden, drain: forbidden, operation: forbidden, journal: forbidden, hasQueuedOperation: forbidden, snapshot: forbidden, runOperations: forbidden, catalog: forbidden, libraryState: forbidden, recordSync: forbidden, libraryVersion: forbidden,
+const repository: WorkbookLibraryRepository = { lastUsed: forbidden, rememberLastUsed: forbidden, create: forbidden, read: forbidden, list: forbidden, listWithType: forbidden, save: forbidden,
+  creation: forbidden, types: forbidden, putType: forbidden, metadata: forbidden,
+  enqueue: forbidden, drain: forbidden, operation: forbidden, journal: forbidden, hasQueuedOperation: forbidden, runOperations: forbidden, catalog: forbidden, libraryState: forbidden, recordSync: forbidden,
   libraryActionRecord: forbidden, libraryAction: forbidden, atomically: forbidden };
 const runId = "00000000-0000-4000-8000-000000000001";
 const clock = manualClock(new Date("2026-11-01T00:00:00.000Z"));
@@ -20,7 +20,7 @@ const request = { capability: "workbooks.library" as const,
   payload: { schemaHash: deriveSchemaHash(ReadWorkbookReference.input, "output"), value: command } };
 const options = { signal: new AbortController().signal, deadlineMonotonicMs: Infinity, requestId: "fixture" };
 
-it("workbooks/read-reference — reads through the captured-run port without giving the caller a library or version selector", async () => {
+it("reads through the captured-run port without giving the caller a library or version selector", async () => {
   const calls: unknown[] = [];
   const adapter = createWorkbookLibraryAdapter({ repository, clock, runId, references: { runId, write: forbidden,
     read: input => { calls.push(input); const reference = ReadI9CheckRequests.example.reference; return ReadWorkbookReference.output.parse({
@@ -32,7 +32,7 @@ it("workbooks/read-reference — reads through the captured-run port without giv
   const result = ReadWorkbookReference.output.parse(response.response.value.value);
   assert.equal(result.state, "read");
   if (result.state !== "read") assert.fail("Captured version read refused");
-  assert.equal(result.reference.snapshot.versionId, "selected-version");
+  assert.equal(result.reference.snapshot.version, 1);
   assert.deepEqual(calls, [command]);
   for (const extra of [{ libraryId: "foreign" }, { versionId: "live-version" }, { fields: ["eid"] }]) {
     assert.equal(ReadWorkbookReference.input.safeParse({ ...command, ...extra }).success, false);

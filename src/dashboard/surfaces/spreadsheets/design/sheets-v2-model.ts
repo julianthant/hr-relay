@@ -10,7 +10,6 @@ import { setSpreadsheetColumnField, spreadsheetHeaderRow } from '../spreadsheet-
 import { formatDayTime } from '../../../lib/date-format.js';
 
 export interface Field { readonly key: string; readonly label: string }
-export interface VersionEntry { readonly id: string; readonly n: number; readonly at: string; readonly name: string; readonly inUse: boolean }
 /** One library entry as the list and detail pages show it. */
 export interface Sheet {
   readonly id: string; readonly name: string; readonly sharePoint: string | null;
@@ -18,7 +17,7 @@ export interface Sheet {
   readonly workflow?: string; readonly run?: { readonly id: string; readonly day: string };
   /** Served on SharePoint-linked entries only. */
   readonly sync?: WorkbookLibrarySyncStatus;
-  readonly updatedAt: string; readonly version: number; readonly currentVersionId: string; readonly versionName: string; readonly versions: readonly VersionEntry[];
+  readonly updatedAt: string; readonly version: number;
 }
 /** A picked file before it joins the library; `id` is unique to one pick for the session, and `document` is absent while the file is read. */
 export interface ImportDraft { readonly id: string; readonly name: string; readonly tags: readonly string[]; readonly document?: EditableWorkbook; readonly adding?: boolean }
@@ -55,18 +54,12 @@ export interface Dataset { readonly headers: readonly string[]; readonly rows: r
 /** "2026-11-08T14:32:00Z" → "Nov 8, 2:32 PM" in the operator's time zone. */
 export const stamp = (iso: string): string => formatDayTime(iso);
 
-export const sheetOf = (entry: WorkbookLibraryEntry): Sheet => {
-  const versions = entry.state.versions.map(version => ({ id: version.id, n: version.version, at: version.savedAt, name: version.name,
-    inUse: version.id === entry.state.selectedVersionId || (entry.heldVersionIds?.includes(version.id) ?? false),
-  })).toSorted((a, b) => b.n - a.n);
-  return {
+export const sheetOf = (entry: WorkbookLibraryEntry): Sheet => ({
   id: entry.libraryId, name: entry.name, sharePoint: entry.metadata.sharePoint?.url ?? null, pinned: entry.state.pinned, tags: entry.state.tags,
   workflow: entry.state.origin.kind === 'workflow' ? entry.state.origin.workflowLabel : undefined,
   run: entry.state.origin.kind === 'workflow' ? { id: entry.state.origin.runId, day: entry.state.origin.partitionDay } : undefined,
-  sync: entry.sync, updatedAt: entry.updatedAt, version: entry.state.versions.find(version => version.id === entry.state.selectedVersionId)?.version ?? entry.version, currentVersionId: entry.state.selectedVersionId,
-    versions, versionName: versions.find(version => version.id === entry.state.selectedVersionId)?.name ?? '',
-  };
-};
+  sync: entry.sync, updatedAt: entry.updatedAt, version: entry.version,
+});
 
 const SYNC_WHY = ['WORKBOOK_SYNC_FAILED', 'WORKBOOK_SYNC_NOT_APPLIED', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED'] as const;
 /** The plain sentence for why the last sync failed, or undefined when it did not fail; a code outside the sync set gets the generic sync sentence. */
@@ -96,32 +89,57 @@ export const fieldsOf = (compatibility: WorkbookCompatibility): readonly Field[]
   [...new Set(compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields))].map(key => ({ key, label: spreadsheetField(key).label }));
 
 /** Header labels are unique and never blank, so a label picks exactly one column. */
-export function datasetOf(sheet: EditableSheet): Dataset {
-  const header = spreadsheetHeaderRow(sheet), used = new Set<string>();
-  const headers = Array.from({ length: sheet.width }, (_, column) => {
-    const text = cellText(sheet.rows[header - 1].cells[column]).trim() || `Column ${columnName(column)}`;
-    let label = text, count = 1;
-    while (used.has(label)) label = `${text} (${++count})`;
+function headersOf(sheet: EditableSheet, header: number): readonly string[] {
+  const cells = sheet.rows[header - 1].cells;
+  const used = new Set<string>(), lastSuffix = new Map<string, number>();
+  return Array.from({ length: sheet.width }, (_, column) => {
+    const text = cellText(cells[column]).trim() || `Column ${columnName(column)}`;
+    let label = text;
+    if (used.has(label)) {
+      let count = lastSuffix.get(text) ?? 1;
+      do { label = `${text} (${++count})`; } while (used.has(label));
+      lastSuffix.set(text, count);
+    }
     used.add(label);
     return label;
   });
+}
+
+export function datasetOf(sheet: EditableSheet): Dataset {
+  const header = spreadsheetHeaderRow(sheet), headers = headersOf(sheet, header);
   return { headers, rows: sheet.rows.slice(header).map(row => headers.map((_, column): Cell => {
     const cell = row.cells[column], value = cell?.value;
     return { text: cell ? cellText(cell) : '', fill: cell?.background, align: typeof value === 'number' ? 'right' : undefined };
   })) };
 }
 export const mappingOf = (sheet: EditableSheet, fields: readonly Field[]): Mapping => {
-  const { headers } = datasetOf(sheet);
+  const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
   return Object.fromEntries(fields.map(field => { const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field.key) ?? -1; return [field.key, column < 0 ? null : headers[column]]; }));
 };
 /** A field lives in one column: choosing a column moves the field there. */
 export function withMapping(sheet: EditableSheet, patch: Readonly<Record<string, string | null>>): EditableSheet {
-  const { headers } = datasetOf(sheet);
+  const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
   return Object.entries(patch).reduce((current, [fieldId, header]) => {
     const cleared = current.columnBindings?.flatMap((binding, column) => binding.fieldId === fieldId ? [column] : []).reduce((next, column) => setSpreadsheetColumnField(next, column, null), current) ?? current;
     return header === null ? cleared : setSpreadsheetColumnField(cleared, headers.indexOf(header), fieldId);
   }, sheet);
 }
-export const samplesOf = (dataset: Dataset, header: string): string => { const column = dataset.headers.indexOf(header); return column < 0 ? '' : dataset.rows.map(row => row[column].text).filter(Boolean).slice(0, 2).join(', '); };
+export function samplesOf(dataset: Dataset, column: number): string {
+  const samples: string[] = [];
+  for (const row of dataset.rows) {
+    if (row[column].text) samples.push(row[column].text);
+    if (samples.length === 2) break;
+  }
+  return samples.join(', ');
+}
 /** How many of the fields have a column. */
 export const matchedCount = (fields: readonly Field[], mapping: Mapping): number => fields.filter(field => mapping[field.key]).length;
+
+export const PREVIEW_ROW_HEIGHT = 28;
+export const PREVIEW_GUTTER_WIDTH = 60;
+
+export function previewWindow(length: number, offset: number, viewport: number, size: number) {
+  const start = Math.min(length, Math.max(0, Math.floor(offset / size) - 2));
+  const end = Math.min(length, start + Math.ceil(viewport / size) + 5);
+  return { start, end, before: start * size, after: (length - end) * size };
+}

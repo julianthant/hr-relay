@@ -12,6 +12,10 @@ const fixture = __FIXTURE__;
 const storedRows = sessionStorage.getItem('contact-fixture-persisted');
 const state = { rows: storedRows === null ? structuredClone(fixture.page.rows) : JSON.parse(storedRows), paged: true, saves: Number(sessionStorage.getItem('contact-fixture-saves') ?? 0), actions: [], searches: [], modalIndex: null };
 const editor = document.getElementById('editor');
+const otherPhonePage = document.createElement('div');
+otherPhonePage.hidden = true;
+otherPhonePage.id = 'EMERGENCY_CONTACT2';
+editor.after(otherPhonePage);
 const address = document.getElementById('address');
 const labels = { address1: 'Address 1', address2: 'Address 2', city: 'City', state: 'State', postalCode: 'Postal' };
 const addressIds = { address1: 'ADDRESS1', address2: 'ADDRESS2', city: 'CITY', state: 'STATE', postalCode: 'POSTAL' };
@@ -27,6 +31,11 @@ function render() {
   editor.append(element('span', { id: 'PERSON_NPC_VW_EMPLID' }, fixture.page.displayedEid));
   editor.append(element('span', { id: 'PERSON_NAME_NAME' }, fixture.page.displayedName));
   const grid = element('div', { id: '$ICField2$scrolli$0' });
+  if (fixture.otherPhones) {
+    const otherPhones = element('a', { href: '#EMERGENCY_CONTACT2' }, 'Other Phone Numbers');
+    otherPhones.onclick = event => { event.preventDefault(); openOtherPhones(); };
+    editor.append(otherPhones);
+  }
   const header = element('div', { class: 'PSLEVEL1SCROLLAREAHEADER' });
   header.append(element('span', { class: 'PSGRIDCOUNTER' }, `1 of ${fixture.totalRows ?? state.rows.length}`));
   const disabled = state.rows.length === 1 || fixture.disabledViewAll;
@@ -96,6 +105,51 @@ function render() {
     form.submit();
   };
   editor.append(add, save);
+}
+function openOtherPhones() {
+  state.actions.push('other-phone-numbers');
+  editor.hidden = true;
+  otherPhonePage.hidden = false;
+  otherPhonePage.replaceChildren(
+    element('span', { id: 'PERSON_NPC_VW_EMPLID' }, fixture.otherPhoneEid ?? fixture.page.displayedEid),
+    element('span', { id: 'PERSON_NAME_NAME' }, fixture.page.displayedName),
+  );
+  const contacts = state.paged ? state.rows.slice(0, 1) : state.rows;
+  for (const row of contacts) {
+    if (!row.name) continue;
+    const group = element('div', { id: `EMERGENCY_CONTACT2_CONTACT$${row.rowIndex}` });
+    group.append(element('span', { id: `EMERGENCY_CNTCT_CONTACT_NAME$${row.rowIndex}` }, row.name));
+    group.append(element('span', { id: `EMERGENCY_CNTCT_RELATIONSHIP$${row.rowIndex}` }, row.relationship));
+    const phones = fixture.otherPhones[row.rowIndex];
+    group.append(element('span', { class: 'PSGRIDCOUNTER' }, phones.length === 0 ? '0 of 0' : `1-${phones.length} of ${phones.length}`));
+    const renderPhones = (rows) => {
+      for (const { type, number, extension } of rows) {
+        const phoneRow = element('div', { id: `EMERGENCY_PHONE_ROW$${row.rowIndex}$${group.children.length}` });
+        const select = element('select', { name: 'Phone Type' });
+        select.append(element('option', { value: 'code' }, type));
+        const phone = element('input', { name: 'Phone', value: number });
+        const ext = element('input', { name: 'Extension', value: extension ?? '' });
+        phoneRow.append(select, phone, ext);
+        group.append(phoneRow);
+      }
+    };
+    if (phones.length > 1) {
+      renderPhones(phones.slice(0, 1));
+      if (!fixture.incompletePhones) {
+        const expand = element('a', { href: '#' }, 'View All');
+        group.append(expand);
+        expand.onclick = event => {
+          event.preventDefault();
+          expand.remove();
+          state.actions.push(`other-phones-view-all:${row.rowIndex}`);
+          renderPhones(phones.slice(1));
+        };
+      }
+    } else {
+      renderPhones(phones);
+    }
+    otherPhonePage.append(group);
+  }
 }
 function openAddress(index) {
   state.actions.push(`address:${index}`);

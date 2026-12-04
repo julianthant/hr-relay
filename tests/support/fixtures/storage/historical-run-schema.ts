@@ -1,3 +1,4 @@
+import { restoreSchema58WorkbookTables, restoreWorkbookCatalogue } from "./workbook-library-layout.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { COMMAND_ROW_STATE_MIGRATION, CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { ASSISTANT_CHAIN_OWNERS, CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
@@ -11,8 +12,8 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 import { SavedWorkbookWireSchema } from "../../../../src/models/dashboard/workbooks.js";
-import { WorkbookLibrarySnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
-import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { PredecessorWorkbookSnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
+import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 /** Returns `commands` to its schema-32 table, keeping every row: `executing` allowed, state not tied to outcome, an errored bulk child held as `refused`. The schema version is left to the caller. */
 function restoreSchema32CommandTable(database: DatabaseSync): void {
@@ -24,9 +25,8 @@ function restoreSchema32CommandTable(database: DatabaseSync): void {
     UPDATE commands SET state='refused' WHERE state='uncertain' AND json_extract(outcome_json,'$.result.code')='bulk-child-errored'`);
   for (const statement of owned) database.exec(statement);
 }
-
 const PAYLOAD_TABLES = [["workbook_library", SavedWorkbookWireSchema], ["workbook_creations", SavedWorkbookWireSchema],
-  ["workbook_library_history", SavedWorkbookWireSchema], ["workbook_library_snapshots", WorkbookLibrarySnapshotSchema]] as const;
+  ["workbook_library_history", SavedWorkbookWireSchema], ["workbook_library_snapshots", PredecessorWorkbookSnapshotSchema]] as const;
 /** The three guards that refuse rewriting retained workbook rows, as migration 38 recreates them. */
 const RETAINED_GUARDS = WORKBOOK_PAYLOAD_MIGRATION.statements.filter(statement => statement.startsWith("CREATE TRIGGER workbook_") && !statement.startsWith("CREATE TRIGGER workbook_payloads_"));
 function withoutRetainedGuards(database: DatabaseSync, work: () => void): void {
@@ -57,18 +57,16 @@ export function moveWorkbookPayloads(database: DatabaseSync): void {
   for (const statement of WORKBOOK_PAYLOAD_TABLE.statements) database.exec(statement);
   withoutRetainedGuards(database, () => migrateWorkbookPayloads(database));
 }
-
 const hasSyncStatusColumn = (database: DatabaseSync) => database.prepare("SELECT 1 FROM pragma_table_info('workbook_library_state') WHERE name='sync_json'").get() !== undefined;
 
-/**
- * Runs current workbook repository work against a store of schema 18 to 37: its workbooks move into workbook_payloads for the work
- * and are embedded back afterwards, and a store before schema 36 has the sync column only for the work, so the store keeps its own layout.
- */
+/** Temporarily serves current workbook writes for a schema 18–37 fixture, then restores its predecessor layout. */
 export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () => T): T {
   const addsSyncStatus = !hasSyncStatusColumn(database);
   if (addsSyncStatus) for (const statement of WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements) database.exec(statement);
   moveWorkbookPayloads(database);
+  database.exec(WORKBOOK_NO_VERSIONS_MIGRATION.statements[0]);
   try { return work(); } finally {
+    restoreWorkbookCatalogue(database);
     embedWorkbookPayloads(database);
     if (addsSyncStatus) dropSchema36WorkbookSyncStatusColumn(database);
   }
@@ -87,8 +85,51 @@ function restoreSchema53ActorSources(database: DatabaseSync): void {
     WHERE EXISTS (SELECT 1 ${queued})`);
 }
 
+const SchemaObjectSchema = z.object({ type: z.enum(["table", "index", "trigger"]), sql: z.string() });
+let schema56LogObjects: Readonly<{ tables: readonly string[]; objects: readonly string[] }> | undefined;
+/** The log tables with their indexes and triggers, exactly as schema 56 creates them. */
+function schema56LogTableObjects(): Readonly<{ tables: readonly string[]; objects: readonly string[] }> {
+  if (schema56LogObjects !== undefined) return schema56LogObjects;
+  const reference = new DatabaseSync(":memory:");
+  try {
+    for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 56)) for (const statement of migration.statements) reference.exec(statement);
+    const rows = reference.prepare("SELECT type, sql FROM sqlite_schema WHERE tbl_name IN ('timeline_events','debug_events') AND sql IS NOT NULL ORDER BY rowid").all()
+      .map(row => SchemaObjectSchema.parse(row));
+    schema56LogObjects = { tables: rows.filter(row => row.type === "table").map(row => row.sql), objects: rows.filter(row => row.type !== "table").map(row => row.sql) };
+    return schema56LogObjects;
+  } finally { reference.close(); }
+}
+
+/** Before schema 57 run evidence lived among the timeline rows of `state.db`, beside `debug_events`. */
+export function restoreSchema56LogTables(database: DatabaseSync): void {
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  using reference = new DatabaseSync(":memory:");
+  restoreSchema58WorkbookTables(database, reference);
+  const { tables, objects } = schema56LogTableObjects();
+  for (const statement of tables) database.exec(statement);
+  database.exec(`INSERT INTO timeline_events SELECT * FROM run_evidence ORDER BY cursor;
+    INSERT INTO sqlite_sequence(name,seq) SELECT 'timeline_events',seq FROM sqlite_sequence WHERE name='run_evidence';
+    INSERT INTO sqlite_sequence(name,seq) SELECT 'debug_events',seq FROM sqlite_sequence WHERE name='run_evidence';
+    UPDATE authority_changes SET table_name='timeline_events' WHERE table_name='run_evidence';
+    DROP TABLE run_evidence`);
+  for (const statement of objects) database.exec(statement);
+  database.exec("UPDATE database_states SET schema_version=56; PRAGMA user_version=56");
+}
+
+/** Before schema 55 an update of a run-watch message or watch logged only its new id. */
+export function restoreSchema54WatchLinks(database: DatabaseSync): void {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema56LogTables(database);
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 56);
+  for (const table of ["assistant_messages", "assistant_run_watches"] as const) {
+    database.exec(`DROP TRIGGER ${table}_change_update`);
+    database.exec(changeLogTriggers(table)[1]);
+  }
+  database.exec("UPDATE database_states SET schema_version=54; PRAGMA user_version=54");
+}
+
 export function restoreSchema52RunWatches(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
+  if (Number(database.prepare("PRAGMA user_version").get()?.user_version) >= 56) restoreSchema54WatchLinks(database);
+  if (database.prepare("PRAGMA user_version").get()?.user_version === 54) {
     restoreSchema53ActorSources(database);
     database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=53; PRAGMA user_version=53");
   }
@@ -100,7 +141,7 @@ export function restoreSchema52RunWatches(database: DatabaseSync): void {
 
 export function restoreSchema51AssistantAttachments(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema52RunWatches(database);
+  if (Number(version) >= 53) restoreSchema52RunWatches(database);
   const [create, ...objects] = ASSISTANT_ATTACHMENTS_MIGRATION.statements;
   assert.ok(create);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_attachments WHERE ordinal > 4").get()?.count, 0);
@@ -114,8 +155,7 @@ export function restoreSchema51AssistantAttachments(database: DatabaseSync): voi
 
 export function restoreSchema50AssistantExecution(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION || version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION)
-    restoreSchema51AssistantAttachments(database);
+  if (Number(version) >= ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION) restoreSchema51AssistantAttachments(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 51);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_chain_steps WHERE operation_json IS NOT NULL OR events_json<>'[]'").get()?.count, 0);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_proposals WHERE json_type(snapshot_json,'$.chainSteps') IS NOT NULL").get()?.count, 0);
@@ -324,7 +364,7 @@ export function removeSchema31ChangeLog(database: DatabaseSync): void {
 }
 
 /** Removes schema 30's pin and tags from every library state and recorded action result; the schema version is left to the caller. */
-function removeSchema30WorkbookPinTags(database: DatabaseSync): void {
+export function removeSchema30WorkbookPinTags(database: DatabaseSync): void {
   const guard = SQLITE_MIGRATIONS.find(migration => migration.version === 30)?.statements
     .find(statement => statement.startsWith("CREATE TRIGGER workbook_library_actions_update"));
   assert.ok(guard);
@@ -380,7 +420,7 @@ export function removeEmptySchema26AssistantHistory(database: DatabaseSync): voi
 
 /** Returns a current store to the schema-22 worker custody DDL, keeping each worker slot in its predecessor row shape; the schema version is left to the caller. */
 export function restoreSchema22WorkerCustodyFixture(database: DatabaseSync): void {
-  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  restoreSchema56LogTables(database);
   restoreSchema53ActorSources(database);
   dropRunSearchFts(database);
   database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms");
@@ -426,7 +466,8 @@ export function restoreSchema23WorkerCustodyFixture(database: DatabaseSync): voi
 }
 
 export function restoreSchema20CompletionFixture(database: DatabaseSync): void {
-  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  // A caller may have already stepped the store back to schema 56 through restoreSchema22/23WorkerCustodyFixture.
+  assert.ok([CURRENT_AUTHORITY_SCHEMA_VERSION, 56].includes(Number(database.prepare("PRAGMA user_version").get()?.user_version)));
   database.exec("DROP TABLE IF EXISTS workflow_workbook_selections");
   if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='worker_leases'").get() === undefined) restoreSchema22WorkerCustodyFixture(database);
   const trigger = SQLITE_MIGRATIONS.find(migration => migration.version === 20)?.statements

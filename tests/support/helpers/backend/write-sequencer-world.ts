@@ -16,7 +16,7 @@ import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE } from "../../fixtures/write-sequencer-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
-import type { AuthorityWriteCommitHooks } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import type { AuthorityWriteCommitHooks, SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { releaseSeededWriteOwners } from "../timeline-write-fixture.js";
 
@@ -54,6 +54,7 @@ export function createWriteSequencerTestWorld() {
     beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
     authority?: (database: AuthorityDatabase) => AuthorityDatabase;
     onLeaseEndCapture?: (outcome: string) => void;
+    slowOperation?: SlowOperationHook;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -64,6 +65,10 @@ export function createWriteSequencerTestWorld() {
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-sequencer-test" },
       clock,
       options.commitHooks,
+      undefined,
+      undefined,
+      undefined,
+      options.slowOperation,
     );
     held.database = database;
     let closeAttempted = false;

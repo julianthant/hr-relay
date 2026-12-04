@@ -14,11 +14,13 @@ import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import type { WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
-import { composeSelectedProfileStorage, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as accounts from "../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as workerLoop from "../../../../src/backend/runtime/workers/worker-loop.js";
 import * as debugEvents from "../../../../src/backend/logs/debug-events.js";
+import { ProviderRequestEnvelopeSchema } from "../../../../src/models/providers/providers.js";
 import { WorkerSessionClosureUnprovedError, WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -32,6 +34,7 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { happySessionHarness, ManualScheduler, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 
 const retainedLaunchCustody: object[] = [];
 
@@ -76,11 +79,14 @@ for (const { mode: failure, name } of [
     } };
   });
   const store = credentialStores.createCredentialStore;
+  let workerCredentials: ReturnType<typeof store> | undefined;
   vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => {
     if (failure === "runtime-log") { failedWorkerId = input.workerId; throw runtimeFailure; }
     report = await run(input); return report;
   });
-  vi.spyOn(credentialStores, "createCredentialStore").mockImplementation(input => { issued = input.admission; return store(input); });
+  vi.spyOn(credentialStores, "createCredentialStore").mockImplementation(input => {
+    issued = input.admission; workerCredentials = store(input); return workerCredentials;
+  });
   if (failure === "close" || failure === "close-log") vi.spyOn(WorkerSessionManager.prototype, "closeAll").mockImplementation(async function (this: WorkerSessionManager) {
     managers.push(this);
     throw new WorkerSessionClosureUnprovedError("closure-worker", [new Error("fixture cleanup failed")]);
@@ -121,6 +127,12 @@ for (const { mode: failure, name } of [
       duoCeremony: duoCeremonyGatesOver(context.database, clock, new ManualScheduler(clock)),
       ...(failure !== "launch" ? { sessionFactory: happySessionHarness().factory } : {}),
       stopSignal: new AbortController().signal, write: () => undefined,
+      openDatabase: (options, openClock, slowOperation) => {
+        assert.ok(issued); assert.ok(workerCredentials);
+        const database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, workerCredentials, slowOperation);
+        bindFixtureLogQueue(database);
+        return database;
+      },
       closeDatabase: database => { database.close(); closedWorkerDatabase = database; } }), error => {
       assert.ok(error instanceof RuntimeCustodyUncertainError);
       if (failure === "runtime-log") {
@@ -225,7 +237,20 @@ it("retains database, child and process custody when its actual OCR account cann
     account = createAccount({ ...options, fetch: async () => { networkCalls++; throw new Error("no network in account closure proof"); } });
     return { ...account, close: async () => { throw failure; } };
   });
-  vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => { report = await run(input); return report; });
+  vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => {
+    assert.equal(account, undefined, "composing an idle worker creates no OCR account");
+    const adapter = input.providers?.adapters["ocr.extract"];
+    assert.ok(adapter);
+    const request = ProviderRequestEnvelopeSchema.parse({ capability: "ocr.extract", payload: { schemaHash: "a".repeat(64), value: null } });
+    const options = { signal: new AbortController().signal, requestId: randomUUID(), deadlineMonotonicMs: clock.monotonicMs() + 1_000 };
+    await assert.rejects(adapter.invoke(request, { ...options, signal: AbortSignal.abort() }));
+    assert.equal(account, undefined, "an aborted invocation creates no OCR account");
+    const result = await adapter.invoke(request, options);
+    assert.equal(result.response.state, "invalid-response");
+    assert.ok(account, "invoking the real adapter creates its account service");
+    report = await run(input);
+    return report;
+  });
   const launch = vi.spyOn(chromium, "launchPersistentContext").mockImplementation(async () => { throw new Error("no browser in account closure proof"); });
   try {
     await assert.rejects(composeWorkerRuntime({ lifetimeLock, admission: f.machine, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
@@ -236,6 +261,7 @@ it("retains database, child and process custody when its actual OCR account cann
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(credentials);
         workerDatabase = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, credentials);
+        bindFixtureLogQueue(workerDatabase);
         return workerDatabase;
       },
       closeDatabase: database => { databaseCloses++; database.close(); } }), RuntimeCustodyUncertainError);

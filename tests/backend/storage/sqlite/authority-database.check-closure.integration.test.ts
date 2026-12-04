@@ -15,6 +15,7 @@ import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-his
 import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 
 type Row = Record<string, unknown>;
 type Mutation = Readonly<{ label: string; apply: (raw: DatabaseSync) => boolean }>;
@@ -172,6 +173,7 @@ describe("authority check closure", () => {
       const { id } = z.object({ id: z.uuid() }).parse(raw.prepare("SELECT id FROM assistant_run_watches WHERE message_id IS NOT NULL").get());
       const newId = randomUUID(), cursor = logCursor(raw);
       expect(raw.prepare(rename).run({ $newId: newId, $id: id }).changes).toBe(1);
+      expect(readAuthorityChanges(raw, cursor)).toMatchObject([{ table, op: "update", keys: [`watch:${id}`, `watch:${newId}`] }]);
       expect(raw.prepare(`DELETE FROM ${table} WHERE id=?`).run(newId).changes).toBe(1);
 
       const whole = verdict(() => validateAuthorityStore(raw));
@@ -180,7 +182,22 @@ describe("authority check closure", () => {
     } finally { raw.exec("ROLLBACK TO watch_link; RELEASE watch_link"); }
   });
 
-  it.each(AuthorityTableNameSchema.exclude(["debug_events"]).options)("refuses through the scoped check exactly when the whole check refuses an edit of %s", table => {
+  it.each(["assistant_messages", "assistant_run_watches"] as const)("rechecks a %s update through indexed link lookups, not a scan of every message or watch", table => {
+    raw.exec("SAVEPOINT watch_cost");
+    try {
+      const { id } = z.object({ id: z.uuid() }).parse(raw.prepare("SELECT id FROM assistant_run_watches WHERE message_id IS NOT NULL").get());
+      const cursor = logCursor(raw);
+      expect(raw.prepare(`UPDATE ${table} SET id=id WHERE id=?`).run(id).changes).toBe(1);
+      const { value, statements } = traceSqliteStatements(() => validateAuthorityChanges(raw, readAuthorityChanges(raw, cursor), []));
+      expect(value).toBe("scoped");
+      const scans = statements.flatMap(({ sql }) => raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
+        .map(row => z.object({ detail: z.string() }).parse(row).detail)
+        .filter(detail => /^SCAN (?:assistant_messages|assistant_run_watches|message|watch)\b/u.test(detail)).map(detail => `${detail} <- ${sql}`));
+      expect(scans).toEqual([]);
+    } finally { raw.exec("ROLLBACK TO watch_cost; RELEASE watch_cost"); }
+  });
+
+  it.each(AuthorityTableNameSchema.options)("refuses through the scoped check exactly when the whole check refuses an edit of %s", table => {
     const disagreements: string[] = [];
     let refused = 0;
     for (const mutation of mutations(raw, table)) {

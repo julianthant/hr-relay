@@ -1,0 +1,189 @@
+name: Mac Release
+
+run-name: ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: mac-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: ${{ !github.event.deleted }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Prepare the package version and trust key
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          import { releaseVersionFromTag } from './electron/release/release-signing.ts';
+
+          function editJson(path, edit) {
+            const value = JSON.parse(readFileSync(path, 'utf8'));
+            edit(value);
+            writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
+          }
+
+          const version = releaseVersionFromTag(process.env.GITHUB_REF_NAME);
+          editJson('package.json', value => { value.version = version; });
+          editJson('package-lock.json', value => {
+            value.version = version;
+            value.packages[''].version = version;
+          });
+          editJson('electron/electron-builder.json', value => {
+            value.artifactName = 'Relay-mac-${arch}.${ext}';
+            value.extraResources = [{
+              from: resolve('electron/release/release-signing-ed25519.pub.pem'),
+              to: 'release-signing-ed25519.pub.pem',
+            }];
+          });
+          JS
+      - name: Build the ad-hoc signed packages
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          npm run app:package:mac -- "$ARCH"
+          unzip -p "dist/mac-package/Relay-mac-$ARCH.zip" \
+            Relay.app/Contents/Resources/release-signing-ed25519.pub.pem \
+            | cmp - electron/release/release-signing-ed25519.pub.pem
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-${{ matrix.arch }}
+          path: |
+            dist/mac-package/Relay-mac-${{ matrix.arch }}.dmg
+            dist/mac-package/Relay-mac-${{ matrix.arch }}.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  sign-dry-run:
+    if: ${{ contains(github.ref_name, '-dry-run.') }}
+    needs: package
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout-release
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &setup-release-node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - &install-signing-deps
+        run: npm ci --omit=dev --ignore-scripts
+      - &download-mac-packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mac-*
+          path: release-assets
+          merge-multiple: true
+      - name: Sign and verify the release manifest
+        run: &sign-release-manifest |
+          node --input-type=module <<'JS'
+          import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+          import { writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { releaseVersionFromTag, signReleaseManifest, verifyReleaseFile, verifyReleaseManifest } from './electron/release/release-signing.ts';
+
+          const tag = process.env.GITHUB_REF_NAME;
+          const version = releaseVersionFromTag(tag);
+          const directory = 'release-assets';
+          const names = ['Relay-mac-arm64.dmg', 'Relay-mac-arm64.zip', 'Relay-mac-x64.dmg', 'Relay-mac-x64.zip'];
+          const dryRunKeys = /-dry-run\.[1-9]\d*$/u.test(tag) ? generateKeyPairSync('ed25519') : undefined;
+          if (!dryRunKeys && !process.env.RELEASE_SIGNING_KEY) throw new Error('RELEASE_SIGNING_KEY is missing');
+          const privateKey = dryRunKeys?.privateKey ?? createPrivateKey(process.env.RELEASE_SIGNING_KEY);
+          const signed = await signReleaseManifest({ version, directory, names, privateKey });
+          const manifest = verifyReleaseManifest({ ...signed, publicKey: dryRunKeys?.publicKey, installedVersion: '0.0.0' });
+
+          for (const file of manifest.files) await verifyReleaseFile(join(directory, file.name), file);
+          writeFileSync(join(directory, 'manifest.json'), signed.manifest);
+          writeFileSync(join(directory, 'manifest.sig'), signed.signature);
+          if (dryRunKeys) {
+            writeFileSync(join(directory, 'dry-run-public-key.pem'), dryRunKeys.publicKey.export({ type: 'spki', format: 'pem' }));
+          }
+          JS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-release
+          path: release-assets/
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    if: ${{ !contains(github.ref_name, '-dry-run.') }}
+    needs: package
+    environment: production
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-release
+      - *setup-release-node
+      - *install-signing-deps
+      - *download-mac-packages
+      - name: Sign and verify the release manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: *sign-release-manifest
+      - name: Publish the signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            printf '%s\n' 'Tag moved after packaging started.' >&2
+            exit 1
+          fi
+          files=(release-assets/Relay-mac-*.dmg release-assets/Relay-mac-*.zip release-assets/manifest.sig release-assets/manifest.json)
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | [.tag_name, .id, .draft] | @tsv')
+          release=$(awk -F '\t' -v tag="$GITHUB_REF_NAME" '$1 == tag { print $2, $3 }' <<< "$releases")
+          if [[ -z "$release" ]]; then
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          else
+            # The existing Relay release command can publish this tag before its Mac packages are ready.
+            read -r id draft <<< "$release"
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --slurp)
+            for file in "${files[@]}"; do
+              digest=$(jq -r --arg name "${file##*/}" '.[][] | select(.name == $name) | (.digest // "unknown")' <<< "$assets")
+              if [[ -z "$digest" ]]; then
+                gh release upload "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY"
+              elif [[ "$digest" != "sha256:$(sha256sum "$file" | cut -d ' ' -f 1)" ]]; then
+                printf 'Release asset already exists with different or unknown contents: %s\n' "$file" >&2
+                exit 1
+              fi
+            done
+            if [[ "$draft" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --draft=false --repo "$GITHUB_REPOSITORY"
+            fi
+          fi

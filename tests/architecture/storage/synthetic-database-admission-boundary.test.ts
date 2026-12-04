@@ -10,7 +10,7 @@ const forbiddenModules = new Set([
   "src/backend/app/registries/test-data.ts",
   "src/backend/app/registries/test-target-registry.ts",
   "src/backend/app/test-data/compose.ts",
-  "src/backend/app/composition/storage-compose.ts",
+  "src/backend/transports/cli/storage-command.ts",
 ]);
 
 function valueSpecifiers(source: ts.SourceFile): string[] {

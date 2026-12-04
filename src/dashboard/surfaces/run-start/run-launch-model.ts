@@ -154,12 +154,10 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
       const selections = (request.workbookReferences ?? []).filter(selection => selection.entry === acceptedEntries[index]);
       const references = planned.workbookReferences ?? [];
       return references.length !== selections.length
-        || new Set(references.map(reference => JSON.stringify([reference.libraryId, reference.versionId, reference.worksheets[0]?.sheetId]))).size !== references.length
+        || new Set(references.map(reference => JSON.stringify([reference.libraryId, reference.version, reference.worksheets[0]?.sheetId]))).size !== references.length
         || references.some((reference, referenceIndex) => {
           const selection = selections[referenceIndex];
           return selection === undefined || selection.libraryId !== reference.libraryId
-            || reference.versionId === undefined || reference.versionName === undefined
-            || selection.versionId !== undefined && selection.versionId !== reference.versionId
             || selection.expectedVersion !== reference.version
             || reference.worksheets.length !== 1 || reference.worksheets[0]?.sheetId !== selection.sheetId
             || canonicalJsonStringify(selection.selectedRow ?? null) !== canonicalJsonStringify(reference.selectedRow ?? null);

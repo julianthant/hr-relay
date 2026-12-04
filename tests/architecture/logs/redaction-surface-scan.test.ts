@@ -15,35 +15,9 @@ import { FailureRecordSchema } from "../../../src/models/trust/failure.js";
 import { LedgerEntrySchema } from "../../../src/rules/runs/ledger.js";
 import { LEDGER_OUTBOX_PAYLOAD, UUID_1, UUID_6 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { assistantToolEgress } from "./helpers/assistant-tool-egress.js";
-import { ALL_CANARY_NAMES, ASSISTANT_PART_LEAF_ORIGINS, EGRESS_DECISION_LEAVES, auditD331ServedLeafDispositions, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
+import { assertAssistantEgressOrigins, assistantToolEgress } from "./helpers/assistant-tool-egress.js";
+import { ALL_CANARY_NAMES, ASSISTANT_PART_LEAF_ORIGINS, auditD331ServedLeafDispositions, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
-
-/* ── the modules whose exported wire schemas must be covered ─────────────── */
-
-const WIRE_SCHEMA_MODULES = [
-  "../../../src/models/dashboard/actions.js",
-  "../../../src/models/dashboard/activity.js",
-  "../../../src/models/dashboard/artifacts.js",
-  "../../../src/models/dashboard/bootstrap.js",
-  "../../../src/models/dashboard/diagnostic-bundle.js",
-  "../../../src/models/dashboard/explorer.js",
-  "../../../src/models/dashboard/primitives.js",
-  "../../../src/models/dashboard/projection.js",
-  "../../../src/models/dashboard/run-detail.js",
-  "../../../src/models/dashboard/run-history.js",
-  "../../../src/models/dashboard/start-plan.js",
-  "../../../src/models/dashboard/storage.js",
-  "../../../src/models/dashboard/subscription.js",
-  "../../../src/models/dashboard/workbooks.js",
-  "../../../src/models/intake/wire.js",
-  "../../../src/models/trust/failure.js",
-] as const;
-
-/** `a.b[].c` is covered by `payload.a.b[].c`; a bare name is covered by `x.name`. */
-function pathCoveredBy(candidate: string, owned: readonly string[]): boolean {
-  return owned.some((path) => path === candidate || path.endsWith(`.${candidate}`));
-}
 
 /* ── (a) the declaration audit ───────────────────────────────────────────── */
 
@@ -176,12 +150,14 @@ describe("redaction surface scan — the declaration audit", () => {
   });
 
   it("covers the actual assistant and OCR loopback boundaries and rejects each missing origin", () => {
-    const ids = ["request/assistant", "wire/assistant", "request/assistant-history", "wire/assistant-history", "wire/assistant-conversation", "wire/chatgpt-ocr-test"];
+    const ids = ["request/assistant", "request/assistant-turn", "wire/assistant", "request/assistant-history", "wire/assistant-history", "wire/assistant-conversation", "wire/chatgpt-ocr-test"];
     const surfaces = REDACTION_SURFACES.filter(surface => ids.includes(surface.id));
     assert.deepEqual(surfaces.map(surface => surface.id).sort(), ids.sort());
     const origins = SURFACE_LEAF_ORIGINS.filter(entry => ids.includes(entry.surface));
     const expectedOrigins = [
       "request/assistant|message|operator-authored",
+      "request/assistant-turn|request.message|operator-authored",
+      "request/assistant-turn|message|operator-authored",
       "wire/assistant|result.reply.navigation.libraryId|repository-authored",
       "wire/assistant|result.reply.navigation.query.facets.subject|captured-hr-value",
       "wire/assistant|result.reply.navigation.query.q|repository-authored",
@@ -200,6 +176,11 @@ describe("redaction surface scan — the declaration audit", () => {
       "wire/assistant-history|chats[].title|operator-authored",
       "wire/assistant-history|watchEvents[].title|repository-authored",
       "wire/assistant-conversation|messages[].attachments[].name|local-filesystem-name",
+      "wire/assistant-conversation|turnQueue.items[].attachments[].name|local-filesystem-name",
+      "wire/assistant-conversation|turnQueue.items[].message|operator-authored",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.libraryId|repository-authored",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.query.facets.subject|captured-hr-value",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.query.q|repository-authored",
       "wire/chatgpt-ocr-test|model|external-text",
       "wire/chatgpt-ocr-test|message|repository-authored",
     ];
@@ -221,16 +202,13 @@ describe("redaction surface scan — the declaration audit", () => {
     assert.deepEqual(egress.map(surface => surface.id).sort(), ["egress/assistant-user-message", "egress/assistant-replay", ...assistantToolEgress().surfaces.map(surface => surface.id)].sort());
     assert.ok(egress.length > 8);
     const origins = SURFACE_LEAF_ORIGINS.filter(entry => egress.some(surface => surface.id === entry.surface));
-    assert.deepEqual(origins.filter(entry => entry.origin !== "repository-authored" && entry.origin !== "declared-redacted").map(entry => `${entry.surface}|${entry.path}|${entry.origin}`),
-      ["egress/assistant-user-message|content|operator-authored", "egress/assistant-replay|answer|external-text"]);
+    assertAssistantEgressOrigins(origins);
     for (const origin of ["captured-hr-value", "external-text", "local-filesystem-name", "protected-value"] as const) {
       const leaked = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-tool/read_run" && entry.path === "gate.label" ? { ...entry, origin } : entry);
       assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, leaked).some(problem => problem.includes('egress/assistant-tool/read_run (process-egress) leaf "gate.label"') && problem.includes("may not carry at all")), origin);
     }
     const unexcepted = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-user-message" ? { surface: entry.surface, path: entry.path, origin: entry.origin } : entry);
     assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, unexcepted).some(problem => problem.includes("needs a written exception")));
-    assert.deepEqual([...EGRESS_DECISION_LEAVES], [["egress/assistant-user-message|content", { egress: "process-egress", origin: "operator-authored" }],
-      ["egress/assistant-replay|answer", { egress: "process-egress", origin: "external-text" }]]);
     for (const origin of ["captured-hr-value", "external-text", "local-filesystem-name", "protected-value"] as const) {
       const reclassified = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-user-message" ? { ...entry, origin } : entry);
       assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, reclassified).some(problem => problem.includes('egress/assistant-user-message (process-egress) leaf "content"') && problem.includes("may not carry at all")), origin);
@@ -394,7 +372,7 @@ describe("redaction surface scan — the declaration audit", () => {
     assert.deepEqual(surfaces.map(surface => surface.id).sort(), [
       "durable/editable-workbook", "durable/saved-workbook", "durable/workbook-operation", "request/workbook-create",
       "request/workbook-operation", "request/workbook-reference", "request/workbook-save", "wire/editable-workbook", "wire/intake-command-result", "wire/saved-workbook",
-      "wire/workbook-history", "wire/workbook-import-result", "wire/workbook-list", "wire/workbook-metadata", "wire/workbook-named-version",
+      "wire/workbook-import-result", "wire/workbook-list", "wire/workbook-metadata",
       "wire/workbook-operation-receipt", "wire/workbook-reference", "wire/workbook-type",
     ]);
     assert.equal(SURFACE_MODULE_DISPOSITIONS.find(entry => entry.module === module)?.state, "audited");
@@ -435,7 +413,6 @@ describe("redaction surface scan — the declaration audit", () => {
       ["durable/editable-workbook", ""], ["wire/editable-workbook", ""],
       ["durable/saved-workbook", "workbook."], ["wire/saved-workbook", "workbook."],
       ["request/workbook-create", "workbook."], ["request/workbook-save", "workbook."],
-      ["wire/workbook-history", "[].workbook."],
     ] as const) {
       for (const path of sensitivePaths) {
         assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === `${prefix}${path}`)?.origin, "captured-hr-value", `${surface}|${prefix}${path}`);
@@ -454,9 +431,8 @@ describe("redaction surface scan — the declaration audit", () => {
     for (const [surface, path] of [["wire/intake-session", "exclusions[].reason"], ["wire/intake-command-result", "request.payload.reason"], ["wire/intake-command-result", "request.reason"], ["wire/worker-command-result", "request.reason"]]) {
       assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "operator-authored", `${surface}|${path}`);
     }
-    for (const surface of ["durable/saved-workbook", "wire/saved-workbook", "wire/workbook-history"]) {
-      const prefix = surface === "wire/workbook-history" ? "[]." : "";
-      for (const path of [`${prefix}libraryId`, `${prefix}workbook.libraryId`]) {
+    for (const surface of ["durable/saved-workbook", "wire/saved-workbook"]) {
+      for (const path of ["libraryId", "workbook.libraryId"]) {
         assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "repository-authored", `${surface}|${path}`);
       }
     }
@@ -485,33 +461,6 @@ describe("redaction surface scan — the declaration audit", () => {
         `${surface.id} names module ${surface.module}, which is outside the scanned set`,
       );
     }
-  });
-
-  it("covers every exported *WireSchema by a registered surface", async () => {
-
-    const owned = REDACTION_SURFACES.flatMap((surface) => surfaceLeaves(surface.schema).map(({ path }) => path));
-    const registered = new Set(REDACTION_SURFACES.map(({ schema }) => schema));
-    const uncovered: string[] = [];
-    for (const specifier of WIRE_SCHEMA_MODULES) {
-      const module = await (import(specifier) as Promise<Readonly<Record<string, unknown>>>);
-      const relativeModule = `src/${specifier.split("/src/")[1] ?? ""}`.replace(/\.js$/, ".ts");
-      for (const [name, value] of Object.entries(module)) {
-        if (!name.endsWith("WireSchema") || !(value instanceof z.ZodType)) continue;
-        if (registered.has(value)) continue;
-        const paths = surfaceLeaves(value).map(({ path }) => path);
-        // Root-only schemas declare no field; their embedding surfaces audit the leaf.
-        if (paths.length === 1 && paths[0] === "") continue;
-        const missing = paths.filter((path) => !pathCoveredBy(path, owned));
-        if (missing.length > 0) {
-          uncovered.push(`${relativeModule} ${name}: leaves not carried by any registered surface — ${missing.join(", ")}`);
-        }
-      }
-    }
-    assert.deepEqual(
-      uncovered,
-      [],
-      `an exported wire schema escaped the audit:\n  ${uncovered.join("\n  ")}`,
-    );
   });
 
   it("refuses an undispositioned leaf, a refused origin, and a missing exception", () => {

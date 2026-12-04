@@ -5,9 +5,9 @@ import {
   ResolvedIdentitySubjectSchema,
   IDENTITY_APPROVAL_REFUSAL_CODES,
   IdentityApprovalResultSchema,
-} from "../../../rules/separations/identity-approval.js";
-import { IdentityEvidencePacketSchema } from "../../../rules/separations/identity-evidence.js";
-import { JobSummaryClassificationSchema } from "../../../rules/separations/job-summary-classification.js";
+  IdentityEvidencePacketSchema,
+  JobSummaryClassificationSchema,
+} from "../../../rules/separations/index.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 

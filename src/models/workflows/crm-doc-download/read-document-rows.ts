@@ -1,17 +1,17 @@
 import { z } from "zod";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { RunWorkbookNamedReferenceSchema, WorkbookCellValuesSchema } from "../../dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema, WorkbookCellValuesSchema } from "../../dashboard/workbooks.js";
 import { CrmDocumentRecordsSchema, CrmLocatedPersonSchema } from "../../systems/crm/documents.js";
 import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { CrmWorksheetPersonSchema } from "./documents.js";
 
-const snapshot = RunWorkbookNamedReferenceSchema.shape.snapshot;
+const snapshot = RunWorkbookReferenceSchema.shape.snapshot;
 const retainedRow = snapshot.shape.rows.element;
 const retainedMatch = retainedRow.shape.matches.element;
 const cell = WorkbookCellValuesSchema.valueType;
-export const CrmDocumentRosterReferenceSchema = RunWorkbookNamedReferenceSchema.safeExtend({ snapshot: snapshot.safeExtend({
+export const CrmDocumentRosterReferenceSchema = RunWorkbookReferenceSchema.safeExtend({ snapshot: snapshot.safeExtend({
   rows: retainedRow.safeExtend({ matches: retainedMatch.safeExtend({ values: z.strictObject({
     email: cell, firstName: cell, lastName: cell, middleName: cell,
     "roster.livedFirstName": cell, "roster.livedLastName": cell, "roster.livedMiddleName": cell,
@@ -21,9 +21,14 @@ export const CrmDocumentRosterReferenceSchema = RunWorkbookNamedReferenceSchema.
 export const CrmDocumentRowCandidateSchema = z.strictObject({
   key: z.email(), referenceDigest: FingerprintSchema, row: CrmWorksheetPersonSchema.shape.reference,
 });
+const capturedName = z.strictObject({ firstName: cell, lastName: cell, middleName: cell });
+/** A row the operator may choose: its name cells stay as captured, and the chosen row is validated before it is used. */
+export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSchema.extend({
+  row: CrmWorksheetPersonSchema.shape.reference.extend({ names: z.strictObject({ legalName: capturedName, livedName: capturedName.nullable() }) }),
+});
 export const CrmDocumentRowResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), selected: CrmDocumentRowCandidateSchema }),
-  z.strictObject({ state: z.literal("resolve-required"), reason: z.enum(["row-missing", "row-ambiguous"]), candidates: CrmDocumentRowCandidateSchema.array() })
+  z.strictObject({ state: z.literal("resolve-required"), reason: z.enum(["row-missing", "row-ambiguous"]), candidates: CrmDocumentRowCapturedCandidateSchema.array() })
     .refine(value => value.reason === "row-missing" ? value.candidates.length === 0 : value.candidates.length > 1),
 ]);
 export const CrmDocumentRowsSchema = z.strictObject({

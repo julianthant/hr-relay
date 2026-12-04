@@ -11,12 +11,8 @@ import {
 import { retainLocalEvidenceValue } from "../../rules/redaction/redaction.js";
 import { CANONICAL_FIELDS } from "../fields/registry.js";
 import { isCellCoercionError, type CellLocation } from "../fields/cell-coercion.js";
-import {
-  deriveRowRejectId,
-  intakeInputHash,
-  RowRejectSchema,
-  type RowReject,
-} from "./manifest.js";
+import { deriveRowRejectId, intakeInputHash } from "../../rules/intake/row-validation-identity.js";
+import { RowRejectSchema, type RowReject } from "./manifest.js";
 import type { ColumnBinding, DetectedColumn } from "./mapping.js";
 import type { IntakeProjection } from "./projection.js";
 

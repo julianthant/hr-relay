@@ -4,12 +4,14 @@ import { it } from "vitest";
 import { queryFailurePatterns, type FailurePatternInput } from "../../../../src/backend/runs/queries/failure-patterns.js";
 import { readFailurePatternPage } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 const workflow = "separations", now = Date.parse("2026-11-08T17:00:00Z");
 const descriptor = DESCRIPTORS.find(entry => entry.id === workflow);
-const step = descriptor?.timeline.find(entry => entry.nodes.length >= 2);
+assert.ok(descriptor);
+const step = descriptor.timeline.find(entry => entry.nodes.length >= 2);
 assert.ok(step);
 const [first, second] = step.nodes;
 const runId = (number: number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
@@ -88,5 +90,25 @@ it("counts all groups across pages and returns the ten largest with three exampl
     const result = db.read({ workflow: null, range: 30 });
     assert.deepEqual([result.live, result.dry, result.groups.length, result.more], [runs, 0, 10, true]);
     assert.ok(result.groups.every(group => group.count === 10 && group.runs.length === 3));
+  } finally { db.close(); }
+});
+
+it("groups retired workflows under the neutral identity and preserves registered groups and example links", () => {
+  const db = store();
+  try {
+    db.seed(1, "2026-11-08T10:00:00Z", { workflow: "retired-workflow", enqueuedAt: "2026-09-01T16:00:00Z" });
+    db.seed(2, "2026-11-08T11:00:00Z", { workflow: "other-retired-workflow" });
+    db.seed(3, "2026-11-08T12:00:00Z");
+    const result = db.read({ workflow: null, range: "today" });
+    assert.deepEqual([result.live, result.dry], [3, 0]);
+    assert.deepEqual(result.groups.map(group => [group.workflow, group.workflowLabel, group.step, group.count]), [
+      ["unavailable-workflow", UNAVAILABLE_WORKFLOW_LABEL, "Step unavailable", 2],
+      [workflow, descriptor.label, step.label, 1],
+    ]);
+    assert.deepEqual(result.groups[0]?.runs.map(({ runId, day, number, version }) => [runId, day, number, version]), [
+      [runId(2), "2026-11-08", 2, 5], [runId(1), "2026-09-01", 1, 5],
+    ]);
+    assert.deepEqual(db.read({ workflow: "unavailable-workflow", range: "today" }).groups, result.groups.slice(0, 1));
+    assert.deepEqual(db.read({ workflow: "retired-workflow", range: "today" }).groups, []);
   } finally { db.close(); }
 });

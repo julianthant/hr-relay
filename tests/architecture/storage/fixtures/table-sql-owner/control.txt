@@ -1,0 +1,16 @@
+const owningDdl = "CREATE TABLE fixture_rows(id INTEGER)";
+const otherDdl = "CREATE TABLE fixture_indexed_rows(id INTEGER)";
+const cte = "WITH recent_rows AS (SELECT id FROM fixture_rows) SELECT * FROM recent_rows";
+const inserts = "INSERT INTO fixture_rows SELECT value FROM json_each(?)";
+const trigger = `
+  CREATE TRIGGER fixture_capture AFTER INSERT ON fixture_rows
+  BEGIN
+    INSERT INTO fixture_indexed_rows VALUES (NEW.id);
+    INSERT INTO fixture_indexed_rows VALUES (NEW.id);
+  END
+`;
+const messages = ["begin", "Select from a list of saved workflows."];
+const quotedText = "SELECT 'FROM unowned_rows; BEGIN', id FROM fixture_rows";
+const ranked = "WITH ranks AS (SELECT id FROM fixture_rows)";
+const composedCte = `${ranked}, next AS (SELECT id FROM ranks) SELECT id FROM next`;
+withAuthorityTransaction(() => {});

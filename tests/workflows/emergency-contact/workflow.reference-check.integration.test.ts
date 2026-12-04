@@ -39,6 +39,8 @@ describe("Emergency Contact reference spreadsheet check", () => {
       assert.deepEqual(f.checkLines(member), [`Hires, row ${String(row)}: Employee ID matches`, `Hires, row ${String(row)}: Legal name matches`]);
       assert.equal(f.saves(emplId), 1);
     }
+    assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "person-lookup").length, 0,
+      "the reference proof supplies both identities at OCR approval");
   });
 
   it("logs the missing row for that member and saves each member once", async () => {

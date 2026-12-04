@@ -2,17 +2,19 @@ import { clickWithMutationCapability } from "../../browser-shared/mutation-click
 import { assertContactSubject } from "../../../../rules/ucpath/emergency-contact.js";
 import type { Locator, Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
+import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { UcpathContactAddressFieldsSchema, UcpathContactRefusedError } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import type { UcpathEmergencyContactInput } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../models/ui/ucpath-emergency-contact.js";
 import type { UcpathContactPageSnapshot } from "../../../../models/ui/ucpath-emergency-contact.js";
 import { createContactOperations, interpretContactPage, readContactSetWithPort } from "./contact-operation.js";
+import { readContactOtherPhones } from "./contact-other-phones.js";
 import type { UcpathContactPagePort } from "./contact-operation.js";
 import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "./ui-registry.js";
 import type { UcpathEmergencyContactDriver } from "../../../../models/ui/ucpath-emergency-contact.js";
 
-export function createUcpathContactOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathEmergencyContactDriver {
+function contactPageAccess(assertCurrent: () => void, page: Page) {
   async function current<T>(action: () => Promise<T>): Promise<T> {
     assertCurrent();
     try {
@@ -24,23 +26,28 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       throw new UcpathContactRefusedError("unexpected-contact-page", { cause });
     }
   }
-  const rowField = (key: keyof typeof recipes.rowFields, index: number): Locator =>
-    page.locator(`[id="${recipes.rowFields[key]}$${String(index)}"]${key === "primary" || key === "sameAddressAsEmployee" ? '[type="checkbox"]' : ""}`);
-  const addressField = (label: string): Locator => page.getByRole("textbox", { name: label, exact: true });
-
   async function settle(): Promise<void> {
     await current(() => page.locator(recipes.busy).waitFor({ state: "hidden", timeout: 10_000 }));
     await current(() => page.waitForLoadState("networkidle", { timeout: 10_000 }));
   }
 
+  return { current, settle };
+}
+
+export function createUcpathContactOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathEmergencyContactDriver {
+  const { current, settle } = contactPageAccess(assertCurrent, page);
+  const rowField = (key: keyof typeof recipes.rowFields, index: number): Locator =>
+    page.locator(`[id="${recipes.rowFields[key]}$${String(index)}"]${key === "primary" || key === "sameAddressAsEmployee" ? '[type="checkbox"]' : ""}`);
+  const addressField = (label: string): Locator => page.getByRole("textbox", { name: label, exact: true });
+
   async function core() {
     return current(() => page.evaluate((r) => {
-      const text = (selector: string): string => {
+      const read = { text(selector: string): string {
         const elements = document.querySelectorAll(selector);
         if (elements.length !== 1) throw new Error("contact display is missing or ambiguous");
         return elements[0]?.textContent?.trim() ?? "";
-      };
-      const field = (key: keyof typeof r.rowFields, index: number): HTMLInputElement | HTMLSelectElement => {
+      },
+      field(key: keyof typeof r.rowFields, index: number): HTMLInputElement | HTMLSelectElement {
         const checkbox = key === "primary" || key === "sameAddressAsEmployee";
         const nodes = document.querySelectorAll(`[id="${r.rowFields[key]}$${String(index)}"]${checkbox ? '[type="checkbox"]' : ""}`);
         const element = nodes[0];
@@ -48,13 +55,13 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
           throw new Error("contact row field is missing or ambiguous");
         }
         return element;
-      };
-      const checked = (key: "primary" | "sameAddressAsEmployee", index: number): boolean => {
-        const element = field(key, index);
+      },
+      checked(key: "primary" | "sameAddressAsEmployee", index: number): boolean {
+        const element = read.field(key, index);
         if (!(element instanceof HTMLInputElement) || element.type !== "checkbox") throw new Error("contact checkbox is unreadable");
         return element.checked;
-      };
-      const counter = text(r.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
+      } };
+      const counter = read.text(r.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
       if (counter?.[1] === undefined) throw new Error("contact row count is unreadable");
       const toggles = [...document.querySelectorAll(r.viewToggle)].filter(node => /^View\s/iu.test(node.textContent?.trim() ?? ""));
       if (toggles.length > 1) throw new Error("contact view state is ambiguous");
@@ -64,21 +71,21 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       const canExpand = toggle instanceof HTMLAnchorElement && toggle.hasAttribute("href")
         && toggle.getAttribute("aria-disabled") !== "true" && toggleText?.toLowerCase() === "view all";
       return {
-        displayedEid: text(r.displayedEid), displayedName: text(r.displayedName),
+        displayedEid: read.text(r.displayedEid), displayedName: read.text(r.displayedName),
         view: canExpand ? "paged" as const : "all" as const,
         totalRows: Number(counter[1]),
         rows: [...document.querySelectorAll(r.names)].map((node) => {
           const index = Number(node.id.slice(node.id.lastIndexOf("$") + 1));
           if (!Number.isSafeInteger(index) || index < 0) throw new Error("contact index is unreadable");
-          const relation = field("relationship", index);
+          const relation = read.field("relationship", index);
           if (!(relation instanceof HTMLSelectElement) || relation.selectedOptions.length !== 1) throw new Error("contact relationship is unreadable");
-          const name = field("name", index).value;
-          const phone = field("phone", index).value;
+          const name = read.field("name", index).value;
+          const phone = read.field("phone", index).value;
           const label = relation.selectedOptions[0]?.label.trim() ?? "";
           return {
             rowIndex: index, name, phone,
             relationship: name.trim() === "" && phone.trim() === "" && label === "(Invalid Value)" ? "" : label,
-            primary: checked("primary", index), sameAddressAsEmployee: checked("sameAddressAsEmployee", index),
+            primary: read.checked("primary", index), sameAddressAsEmployee: read.checked("sameAddressAsEmployee", index),
           };
         }),
       };
@@ -209,7 +216,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     return port(input);
   }
 
-  return createContactOperations(open, {
+  const operations = createContactOperations(open, {
     async save(capability) {
       const save = page.locator(recipes.save).filter({ visible: true });
       if (await current(() => save.count()) !== 1) throw new UcpathContactRefusedError("unexpected-contact-page");
@@ -242,4 +249,12 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       return readContactSetWithPort(await open(subject), subject);
     },
   });
+  return {
+    ...operations,
+    async readContactsWithOtherPhones(input) {
+      const contacts = await operations.readEmergencyContacts(input);
+      const result = await readContactOtherPhones(page, current, settle, input, contacts);
+      return { ...result, observedAt: IsoInstantSchema.parse(clock.now().toISOString()) };
+    },
+  };
 }

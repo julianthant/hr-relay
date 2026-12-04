@@ -1,3 +1,4 @@
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { afterEach, it } from "vitest";
@@ -20,8 +21,11 @@ import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoi
 import { MatchIdentityOutputSchema } from "../../../src/models/workflows/separations/match-identity.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../src/rules/identity/ids.js";
 import { failureCodeFromTaskCode } from "../../../src/models/failures/error-catalog.js";
-import { buildIdentityEvidencePacket, deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../src/rules/separations/write-plan.js";
+import {
+  buildIdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../src/rules/separations/index.js";
 import { APPROVAL_NODE, JOB_SUMMARY_NODE } from "../../../src/workflows/separations/steps/identity-check/step.js";
 import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { taskFailer } from "../../../src/workflow-kit/task.js";
@@ -159,10 +163,12 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   const reader = { read: h.lifecycle.read.bind(h.lifecycle), list: h.lifecycle.list.bind(h.lifecycle), withRunTreeSnapshot: h.lifecycle.withRunTreeSnapshot.bind(h.lifecycle),
     summaries: { ...composeQueueSummaries(h.database), activity: () => { throw new Error("unrequested activity"); } } };
   const descriptors = { resolve: (id: string) => id === separationsDescriptor.id ? separationsDescriptor : undefined };
-  const projection = createOperatorProjection({ database: h.database, reader, stateRoot: dirname(h.authorityPath), clock: h.clock,
+  using files = bindFixtureLogFiles(h.database, h.profile, true);
+  const timeline = { ...h.database.authority.timelineEvents, ...files.reader };
+  const projection = createOperatorProjection({ timeline, database: h.database, reader, stateRoot: dirname(h.authorityPath), clock: h.clock,
     appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
   const trustReads = createTrustReadDependencies({ database: h.database, artifactReader, reader: h.lifecycle });
-  const deps = createOperatorRunDetail({ stateRoot: dirname(h.authorityPath), projection, database: h.database, runReader: h.lifecycle,
+  const deps = createOperatorRunDetail({ stateRoot: dirname(h.authorityPath), projection, timeline, database: h.database, runReader: h.lifecycle,
     canonical: { reader: h.lifecycle, database: h.database, descriptors }, trust: trustReads.trust, captures: trustReads.captures });
   const served = () => { projection.rebuildFromTimeline(); return deps; };
 

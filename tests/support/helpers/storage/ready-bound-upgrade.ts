@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { removeEmptySchema26AssistantHistory, restoreSchema20CompletionFixture, restoreSchema22WorkerCustodyFixture, restoreSchema28AssistantGrants } from "../../fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../fixtures/storage/person-preferences-predecessor.js";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
@@ -8,7 +9,7 @@ import { historicalOcrExtractions, insertUnboundOcrExtraction } from "../../fixt
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -29,7 +30,7 @@ import { InstanceSelectionSchema } from "../../../../src/models/run/envelope.js"
 import { SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { StartPlanRecordSchema, derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
 import { type JsonValue, canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { QUEUED_RUN, START_PLAN } from "../../fixtures/phase1f-run-fixtures.js";
@@ -190,6 +191,26 @@ export function rawEight(path: string, version = 8) {
 }
 
 
+export function assertRelocatedFixtureLogRows(path: string, table: "timeline_events" | "debug_events", rows: ReadonlyArray<Readonly<Record<string, unknown>>>): void {
+  using state = new (sqlite().DatabaseSync)(path, { readOnly: true });
+  assert.equal(state.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name=?").get(table), undefined);
+  const root = dirname(path);
+  using timeline = new (sqlite().DatabaseSync)(join(root, "timeline.db"), { readOnly: true });
+  using dashboard = new (sqlite().DatabaseSync)(join(root, "dashboard.db"), { readOnly: true });
+  for (const row of rows) {
+    const { id, kind, payload_json: payload } = z.object({ id: z.string(), kind: z.string().optional(), payload_json: z.string() }).parse(row);
+    const retained = table === "debug_events" || kind === "debug"
+      ? dashboard.prepare("SELECT payload_json FROM debug_events WHERE id=?").get(id)
+      : kind === "operation-confirmed"
+        ? state.prepare("SELECT payload_json FROM run_evidence WHERE id=?").get(id)
+        : timeline.prepare("SELECT payload_json FROM timeline_events WHERE id=?").get(id);
+    const { cursor: _before, ...before } = z.record(z.string(), z.unknown()).parse(JSON.parse(payload));
+    assert.ok(retained && typeof retained.payload_json === "string");
+    const { cursor: _after, ...after } = z.record(z.string(), z.unknown()).parse(JSON.parse(retained.payload_json));
+    assert.deepEqual(after, before);
+  }
+}
+
 export const namedWorkbookSnapshot = { ...workbookReferenceValue.snapshot, versionId: "selected", versionName: "Selected" };
 export const allWorkbookRequest = { mode: "all", typeId: "upgrade-roster", libraryId: "upgrade-workbook", expectedVersion: 1, fields: ["eid"] };
 export const workbookFormats = [
@@ -199,3 +220,14 @@ export const workbookFormats = [
   { format: "named-all", schema: RunWorkbookNamedAllRowsReferenceSchema, value: { request: { ...allWorkbookRequest, versionId: "selected" }, snapshot: namedWorkbookSnapshot } },
   { format: "selected-row", schema: RunWorkbookSelectedRowReferenceSchema, value: { request: { ...workbookReferenceValue.request, versionId: "selected", selectedRow: { sheetId: "people", rowId: "person" } }, snapshot: namedWorkbookSnapshot } },
 ];
+
+/** Expected `run_search` rows after upgrading to current: no OCR terms, and migration 54 turns queued-event actor sources into admission sources. */
+export function upgradedRunSearch(rows: readonly Record<string, unknown>[]) {
+  return rows.map(row => {
+    if (typeof row.actor_source_json !== "string") return { ...row, ocr_subject_terms: null };
+    const sources = JSON.parse(row.actor_source_json) as { kind: string; event?: { payload: { event: { actorId: string } } } }[];
+    const actor_source_json = JSON.stringify(sources.map(source => source.kind === "queued" && source.event
+      ? { kind: "admission", runId: row.run_id, actorId: source.event.payload.event.actorId } : source));
+    return { ...row, actor_source_json, ocr_subject_terms: null };
+  });
+}

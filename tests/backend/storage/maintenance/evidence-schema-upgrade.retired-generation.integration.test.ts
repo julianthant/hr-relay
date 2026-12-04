@@ -20,7 +20,7 @@ vi.mock("../../../../src/rules/time/clock.js", async importOriginal => {
 });
 
 const CLOCK = manualClock(new Date("2026-08-14T10:00:00.000Z"));
-const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "timeline_events", "delegation_dependencies", "run_failures", "run_requests"] as const;
+const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "run_evidence", "delegation_dependencies", "run_failures", "run_requests"] as const;
 const retiredHashes = RETIRED_INPUT_GENERATIONS.separations ?? [];
 
 async function assertGenerationMoved() {
@@ -49,7 +49,8 @@ it("admits a store written by the pre-initials build as retired history without 
   try {
     const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
     const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-    const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+    const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
+    const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
     const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
     const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
     const { testRunService } = await import("../../../support/fixtures/run-lifecycle-fixtures.js");
@@ -79,7 +80,7 @@ it("admits a store written by the pre-initials build as retired history without 
       const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
       const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
       try {
-        const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+        const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
         assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
         const admission = machine.admitProfile(active.profileId);
         const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
@@ -94,7 +95,7 @@ it("admits a store written by the pre-initials build as retired history without 
           assert.deepEqual(createReceiptService({ database, runReader: testRunService(database, CLOCK), descriptors: [descriptor] }).ensureReceipt(f.run.envelope.runId), f.receipt);
           assert.deepEqual(frozenRows(f.path), before);
         } finally { database.close(); admission.release(); }
-      } finally { await runtime.close(); machine.release(); }
+      } finally { await runtime.logout.close(); machine.release(); }
     } finally { await lifetime.close(); }
   } finally { await f.cleanup(); }
 });
@@ -120,7 +121,7 @@ type PredecessorStore = Awaited<ReturnType<typeof predecessorSeparationsRerun>>;
 
 async function startupOnce(f: PredecessorStore) {
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
-  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   try { await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, CLOCK); } finally { await lifetime.close(); }
 }
@@ -134,7 +135,7 @@ async function parseRecord(row: string | undefined) {
 async function readBack(f: PredecessorStore, check: (database: AuthorityDatabase, admission: ProfileAdmission) => Promise<void>) {
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createCredentialStore } = await import("../../../../src/backend/storage/configuration/credential-store.js");
   const lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -142,13 +143,13 @@ async function readBack(f: PredecessorStore, check: (database: AuthorityDatabase
     const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
     try {
-      const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+      const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
       const admission = machine.admitProfile(active.profileId);
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
       try { await check(database, admission); } finally { database.close(); admission.release(); }
-    } finally { await runtime.close(); machine.release(); }
+    } finally { await runtime.logout.close(); machine.release(); }
   } finally { await lifetime.close(); }
 }
 

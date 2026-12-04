@@ -138,11 +138,10 @@
     }
   ],
   "sourcePaths": [
-    ".agents/skills/hr-scan/SKILL.md",
     "config/test-data.json",
     "src/backend/assistant/plugins/workflows/facts.json",
     "src/dashboard/assets/ocr/documents.json",
-    "src/dashboard/kit/kit-page.tsx",
+    "src/dashboard/kit/sections/containers.tsx",
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts",
     "src/models/fields/registry.ts",
     "src/models/ocr/form-registry.ts",
@@ -310,7 +309,12 @@
     "e3c9d12db2f5f90f7cbe8d25be825c6cf6b50b54d18f4308a7da8d5241c204d0",
     "f120bb5698d520c5691b6d603a00bfd662d13bf177a04571f9d10c0745dfa2a5"
   ],
-  "publicConfigFiles": [],
+  "publicConfigFiles": [
+    {
+      "path": "electron/release/release-signing-ed25519.pub.pem",
+      "sha256": "550cbaa286dc5ccefd43ae3d4ebfe7c868babf0e2c9deb63dc8d1a7c19521cc9"
+    }
+  ],
   "credentialCanaries": [
     {
       "path": "tests/architecture/runs/evidence-receipt.test.ts",
@@ -760,7 +764,8 @@
         "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
         "tests/backend/storage/maintenance/custody-availability.integration.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.test.ts"
+        "tests/dashboard/surfaces/shell/onboarding.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts"
       ]
     },
     {
@@ -953,6 +958,7 @@
         "tests/backend/systems/crm/tasks/search-onboarding-records.test.ts",
         "tests/models/trust/failure.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/run-dialog-onboarding.json",
         "tests/support/fixtures/dashboard/settings-story-document.json",
         "tests/support/helpers/backend/person-lookup-reference-world.ts",
         "tests/support/helpers/browser/crm-hire-page.ts",
@@ -1386,7 +1392,7 @@
       "rule": "birth-date",
       "sha256": "21ec42ea6710aaea996d07dbaa9cb01151551b3e12efc6b67dedd3c3883f2056",
       "paths": [
-        "tests/architecture/logs/helpers/redaction-surface-audit.ts"
+        "tests/architecture/logs/helpers/redaction-surface-audit/redaction-canaries.ts"
       ]
     },
     {
@@ -1688,6 +1694,27 @@
       "sha256": "f7f62d60d57826e030a88ce09794dabbb48b05338eff358e8282211f3eba3c9e",
       "paths": [
         "src/workflows/separations/steps/identity-check/step.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "390b8b90d82de827e4613e3d8b65497d39e56ec15c97b46f55a44223b7f1f3c7",
+      "paths": [
+        "tests/rules/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "1bcd81efcadd2f7d7e538db734a881da396f66c742ed163be4d2498786ad237a",
+      "paths": [
+        "tests/rules/spreadsheets/reference-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "08e50f3292e79795426a4d868cba748095ef3ded030826a2ccc3b45f45f6618c",
+      "paths": [
+        "tests/rules/spreadsheets/reference-rows.test.ts"
       ]
     }
   ]

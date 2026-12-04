@@ -1,4 +1,4 @@
-import { bindRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { bindRunWorkbookReference, parseCurrentRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { isStartPlanExpired } from "../../../models/run/start-plan.js";
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
@@ -35,6 +35,13 @@ export function readStartPlan(
   now: string,
 ) {
   const descriptor = resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+  if (descriptor.surfaces.inputRun?.assistantOnly === true) {
+    const session = request.source === "assistant" ? repositories.assistantProposals.sessions.byCommand(request.commandId) : undefined;
+    if (dependencies.assistantRevalidate === undefined || session?.outcome.state !== "claimed" || session.claim.dryRun
+      || canonicalJsonStringify(session.claim.command) !== canonicalJsonStringify(request)) {
+      reject(request, "policy-refused", "This workflow starts only through an authorized read-only Assistant session.");
+    }
+  }
   const plan = repositories.startPlans.get(request.target.startPlanId);
   if (plan === undefined) {
     reject(request, "target-not-found", `start plan ${request.target.startPlanId} does not exist; plan before starting`);
@@ -128,15 +135,14 @@ export function readStartPlan(
     }
     for (const bound of captured) {
       try {
-        const reference = parseRunWorkbookReference(bound);
+        const reference = parseCurrentRunWorkbookReference(bound);
+        const worksheet = reference?.snapshot.worksheets[0];
+        if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
         const snapshot = reference.snapshot;
-        const worksheet = snapshot.worksheets[0];
-        if (snapshot.worksheets.length !== 1 || worksheet === undefined
-          || !("versionId" in snapshot) || snapshot.versionId === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
         if (check !== undefined && reference.request.typeId === check.id) {
           const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
             fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,
-            versionId: snapshot.versionId, sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
+            sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
           if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
             throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
           continue;
@@ -146,7 +152,7 @@ export function readStartPlan(
           kind: "selected-source", typeId: requirement.id, keyFieldId: requirement.keyFieldId,
           fields: descriptor.requiredWorkbookFields, writableFields: requirement.writableFields,
           mode: requirement.mode, keys: "mode" in reference.request ? [] : reference.request.keys,
-          libraryId: snapshot.libraryId, versionId: snapshot.versionId, sheetId: worksheet.sheetId,
+          libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
           expectedVersion: snapshot.version,
           ...("selectedRow" in reference.request && reference.request.selectedRow !== undefined
             ? { selectedRow: reference.request.selectedRow } : {}),
