@@ -190,10 +190,7 @@ export function startLogWriter(input: LogWriterOptions) {
     watchReplies("startup");
     stop = observeWriterThread(worker, {
       onFault() { post = undefined; },
-      onReconcile() {
-        // Initial boot can reconcile slowly. A replacement still owes replies to waiting callers.
-        if (epoch === 1) clearTimeout(replyDeadline);
-      },
+      onReconcile() { if (epoch === 1) clearTimeout(replyDeadline); },
       onReady(send) {
         post = send;
         watchReplies("commit");
