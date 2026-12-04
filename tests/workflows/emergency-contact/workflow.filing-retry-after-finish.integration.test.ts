@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
@@ -159,15 +160,12 @@ describe("Stop while a joined filing is held", () => {
 });
 
 // Model the next shipped member graph in this fixture; the workflow definitions belong to the accounting ticket.
-const accountingMember = compileWorkflow({ ...emergencyContactMemberWorkflow, version: 2, steps: author =>
-  emergencyContactMemberWorkflow.steps(new Proxy(author, {
-    get(target, key, receiver) {
-      if (key !== "delegate") return Reflect.get(target, key, receiver);
-      return (spec: { id: string; policy: object }, ...args: unknown[]) => Reflect.apply(Reflect.get(target, key), target,
-        [spec.id !== "onbase-filing" ? spec : { ...spec, join: "all-settled",
-          policy: { ...spec.policy, onChildFailed: "allow-partial" } }, ...args]);
-    },
-  })),
+const accountingMember = compileWorkflow({
+  ...emergencyContactMemberWorkflow, version: 2,
+  steps: emergencyContactMemberWorkflow.steps.map(([group, entries]) => [group, entries.map(entry => {
+    if (entry.kind !== "delegate" || entry.id !== "onbase-filing" || !("policy" in entry)) return entry;
+    return { ...entry, join: "all-settled", policy: { ...DelegationPolicySchema.parse(entry.policy), onChildFailed: "allow-partial" } };
+  })]),
 });
 
 describe("all-settled filing edge", () => {
