@@ -78,7 +78,6 @@ cannot grow unnoticed.
   request.
 - After a merge from `development`, the verdict carries forward only when `git range-diff` shows
   the ticket's own diff unchanged.
-- Loosening a guard, raising a ceiling or changing CI configuration goes to the operator.
 
 The [guards and tests reference](../reference/guards-and-tests.md) has the full rules, and
 [`AGENTS.md`](../../AGENTS.md) is what the agents read.

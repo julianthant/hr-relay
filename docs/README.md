@@ -12,7 +12,7 @@ What Relay does, in the operator's words.
 | [Workflows](product/workflows.md) | What a workflow is, which ones exist and how parents delegate to children. |
 | [How a run works](product/how-a-run-works.md) | One run from Start to result, the run states and the write sequence. |
 | [Scanned forms and review](product/scanned-forms.md) | How PDFs are read and approved before any workflow uses them. |
-| [The Assistant](product/assistant.md) | What the assistant panel can do and why it never starts work by itself. |
+| [The Assistant](product/assistant.md) | What the assistant panel can do and what it needs from the operator before it acts. |
 | [Spreadsheets and intake](product/spreadsheets.md) | The spreadsheet library and how a roster becomes runs. |
 | [Storage and backups](product/storage.md) | Where data lives, per-person stores, backups and upgrades. |
 | [Sign-in and Duo](product/sign-in-and-duo.md) | The two sign-ins and how Relay answers Duo. |

@@ -1,6 +1,6 @@
 # The Assistant
 
-What the dashboard's assistant panel can do and why it can never start work by itself.
+What the dashboard's assistant panel can do and what it needs from me before it acts.
 
 The Assistant answers questions about runs, people, notifications and spreadsheets, and can propose
 work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
