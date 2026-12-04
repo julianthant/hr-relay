@@ -309,6 +309,16 @@ A lost or crashed recheck claim returns claimed, validating, or running executio
 
 `run-lifecycle-commands.ts` refuses generic retry for parked writes and rejects cancellation over any `parked` intent, or any `attempting` intent whose run holds no live claim, in the entire cancellation cascade. Resolution must precede cancellation. A run Cancel (Stop) over a claimed `attempting` intent only marks the cascade cancel-requested: that write finishes and settles once, then its run ends cancelled at its next boundary and the cascade settles after it; the settled write is never repeated. The cancellation block remains in effect while the fresh absence read is pending.
 
+Emergency Contact permits versioned Retry on the current OnBase filing after both the member and the
+batch have finished or settled after an operator Stop. Admission authenticates the approved record,
+the member's committed UCPath Save and a filing failure before Import. A safely stopped filing
+successor still requires a retained earlier failure. Any Import fence in the filing history,
+an incompatible runtime configuration or a preview blocks this Retry.
+
+Retry writes one OnBase successor in the original filing slot. The settled member, batch and any
+issued receipts keep their recorded results. Worker claim authenticates the journaled scope against
+the retained settlements. Stop on the successor uses the normal Import fence and UNKNOWN rules.
+
 ## 6. Settlement, history, and evidence receipts
 
 `executeSequencedWriteCommit` composes one authority transaction around current claim validation, write settlement, and the lifecycle transition. `AuthorityDatabase.commitWriteAttempt` verifies the exact checkpoint output and confirmation instant, run/attempt/claim ownership, intent generation, attempt state, and fenced transaction identity.

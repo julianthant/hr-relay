@@ -38,12 +38,11 @@ import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-har
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 
 export const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
-
 const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
 
-type RetryOptions = Readonly<{ failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
+type RetryOptions = Readonly<{ memberDefinition?: typeof contactSaveMember; dryRun?: boolean; failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
 const MemberStageSeedSchema = z.strictObject({
   ticks: z.number(), approvedReadFailed: z.boolean(), failuresRemaining: z.number(), failAfterSave: z.boolean(),
   snapshotReads: z.number(), recordReads: z.number(), wall: z.string(), monotonic: z.number(), mintedIds: z.int().nonnegative(),
@@ -56,14 +55,12 @@ export const MemberStageTemplateSchema = z.strictObject({
 type MemberStageSeed = z.infer<typeof MemberStageSeedSchema>;
 type MemberStageTemplate = z.infer<typeof MemberStageTemplateSchema>;
 type ProfileLocation = Pick<MemberStageTemplate, "workspace" | "profileId" | "dbRelative">;
-
 function profileLocation(profile: BoundProfileStorageFixture): ProfileLocation {
   const { workspace, path, admission } = profile;
   const dbRelative = relative(workspace, path);
   assert.equal(dbRelative.startsWith(".."), false);
   return { workspace, profileId: admission.profileBinding.profileId, dbRelative };
 }
-
 function quoteIdent(name: string) {
   return `"${name.replaceAll("\"", "\"\"")}"`;
 }
@@ -170,7 +167,7 @@ function adoptWorkers(database: AuthorityDatabase, path: string, clock: TestCloc
 }
 
 function templateKey(options: RetryOptions) {
-  return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true, rosterSheets: options.rosterSheets });
+  return JSON.stringify({ descriptor: options.memberDefinition?.descriptor.contractFingerprint, dryRun: options.dryRun === true, failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true, rosterSheets: options.rosterSheets });
 }
 
 type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
@@ -252,7 +249,7 @@ export function createEmergencyContactRetryWorld() {
         read: id => id === UCPATH_CONTACT_DISPLAYED_NAME && active !== undefined ? active.read(id) : base.read(id),
       };
     }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
-    const member = composeWorkflowModule(contactSaveMember, taskStoreRegistry.stores);
+    const member = composeWorkflowModule(options.memberDefinition ?? contactSaveMember, taskStoreRegistry.stores);
     let approvedReadFailed = seed?.approvedReadFailed === true;
     const approvedReader = (context: Parameters<typeof createApprovedOcrRecordReader>[0]): ReturnType<typeof createApprovedOcrRecordReader> => {
       const reader = createApprovedOcrRecordReader(context);
@@ -326,7 +323,7 @@ export function createEmergencyContactRetryWorld() {
     }
     return { ...f, live, mintedIds: ids.minted().length };
   }
-  function present(f: Awaited<ReturnType<typeof world.fixture>>, live: ReturnType<typeof pieces>) {
+  function present(f: Awaited<ReturnType<typeof world.fixture>>, live: ReturnType<typeof pieces>, mintedIds: () => number) {
     const current = (runId = f.parentRun.envelope.runId) => { const run = f.database.authority.runs.get(runId); assert.ok(run); return run; };
     const command = (type: "retry" | "pause" | "resume", run: RunRecord) => ({ commandId: randomUUID(), family: "run" as const,
       type, source: "run-detail" as const, requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
@@ -340,7 +337,10 @@ export function createEmergencyContactRetryWorld() {
       assert.equal(filed.run.envelope.workflow, "onbase"); assert.equal(filed.run.envelope.parent?.runId, executed.run.envelope.runId);
       return f.canonical.step(root, signal);
     };
-    return { ...f, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing };
+    const snapshot = async () => {
+      const checkpoint = await capture({ ...f, live, mintedIds: mintedIds() }); templates.set(checkpoint.workspace, checkpoint); return checkpoint;
+    };
+    return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing };
   }
   async function capture(built: Awaited<ReturnType<typeof build>>): Promise<MemberStageTemplate> {
     const { workspace: source, dbRelative, profileId } = profileLocation(built.harness.authority.profile);
@@ -386,7 +386,7 @@ export function createEmergencyContactRetryWorld() {
       f.clock.setWall(new Date(template.seed.wall));
       f.clock.advanceMonotonic(template.seed.monotonic - f.clock.monotonicMs());
       adoptWorkers(f.database, f.path, f.clock);
-      return present(f, live);
+      return present(f, live, () => ids.minted().length);
     } catch (error) {
       const index = adopted.lastIndexOf(close);
       if (index >= 0) adopted.splice(index, 1);
@@ -406,7 +406,7 @@ export function createEmergencyContactRetryWorld() {
     const key = templateKey(options);
     let template = templates.get(key);
     if (template === undefined) {
-      const built = await build(options);
+      const built = await build(options, undefined, options.dryRun);
       template = await capture(built);
       templates.set(key, template);
     }
@@ -421,10 +421,10 @@ export function createEmergencyContactRetryWorld() {
   }, async startWithSteps(startSteps: OcrFixtureStartSteps,
     { dryRun = false, failApprovedRecordOnce = false } = {}) {
     const { live, ...started } = await build({ failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
-    return present(started, live);
+    return present(started, live, () => started.mintedIds);
   }, async startAfterMemberFailure() {
     const { live, ...started } = await build({ failures: 1 });
-    return present(started, live);
+    return present(started, live, () => started.mintedIds);
   }, async releaseSources() {
     releaseTemplates();
     await world.cleanup();

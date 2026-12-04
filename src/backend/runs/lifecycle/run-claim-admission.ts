@@ -3,6 +3,7 @@ import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../wor
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { delegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
+import { authenticateFinishedEmergencyContactFilingRetry } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -26,6 +27,10 @@ export function delegatedCandidateEligible(repositories: AuthorityRepositories, 
   }
   if (current.envelope.workflow !== homeWorkflow) return false;
   if (candidate.envelope.parent === undefined) return true;
+  if (authenticateFinishedEmergencyContactFilingRetry(repositories, candidate) !== undefined) {
+    const target = resolveDescriptor?.(candidate.envelope.workflow);
+    return target?.version === candidate.envelope.descriptorVersion && target.contractFingerprint === candidate.envelope.contractFingerprint;
+  }
   authenticateRootRun(repositories, current);
   if (resolveDescriptor === undefined) throw new Error("delegation-dispatch-resolver-unavailable");
   for (const [index, child] of ancestry.slice(0, -1).entries()) {

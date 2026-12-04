@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DelegationReadReuseSchema, RefreshedRunSettlementSchema } from "../../../rules/workflow/dependencies.js";
-import { CommandIdSchema, DelegationEdgeIdSchema, DelegationManifestIdSchema, DependencyIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, StableRecordIdSchema, WorkflowIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
+import { CommandIdSchema, DelegationEdgeIdSchema, DelegationManifestIdSchema, DependencyIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, StableRecordIdSchema, WorkflowIdSchema, WorkerIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DelegationTerminalDependencySchema } from "../../../models/run/result.js";
 import { DelegationPolicySchema } from "../../../models/workflow/delegation-policy.js";
 
@@ -60,7 +60,21 @@ export const DelegationSettlementRequestSchema = z.strictObject({
 
 export const ContinuationRetryOwnerSchema = z.strictObject({ runId: RunIdSchema, version: PositiveIntSchema, attempt: PositiveIntSchema });
 
+const FilingSettlementAnchorSchema = z.strictObject({
+  runId: RunIdSchema, version: PositiveIntSchema, resultDigest: FingerprintSchema, stopCommandId: CommandIdSchema.optional(),
+});
+
+export const FinishedEmergencyContactFilingScopeSchema = z.strictObject({
+  kind: z.literal("finishedEmergencyContactFiling"),
+  root: FilingSettlementAnchorSchema, member: FilingSettlementAnchorSchema,
+  originalFailure: FilingSettlementAnchorSchema, source: FilingSettlementAnchorSchema,
+  save: z.strictObject({ checkpoint: z.strictObject({ runId: RunIdSchema, workflowId: WorkflowIdSchema,
+    itemId: ItemIdSchema, nodeId: NodeIdSchema, attempt: PositiveIntSchema, claimGeneration: PositiveIntSchema, digest: FingerprintSchema }),
+    intentId: WriteIntentIdSchema, attemptId: WriteAttemptIdSchema, bindingDigest: FingerprintSchema }),
+});
+
 export const DelegationRetryRequestSchema = z.strictObject({
+  scope: FinishedEmergencyContactFilingScopeSchema.optional(),
   continuationOwner: ContinuationRetryOwnerSchema.optional(),
   commandId: CommandIdSchema, sourceCommandId: CommandIdSchema, invocationCommandId: CommandIdSchema,
   manifestId: DelegationManifestIdSchema, dependencyId: DependencyIdSchema, expectedVersion: PositiveIntSchema,

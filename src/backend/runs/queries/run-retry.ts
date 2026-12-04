@@ -4,13 +4,25 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { authenticateOcrOperator } from "../lifecycle/ocr-review-authority.js";
 import { delegationRetryWriteRefusal, childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
+import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
+import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 
 export function aggregateMemberRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
-  if (run.envelope.parent === undefined || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed"
-    || repositories.runs.admission().state !== "open") return false;
+  if (run.envelope.parent === undefined || run.lifecycle.state !== "terminal" || repositories.runs.admission().state !== "open") return false;
+  const ancestors = finishedEmergencyContactFilingAncestors(repositories, run);
+  if (ancestors !== undefined && (ancestors.member.lifecycle.state === "terminal" || ancestors.root.lifecycle.state === "terminal")) {
+    const target = resolve(run.envelope.workflow);
+    if (target?.version !== run.envelope.descriptorVersion || target.contractFingerprint !== run.envelope.contractFingerprint) return false;
+    try { return authorizeFinishedEmergencyContactFilingRetry(repositories, run) !== undefined; }
+    catch (error) {
+      if (!(error instanceof RunContinuationRefusedError)) throw error;
+    }
+    return false;
+  }
+  if (run.lifecycle.outcome !== "failed") return false;
   const parent = repositories.runs.get(run.envelope.parent.runId), descriptor = resolve(run.envelope.workflow);
   const owner = parent === undefined ? undefined : resolve(parent.envelope.workflow);
   if (parent === undefined || owner === undefined || descriptor === undefined || parent.cancelRequested === true
