@@ -10,7 +10,6 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { acquireStoppedProfileControlUpgrade, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
-import * as readonlyAuthority from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
 import type { BrowserProfileProbeFactory } from "../../../../src/backend/storage/browser-roots.js";
@@ -99,17 +98,9 @@ async function profileStoppedAtPublishing() {
     const file = name + suffix, stat = fs.lstatSync(join(f.profileRoot, file), { bigint: true, throwIfNoEntry: false });
     return [file, stat === undefined ? null : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":")] as const;
   })));
-  const before = logFiles(), opened = new Set<string>(), open = readonlyAuthority.openReadOnlyDatabase;
-  const observe = vi.spyOn(readonlyAuthority, "openReadOnlyDatabase").mockImplementation((path, timeout) => {
-    const original = logNames.find(name => path === join(f.profileRoot, name));
-    if (original !== undefined) opened.add(original);
-    return open(path, timeout);
-  });
-  const failure = await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe)
-    .then(() => undefined, (error: unknown) => ({ error })).finally(() => observe.mockRestore());
-  const after = logFiles();
-  assert.deepEqual(after, before, `Stopped backup changed original log files: ${Object.keys(after).filter(name => after[name] !== before[name]).join(", ")}. SQLite opened: ${[...opened].join(", ")}. Upgrade result: ${String(failure?.error)}`);
-  if (failure !== undefined) throw failure.error;
+  const before = logFiles();
+  await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe);
+  assert.deepEqual(logFiles(), before, "stopped backup preserves original log files and SQLite companions");
   const receipt = VerifiedReceiptSchema.parse(read(intent)), [backup] = receipt.backups;
   assert.equal(backup.profileId, f.profileId);
   return { workspace: f.workspace, held: { lifetime: f.lifetime }, intent, archives, receipt, backup, directory: join(archives, backup.directory) };

@@ -73,14 +73,22 @@ export function copyStoppedSpanRoot(statePath: string, root: string, { cursor: _
  * Step one of a backup's log files: copies the live logs while the backup holds its snapshot boundary. Sealing the copies against the
  * paired state snapshot leaves archived history to the restore.
  */
-export async function copyLiveLogDatabases(liveRoot: string, destination: string): Promise<void> {
-  for (const spec of [timeline, dashboard]) {
-    const live = join(liveRoot, spec.file);
+export async function copyLiveLogDatabases(liveRoot: string, destination: string, stopped = false): Promise<void> {
+  using images = new DisposableStack();
+  const sources = [timeline, dashboard].map(({ file }) => {
+    const live = join(liveRoot, file);
     validateFile(live, true);
-    const target = join(destination, spec.file);
+    // A SQLite read of a stopped WAL database can create new companions alongside the original.
+    const image = stopped ? createReadonlyAuthoritySnapshot(live) : undefined;
+    if (image !== undefined) images.defer(() => image.dispose());
+    return { file, live, image };
+  });
+  for (const { file, live, image } of sources) {
+    const target = join(destination, file);
     closeSync(openSync(target, "wx", 0o600));
-    await backupReadOnlyDatabase(live, target, 5000);
+    await backupReadOnlyDatabase(image?.path ?? live, target, 5000);
   }
+  for (const { image } of sources) image?.assertUnchanged();
 }
 
 /**

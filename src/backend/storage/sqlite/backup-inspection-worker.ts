@@ -25,7 +25,7 @@ const InspectionRequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), 
 const CopyRequestSchema = z.strictObject({ protocol: z.literal(COPY_PROTOCOL), source: z.string().min(1), destination: z.string().min(1),
   busyTimeoutMs: z.number().int().positive() });
 const LogBackupRequestSchema = z.discriminatedUnion("step", [
-  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("copy"), live: z.string().min(1), destination: z.string().min(1) }),
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("copy"), live: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
   z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("seal"), source: z.string().min(1), destination: z.string().min(1), stopped: z.boolean() }),
 ]);
 const FailedReplySchema = z.strictObject({ kind: z.literal("failed"), name: z.string(), message: z.string(), code: z.string().optional() });
@@ -150,8 +150,8 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
 }
 
 /** Copies the live log files while the backup holds its snapshot boundary. */
-export function copyLiveLogsOffThread(live: string, destination: string, signal?: AbortSignal): Promise<void> {
-  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination }, signal);
+export function copyLiveLogsOffThread(live: string, destination: string, stopped: boolean, signal?: AbortSignal): Promise<void> {
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped }, signal);
 }
 
 /** Reconciles the copied log files with the paired state snapshot and refuses a pair it cannot prove. */
@@ -211,7 +211,7 @@ export function answerInspectionRequest(data: unknown): WorkerReply | Promise<Wo
     const request = LogBackupRequestSchema.safeParse(data);
     if (!request.success) return { kind: "failed", name: "Error", message: "log-backup-request-invalid" };
     const step = request.data;
-    return (step.step === "copy" ? copyLiveLogDatabases(step.live, step.destination)
+    return (step.step === "copy" ? copyLiveLogDatabases(step.live, step.destination, step.stopped)
       : Promise.resolve().then(() => sealBackupLogDatabases(step.source, step.destination, step.stopped)))
       .then((): WorkerReply => ({ kind: "copied" }), failedReply);
   }

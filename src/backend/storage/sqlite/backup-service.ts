@@ -598,11 +598,11 @@ export class AuthorityBackupService {
       const sources = LOG_DATABASE_NAMES.map(name => join(root, `${name}.db`));
       const readers = new DisposableStack();
       try {
-        const probes = sources.map(path => { validateLogFile(path, true); return readers.use(openReadOnlyDatabase(path, 250)); });
+        const probes = writer === undefined ? [] : sources.map(path => { validateLogFile(path, true); return readers.use(openReadOnlyDatabase(path, 250)); });
         const versions = probes.map(version);
         await this.#source.onlineBackupTo(stateCopy);
         this.#admission.assertAuthorityBackupWrite(this.#directory);
-        try { await copyLiveLogsOffThread(root, logRoot, this.#signal); }
+        try { await copyLiveLogsOffThread(root, logRoot, writer === undefined, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         const after = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
