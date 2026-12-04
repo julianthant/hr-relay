@@ -26,7 +26,7 @@ function sameStepKeys(left: readonly string[], right: readonly string[]): boolea
 
 /** Plans and results expire when any request-shaping fact changes. */
 export function runStartRequestFingerprint(
-  draft: launchDraft.LaunchDraft, { library, versionSources, checkPending, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
+  draft: launchDraft.LaunchDraft, { library, worksheetSources, checkPending, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
   { rowIdentity, workbookRows, rowSelectionFresh }: ReturnType<typeof useRunStartWorkbookRows>,
   pdfInput: ReturnType<typeof usePdfRunInput>, rerunSource: RerunLaunchSource | undefined,
   workflowId: string, typedValues: TypedInputDraft, customizeSteps: boolean, dryRun: boolean,
@@ -44,7 +44,7 @@ export function runStartRequestFingerprint(
     workbookRows: { state: workbookRows.state, fresh: rowSelectionFresh },
     library: { loading: library.catalogLoading, refreshing: library.catalogRefreshing, error: library.catalogError, compatibility: library.compatibility },
     spreadsheets: launchDraft.namedSpreadsheets(draft, library.catalog),
-    versionSources: { state: versionSources.state, sources: versionSources.sources },
+    worksheetSources,
     checks: { pending: checkPending, selections: checkSelections },
     request,
   });
@@ -65,7 +65,7 @@ export function useRunStartInputPreview(
       const value = previewWorkbookRows(inputRun.surface, selected, selected, typedValues);
       if (!rowSelectionFresh) return { ...value, submissions: [], problem: "Selected rows are out of date. Choose them again." };
       if (rowReference === undefined) return { ...value, submissions: [], problem: null };
-      if (workbookRows.state !== "ready") return { ...value, submissions: [], problem: workbookRows.error ?? (workbookRows.state === "loading" ? "Loading saved spreadsheet rows." : "Saved rows are unavailable. Choose another version.") };
+      if (workbookRows.state !== "ready") return { ...value, submissions: [], problem: workbookRows.error ?? (workbookRows.state === "loading" ? "Loading saved spreadsheet rows." : "Saved rows are unavailable. Refresh the spreadsheet.") };
       return value;
     }
     return previewRunInput(inputRun.surface, text, typedValues,
@@ -75,7 +75,7 @@ export function useRunStartInputPreview(
 
 export function runStartPlanRequest(
   { referenceSelections, selectedWorkbookRows, valueDrafts, copiedOmissions, browserMode }: launchDraft.LaunchDraft,
-  { library, workbookReference, workbookCheck, requiredTypes, referenceId, versionSources, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
+  { library, workbookCheck, requiredTypes, worksheetSources, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
   { rowCapability }: ReturnType<typeof useRunStartWorkbookRows>,
   { workflowId, snapshot, acknowledgment, pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions,
     dryRun, captureBrowserScreenshots, priority }: {
@@ -93,8 +93,6 @@ export function runStartPlanRequest(
     priority: StartPriority;
   },
 ): () => StartPlanRequest {
-  /** The saved row the source run was started from, when it was started from one. */
-  const sourceRow = snapshot?.spreadsheets?.flatMap(({ typeId, selectedRow }) => selectedRow === undefined || typeId !== referenceId ? [] : [{ typeId, row: selectedRow }])[0];
   /** The plan request for the draft on screen; the gates keep it from being asked for a draft that cannot plan. */
   const openStepKeys = new Set(openRows.flatMap(({ row }) => row.stepKey === undefined ? [] : [row.stepKey]));
   return () => {
@@ -121,9 +119,8 @@ export function runStartPlanRequest(
       captureBrowserScreenshots,
       priority,
       ...(requiredTypes.length || checkSelections.length ? { workbookReferences: launchWorkbookReferences(requiredTypes, library.catalog, referenceSelections, values === null ? preview.submissions.length : 1,
-        [...versionSources.sources, ...checkSelections],
-        (workbookReference?.writableFields.length ?? 0) > 0,
-        rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: selectedWorkbookRows?.choices ?? [] } : sourceRow === undefined ? undefined : { typeId: sourceRow.typeId, rows: [sourceRow.row] },
+        [...worksheetSources, ...checkSelections],
+        rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: selectedWorkbookRows?.choices ?? [] } : undefined,
         workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections }) } : {}),
       selectedStepKeys,
       // Send omission facts only after every declared form parses.

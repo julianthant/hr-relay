@@ -23,7 +23,7 @@ import { assertAssistantHistoryRetirable } from "../../../../src/backend/storage
 import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { AuthorityEvidenceSchemaUpgradeRecordSchema } from "../../../../src/models/config/authority.js";
-import { RunWorkbookReferenceSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { evidenceSchemaSourceDigest } from "../../../../src/models/storage/evidence-schema-admission.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";

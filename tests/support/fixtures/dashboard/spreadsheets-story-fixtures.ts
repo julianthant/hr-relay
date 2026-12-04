@@ -111,7 +111,7 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
   let created = 0;
 
   const entries = (): WorkbookLibraryEntry[] => [...libraries.values()].map(library => library.entry);
-  const compatibility = () => projectWorkbookCompatibility(WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, versionId: entry.state.selectedVersionId,
+  const compatibility = () => projectWorkbookCompatibility(WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
     origin: entry.state.origin, removed: entry.state.removed,
     sheets: libraries.get(entry.libraryId)!.workbooks.get(entry.state.selectedVersionId)!.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
       mappings: (sheet.columnBindings ?? []).flatMap(binding => binding.fieldId === null || binding.basis === "unmapped" || binding.sourceColumn === null ? []

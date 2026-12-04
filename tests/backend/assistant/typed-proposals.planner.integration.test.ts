@@ -66,8 +66,7 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
     library.operatorOperation(book.libraryId, "fixture-roster-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null } });
   }
   const roster: NonNullable<ReturnType<NonNullable<AssistantTypedProposalPorts["pdfRoster"]>>> | undefined = book === undefined ? undefined : {
-    references: [{ entry: 1, libraryId: book.libraryId, sheetId: "people", expectedVersion: library.read(book.libraryId).version,
-      versionId: h.database.authority.workbooks.libraryState(book.libraryId).selectedVersionId }], names: ["Synthetic roster · People"],
+    references: [{ entry: 1, libraryId: book.libraryId, sheetId: "people", expectedVersion: library.read(book.libraryId).version }], names: ["Synthetic roster · People"],
   };
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,

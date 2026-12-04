@@ -212,10 +212,9 @@ export function composeAssistant(options: Readonly<{
       for (const { libraryId, sheetId } of workflow.lastUsed.sources) {
         const source = workflow.sources.find(item => item.libraryId === libraryId && item.sheetId === sheetId);
         const workbook = catalog.find(item => item.libraryId === libraryId);
-        const version = workbook?.state.versions.find(item => item.id === source?.versionId);
-        if (source === undefined || workbook === undefined || version === undefined) return undefined;
-        references.push({ entry: 1, libraryId, sheetId, versionId: version.id, expectedVersion: workbook.version });
-        names.push(`${workbook.name} · ${source.sheetName} (${version.name})`);
+        if (source === undefined || workbook === undefined || workbook.version !== source.version) return undefined;
+        references.push({ entry: 1, libraryId, sheetId, expectedVersion: workbook.version });
+        names.push(`${workbook.name} · ${source.sheetName}`);
       }
       return { references, names };
     }),

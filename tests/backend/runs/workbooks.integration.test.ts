@@ -93,7 +93,7 @@ async function fixture(duplicate = false, full = false) {
     descriptors: { resolve: id => id === descriptor.id ? selectedDescriptor : undefined }, workbooks, planTtlMs: 600_000,
     configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId, plannedBy: "local-operator" });
   const planner = makePlanner();
-  const selection = { entry: 1, libraryId: saved.libraryId, versionId: "original", sheetId: "people", expectedVersion: 2 };
+  const selection = { entry: 1, libraryId: saved.libraryId, sheetId: "people", expectedVersion: 2 };
   const request = { workflowId: descriptor.id, submissions: [{ eid: patch.key }], dryRun: false, workbookReferences: [selection] };
   const plan = () => {
     const wire = planner.plan(request), record = h.database.authority.startPlans.get(wire.startPlanId); assert.ok(record);
@@ -160,7 +160,7 @@ it("binds the exact selected worksheet and revision through real planning and st
   const f = await fixture(), plan = f.plan();
   const bound = plan.planned[0].workbookReferences?.[0]; assert.ok(bound);
   const reference = parseRunWorkbookReference(bound);
-  expect(reference.snapshot).toMatchObject({ versionId: "original", versionName: "Original version", libraryId: f.id, version: 2, worksheets: [{ sheetId: "people", name: "people" }],
+  expect(reference.snapshot).toMatchObject({ libraryId: f.id, version: 2, worksheets: [{ sheetId: "people", name: "people" }],
     rows: [{ key: patch.key, state: "matched", matches: [{ sheetId: "people", rowId: "people-person",
       values: { "roster.notes": null, "roster.backgroundEntered": { type: "date", value: "2026-10-31T01:02:03.000Z" }, "roster.hired": false } }] },
       { key: "missing", state: "missing", matches: [] }] });
@@ -174,7 +174,7 @@ it("binds the exact selected worksheet and revision through real planning and st
   expect(run.input.parsed.value).toEqual({ eid: patch.key });
   f.edit(workbook => { workbook.sheets[0].name = "Renamed"; workbook.sheets.pop(); });
   expect(f.planner.plan(f.request).planned).toEqual([]);
-  const explicit = f.planner.plan({ ...f.request, workbookReferences: [{ ...f.selection, versionId: "revision:3", expectedVersion: 3 }] });
+  const explicit = f.planner.plan({ ...f.request, workbookReferences: [{ ...f.selection, expectedVersion: 3 }] });
   const selected = f.database.authority.startPlans.get(explicit.startPlanId); assert.ok(selected);
   const selectedRun = f.start(selected), selectedBound = selectedRun.input.workbookReferences?.[0]; assert.ok(selectedBound);
   expect(parseRunWorkbookReference(selectedBound)).toMatchObject({ request: { libraryId: f.id }, snapshot: { libraryId: f.id, version: 3 } });
@@ -266,7 +266,7 @@ it("admits an ordered set of complete sources and does not join partial files", 
   }] });
   f.library.operatorOperation(other.libraryId, "declare-other", { kind: "metadata", expectedVersion: 1,
     metadata: { typeId: patch.typeId, sharePoint: null } });
-  const second = { entry: 1, libraryId: other.libraryId, versionId: "original", sheetId: "people", expectedVersion: 2 };
+  const second = { entry: 1, libraryId: other.libraryId, sheetId: "people", expectedVersion: 2 };
   const wire = f.planner.plan({ ...f.request, workbookReferences: [f.selection, second] });
   expect(wire.planned).toHaveLength(1);
   expect(wire.planned[0]?.outputs).toMatchObject([{ rows: { count: 1 } }]);
@@ -409,9 +409,9 @@ it("refuses a declared type key change and preserves its captured reference", as
   expect(f.library.read(f.id).workbook.sheets[0].rows[1].cells[1].value).toBe("complete");
 });
 
-it.each([false, true])("full roster snapshots grant no keyed workbook write authority; explicit named=%s", async named => {
+it("full roster snapshots grant no keyed workbook write authority", async () => {
   const f = await fixture(false, true);
-  const wire = f.planner.plan({ ...f.request, workbookReferences: [{ ...f.selection, ...(named ? { versionId: "original" } : {}) }] });
+  const wire = f.planner.plan({ ...f.request, workbookReferences: [f.selection] });
   const plan = f.database.authority.startPlans.get(wire.startPlanId); assert.ok(plan);
   const run = f.running(f.start(plan));
   const before = f.library.read(f.id);
@@ -435,7 +435,7 @@ it('projects workflow-authored output facts and binds them into the retained pla
 
 
 it("loads each selected source once in each planning and confirmation scope across entries", async () => {
-  const f = await fixture(), read = vi.spyOn(f.repository, "libraryVersion");
+  const f = await fixture(), read = vi.spyOn(f.repository, "read");
   const wire = f.planner.plan({ ...f.request, submissions: [{ eid: patch.key }, { eid: "10800002" }],
     workbookReferences: [f.selection, { ...f.selection, entry: 2 }] });
   const record = f.database.authority.startPlans.get(wire.startPlanId); assert.ok(record);

@@ -1,7 +1,7 @@
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { RunWorkbookReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks-historical.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_NAME_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
 import { bindOnboardingRosterSources } from "../../../src/rules/onboarding/roster.js";

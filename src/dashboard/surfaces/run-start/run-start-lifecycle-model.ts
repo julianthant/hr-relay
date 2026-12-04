@@ -101,7 +101,7 @@ function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource
   }, []);
   const { stepDrafts, manualRows, dryRunRequested } = draft;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflows.find(entry => entry.workflowId === workflowId), commandBinding?.authority.today);
-  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, client, commandBinding, draft, update);
+  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const { selectedWorkflow } = spreadsheets;
   const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);
   const customizedStepKeys = useMemo(() => [...launchDraft.selectedStepKeys(draft, selectedWorkflow)], [draft, selectedWorkflow]);

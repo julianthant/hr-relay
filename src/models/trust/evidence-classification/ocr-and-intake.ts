@@ -112,8 +112,8 @@ function contactPlannedOutputLeaves(scope: EvidenceValueScope): unknown[] {
 
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
   return ocrPrivateLeaves(scope, "referenceSources",
-    ...["typeId", "libraryId", "versionId", "keys", "fields"].map(path => `reference.request.${path}`),
-    ...["libraryId", "version", "versionId", "versionName", "worksheets", "rows", "type.id", "type.name", "type.keyFieldId", "type.fields", "type.defaultWorkbookId"]
+    ...["typeId", "libraryId", "sheetId", "expectedVersion", "keys", "fields", "selectedRow", "selectedRow.sheetId", "selectedRow.rowId"].map(path => `reference.request.${path}`),
+    ...["libraryId", "version", "worksheets", "rows", "type.id", "type.name", "type.keyFieldId", "type.fields", "type.defaultWorkbookId"]
       .map(path => `reference.snapshot.${path}`));
 }
 
@@ -172,12 +172,12 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...i9ReferenceLeaves(workflowResult("i9-check-start-roster-reference")),
   ...open(taskOutput("ocr/read-approved-records"), "state", "code"),
   ...ocrPrivateLeaves(taskOutput("ocr/read-approved-records"), "sources"),
-  ...open(taskOutput("workbooks/read-reference"), "state", "reference.snapshot.version", "reference.request.fields", "reference.snapshot.type.fields"),
+  ...open(taskOutput("workbooks/read-reference"), "state", "reference.snapshot.version", "reference.request.expectedVersion", "reference.request.fields", "reference.snapshot.type.fields"),
   ...open(taskOutput("workbooks/read-worksheet-row-choice"), "choice.decision"),
   ...ocrPrivateLeaves(taskOutput("workbooks/read-worksheet-row-choice"), "choice", "choice.referenceDigest", "choice.rows"),
   ...population(taskOutput("workbooks/read-reference"), "reference.snapshot.rows", "reference.snapshot.worksheets"),
   ...ocrPrivateLeaves(taskOutput("workbooks/read-reference"), "referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId",
-    "reference.request.versionId", "reference.request.keys", "reference.snapshot.libraryId", "reference.snapshot.versionId", "reference.snapshot.versionName",
+    "reference.request.sheetId", "reference.request.keys", "reference.request.selectedRow.sheetId", "reference.request.selectedRow.rowId", "reference.snapshot.libraryId",
     "reference.snapshot.type.id", "reference.snapshot.type.name", "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"),
   { scope: taskOutput("crm/search-document-records"), path: "records", classification: "direct-identifier", transform: "digest" },
   { scope: taskOutput("crm/read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },

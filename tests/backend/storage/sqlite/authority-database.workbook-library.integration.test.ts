@@ -47,7 +47,7 @@ it("captures all roster data rows at the selected version and leaves keyed-empty
     service.operatorOperation(first.libraryId, "set-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: "ocr-roster", sharePoint: null } });
     const request = { mode: "all" as const, typeId: "ocr-roster", libraryId: first.libraryId, expectedVersion: 2,
       fields: ["eid", "fullName"] };
-    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request, snapshot: repository.snapshot(request) });
+    const reference = RunWorkbookAllRowsReferenceSchema.parse({ request: { ...request, sheetId: "people" }, snapshot: repository.snapshot(request) });
     const { roster: captured } = bindOcrRoster([{ schemaHash: deriveSchemaHash(RunWorkbookAllRowsReferenceSchema, "output"), value: reference }], clock.now().toISOString());
     assert.deepEqual(captured.rows.map(row => row.eid), ["10000001", null]);
     assert.deepEqual(reference.snapshot.rows.map(row => row.matches[0].rowId), ["one", "two", "missing"]);

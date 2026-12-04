@@ -17,7 +17,7 @@ import { BrowserPresentationModeSchema, InstanceSelectionSchema, RunPrioritySche
 import { StartRefusalCodeSchema } from "../run/start-refusal.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { StepOmissionsSchema } from "../workflow/step-omission.js";
-import { WorkbookNamedReferenceSnapshotSchema } from "./workbooks.js";
+import { WorkbookReferenceSnapshotSchema } from "./workbooks.js";
 import { StartTestSubjectSchema } from "../config/test-data.js";
 
 /** The leaves both sides agree on verbatim. */
@@ -89,7 +89,7 @@ export const StartPlanWireSchema = z.strictObject({
   planned: z.array(z.strictObject({
     supersedeTargets: StartSupersedeTargetsSchema.optional(),
     outputs: z.array(PlannedRunOutputSchema).optional(),
-    workbookReferences: z.array(WorkbookNamedReferenceSnapshotSchema.pick({ libraryId: true, version: true, versionId: true, versionName: true, worksheets: true, type: true }).partial({ versionId: true, versionName: true }).extend({ selectedRow: WorkbookActiveSelectionSchema.shape.selectedRow })).optional(),
+    workbookReferences: z.array(WorkbookReferenceSnapshotSchema.pick({ libraryId: true, version: true, worksheets: true, type: true }).extend({ selectedRow: WorkbookActiveSelectionSchema.shape.selectedRow })).optional(),
     logicalKey: z.string().min(1),
     title: z.string().min(1),
     subtitle: z.string().min(1).optional(),

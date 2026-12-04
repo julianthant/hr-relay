@@ -8,7 +8,7 @@ it('evaluates each selected worksheet independently of type, name, blank values,
     { id: 'ocr', label: 'OCR', requiredWorkbookFields: ['eid', 'fullName'], workbookReference: { id: 'ocr-roster', keyFieldId: 'eid', mode: 'all', writableFields: [] } },
     { id: 'onboarding', label: 'Onboarding', requiredWorkbookFields: ['email', 'eid'], workbookReference: { id: 'onboarding-roster', keyFieldId: 'email', mode: 'keys', writableFields: ['eid'] } },
   ] as const;
-  const library = [{ libraryId: 'general', versionId: 'v1', origin: { kind: 'local' as const }, removed: false,
+  const library = [{ libraryId: 'general', version: 1, origin: { kind: 'local' as const }, removed: false,
     sheets: [{ id: 'mapped', name: 'Employees', mappings: [{ fieldId: 'eid', column: 0, basis: 'manual' as const }, { fieldId: 'fullName', column: 1, basis: 'manual' as const }, { fieldId: 'email', column: 2, basis: 'manual' as const }] },
       { id: 'unrelated', name: 'Notes', mappings: [] }] }];
   const report = projectWorkbookCompatibility(workflows, library);
@@ -21,9 +21,9 @@ it('evaluates each selected worksheet independently of type, name, blank values,
 it('reports missing and duplicate mappings exactly and excludes output origins', () => {
   const workflow = { id: 'ocr', label: 'OCR', requiredWorkbookFields: ['eid', 'fullName'], workbookReference: { id: 'ocr-roster', keyFieldId: 'eid', mode: 'all', writableFields: [] } } as const;
   const library = [
-    { libraryId: 'local', versionId: 'v1', origin: { kind: 'local' as const }, removed: false,
+    { libraryId: 'local', version: 1, origin: { kind: 'local' as const }, removed: false,
       sheets: [{ id: 'sheet', name: 'Roster', mappings: [{ fieldId: 'eid', column: 0, basis: 'manual' as const }, { fieldId: 'eid', column: 1, basis: 'manual' as const }] }] },
-    { libraryId: 'result', versionId: 'v1', origin: { kind: 'workflow' as const }, removed: false,
+    { libraryId: 'result', version: 1, origin: { kind: 'workflow' as const }, removed: false,
       sheets: [{ id: 'sheet', name: 'Roster', mappings: [{ fieldId: 'eid', column: 0, basis: 'manual' as const }, { fieldId: 'fullName', column: 1, basis: 'manual' as const }] }] },
   ];
   const report = projectWorkbookCompatibility([workflow], library);
@@ -37,7 +37,7 @@ it('retains the whole ordered last-used set and marks any lost source stale', ()
   const workflow = { id: 'ocr', label: 'OCR', requiredWorkbookFields: ['eid'],
     workbookReference: { id: 'ocr-roster', keyFieldId: 'eid', mode: 'all', writableFields: [] } } as const;
   const report = projectWorkbookCompatibility([workflow], [
-    { libraryId: 'one', versionId: 'v1', origin: { kind: 'local' }, removed: false,
+    { libraryId: 'one', version: 1, origin: { kind: 'local' }, removed: false,
       sheets: [{ id: 'sheet', name: 'One', mappings: [{ fieldId: 'eid', column: 0, basis: 'manual' as const }] }] },
   ], [{ workflowId: 'ocr', revision: 1, acceptedCommandId: '10000000-0000-4000-8000-000000000001', usedAt: '2026-11-08T00:00:00.000Z',
     sources: [{ libraryId: 'one', sheetId: 'sheet' }, { libraryId: 'lost', sheetId: 'sheet' }] }]);
@@ -55,7 +55,7 @@ it('admits roster sheets mapped like the real Onboarding roster and names a miss
   const mapped = (fieldIds: readonly string[]) => fieldIds.map((fieldId, column) => ({ fieldId, column, basis: 'header' as const }));
   const nov9 = ['email', 'fullName', 'livedName', 'eid', 'transactionNumber', 'roster.i9Status', 'roster.readyForPayrollApproval'];
   const report = projectWorkbookCompatibility([{ id, label, requiredWorkbookFields: [...requiredWorkbookFields], workbookReference }], [
-    { libraryId: 'roster', versionId: 'v1', origin: { kind: 'local' }, removed: false, sheets: [
+    { libraryId: 'roster', version: 1, origin: { kind: 'local' }, removed: false, sheets: [
       { id: 'nov-9', name: 'Nov 9', mappings: mapped(nov9) },
       { id: 'nov-16', name: 'Nov. 16', mappings: mapped(nov9.filter(fieldId => fieldId !== 'transactionNumber')) }] }]);
   const [nov9Coverage, nov16Coverage] = report.libraries[0].sheets.map(sheet => sheet.workflows[0]);

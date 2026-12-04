@@ -59,9 +59,6 @@ it('binds catalogue changes and result lookups to the exact library and action',
   assert.deepEqual(await status.client.workbookLibraryActionStatus(record.libraryId, action.operationId), { state: 'recorded', record: result });
   assert.equal(status.calls[0].url, 'http://workbooks.test/api/v1/workbooks/library%20%2Fone/library-actions/rename%20%2Fone');
   await assert.rejects(harness({ state: 'recorded', record: result }).client.workbookLibraryActionStatus(record.libraryId, 'other-action'), schemaFailure);
-  const exact = { libraryId: record.libraryId, version: entry.state.versions[0], workbook: encodeSavedWorkbook(record).workbook };
-  assert.deepEqual(await harness(exact).client.workbookLibraryVersion(record.libraryId, 'original'), exact);
-  await assert.rejects(harness(exact).client.workbookLibraryVersion(record.libraryId, 'another-version'), schemaFailure);
 });
 
 it("lists display summaries and reconstructs full Date cells only on open", async () => {

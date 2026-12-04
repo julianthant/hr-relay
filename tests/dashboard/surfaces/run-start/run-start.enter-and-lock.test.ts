@@ -177,7 +177,7 @@ const chosen = (label: string) => document.querySelector(`[data-run-choice="${la
 function planFor(request: unknown) {
   const asked = StartPlanRequestSchema.parse(request);
   const plan = h.planResponse("5a000000-0000-4000-8000-000000000001");
-  const references = (asked.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion, versionId: chosen.versionId, versionName: "Reviewed",
+  const references = (asked.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion,
     worksheets: [{ sheetId: chosen.sheetId, name: "First" }], type: { id: "roster-type", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: "roster" } }));
   return StartPlanWireSchema.parse({ ...plan, workflowId: asked.workflowId, dryRun: asked.dryRun, ...(asked.priority === undefined ? {} : { priority: asked.priority }),
     planned: plan.planned.map(entry => references.length === 0 ? entry : { ...entry, workbookReferences: references }),
@@ -443,7 +443,7 @@ describe("what a rerun keeps of its source", () => {
   it("sends the operator to Start run when the original spreadsheet is gone", async () => {
     const workflow = servedIn(RUN_DIALOG_REFERENCE_CATALOG);
     const value = RerunValuesSnapshotSchema.parse({ ...(runDialogRerunSnapshot() as { snapshot: typeof snapshot }).snapshot,
-      spreadsheets: [{ typeId: workflow.workbookReference?.id, libraryId: "gone", versionId: "v1", sheetId: "s1" }] });
+      spreadsheets: [{ typeId: workflow.workbookReference?.id, libraryId: "gone", sheetId: "s1" }] });
     const { dialog, plans } = await openOneClick(RUN_DIALOG_REFERENCE_READS, { workflow, source: value, rerunInOneClick: false });
     await settleLong();
     assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);

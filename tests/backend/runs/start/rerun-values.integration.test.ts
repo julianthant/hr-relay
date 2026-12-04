@@ -1,3 +1,4 @@
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
@@ -257,26 +258,23 @@ describe("source-bound Rerun value read", () => {
     assert.equal(Object.hasOwn(read("d".repeat(64), snapshot), "browserMode"), false, "the stored settings are not the ones it ran under");
   });
 
-  it("serves each picked worksheet of the source's saved spreadsheets, and its picked row only on its own sheet", async () => {
+  it("restores the historical spreadsheet and worksheets without replaying its row choice", async () => {
     const h = await harness(); const source = await failed(h);
     const worksheets = [{ sheetId: "people", name: "People" }, { sheetId: "extra", name: "Extra" }];
     const type = { id: "onboarding-roster", name: "Roster", keyFieldId: "email", fields: ["email"], defaultWorkbookId: null };
     const selectedRow = { sheetId: "people", rowId: "person" };
     const rows = [{ key: "hire@example.test", state: "matched", matches: [{ ...selectedRow, values: { email: "hire@example.test" } }] }];
     const saved = { libraryId: "roster", version: 1, versionId: "saved", versionName: "Saved", worksheets, type, rows };
-    const { versionId: _versionId, versionName: _versionName, ...unsaved } = saved;
     const asked = { typeId: type.id, libraryId: "roster", keys: ["hire@example.test"], fields: ["email"] };
     const served = (references: readonly unknown[]) => {
       const run = RunRecordSchema.parse({ ...source, input: { ...source.input, workbookReferences: references } });
       const result = readRerunValues({ ...rerunValuesDeps(h), reader: { read: () => ({ state: "present", disposition: "live", run }) } }, request(run));
       assert.ok(result.state === "available", JSON.stringify(result)); return result.snapshot.spreadsheets;
     };
-    const pick = { typeId: type.id, libraryId: "roster", versionId: "saved" };
-    assert.deepEqual(served([bindRunWorkbookReference({ ...asked, versionId: "saved", selectedRow }, saved)]),
-      [{ ...pick, sheetId: "people", selectedRow }, { ...pick, sheetId: "extra" }]);
-    assert.deepEqual(served([bindRunWorkbookReference({ ...asked, versionId: "saved" }, saved)]),
+    const pick = { typeId: type.id, libraryId: "roster" };
+    assert.deepEqual(served([{ schemaHash: HISTORICAL_WORKBOOK_SCHEMA_HASHES.selectedRow,
+      value: { request: { ...asked, versionId: "saved", selectedRow }, snapshot: saved } }]),
       [{ ...pick, sheetId: "people" }, { ...pick, sheetId: "extra" }]);
-    assert.equal(served([bindRunWorkbookReference(asked, unsaved)]), undefined);
   });
 
   it("serves Emergency Contact source input with its captured roster reset, ready to submit again", async () => {
@@ -284,8 +282,8 @@ describe("source-bound Rerun value read", () => {
     const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
     const binding = workbookInputBinding(descriptor.canonicalInput); assert.ok(binding);
     const type = { id: OCR_ROSTER_TYPE_ID, name: "Roster", keyFieldId: "eid", fields: [...OCR_ROSTER_FIELDS], defaultWorkbookId: null };
-    const reference = bindRunWorkbookReference({ mode: "all", typeId: type.id, libraryId: "roster", expectedVersion: 1, versionId: "saved", fields: [...OCR_ROSTER_FIELDS] },
-      { libraryId: "roster", version: 1, versionId: "saved", versionName: "Saved", worksheets: [{ sheetId: "people", name: "People" }], type,
+    const reference = bindRunWorkbookReference({ mode: "all", typeId: type.id, libraryId: "roster", expectedVersion: 1, sheetId: "people", fields: [...OCR_ROSTER_FIELDS] },
+      { libraryId: "roster", version: 1, worksheets: [{ sheetId: "people", name: "People" }], type,
         rows: [{ key: "10812345", state: "matched", matches: [{ sheetId: "people", rowId: "person", values: { eid: "10812345", fullName: "Person Example" } }] }] });
     const { sourceRunId: _sourceRunId, formType: _formType, approval: _approval, ...scan } = OCR_INPUT_EXAMPLE;
     const ingress = EmergencyContactCanonicalInput.parse({ ...scan, onbaseFiling: "file" });
@@ -302,7 +300,7 @@ describe("source-bound Rerun value read", () => {
     assert.ok(result.snapshot.sourceInput.state === "available", JSON.stringify(result.snapshot.sourceInput));
     assert.deepEqual(result.snapshot.sourceInput.value, ingress);
     binding.assertSubmission(result.snapshot.sourceInput.value);
-    assert.deepEqual(result.snapshot.spreadsheets, [{ typeId: type.id, libraryId: "roster", versionId: "saved", sheetId: "people" }]);
+    assert.deepEqual(result.snapshot.spreadsheets, [{ typeId: type.id, libraryId: "roster", sheetId: "people" }]);
   });
 
   it("keeps caller roster refused and never invents a source mode", () => {

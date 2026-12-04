@@ -1,3 +1,4 @@
+import { historicalWorkbookWriteMatches } from "../../models/dashboard/workbooks-historical.js";
 import type { TimelineEventRecord } from "../../models/events/timeline.js";
 import { readTimelineRecords } from "../storage/events/timeline-reader.js";
 import { authenticateRootRun } from "../storage/sqlite/delegation-root-authority.js";
@@ -25,7 +26,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { localDatePart, type Clock } from "../../rules/time/clock.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { snapshotRetainedWorkbookReference, writeRecordedRunWorkbook, readRetainedWorkbookReference, verifyRetainedNamedWorkbookReference } from "../workbooks/workbook-library-service.js";
+import { currentWorkbookAtRevision, writeRecordedRunWorkbook, readRetainedWorkbookReference, verifyCurrentWorkbookReference } from "../workbooks/workbook-library-service.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
 import { ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema } from "../../models/processing/workbooks/reference-fields.js";
@@ -106,7 +107,10 @@ function referenceOfOperation(run: RunRecord, entry: WorkbookOperationRecord) {
     || Object.keys(change.values).some(field => !found.value.request.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   if (source.kind === "run-reference") {
     const authority = source.authority, request = found.value.request, snapshot = found.value.snapshot;
-    if (!("versionId" in snapshot) || snapshot.versionId !== authority.versionId
+    const exactSource = "contentRevision" in authority
+      ? "sheetId" in request && request.sheetId === authority.sheetId && snapshot.version === authority.contentRevision
+      : !("sheetId" in request) && historicalWorkbookWriteMatches(found.bound, authority);
+    if (!exactSource
       || !snapshot.worksheets.some(sheet => sheet.sheetId === authority.sheetId)
       || snapshot.type.keyFieldId !== authority.keyFieldId
       || authority.requiredFields.length !== request.fields.length
@@ -160,7 +164,7 @@ function resolvingEntry(entries: readonly WorkbookOperationRecord[], entry: Work
     && candidate.operation.change.kind === "patch" && candidate.operation.change.resolves?.operationId === entry.operation.operationId);
 }
 
-function namedWorksheetCandidates(reference: Reference, key: string, record: SavedWorkbook) {
+function worksheetCandidates(reference: Reference, key: string, record: SavedWorkbook) {
   const capturedSheet = reference.snapshot.worksheets[0];
   const workbook = encodeSavedWorkbook(record).workbook;
   const sheet = workbook.sheets.find(item => item.id === capturedSheet?.sheetId);
@@ -183,64 +187,16 @@ function namedWorksheetCandidates(reference: Reference, key: string, record: Sav
   return { version: record.version, candidates };
 }
 
-function liveCandidates(repositories: AuthorityRepositories, reference: Reference, key: string,
-  mode: "captured" | "same-workbook-choice" | "legacy" = "captured") {
-  if ("mode" in reference.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  if (mode !== "legacy" && "versionId" in reference.snapshot && reference.snapshot.versionId !== undefined
-    && reference.snapshot.worksheets.length === 1) {
-    verifyRetainedNamedWorkbookReference(repositories.workbooks, reference);
-    const record = repositories.workbooks.read(reference.snapshot.libraryId);
-    const state = repositories.workbooks.libraryState(reference.snapshot.libraryId);
-    if (record === undefined || state.removed || (state.selectedVersionId !== reference.snapshot.versionId
-      && !(mode === "same-workbook-choice" && state.selectedVersionId === `revision:${record.version}`))) {
-      throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-    }
-    return namedWorksheetCandidates(reference, key, record);
-  }
-  const live = snapshotRetainedWorkbookReference(repositories.workbooks, { ...reference.request, libraryId: reference.snapshot.libraryId, keys: [key] });
-  if (live.type.keyFieldId !== reference.snapshot.type.keyFieldId) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const sheets = new Set(reference.snapshot.worksheets.map(sheet => sheet.sheetId));
-  const record = repositories.workbooks.read(live.libraryId);
-  if (record === undefined || record.version !== live.version) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  const matches = live.rows[0];
-  if (matches === undefined || matches.key !== key) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return { version: live.version, candidates: matches.matches.filter(match => sheets.has(match.sheetId)).map(match => {
-    const sheet = record.workbook.sheets.find(sheet => sheet.id === match.sheetId);
-    const row = sheet?.rows.findIndex(row => row.id === match.rowId);
-    if (sheet === undefined || row === undefined || row < 0) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    return { ...match, label: `${sheet.name} · Row ${row + 1}`, rowNumber: row + 1 };
-  }) };
-}
-
-function onboardingChoiceMode(group: readonly { value: Reference }[], libraryId: string) {
-  return group.filter(member => member.value.snapshot.libraryId === libraryId).length > 1 ? "same-workbook-choice" : "captured";
+function liveCandidates(repositories: AuthorityRepositories, reference: Reference, key: string) {
+  const { current } = verifyCurrentWorkbookReference(repositories.workbooks, reference);
+  return worksheetCandidates(reference, key, current);
 }
 
 function liveOperationCandidates(repositories: AuthorityRepositories, reference: Reference, entry: WorkbookOperationRecord, key: string) {
-  const source = entry.operation.source;
-  if (source.kind !== "run-reference") return liveCandidates(repositories, reference, key, "legacy");
-  if (!("versionId" in reference.snapshot) || source.authority.versionId !== reference.snapshot.versionId) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
-  verifyRetainedNamedWorkbookReference(repositories.workbooks, reference);
-  const capturedSheet = reference.snapshot.worksheets.find(sheet => sheet.sheetId === source.authority.sheetId);
-  const current = repositories.workbooks.read(entry.libraryId);
-  const state = repositories.workbooks.libraryState(entry.libraryId);
-  if (capturedSheet === undefined || current === undefined
-    || state.removed || state.selectedVersionId !== source.authority.versionId)
+  if (entry.operation.source.kind !== "run-reference" || !("contentRevision" in entry.operation.source.authority))
     throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  const workbook = encodeSavedWorkbook(current).workbook;
-  const sheet = workbook.sheets.find(item => item.id === source.authority.sheetId);
-  if (sheet === undefined || sheet.name !== capturedSheet.name
-    || sheet.columnBindings?.filter(binding => binding.fieldId === source.authority.keyFieldId).length !== 1) {
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  }
-  const candidates = workbookMatches(workbook, source.authority.keyFieldId, key)
-    .filter(match => match.sheetId === sheet.id).map(match => {
-      const rowNumber = sheet.rows.findIndex(row => row.id === match.rowId) + 1;
-      return { sheetId: sheet.id, rowId: match.rowId, label: `${sheet.name} · Row ${rowNumber}`, rowNumber };
-    });
-  return { version: current.version, candidates };
+  const { version, candidates } = liveCandidates(repositories, reference, key);
+  return { version, candidates: candidates.map(({ sheetId, rowId, label, rowNumber }) => ({ sheetId, rowId, label, rowNumber })) };
 }
 function expectedSourceChange(cause: unknown): cause is WorkbookLibraryError {
   return cause instanceof WorkbookLibraryError && (cause.code === "WORKBOOK_VERSION_CONFLICT"
@@ -493,6 +449,24 @@ function batchCandidateWire({ referenceDigest, ...candidate }: BatchCandidate, m
   return WorkbookReferenceRowCandidateWireSchema.parse({ ...candidate, ...(multiple ? { referenceDigest, workbookVersion } : {}) });
 }
 
+function liveBatchCandidates(repositories: AuthorityRepositories, data: BatchRows, candidates: readonly BatchCandidate[]) {
+  try {
+    const books = new Map(data.sources.map(({ digest, value }) => {
+      if (!("sheetId" in value.request)) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+      return [digest, currentWorkbookAtRevision(repositories.workbooks, value.snapshot.libraryId, value.snapshot.version)] as const;
+    }));
+    return { state: "current" as const, numbered: candidates.map(candidate => {
+      const current = books.get(candidate.referenceDigest);
+      const index = current?.workbook.sheets.find(sheet => sheet.id === candidate.sheetId)?.rows.findIndex(row => row.id === candidate.rowId);
+      if (current === undefined || index === undefined || index < 0) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+      return { wire: batchCandidateWire(candidate, data.sources.length > 1, current.version), rowNumber: index + 1 };
+    }) };
+  } catch (cause) {
+    if (!expectedSourceChange(cause)) throw cause;
+    return { state: "unavailable" as const };
+  }
+}
+
 function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined): RunWorkbookReferenceChoiceWire[] {
   const retained = run.lifecycle.state === "terminal";
   const data = batchReferenceRows(repositories, run, retained);
@@ -531,16 +505,10 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
       intent: "primary", icon: "resolve", placement: ["review"], expectedVersion: run.version, referenceTarget: target,
       confirm: { title: "Use this worksheet row", body: "The batch continues once every person has a row.", confirmLabel: "Use row", tone: "neutral" },
     });
-    const numbered = candidates.map(candidate => {
-      const captured = data.sources.find(item => item.digest === candidate.referenceDigest);
-      const snapshot = captured?.value.snapshot;
-      if (snapshot === undefined || !("versionId" in snapshot) || snapshot.versionId === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      const wire = batchCandidateWire(candidate, multiple, snapshot.version);
-      const workbook = repositories.workbooks.libraryVersion(snapshot.libraryId, snapshot.versionId).workbook;
-      const index = workbook.sheets.find(sheet => sheet.id === wire.sheetId)?.rows.findIndex(row => row.id === wire.rowId);
-      return { wire, rowNumber: index === undefined || index < 0 ? undefined : index + 1 };
-    });
-    const picks = numbered.map(item => item.rowNumber === undefined ? item.wire : { ...item.wire, rowNumber: item.rowNumber });
+    const { state, numbered } = liveBatchCandidates(repositories, data, candidates);
+    if (state === "unavailable") return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native,
+      resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } });
+    const picks = numbered.map(item => ({ ...item.wire, rowNumber: item.rowNumber }));
     return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native, resolution: { state: "available", target, candidates: numbered.map(item => item.wire), action,
       decision: rowPickDecision("pick-row", title, action, picks) } });
   });
@@ -563,7 +531,9 @@ function resolveBatchReference(repositories: AuthorityRepositories, run: RunReco
   const pending = data.pending.find(choice => choice.key === command.target.key);
   const candidate = pending?.candidates.find(candidate => candidate.referenceDigest === source.digest
     && candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
-  if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet version.");
+  if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet.");
+  if (liveBatchCandidates(repositories, data, [candidate]).state === "unavailable")
+    rejectCommandRequest(command, "invalid-state", "The spreadsheet changed after the run captured it.");
   const refusal = data.choiceRefusal?.(command.target.key, candidate);
   if (refusal !== undefined) rejectCommandRequest(command, "invalid-state", refusal);
   const appended = repositories.timelineEvents.append({ schemaVersion: 1, eventId: deriveStableUuid("workbook-reference-row-selected", command.commandId),
@@ -610,11 +580,10 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
   let anchorVersion: number | undefined;
   try {
     picks = group.flatMap(member => {
-      const live = liveCandidates(repositories, member.value, binding.rowKey.email, onboardingChoiceMode(group, member.value.snapshot.libraryId));
+      const live = liveCandidates(repositories, member.value, binding.rowKey.email);
       if (member.digest === reference.digest) anchorVersion = live.version;
-      const versionName = "versionName" in member.value.snapshot ? member.value.snapshot.versionName : undefined;
       return live.candidates.map(match => ({ sheetId: match.sheetId, rowId: match.rowId,
-          label: group.length > 1 && versionName !== undefined ? `${versionName} · ${match.label}` : match.label,
+          label: group.length > 1 ? `${member.value.snapshot.type.name} · ${match.label}` : match.label,
           rowNumber: match.rowNumber,
           ...(group.length > 1 ? { referenceDigest: member.digest, workbookVersion: live.version } : {}),
           values: member.value.request.fields.map(fieldId => ({ fieldId, value: match.values[fieldId] })) }));
@@ -688,7 +657,7 @@ type RunWorkbookServiceDeps = Readonly<{ database: AuthorityDatabase; clock: Clo
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined }>;
 
 function writeRow(deps: RunWorkbookServiceDeps, repositories: AuthorityRepositories, run: RunRecord, command: z.output<typeof WorkbookReferenceWriteSchema>,
-  copy?: Readonly<{ binding: z.output<typeof OnboardingRosterBindingSchema>; expectedVersion: number; gateSelected?: boolean }>): WorkbookOperationReceipt {
+  copy?: Readonly<{ binding: z.output<typeof OnboardingRosterBindingSchema>; expectedVersion: number }>): WorkbookOperationReceipt {
   const reference = references(run).find(candidate => candidate.value.request.typeId === command.typeId && candidate.digest === command.referenceDigest);
   if (reference === undefined || "mode" in reference.value.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   const operationId = deriveStableUuid("run-workbook-write-request", canonicalJsonStringify({ runId: run.envelope.runId, writeId: command.writeId,
@@ -709,7 +678,6 @@ function writeRow(deps: RunWorkbookServiceDeps, repositories: AuthorityRepositor
     appendReceipt(repositories, run, previous.receipt);
     return previous.receipt;
   }
-  verifyRetainedNamedWorkbookReference(repositories.workbooks, reference.value);
   const descriptor = deps.resolveDescriptor?.(run.envelope.workflow), declaration = descriptor?.workbookReference;
   if (run.envelope.dryRun || run.cancelRequested === true || repositories.deletedRuns.get(run.envelope.runId) !== undefined
     || descriptor === undefined || descriptor.contractFingerprint !== run.envelope.contractFingerprint || declaration === undefined
@@ -722,20 +690,15 @@ function writeRow(deps: RunWorkbookServiceDeps, repositories: AuthorityRepositor
     || declaration.writableFields.some(field => !reference.value.request.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   const row = reference.value.snapshot.rows.find(row => row.key === command.key);
   if (row === undefined || command.values.some(cell => !reference.value.request.fields.includes(cell.fieldId))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  if (!("versionId" in reference.value.snapshot)
-    || reference.value.snapshot.worksheets.length !== 1) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  if (!("sheetId" in reference.value.request)) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const { snapshot } = reference.value;
   const source = CapturedWorkbookWriteSourceSchema.parse({ kind: "run-reference", runId: run.envelope.runId,
-    referenceDigest: reference.digest, authority: { versionId: reference.value.snapshot.versionId,
-      sheetId: reference.value.snapshot.worksheets[0]?.sheetId, keyFieldId: declaration.keyFieldId,
+    referenceDigest: reference.digest, authority: { contentRevision: snapshot.version,
+      sheetId: reference.value.request.sheetId, keyFieldId: declaration.keyFieldId,
       requiredFields: [...reference.value.request.fields], writableFields: [...declaration.writableFields] } });
-  const libraryState = repositories.workbooks.libraryState(reference.value.snapshot.libraryId);
-  if (libraryState.removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
-  if (copy !== undefined && copy.expectedVersion === copy.binding.workbookVersion
-    && libraryState.selectedVersionId !== source.authority.versionId
-    && !(copy.gateSelected === true && libraryState.selectedVersionId === `revision:${copy.expectedVersion}`)
-    && repositories.workbooks.read(reference.value.snapshot.libraryId)?.version === copy.expectedVersion) {
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  }
+  if (repositories.workbooks.libraryState(snapshot.libraryId).removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  if (repositories.workbooks.read(snapshot.libraryId)?.version === snapshot.version)
+    verifyCurrentWorkbookReference(repositories.workbooks, reference.value);
   if (command.values.some(cell => !source.authority.writableFields.includes(cell.fieldId))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   const admitted = "selectedRow" in reference.value.request ? reference.value.request.selectedRow : undefined;
   const matched = run.envelope.workflow !== "onboarding" && row.state === "matched" ? row.matches[0] : undefined;
@@ -786,7 +749,7 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
         const selection = referencesFor(run, command.typeId);
         const sheets = selection.flatMap(({ value: reference, digest }) => {
           const keyField = command.keyField ?? reference.snapshot.type.keyFieldId;
-          const { matchesFor } = verifyRetainedNamedWorkbookReference(repositories.workbooks, reference, "retained",
+          const { matchesFor } = verifyCurrentWorkbookReference(repositories.workbooks, reference, "retained",
             keyField === "email" ? key => key.trim().toLowerCase() : key => key.trim(), command.keyField);
           const matches = matchesFor(command.key);
           return reference.snapshot.worksheets.map(worksheet => ({
@@ -799,7 +762,7 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
                 if (columns.length > 1) throw new WorkbookLibraryError("WORKBOOK_INVALID");
                 if (columns[0] === undefined) return [];
                 const cell = row.cells[columns[0]]?.value;
-                const value = cell !== null && typeof cell === "object" ? cell.value.slice(0, 10)
+                const value = cell instanceof Date ? cell.toISOString().slice(0, 10)
                   : typeof cell === "string" || typeof cell === "number" ? String(cell).trim() : "";
                 return [{ field, value }];
               }),
@@ -826,7 +789,7 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
         rejectCommandRequest(command, "invalid-state", "The captured roster reference changed.");
       }
       let live: ReturnType<typeof liveCandidates>;
-      try { live = liveCandidates(repositories, chosen.value, binding.rowKey.email, onboardingChoiceMode(group, chosen.value.snapshot.libraryId)); }
+      try { live = liveCandidates(repositories, chosen.value, binding.rowKey.email); }
       catch (cause) {
         if (!expectedSourceChange(cause)) throw cause;
         rejectCommandRequest(command, "invalid-state", cause.message);
@@ -863,26 +826,17 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
         if (run.envelope.dryRun || command.typeId !== primary.workbookType || command.key !== primary.rowKey.email
           || command.referenceDigest !== primary.referenceDigest) throw new WorkbookLibraryError("WORKBOOK_INVALID");
         const gateSelected = roster.state === "resolve-required";
-        // Use the gate's revision for copies in the chosen workbook, including when a write receipt is replayed.
         const authorizedValues = (binding: typeof primary) => {
           const reference = group.find(member => member.digest === binding.referenceDigest);
-          if (reference === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-          const revision = binding.workbookId === primary.workbookId ? primary.workbookVersion : binding.workbookVersion;
-          try {
-            const record = repositories.workbooks.revision(binding.workbookId, revision);
-            const row = namedWorksheetCandidates(reference.value, binding.rowKey.email, record).candidates
-              .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId);
-            return row === undefined ? { state: "missing" } as const : { state: "read", values: row.values } as const;
-          } catch (cause) {
-            if (!expectedSourceChange(cause)) throw cause;
-            return { state: "refused" } as const;
-          }
+          const match = reference?.value.snapshot.rows.find(row => row.key === binding.rowKey.email)?.matches
+            .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId);
+          return reference?.value.snapshot.version === binding.workbookVersion ? match?.values : undefined;
         };
         const chosen = gateSelected ? authorizedValues(primary) : undefined;
         const stale = new Set(gateSelected ? copies.filter(copy => {
-          const candidate = authorizedValues(copy);
-          return chosen?.state !== "read" || candidate.state !== "read"
-            || resolveWorksheetRows([chosen.values, candidate.values], values => values).state !== "resolved";
+          const values = authorizedValues(copy);
+          return chosen === undefined || values === undefined
+            || resolveWorksheetRows([chosen, values], match => match).state !== "resolved";
         }) : []);
         const appliedVersions = new Map<string, number>();
         return WorkbookBatchResultSchema.parse({ state: "batch-recorded", rows: [primary, ...copies].map(binding => {
@@ -893,7 +847,7 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
           const expectedVersion = appliedVersions.get(binding.workbookId) ?? binding.workbookVersion;
           try {
             const receipt = writeRow(deps, repositories, run, { ...command, referenceDigest: binding.referenceDigest }, { binding, expectedVersion,
-              gateSelected: gateSelected && binding === primary });
+            });
             if (receipt.state === "applied") appliedVersions.set(binding.workbookId, receipt.version);
             return { ...address, state: "recorded", operationId: receipt.operationId, receiptState: receipt.state,
               ...(receipt.reason === undefined ? {} : { reason: receipt.reason }) };

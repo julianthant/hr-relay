@@ -1,4 +1,4 @@
-import { WorkbookImportResultSchema, decodeEditableWorkbook, encodeEditableWorkbook, EditableWorkbookSchema, SavedWorkbookSchema, WorkbookIdSchema, WorkbookRevisionSchema, type SavedWorkbook, type WorkbookType, type WorkbookMetadata, type WorkbookOperation, type WorkbookOperationReceipt, WorkbookNamedVersionSchema, WorkbookNamedReferenceSnapshotSchema, WorkbookSnapshotRequestSchema, WorkbookOperatorOperationRequestSchema, WorkbookSnapshotSchema, RunWorkbookSnapshotReferenceSchema, encodeSavedWorkbook } from "../../models/dashboard/workbooks.js";
+import { WorkbookImportResultSchema, decodeEditableWorkbook, encodeEditableWorkbook, EditableWorkbookSchema, SavedWorkbookSchema, WorkbookIdSchema, WorkbookRevisionSchema, type SavedWorkbook, type WorkbookType, type WorkbookMetadata, type WorkbookOperation, type WorkbookOperationReceipt, WorkbookNamedVersionSchema, WorkbookReferenceSnapshotSchema, WorkbookOperatorOperationRequestSchema, parseCurrentRunWorkbookReference, type RunWorkbookReference, encodeWorkbookCellValue, encodeSavedWorkbook } from "../../models/dashboard/workbooks.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { randomUUID } from "node:crypto";
@@ -6,15 +6,15 @@ import { z } from "zod";
 import type { Clock } from "../../rules/time/clock.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, catalogCodeForThrown, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { WorkbookOperationRecord } from "../../models/dashboard/workbooks.js";
-import { RunWorkbookNamedReferenceSchema } from "../../models/dashboard/workbooks.js";
-import { deriveSchemaHash, schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
+import { HistoricalWorkbookNamedSnapshotSchema } from "../../models/dashboard/workbooks-historical.js";
+import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema, encodeWorkbookReference } from "../../models/processing/workbooks/read-reference.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { copyColumnMapping } from "../../rules/spreadsheets/column-mapping.js";
 import { workbookKey } from "./master-changes.js";
-import { projectWorkbookCompatibility, workbookFieldCoverage, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryVersionViewSchema, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
+import { projectWorkbookCompatibility, workbookFieldCoverage, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryVersion, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES, MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue } from "../../rules/spreadsheets/workbook-size.js";
 import type { EditableWorkbookWire } from "../../models/dashboard/workbooks.js";
 import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
@@ -41,13 +41,13 @@ export interface WorkbookLibraryRepository {
   journal(libraryId: string): readonly WorkbookOperationReceipt[];
   /** Whether an operation for the entry is admitted but not yet settled. */
   hasQueuedOperation(libraryId: string): boolean;
-  snapshot(value: unknown): z.infer<typeof WorkbookSnapshotSchema>;
+  snapshot(value: unknown): z.infer<typeof WorkbookReferenceSnapshotSchema> | z.infer<typeof HistoricalWorkbookNamedSnapshotSchema>;
   runOperations(runId: string): readonly WorkbookOperationRecord[];
   catalog(at?: string): readonly WorkbookLibraryEntry[];
   libraryState(libraryId: string): WorkbookLibraryState;
   /** Replaces the entry's last finished SharePoint sync. */
   recordSync(libraryId: string, record: WorkbookLibrarySyncRecord): void;
-  libraryVersion(libraryId: string, versionId?: string): z.infer<typeof WorkbookLibraryVersionViewSchema>;
+  libraryVersion(libraryId: string, versionId?: string): Readonly<{ libraryId: string; version: WorkbookLibraryVersion; workbook: EditableWorkbookWire }>;
   libraryActionRecord(libraryId: string, operationId: string): WorkbookLibraryActionRecord | undefined;
   libraryAction(libraryId: string, value: unknown, at: string, sharePointWorkbook?: EditableWorkbookWire): WorkbookLibraryActionResult;
   /** Runs `work`'s repository writes as one write: all of them commit or none do. */
@@ -60,18 +60,13 @@ function input<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export function createWorkbookReferenceCapture(repository: WorkbookLibraryRepository) {
-  type SelectedSheet = z.infer<typeof WorkbookLibraryVersionViewSchema>["workbook"]["sheets"][number];
+  type SelectedSheet = SavedWorkbook["workbook"]["sheets"][number];
   const sources = new Map<string, {
     name: string;
     currentVersion: number;
-    selectedVersionId: string;
-    versionId: string;
-    versionName: string;
     sheet: SelectedSheet;
     indexes: Map<string, Map<string, SelectedSheet["rows"][number][]>>;
-    currentSheetMatches: boolean;
   }>();
-  const selectedVersions = new Map<string, string>();
   const readEntry = (libraryId: string) => {
     const entry = repository.catalog().find(candidate => candidate.libraryId === libraryId);
     if (entry === undefined || entry.state.origin.kind !== "local" || entry.state.removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
@@ -80,37 +75,25 @@ export function createWorkbookReferenceCapture(repository: WorkbookLibraryReposi
   let populatedCells = 0, gridCells = 0;
   return (value: unknown) => {
     const request = input(WorkbookActiveSnapshotRequestSchema, value);
-    const suppliedVersion = request.versionId ?? selectedVersions.get(request.libraryId);
-    const defaultEntry = suppliedVersion === undefined ? readEntry(request.libraryId) : undefined;
-    const versionId = defaultEntry?.state.selectedVersionId ?? suppliedVersion;
-    const identity = JSON.stringify([request.libraryId, versionId, request.sheetId]);
+    const identity = JSON.stringify([request.libraryId, request.sheetId]);
     let source = sources.get(identity);
     let selectedPopulatedCells = 0, selectedGridCells = 0;
     if (source === undefined) {
-      const entry = defaultEntry ?? readEntry(request.libraryId);
+      const entry = readEntry(request.libraryId);
       const current = repository.read(request.libraryId);
       if (current === undefined) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
-      if (current.version !== request.expectedVersion
-        || request.writableFields.length > 0 && entry.state.selectedVersionId !== versionId)
+      if (current.version !== request.expectedVersion || entry.version !== current.version)
         throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-      const selected = repository.libraryVersion(request.libraryId, versionId);
-      const sheet = selected.workbook.sheets.find(candidate => candidate.id === request.sheetId);
+      const sheet = current.workbook.sheets.find(candidate => candidate.id === request.sheetId);
       if (sheet === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
       for (const row of sheet.rows) for (const cell of row.cells) if (populatedSpreadsheetValue(cell.value)) selectedPopulatedCells++;
       selectedGridCells = sheet.rows.length * sheet.width;
       if (sources.size >= MAX_SELECTED_WORKBOOK_SOURCES || populatedCells + selectedPopulatedCells > MAX_WORKBOOK_POPULATED_CELLS
         || gridCells + selectedGridCells > MAX_WORKBOOK_GRID_CELLS) throw new WorkbookLibraryError("WORKBOOK_CAPTURE_LIMIT_EXCEEDED");
-      const currentSheet = current.workbook.sheets.find(candidate => candidate.id === sheet.id);
-      source = { name: entry.name, currentVersion: current.version, selectedVersionId: entry.state.selectedVersionId,
-        versionId: selected.version.id, versionName: selected.version.name, sheet, indexes: new Map(),
-        currentSheetMatches: canonicalJsonStringify(currentSheet === undefined ? null
-          : encodeEditableWorkbook({ ...current.workbook, sheets: [currentSheet] }).sheets[0]) === canonicalJsonStringify(sheet) };
+      source = { name: entry.name, currentVersion: current.version, sheet, indexes: new Map() };
     }
     const { sheet } = source;
-    if (source.currentVersion !== request.expectedVersion
-      || request.writableFields.length > 0 && source.selectedVersionId !== versionId)
-      throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-    if (request.writableFields.length > 0 && !source.currentSheetMatches) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+    if (source.currentVersion !== request.expectedVersion) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
     if (workbookFieldCoverage(request.fields, (sheet.columnBindings ?? []).flatMap(binding =>
       binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : [])).status !== "compatible")
       throw new WorkbookLibraryError("WORKBOOK_INVALID");
@@ -119,9 +102,9 @@ export function createWorkbookReferenceCapture(repository: WorkbookLibraryReposi
     const values = (row: typeof sheet.rows[number]) => Object.fromEntries(columns.map(({ field, column }) => {
       const cell = row.cells[column];
       if (cell === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      return [field, cell.value];
+      return [field, encodeWorkbookCellValue(cell.value)];
     }));
-    let rows: z.infer<typeof WorkbookSnapshotSchema>["rows"];
+    let rows: z.infer<typeof WorkbookReferenceSnapshotSchema>["rows"];
     if (request.mode === "all") {
       rows = sheet.rows.slice(sheet.headerRow ?? 1).map(row => ({ key: `${sheet.id}#${row.id}`, state: "matched",
         matches: [{ sheetId: sheet.id, rowId: row.id, values: values(row) }] }));
@@ -150,14 +133,12 @@ export function createWorkbookReferenceCapture(repository: WorkbookLibraryReposi
     if (request.selectedRow !== undefined && rows.flatMap(row => row.matches).filter(match =>
       match.sheetId === request.selectedRow?.sheetId && match.rowId === request.selectedRow?.rowId).length !== 1)
       throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    const snapshot = deepFreeze(WorkbookNamedReferenceSnapshotSchema.parse({ libraryId: request.libraryId, version: source.currentVersion,
-      versionId: source.versionId, versionName: source.versionName,
+    const snapshot = deepFreeze(WorkbookReferenceSnapshotSchema.parse({ libraryId: request.libraryId, version: source.currentVersion,
       worksheets: [{ sheetId: sheet.id, name: sheet.name }],
       type: { id: request.typeId, name: source.name, keyFieldId: request.keyFieldId,
         fields: request.fields, defaultWorkbookId: null }, rows }));
     if (!sources.has(identity)) {
       sources.set(identity, source);
-      if (!selectedVersions.has(request.libraryId)) selectedVersions.set(request.libraryId, source.selectedVersionId);
       populatedCells += selectedPopulatedCells;
       gridCells += selectedGridCells;
     }
@@ -169,56 +150,53 @@ export function snapshotWorkbookReference(repository: WorkbookLibraryRepository,
   return createWorkbookReferenceCapture(repository)(value);
 }
 
-/** Retained resolver proof for historical captures that were admitted before explicit worksheet selection. */
-export function snapshotRetainedWorkbookReference(repository: WorkbookLibraryRepository, value: unknown) {
-  const request = input(WorkbookSnapshotRequestSchema, value);
-  const snapshot = repository.snapshot(request);
-  if ("selectedRow" in request && request.selectedRow !== undefined && snapshot.rows.flatMap(row => row.matches).filter(match =>
-    match.sheetId === request.selectedRow?.sheetId && match.rowId === request.selectedRow?.rowId).length !== 1) {
-    throw new WorkbookLibraryError('WORKBOOK_INVALID');
-  }
-  return deepFreeze(snapshot);
-}
-
 export function readRetainedWorkbookReference(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue,
   commandValue: z.input<typeof WorkbookReferenceReadRequestSchema>) {
   const command = input(WorkbookReferenceReadRequestSchema, commandValue);
-  const { request, snapshot } = schemaBoundValueSchema(RunWorkbookNamedReferenceSchema, deriveSchemaHash(RunWorkbookNamedReferenceSchema, "output")).parse(bound).value;
-  if (command.typeId !== request.typeId || snapshot.versionId === undefined || snapshot.versionName === undefined
-    || snapshot.type.keyFieldId === null || request.fields.some(field => !snapshot.type.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const { readRows } = verifyRetainedNamedWorkbookReference(repository, { request, snapshot }, "retained");
+  const captured = parseCurrentRunWorkbookReference(bound);
+  const request = captured?.request;
+  if (captured === undefined || request === undefined || "mode" in request) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const { snapshot } = captured;
+  if (command.typeId !== request.typeId || snapshot.type.keyFieldId === null
+    || request.fields.some(field => !snapshot.type.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  const { readRows } = verifyCurrentWorkbookReference(repository, captured, "retained");
   const referenceDigest = sha256Hex(canonicalJsonStringify(bound));
-  const reference = encodeWorkbookReference({ request: { ...request, libraryId: snapshot.libraryId, versionId: snapshot.versionId, keys: command.keys },
+  const { selectedRow: _selected, ...lookup } = request;
+  const reference = encodeWorkbookReference({ request: { ...lookup, keys: command.keys },
     snapshot: { ...snapshot, rows: readRows(command.keys) } });
   return WorkbookReferenceReadSchema.parse({ state: "read", referenceDigest, reference, sources: [{ referenceDigest, reference }] });
 }
 
-export function verifyRetainedNamedWorkbookReference(repository: WorkbookLibraryRepository,
-  reference: z.infer<typeof RunWorkbookSnapshotReferenceSchema>, mode: "current" | "retained" = "current",
+export function currentWorkbookAtRevision(repository: WorkbookLibraryRepository, libraryId: string, revision: number) {
+  const current = repository.read(libraryId);
+  if (current === undefined || repository.libraryState(libraryId).removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  if (current.version !== revision) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  return current;
+}
+
+export function verifyCurrentWorkbookReference(repository: WorkbookLibraryRepository,
+  reference: RunWorkbookReference, mode: "current" | "retained" = "current",
   normalizeKey = (key: string) => key, lookupKeyField?: string) {
   const { request, snapshot } = reference;
-  if ("mode" in request || !("versionId" in snapshot) || snapshot.versionId === undefined
-    || snapshot.type.keyFieldId === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const selected = repository.libraryVersion(snapshot.libraryId, snapshot.versionId);
-  const worksheetIds = new Set(snapshot.worksheets.map(worksheet => worksheet.sheetId));
-  const sheets = selected.workbook.sheets.filter(sheet => worksheetIds.has(sheet.id));
-  const sheetNames = new Map(sheets.map(sheet => [sheet.id, sheet.name]));
-  if (selected.libraryId !== snapshot.libraryId || selected.version.id !== snapshot.versionId
-    || snapshot.worksheets.some(sheet => sheetNames.get(sheet.sheetId) !== sheet.name)) {
+  if ("mode" in request || !("sheetId" in request) || snapshot.type.keyFieldId === null)
+    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const current = currentWorkbookAtRevision(repository, snapshot.libraryId, snapshot.version);
+  const sheet = current.workbook.sheets.find(item => item.id === request.sheetId);
+  if (sheet === undefined || sheet.name !== snapshot.worksheets[0]?.name)
     throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
+  const sheets = [sheet];
   const keyField = snapshot.type.keyFieldId;
-  type Sheet = EditableWorkbookWire["sheets"][number];
+  type Sheet = SavedWorkbook["workbook"]["sheets"][number];
   type Match = { sheet: Sheet; row: Sheet["rows"][number]; rowNumber: number };
-  type SnapshotRow = z.infer<typeof RunWorkbookNamedReferenceSchema>["snapshot"]["rows"][number];
+  type SnapshotRow = z.infer<typeof WorkbookReferenceSnapshotSchema>["rows"][number];
   const rowsByKey = new Map<string, Match[]>(), rowsById = new Map<string, Map<string, Match>>();
   const fieldColumns = new Map<string, Map<string, number[]>>();
   for (const sheet of sheets) {
     const columns = new Map<string, number[]>(), byId = new Map<string, Match>();
     fieldColumns.set(sheet.id, columns);
     rowsById.set(sheet.id, byId);
-    sheet.columnBindings?.forEach(({ fieldId }, index) => {
-      if (fieldId === null) return;
+    sheet.columnBindings?.forEach(({ fieldId, basis }, index) => {
+      if (fieldId === null || basis === "unmapped") return;
       const indexes = columns.get(fieldId);
       if (indexes === undefined) columns.set(fieldId, [index]);
       else indexes.push(index);
@@ -241,7 +219,7 @@ export function verifyRetainedNamedWorkbookReference(repository: WorkbookLibrary
       const indexes = fieldColumns.get(sheet.id)?.get(field);
       const cell = indexes?.length === 1 ? row.cells[indexes[0]] : undefined;
       if (cell === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      return [field, cell.value];
+      return [field, encodeWorkbookCellValue(cell.value)];
     })),
   });
   const matchesFor = (key: string): readonly Match[] => rowsByKey.get(normalizeKey(key)) ?? [];
@@ -269,7 +247,7 @@ export function verifyRetainedNamedWorkbookReference(repository: WorkbookLibrary
       captured.set(row.key, row);
     }
   }
-  return { selected, readRows, matchesFor };
+  return { current, readRows, matchesFor };
 }
 
 export function writeRecordedRunWorkbook(repository: WorkbookLibraryRepository, clock: Clock,
@@ -548,7 +526,7 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
 }
 export type WorkbookLibraryService = ReturnType<typeof createWorkbookLibraryService>;
 
-type WorkbookCompatibilityRepository = Pick<WorkbookLibraryRepository, "catalog" | "libraryVersion" | "lastUsed">;
+type WorkbookCompatibilityRepository = Pick<WorkbookLibraryRepository, "catalog" | "read" | "lastUsed">;
 const compatibilitySources = new WeakMap<WorkbookCompatibilityRepository, Readonly<{
   catalog: readonly WorkbookLibraryEntry[];
   sources: readonly WorkbookCompatibilitySource[];
@@ -559,9 +537,10 @@ export function projectWorkbookCompatibilityFromRepository(repository: WorkbookC
   const catalog = repository.catalog();
   const cached = compatibilitySources.get(repository);
   const sources = cached?.catalog === catalog ? cached.sources : catalog.filter(entry => entry.state.origin.kind === "local" && !entry.state.removed).map(entry => {
-    const selected = repository.libraryVersion(entry.libraryId, entry.state.selectedVersionId);
-    return { libraryId: entry.libraryId, versionId: selected.version.id, origin: entry.state.origin,
-      removed: entry.state.removed, sheets: selected.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
+    const current = repository.read(entry.libraryId);
+    if (current?.version !== entry.version) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    return { libraryId: entry.libraryId, version: current.version, origin: entry.state.origin,
+      removed: entry.state.removed, sheets: current.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name,
         mappings: (sheet.columnBindings ?? []).flatMap((binding, column) => binding.fieldId !== null && binding.basis !== "unmapped"
           ? [{ fieldId: binding.fieldId, column, basis: binding.basis }] : []),
       })) };

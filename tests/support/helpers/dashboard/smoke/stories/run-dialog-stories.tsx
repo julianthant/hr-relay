@@ -251,7 +251,7 @@ const REFERENCE = {
       source: { runId: RUN_DIALOG_RERUN_SOURCE.runId, version: RUN_DIALOG_RERUN_SOURCE.expectedVersion, workflow: onboarding.id,
         descriptorVersion: onboarding.version, contractFingerprint: onboarding.contractFingerprint, outcome: "failed", dryRun: false, priority: "interactive", browserMode: "headless" },
       sourceInput: { state: "available", value: { email: "hire@example.test", mode: "new-hire" } }, values: [], transactions: [],
-      spreadsheets: ["first", "sheet-1"].map(sheetId => ({ typeId: onboardingReference.id, libraryId: "roster", versionId: "version", sheetId })),
+      spreadsheets: ["first", "sheet-1"].map(sheetId => ({ typeId: onboardingReference.id, libraryId: "roster", sheetId })),
       steps: onboarding.timeline.map(({ key, nodes }) => ({ key, state: "unfinished", nodes: nodes.map(({ id }) => ({ nodeId: id, state: "unfinished", reason: "not-recorded" })) })),
     },
   }) }), "Steps", { catalog: RUN_DIALOG_ONBOARDING_CATALOG, workflowId: onboarding.id, rerun: true, then: async page => {
@@ -270,9 +270,9 @@ const REFERENCE = {
 } satisfies Record<ReferenceState, Story>;
 
 /** Saved onboarding rows while their spreadsheet loads or when it cannot be read. */
-const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: async () => unreadable() });
+const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookOpen: async () => unreadable() });
 const SAVED_ROWS = {
-  loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
+  loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookOpen: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
     then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
   }),
   unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster: This could not load."' }),

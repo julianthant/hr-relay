@@ -8,7 +8,7 @@ const world = createOnboardingRunWorld();
 afterAll(world.close);
 afterEach(world.cleanup);
 
-it("propagates corruption when the retained worksheet identity contradicts the saved version", async () => {
+it("propagates corruption when the retained worksheet identity contradicts the captured revision", async () => {
   const f = await world.fixture();
   const command = f.choice(f.park(f.start()));
   const transaction = f.database.withAuthorityTransaction.bind(f.database);
@@ -17,8 +17,9 @@ it("propagates corruption when the retained worksheet identity contradicts the s
       ...repositories,
       workbooks: {
         ...repositories.workbooks,
-        libraryVersion: (libraryId, versionId) => {
-          const retained = repositories.workbooks.libraryVersion(libraryId, versionId);
+        read: libraryId => {
+          const retained = repositories.workbooks.read(libraryId);
+          if (retained === undefined) return undefined;
           const workbook = structuredClone(retained.workbook);
           const sheet = workbook.sheets.find(candidate => candidate.id === f.selection.sheetId);
           assert.ok(sheet);

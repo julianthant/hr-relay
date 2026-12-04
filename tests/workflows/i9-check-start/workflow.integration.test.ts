@@ -94,8 +94,7 @@ describe("I-9 Start with typed OCR values", () => {
   it("validates one original PDF before Start and admits manual readings for its exact pages", async () => {
     const f = await world.fixture();
     const descriptor = f.root.descriptor;
-    const options = { dryRun: true, workbookReferences: [{ entry: 1, libraryId: f.referenceId, versionId: f.selectedReference.versionId,
-      sheetId: "history", expectedVersion: f.library.read(f.referenceId).version }] };
+    const options = { dryRun: true, workbookReferences: [{ entry: 1, libraryId: f.referenceId, sheetId: "history", expectedVersion: f.library.read(f.referenceId).version }] };
     const first = { ...f.input.documents[0], readingId: randomUUID(), reading: { kind: "subscription" } };
     const input = { ...f.input, documents: [first] };
     const reading = (sourcePage: number, pageKind: string) => JSON.stringify({ sourcePage, pageKind, readAt: READ_AT, record: null });
@@ -162,11 +161,7 @@ describe("one I-9 PDF Start through admitted children", () => {
     expect(f.database.authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))).toHaveLength(0);
   });
   it("resumes the same parent after the first exact OCR approval and parks the next original PDF", async () => {
-    const changed = await f.changeReference();
-    expect("versionId" in changed.master ? changed.master.versionId : undefined).not.toBe(f.selectedReference.versionId);
-    expect(changed.master.rows[0].matches[0].values.ppsEid).toBe("999999999");
-    expect(changed.otherSource.libraryId).not.toBe(f.referenceId);
-    expect(changed.renamed.versionName).toBe("Renamed later");
+    expect(f.changeDefaultReference()).not.toBe(f.referenceId);
     const first = f.approveNext();
     const result = await f.canonical.execute(f.run, new AbortController().signal);
     expect(result.run?.lifecycle.state).toBe("queued");
@@ -185,8 +180,7 @@ describe("one I-9 PDF Start through admitted children", () => {
     expect(output.personCount).toBe(2);
     expect(output.tracker.rows.map(row => [row.ucpathEmplId, row.action])).toEqual([["10000001", "Keep"], ["10000002", "Keep"]]);
     expect(output.tracker.rows.map(row => row.ppsEid)).toEqual(["000012345", "000012345"]);
-    expect(output.reference.snapshot).toMatchObject({ libraryId: f.referenceId, version: f.selectedReference.version,
-      versionId: f.selectedReference.versionId, versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }] });
+    expect(output.reference.snapshot).toMatchObject({ libraryId: f.referenceId, version: f.referenceVersion, worksheets: [{ sheetId: "history", name: "Action History" }] });
     expect(output.reference.snapshot.rows.map(row => row.matches.map(match => [match.sheetId, match.rowId]))).toEqual([[["history", "person-0"]], []]);
     expect(output.referenceSources?.map(source => source.reference.snapshot.worksheets[0]?.sheetId)).toEqual(["history", "archive"]);
     expect(f.readRefusals).toEqual(new Set(["missing run", "foreign claim", "altered input", "foreign type", "altered fields"]));

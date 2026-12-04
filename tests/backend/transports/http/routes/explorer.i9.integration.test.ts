@@ -78,7 +78,7 @@ it("explains PDF record approval before any person check and previews publicatio
     ["PDF", "fictional-i9-packet.pdf"], ["Approved person", "Morrow, Bea"], ["Employee ID", "10000001"],
   ]);
   assert.ok(step(spec, "roster-reference").checks.some(line => /captured/u.test(line.text)));
-  assert.deepEqual(blocks(spec, "roster-reference", "card")[0]?.rows.map(row => row.label), ["Reference version", "Employee ID", "PPS ID", "Separation date"]);
+  assert.deepEqual(blocks(spec, "roster-reference", "card")[0]?.rows.map(row => row.label), ["Reference spreadsheet", "Employee ID", "PPS ID", "Separation date"]);
   const refused = walk(spec, {}, { "document-review": "refused" });
   assert.equal(refused.stop?.then, "Stops before the roster or person checks; resolve the PDF review in Logs.");
   assert.deepEqual(refused.steps.map(entry => entry.id), ["documents"]);

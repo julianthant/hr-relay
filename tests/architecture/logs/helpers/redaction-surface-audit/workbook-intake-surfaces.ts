@@ -3,11 +3,11 @@ import {
   WorkbookListWireSchema, WorkbookHistoryWireSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema,
   WorkbookImportResultSchema, WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookOperationSchema,
   WorkbookOperatorOperationRequestSchema, WorkbookOperationReceiptSchema, WorkbookNamedVersionSchema,
-  WorkbookSnapshotRequestSchema, WorkbookSnapshotSchema,
+  WorkbookReferenceRequestSchema, WorkbookReferenceSnapshotSchema,
 } from "../../../../../src/models/dashboard/workbooks.js";
 import {
   WorkbookCloneRequestSchema, WorkbookLibraryImportRequestSchema, WorkbookCompatibilitySchema,
-  WorkbookLibraryCatalogSchema, WorkbookLibraryVersionViewSchema, WorkbookLibraryActionSchema,
+  WorkbookLibraryCatalogSchema, WorkbookLibraryActionSchema,
   WorkbookLibraryActionResultSchema, WorkbookLibraryActionStatusSchema, WorkbookLibraryStateSchema,
   WorkbookLibrarySnapshotSchema, WorkbookLibraryActionRecordSchema,
 } from "../../../../../src/models/dashboard/workbook-library.js";
@@ -60,7 +60,7 @@ const COMPATIBILITY_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
     'workflows[].workbookReference.id', 'workflows[].workbookReference.keyFieldId',
     'workflows[].workbookReference.writableFields[]', 'workflows[].lastUsed.sources[].libraryId',
     'workflows[].staleSources[].libraryId', 'workflows[].sources[].libraryId',
-    'workflows[].sources[].versionId', 'libraries[].libraryId', 'libraries[].versionId',
+    'libraries[].libraryId',
     'libraries[].sheets[].workflows[].missingFields[]',
     'libraries[].sheets[].workflows[].duplicateFields[]'].map(path => [path, 'repository-authored'] as const),
   ...['workflows[].lastUsed.sources[].sheetId', 'workflows[].staleSources[].sheetId',
@@ -97,7 +97,6 @@ export const workbookIntakeCatalog: {
       { id: "wire/workbook-import-result", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookImportResultSchema },
       { id: "wire/workbook-library-catalog", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryCatalogSchema },
       { id: "wire/workbook-compatibility", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookCompatibilitySchema },
-      { id: "wire/workbook-library-version", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryVersionViewSchema },
       { id: "request/workbook-library-action", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionSchema },
       { id: "wire/workbook-library-action-result", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionResultSchema },
       { id: "wire/workbook-library-action-status", egress: "operator-loopback", module: "src/models/dashboard/workbook-library.ts", schema: WorkbookLibraryActionStatusSchema },
@@ -113,8 +112,8 @@ export const workbookIntakeCatalog: {
       { id: "request/workbook-operation", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookOperatorOperationRequestSchema },
       { id: "wire/workbook-operation-receipt", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookOperationReceiptSchema },
       { id: "wire/workbook-named-version", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookNamedVersionSchema },
-      { id: "request/workbook-reference", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookSnapshotRequestSchema },
-      { id: "wire/workbook-reference", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookSnapshotSchema },
+      { id: "request/workbook-reference", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookReferenceRequestSchema },
+      { id: "wire/workbook-reference", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookReferenceSnapshotSchema },
       { id: "request/workbook-create", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookCreateRequestSchema },
       { id: "request/workbook-save", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: WorkbookSaveRequestSchema },
     ],
@@ -136,7 +135,6 @@ export const workbookIntakeCatalog: {
     libraryAndPlanReferences: [
       ...([
         ['wire/workbook-library-catalog', '[].state.', LIBRARY_STATE_ORIGINS],
-        ['wire/workbook-library-version', 'version.', LIBRARY_VERSION_ORIGINS],
         ['request/workbook-library-action', '', LIBRARY_ACTION_ORIGINS],
         ['wire/workbook-library-action-result', 'action.', LIBRARY_ACTION_ORIGINS],
         ['wire/workbook-library-action-result', 'result.', LIBRARY_STATE_ORIGINS],
@@ -147,7 +145,7 @@ export const workbookIntakeCatalog: {
         ['durable/workbook-library-action', 'result.', LIBRARY_STATE_ORIGINS],
       ] as const).flatMap(([surface, prefix, entries]) => entries.map(entry => ({ surface, path: `${prefix}${entry.path}`, origin: entry.origin,
         ...(surface.startsWith('durable/') && entry.origin === 'operator-authored' ? { exception: LIBRARY_NAME_RETENTION } : {}) }))),
-      ...['wire/workbook-library-version', 'durable/workbook-library-snapshot'].flatMap(surface => [
+      ...['durable/workbook-library-snapshot'].flatMap(surface => [
         { surface, path: 'libraryId', origin: 'repository-authored' as const },
         ...WORKBOOK_VALUE_ORIGINS.map(entry => ({ ...entry, surface, path: `workbook.${entry.path}`, origin: entry.path === 'libraryId' ? 'repository-authored' as const : entry.origin })),
       ]),
@@ -160,12 +158,10 @@ export const workbookIntakeCatalog: {
       { surface: 'wire/workbook-library-catalog', path: '[].heldVersionIds[]', origin: 'repository-authored' },
       ...['name', 'worksheets[].id', 'worksheets[].name', 'metadata.typeId'].map(path => ({ surface: 'wire/workbook-library-catalog', path: `[].${path}`, origin: 'captured-hr-value' as const })),
       ...LIBRARY_MUTABLE_TYPE_ORIGINS.map(path => ({ surface: 'wire/workbook-library-catalog', path: `[].type.${path}`, origin: 'captured-hr-value' as const })),
-      ...['versionId', 'versionName'].map(path => ({ surface: 'wire/workbook-reference', path, origin: path === 'versionId' ? 'repository-authored' as const : 'operator-authored' as const })),
-      { surface: 'request/workbook-reference', path: 'versionId', origin: 'repository-authored' },
+      { surface: 'request/workbook-reference', path: 'sheetId', origin: 'captured-hr-value' },
       { surface: 'request/workbook-reference', path: 'selectedRow.sheetId', origin: 'captured-hr-value' },
       { surface: 'request/workbook-reference', path: 'selectedRow.rowId', origin: 'captured-hr-value' },
-      ...['libraryId', 'versionId'].map(path => ({ surface: 'wire/start-plan', path: `planned[].workbookReferences[].${path}`, origin: 'repository-authored' as const })),
-      { surface: 'wire/start-plan', path: 'planned[].workbookReferences[].versionName', origin: 'operator-authored' },
+      { surface: 'wire/start-plan', path: 'planned[].workbookReferences[].libraryId', origin: 'repository-authored' },
       { surface: 'wire/start-plan', path: 'planned[].workbookReferences[].selectedRow.sheetId', origin: 'captured-hr-value' },
       { surface: 'wire/start-plan', path: 'planned[].workbookReferences[].selectedRow.rowId', origin: 'captured-hr-value' },
       ...['worksheets[].sheetId', 'worksheets[].name', ...LIBRARY_TYPE_ORIGINS.map(path => `type.${path}`)].map(path => ({ surface: 'wire/start-plan', path: `planned[].workbookReferences[].${path}`, origin: 'captured-hr-value' as const })),

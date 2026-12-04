@@ -25,7 +25,7 @@ const libraryEntry = (libraryId: string, name: string, worksheets: readonly stri
   type: { id: "any", name: "Any", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: libraryId },
   state: { libraryId, revision: 1, selectedVersionId: "v", removed: false, pinned, tags: [], origin: { kind: "local" },
     versions: [{ id: "v", name: "v6", snapshotId: "s", version: 2, savedAt: "2026-11-01T00:00:00Z", source: "operator" }, { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" }] } });
-const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, versionId: "v", origin: { kind: "local" as const }, removed: false,
+const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, version: 2, origin: { kind: "local" as const }, removed: false,
   sheets: Object.entries(sheets).map(([id, fields]) => ({ id, name: id, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: "manual" as const })) })) });
 function reads(entries: readonly ReturnType<typeof libraryEntry>[], sources: ReturnType<typeof source>[], workflows: Parameters<typeof projectWorkbookCompatibility>[0] = []) {
   const compatibility = projectWorkbookCompatibility(workflows, sources);
@@ -79,7 +79,7 @@ it("picks and removes a row in place; the optional check starts with no pick and
   await click("Remove I-9 tracker");
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Remove I-9 tracker"), false);
   await dialog.press("Next"); await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", versionId: "v", sheetId: "Second", expectedVersion: 2 }]);
+  assert.deepEqual(planned?.workbookReferences, [{ typeId: "reference-check", entry: 1, libraryId: "roster", sheetId: "Second", expectedVersion: 2 }]);
 });
 
 it("plans again without a check removed after its expired plan was rebuilt", async () => {
@@ -88,7 +88,7 @@ it("plans again without a check removed after its expired plan was rebuilt", asy
     submitStartPlan: async input => {
       const request = StartPlanRequestSchema.parse(input); planned.push(request);
       const plan = h.planResponse(`5a000000-0000-4000-8000-00000000000${String(planned.length)}`);
-      const references = (request.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion, versionId: chosen.versionId, versionName: "v6",
+      const references = (request.workbookReferences ?? []).map(chosen => ({ libraryId: chosen.libraryId, version: chosen.expectedVersion,
         worksheets: [{ sheetId: chosen.sheetId, name: chosen.sheetId }], type: roster.type }));
       return StartPlanWireSchema.parse({ ...plan, planned: plan.planned.map(entry => references.length === 0 ? entry : { ...entry, workbookReferences: references }) });
     },
@@ -252,8 +252,8 @@ it("sends the lookup roster and the extra check picks the two old fields sent, f
   assert.ok(h.buttons().some(button => h.buttonName(button) === "Remove I-9 tracker"));
   await dialog.press("Next"); await dialog.press("Start run");
   assert.deepEqual(planned?.workbookReferences, [
-    { entry: 1, libraryId: "roster", versionId: "v", sheetId: "First", expectedVersion: 2 },
-    { typeId: "reference-check", entry: 1, libraryId: "tracker", versionId: "v", sheetId: "Sheet1", expectedVersion: 2 },
+    { entry: 1, libraryId: "roster", sheetId: "First", expectedVersion: 2 },
+    { typeId: "reference-check", entry: 1, libraryId: "tracker", sheetId: "Sheet1", expectedVersion: 2 },
   ]);
 });
 

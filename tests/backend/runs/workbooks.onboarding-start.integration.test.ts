@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { Hono } from "hono";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { authenticateOnboardingRosterExecution } from "../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
-import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
-import { failureStatus } from "../../../src/backend/transports/http/routes/failure-status.js";
-import { registerWorkbookRoutes } from "../../../src/backend/transports/http/routes/workbooks.js";
-import { RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
@@ -49,13 +44,12 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
   repository.putType({ id: "onboarding-roster", name: "Onboarding roster", keyFieldId: "email", fields: [...ONBOARDING_ROSTER_FIELDS], defaultWorkbookId: null });
   assert.equal(library.operatorOperation(saved.libraryId, "declare", { kind: "metadata", expectedVersion: saved.version,
     metadata: { typeId: "onboarding-roster", sharePoint: null } }).state, "applied");
-  const versionId = library.libraryVersion(saved.libraryId).version.id;
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
     descriptors: { resolve: id => id === workflow.id ? workflow : undefined }, planTtlMs: 600_000,
     workbooks: library, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId, plannedBy: "local-operator" });
   const selection = (entry: number, sheetId = "people", rowId = "first") => ({ entry,
-    libraryId: saved.libraryId, versionId: library.libraryVersion(saved.libraryId).version.id, sheetId,
+    libraryId: saved.libraryId, sheetId,
     expectedVersion: library.read(saved.libraryId).version, selectedRow: { sheetId, rowId } });
   const submission = (email = first) => ({ email, mode: "rehire", configuredJobEndDate: "06/30/2027" });
   const request = (emails: readonly string[] = [first]) => ({ workflowId: descriptor.id, dryRun: false,
@@ -67,63 +61,22 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
   const start = (record: ReturnType<typeof plan>["record"]) => appliedRunIds(h.kernel.execute(world.startCommand(record))).map(id => {
     const run = h.database.authority.runs.get(id); assert.ok(run); return run;
   });
-  const apply = (change: unknown) => library.libraryAction(saved.libraryId, { operationId: randomUUID(),
-    expectedRevision: repository.libraryState(saved.libraryId).revision, expectedVersion: library.read(saved.libraryId).version, change }, new AbortController().signal);
-  return { ...h, library, repository, id: saved.libraryId, versionId, selection, submission, request, plan, start, apply };
+  return { ...h, library, repository, id: saved.libraryId, selection, submission, request, plan, start };
 }
 
 describe("selected saved Onboarding row start authority", () => {
-  it("pins the current named version when a start selection omits its version ID", async () => {
+  it("binds the current content revision and rejects a duplicate worksheet pick", async () => {
     const f = await fixture();
-    const named = await f.apply({ kind: "create-version", name: "Reviewed roster", from: { kind: "version", versionId: f.versionId }, useNow: true });
-    const { versionId: _versionId, ...selection } = f.selection(1);
+    const selection = f.selection(1);
     const { wire, record } = f.plan({ ...f.request(), workbookReferences: [selection] });
     assert.deepEqual(wire.refused, []);
-    assert.equal(wire.planned[0]?.workbookReferences?.[0]?.versionId, named.action.operationId);
-    assert.equal(wire.planned[0]?.workbookReferences?.[0]?.versionName, "Reviewed roster");
+    assert.equal(wire.planned[0]?.workbookReferences?.[0]?.version, selection.expectedVersion);
     const duplicate = f.plan({ ...f.request(), workbookReferences: [selection, f.selection(1)] });
     assert.deepEqual(duplicate.wire.refused.map(refusal => refusal.code), ["capability-unavailable"]);
     const run = f.start(record)[0];
-    const reference = RunWorkbookSelectedRowReferenceSchema.parse(run.input.workbookReferences?.[0].value);
-    assert.equal(reference.request.versionId, named.action.operationId);
-    assert.equal(reference.snapshot.versionName, "Reviewed roster");
-  });
-
-  it("protects a named version held by a start plan or a queued run and allows deletion after the run finishes", async () => {
-    const f = await fixture();
-    const { action: { operationId: versionId } } = await f.apply({ kind: "create-version", name: "Pinned roster", from: { kind: "version", versionId: f.versionId }, useNow: true });
-    const app: DashboardApp = new Hono();
-    app.onError((error, c) => { const { status, body } = failureStatus(error); return c.json(body, status); });
-    registerWorkbookRoutes(app, { workbooks: { library: f.library, workflows: [] } });
-    const deleteVersion = (entry: ReturnType<typeof f.library.catalog>[number]) => {
-      assert.notEqual(entry.state.selectedVersionId, versionId);
-      return app.request(`/api/v1/workbooks/${f.id}/library-actions`, { method: "POST",
-        headers: { "content-type": "application/json" }, body: JSON.stringify({ operationId: randomUUID(),
-          expectedVersion: entry.version, expectedRevision: entry.state.revision, change: { kind: "delete-version", versionId } }) });
-    };
-    const assertDeleteRefused = async () => {
-      const [entry] = f.library.catalog();
-      const response = await deleteVersion(entry);
-      assert.equal(response.status, 409);
-      assert.equal((await response.json() as { code: string }).code, "WORKBOOK_VERSION_IN_USE");
-      assert.deepEqual(f.library.catalog(), [entry]);
-    };
-
-    assert.equal(f.plan().wire.planned.length, 1);
-    await f.apply({ kind: "use-version", versionId: f.versionId });
-    await assertDeleteRefused();
-
-    await f.apply({ kind: "use-version", versionId });
-    const [run] = f.start(f.plan().record);
-    assert.equal(run.lifecycle.state, "queued");
-    await f.apply({ kind: "use-version", versionId: f.versionId });
-    f.clock.advanceWall(601_000);
-    await assertDeleteRefused();
-
-    assert.equal(f.kernel.execute(world.runCommand("cancel", run.envelope.runId, run.version)).state, "applied");
-    assert.equal(f.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "terminal");
-    assert.equal((await deleteVersion(f.library.catalog()[0])).status, 200);
-    assert.equal((await app.request(`/api/v1/workbooks/${f.id}/versions/${versionId}`)).status, 404);
+    const reference = RunWorkbookReferenceSchema.parse(run.input.workbookReferences?.[0].value);
+    assert.equal(reference.request.expectedVersion, selection.expectedVersion);
+    assert.equal(reference.request.sheetId, selection.sheetId);
   });
 
   it("refuses selected rows without the declared workbook-row input capability", async () => {
@@ -154,8 +107,8 @@ describe("selected saved Onboarding row start authority", () => {
       assert.equal(input.roster.state, "resolved");
       if (input.roster.state !== "resolved") throw new Error("selected row not resolved");
       assert.equal(input.roster.row.references.legalName, ["First Hire", "Second Hire"][index]);
-      const reference = RunWorkbookSelectedRowReferenceSchema.parse(run.input.workbookReferences?.[0].value);
-      assert.equal(reference.request.versionId, f.versionId);
+      const reference = RunWorkbookReferenceSchema.parse(run.input.workbookReferences?.[0].value);
+      assert.equal(reference.request.expectedVersion, f.selection(1).expectedVersion);
       assert.deepEqual(reference.request.keys, [input.email]);
       assert.deepEqual(reference.request.fields, ONBOARDING_ROSTER_FIELDS);
       assert.deepEqual(reference.request.selectedRow, wire.planned[index].workbookReferences?.[0]?.selectedRow);
@@ -184,8 +137,8 @@ describe("selected saved Onboarding row start authority", () => {
     const f = await fixture();
     const a = f.plan(), request = f.request(); request.workbookReferences = [f.selection(1, "people", "duplicate")];
     const b = f.plan(request);
-    const aRef = RunWorkbookSelectedRowReferenceSchema.parse(a.record.planned[0].workbookReferences?.[0].value);
-    const bRef = RunWorkbookSelectedRowReferenceSchema.parse(b.record.planned[0].workbookReferences?.[0].value);
+    const aRef = RunWorkbookReferenceSchema.parse(a.record.planned[0].workbookReferences?.[0].value);
+    const bRef = RunWorkbookReferenceSchema.parse(b.record.planned[0].workbookReferences?.[0].value);
     assert.deepEqual(aRef.snapshot, bRef.snapshot);
     assert.deepEqual(aRef.snapshot.worksheets.map(sheet => sheet.sheetId), ["people"]);
     assert.deepEqual(aRef.request.selectedRow, { sheetId: "people", rowId: "first" });
@@ -204,16 +157,13 @@ describe("selected saved Onboarding row start authority", () => {
     assert.throws(() => authenticateOnboardingRosterExecution(f.database.authority, forged), { code: "WORKBOOK_STORAGE_CORRUPT" });
   });
 
-  it("refuses invalid membership, unavailable versions and caller roster without queued effects", async () => {
+  it("refuses invalid membership, stale revisions and caller roster without queued effects", async () => {
     const f = await fixture();
-    const created = await f.apply({ kind: "create-version", name: "Removed", from: { kind: "version", versionId: f.versionId }, useNow: false });
-    const removed = created.result.versions.find(version => version.id === created.action.operationId); assert.ok(removed);
-    await f.apply({ kind: "delete-version", versionId: removed.id });
     const cases = [
       { ...f.request(), workbookReferences: [f.selection(1, "foreign", "first")] },
       { ...f.request(), workbookReferences: [f.selection(1, "people", "missing")] },
       { ...f.request(), workbookReferences: [f.selection(1, "people", "people-header")] },
-      { ...f.request(), workbookReferences: [{ ...f.selection(1), versionId: removed.id }] },
+      { ...f.request(), workbookReferences: [{ ...f.selection(1), expectedVersion: f.selection(1).expectedVersion + 1 }] },
       { ...f.request(), submissions: [{ ...f.submission(), roster: {} }] },
       { ...f.request(), submissions: [{ ...f.submission(), mode: "unknown" }] },
       { ...f.request(), submissions: [{ ...f.submission(), email: second }] },
@@ -232,8 +182,7 @@ describe("selected saved Onboarding row start authority", () => {
     const f = await fixture(), current = f.library.read(f.id), workbook = structuredClone(current.workbook);
     workbook.sheets[0].rows[1].cells[1].value = null;
     f.library.save(f.id, current.version, workbook);
-    const versionId = f.library.libraryVersion(f.id).version.id;
-    const { record } = f.plan({ ...f.request(), workbookReferences: [{ ...f.selection(1), versionId }] });
+    const { record } = f.plan({ ...f.request(), workbookReferences: [f.selection(1)] });
     assert.equal(record.planned.length, 0); assert.deepEqual(record.refused.map(row => row.code), ["input-invalid"]);
     assert.deepEqual(f.database.authority.runs.listByWorkflow(descriptor.id), []);
   });
@@ -266,8 +215,7 @@ describe("selected saved Onboarding row start authority", () => {
     const input = OnboardingCanonicalValueSchema.parse(run.input.parsed.value);
     assert.ok(input.roster.state === "resolved");
     assert.equal(input.roster.row.references.legalName, "Edited master");
-    const reference = RunWorkbookSelectedRowReferenceSchema.parse(run.input.workbookReferences?.[0].value);
-    assert.equal(reference.request.versionId, f.library.libraryVersion(f.id).version.id);
-    assert.notEqual(reference.request.versionId, f.versionId);
+    const reference = RunWorkbookReferenceSchema.parse(run.input.workbookReferences?.[0].value);
+    assert.equal(reference.request.expectedVersion, f.library.read(f.id).version);
   });
 });

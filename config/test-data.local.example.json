@@ -20,7 +20,7 @@
       "valueId": "00000000-0000-4000-8000-000000000004",
       "value": {
         "libraryId": "<workbook-id>",
-        "versionId": "<version-id>",
+        "expectedVersion": 1,
         "sheetId": "<sheet-id>",
         "rowId": "<row-id>"
       },

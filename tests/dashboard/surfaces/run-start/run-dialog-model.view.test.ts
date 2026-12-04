@@ -22,8 +22,8 @@ const display = {
     spreadsheets: {
       library: { ...adapter.snapshot(), adapter, key: null, draft: undefined },
       selectedWorkflow: undefined, workbookReference: undefined, workbookCheck: undefined, requiredTypes: [],
-      referenceId: undefined, selectedDraft: undefined, compatibilityMissing: false, referenceSources: [],
-      checkSheets: [], checkPending: false, checkSelections: [], versionSources: { state: "ready", sources: [], error: null },
+      referenceId: undefined, compatibilityMissing: false, referenceSources: [],
+      checkSheets: [], checkPending: false, checkSelections: [], worksheetSources: [],
     },
     savedRows: {
       rowCapability: undefined, rowReference: undefined, rowLibrary: undefined, rowIdentity: "",

@@ -1,3 +1,4 @@
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { hasOnlyInitialWorkbookType, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { createWorkbookLibraryService, readRetainedWorkbookReference, verifyRetainedNamedWorkbookReference } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import { createWorkbookLibraryService, readRetainedWorkbookReference, verifyCurrentWorkbookReference } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { bindRunWorkbookReference, encodeSavedWorkbook, parseRunWorkbookReference, WorkbookOperationReceiptSchema, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { decodeWorkbookReference } from "../../../../src/models/processing/workbooks/read-reference.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -306,14 +307,14 @@ it.each([["save", "oldValue"], ["save", "newValue"], ["sync", "oldValue"], ["syn
   },
 );
 
-it("retains recorded key matches while authenticating the values against the named sheet", () => {
+it("retains recorded key matches while authenticating the values against the current sheet", () => {
   using database = new DatabaseSync(":memory:");
   const { id, repository } = workbookFixture(database);
-  const request = { typeId: "roster", libraryId: id, versionId: "original", keys: ["LEFT@example.test"], fields: ["fullName"] };
+  const request = { typeId: "roster", libraryId: id, keys: ["LEFT@example.test"], fields: ["fullName"] };
   const snapshot = structuredClone(repository.snapshot(request));
   const storedKey = "left@example.test";
   snapshot.rows[0].key = storedKey;
-  const storedRequest = { ...request, keys: [storedKey] };
+  const storedRequest = { ...request, keys: [storedKey], sheetId: "people", expectedVersion: snapshot.version };
   const command = { typeId: "roster", keys: [storedKey, "other@example.test"] };
   const bound = bindRunWorkbookReference(storedRequest, snapshot);
   const read = readRetainedWorkbookReference(repository, bound, command);
@@ -335,22 +336,22 @@ it("scans a retained worksheet linearly across a batch of late keys", () => {
   workbook.sheets[0].rows.push(...keys.map((key, index) => ({ id: `row-${index}`, cells: [{ value: key }, { value: `Fixture ${index}` }] })));
   workbook.sheets[0].rows.push({ id: "duplicate", cells: [{ value: keys[0] }, { value: "Duplicate" }] });
   const saved = service.save(id, 2, workbook);
-  const request = { typeId: "roster", libraryId: id, versionId: `revision:${saved.version}`, keys: [], fields: ["fullName"] };
-  const bound = bindRunWorkbookReference(request, repository.snapshot(request));
-  const selected = repository.libraryVersion(id, request.versionId), sheet = selected.workbook.sheets[0];
+  const request = { typeId: "roster", libraryId: id, keys: [], fields: ["fullName"] };
+  const bound = bindRunWorkbookReference({ ...request, sheetId: "people", expectedVersion: saved.version }, repository.snapshot(request));
+  const selected = saved, sheet = selected.workbook.sheets[0];
   let rowReads = 0;
   const rows = new Proxy(sheet.rows, { get(array, key): unknown {
     if (typeof key === "string" && /^\d+$/u.test(key)) rowReads++;
     return Reflect.get(array, key);
   } });
-  const readVersion = vi.spyOn(repository, "libraryVersion").mockReturnValue({ ...selected, workbook: { ...selected.workbook, sheets: [{ ...sheet, rows }] } });
+  const readVersion = vi.spyOn(repository, "read").mockReturnValue({ ...selected, workbook: { ...selected.workbook, sheets: [{ ...sheet, rows }] } });
   try {
     const read = readRetainedWorkbookReference(repository, bound, { typeId: "roster", keys });
     expect(decodeWorkbookReference(read.reference).snapshot.rows.map(row => row.matches[0]?.rowId))
       .toEqual(keys.map((_, index) => `row-${index}`));
     expect(rowReads).toBeLessThanOrEqual(2 * rows.length);
     rowReads = 0;
-    const { matchesFor } = verifyRetainedNamedWorkbookReference(repository, parseRunWorkbookReference(bound), "retained");
+    const { matchesFor } = verifyCurrentWorkbookReference(repository, parseRunWorkbookReference(bound), "retained");
     expect(matchesFor(keys[0]).map(({ row, rowNumber }) => [row.id, rowNumber])).toEqual([["row-0", 4], ["duplicate", 68]]);
     expect(rowReads).toBeLessThanOrEqual(rows.length);
   } finally { readVersion.mockRestore(); }
@@ -372,7 +373,7 @@ it("checks duplicate person matches in physical row order with one worksheet sca
           ...Array.from({ length: 64 }, (_, index) => ({ id: `row-${index}`, cells: [{ value: eid }, { value: index === 63 ? name : "Other Person" }] }))],
       }],
     });
-    const request = { typeId, libraryId, versionId: "original", keys: [], fields: ["eid"] };
+    const request = { typeId, libraryId, sheetId: "people", expectedVersion: 1, keys: [], fields: ["eid"] };
     const snapshot = library.snapshot({ ...request, kind: "selected-source", mode: "keys", sheetId: "people", expectedVersion: 1, keyFieldId: "eid", writableFields: [] });
     const queued = RunRecordSchema.parse({ ...QUEUED_RUN, input: { ...QUEUED_RUN.input, workbookReferences: [bindRunWorkbookReference(request, snapshot)] } });
     authority.runs.enqueue(queued);
@@ -391,13 +392,13 @@ it("checks duplicate person matches in physical row order with one worksheet sca
     }
     const running = authority.runs.get(runId);
     if (running === undefined) throw new Error("fixture running record missing");
-    const selected = repository.libraryVersion(libraryId, request.versionId), sheet = selected.workbook.sheets[0];
+    const selected = library.read(libraryId), sheet = selected.workbook.sheets[0];
     let rowReads = 0;
     const rows = new Proxy(sheet.rows, { get(array, key): unknown {
       if (typeof key === "string" && /^\d+$/u.test(key)) rowReads++;
       return Reflect.get(array, key);
     } });
-    const readVersion = vi.spyOn(repository, "libraryVersion").mockReturnValue({ ...selected, workbook: { ...selected.workbook, sheets: [{ ...sheet, rows }] } });
+    const readVersion = vi.spyOn(repository, "read").mockReturnValue({ ...selected, workbook: { ...selected.workbook, sheets: [{ ...sheet, rows }] } });
     try {
       const result = createRunWorkbookService({ database: f.database, clock }).readReferenceFields(running, { typeId, key: eid, columns: ["fullName"] });
       expect(result.state).toBe("read-fields");
@@ -415,7 +416,7 @@ it("checks duplicate person matches in physical row order with one worksheet sca
 it("reuses selected workbook compatibility metadata until its catalogue changes", () => {
   using database = new DatabaseSync(":memory:");
   const { id, repository, service } = workbookFixture(database, true);
-  const readVersion = vi.spyOn(repository, "libraryVersion");
+  const readVersion = vi.spyOn(repository, "read");
   try {
     const before = service.compatibility([]);
     expect(service.compatibility([])).toEqual(before);
@@ -424,9 +425,9 @@ it("reuses selected workbook compatibility metadata until its catalogue changes"
     const editable = structuredClone(service.read(id).workbook);
     delete editable.sheets[0].columnBindings;
     const saved = service.save(id, 2, editable);
-    expect(service.compatibility([]).libraries).toEqual([{ libraryId: id, versionId: `revision:${saved.version}`,
+    expect(service.compatibility([]).libraries).toEqual([{ libraryId: id, version: saved.version,
       sheets: [{ sheetId: "people", sheetName: "People", mappings: [], workflows: [] }] }]);
-    expect(readVersion).toHaveBeenCalledTimes(2);
+    expect(readVersion).toHaveBeenCalledTimes(4);
   } finally { readVersion.mockRestore(); }
 });
 
@@ -442,8 +443,9 @@ it("reads a terminal CRM workbook checkpoint produced by an earlier implementati
         columnBindings: [{ id: "email", fieldId: "email", sourceColumn: 0, sourceHeader: "Email", basis: "manual" }],
         rows: [{ id: "header", cells: [{ value: "Email" }] }] }] });
     const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, versionId: "original", keys: [], fields: ["email"] };
-    const snapshot = library.snapshot({ ...request, kind: "selected-source", mode: "keys", sheetId: "people", expectedVersion: 1, keyFieldId: "email", writableFields: [] });
-    const bound = bindRunWorkbookReference(request, snapshot);
+    const current = library.snapshot({ typeId: request.typeId, libraryId, keys: request.keys, fields: request.fields, kind: "selected-source", mode: "keys", sheetId: "people", expectedVersion: 1, keyFieldId: "email", writableFields: [] });
+    const snapshot = { ...current, versionId: "original", versionName: "Original version" };
+    const bound = { schemaHash: HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedKeyed, value: { request, snapshot } };
     const referenceDigest = sha256Hex(canonicalJsonStringify(bound));
     const { people: [person] } = ReadCrmDocumentRows.example;
     const value = ReadCrmDocumentRows.output.parse({ referenceDigest, sourceDigests: [referenceDigest], state: "resolve-required",

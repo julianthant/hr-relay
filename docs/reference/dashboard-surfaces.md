@@ -299,9 +299,10 @@ owns entry admission, partial refusals and independent run creation.
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
-uses the source run's retained input and workbook references. Ordinary Rerun keeps the selected worksheets of
-the source's named reference version and lets the operator inspect the selection in Steps. Ordinary Onboarding Rerun
-keeps one source input and its original physical row where present. Its
+uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
+spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
+confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
+identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 
 Parsed identifier entries trim and collapse whitespace, follow the declared separators, and deduplicate identities. The two-column preview retains the total count; each remove button updates the textbox and planned population. Normalization on blur preserves typing, while protected Match tuples retain their raw editor values and masked preview.

@@ -30,7 +30,7 @@ import { InstanceSelectionSchema } from "../../../../src/models/run/envelope.js"
 import { SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { StartPlanRecordSchema, derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
 import { type JsonValue, canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { QUEUED_RUN, START_PLAN } from "../../fixtures/phase1f-run-fixtures.js";

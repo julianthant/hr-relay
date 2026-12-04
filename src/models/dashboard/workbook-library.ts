@@ -82,10 +82,10 @@ export const WorkbookCompatibilitySchema = z.strictObject({
     staleSources: z.array(WorkbookSourceSelectionSchema.extend({
       reasonCode: z.enum(["SOURCE_MISSING", "SOURCE_REMOVED", "MAPPING_CHANGED"]),
     })),
-    sources: z.array(z.strictObject({ libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema,
+    sources: z.array(z.strictObject({ libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema,
       sheetId: WorkbookIdSchema, sheetName: z.string().min(1) })),
   })),
-  libraries: z.array(z.strictObject({ libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema,
+  libraries: z.array(z.strictObject({ libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema,
     sheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, sheetName: z.string().min(1),
       mappings: z.array(WorkbookMappedFieldSchema),
       workflows: z.array(WorkbookCoverageSchema) })),
@@ -111,9 +111,9 @@ export const WorkbookCompatibilitySchema = z.strictObject({
     }
     const compatible = report.libraries.flatMap(library => library.sheets.flatMap(sheet =>
       sheet.workflows.some(coverage => coverage.workflowId === workflow.workflowId && coverage.status === "compatible")
-        ? [JSON.stringify([library.libraryId, library.versionId, sheet.sheetId, sheet.sheetName])] : []));
+        ? [JSON.stringify([library.libraryId, library.version, sheet.sheetId, sheet.sheetName])] : []));
     if (!unique(compatible) || workflow.sources.length !== compatible.length
-      || workflow.sources.some(source => !compatible.includes(JSON.stringify([source.libraryId, source.versionId, source.sheetId, source.sheetName])))) {
+      || workflow.sources.some(source => !compatible.includes(JSON.stringify([source.libraryId, source.version, source.sheetId, source.sheetName])))) {
       context.addIssue({ code: "custom", message: "workbook compatibility directions disagree" });
     }
   }
@@ -134,7 +134,7 @@ export type WorkbookCompatibility = z.infer<typeof WorkbookCompatibilitySchema>;
 export const WorkbookActiveSelectionSchema = z.strictObject({
   /** Which declaration the pick answers; absent means the workflow's required reference. */
   typeId: WorkbookIdSchema.optional(),
-  entry: z.number().int().positive(), libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema.optional(),
+  entry: z.number().int().positive(), libraryId: WorkbookIdSchema,
   sheetId: WorkbookIdSchema, expectedVersion: WorkbookRevisionSchema,
   selectedRow: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema }).optional(),
 }).superRefine((selection, context) => {
@@ -147,7 +147,7 @@ export const WorkbookActiveSnapshotRequestSchema = z.strictObject({
   fields: z.array(KnownWorkbookFieldSchema).min(1),
   writableFields: z.array(KnownWorkbookFieldSchema),
   mode: z.enum(["keys", "all"]), keys: z.array(z.string().min(1)),
-  libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema.optional(), sheetId: WorkbookIdSchema,
+  libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
   expectedVersion: WorkbookRevisionSchema,
   selectedRow: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema }).optional(),
 }).superRefine((request, context) => {
@@ -162,7 +162,7 @@ export const WorkbookActiveSnapshotRequestSchema = z.strictObject({
 
 export interface WorkbookCompatibilitySource {
   readonly libraryId: string;
-  readonly versionId: string;
+  readonly version: number;
   readonly origin: Readonly<{ kind: "local" | "workflow" | "unavailable" }>;
   readonly removed: boolean;
   readonly sheets: readonly Readonly<{ id: string; name: string; mappings: readonly z.infer<typeof WorkbookMappedFieldSchema>[] }>[];
@@ -176,7 +176,7 @@ export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWo
   }));
   const lastUsed = lastUsedInput.map(record => WorkflowWorkbookSelectionRecordSchema.parse(record));
   const libraries = sources.filter(source => source.origin.kind === "local" && !source.removed).map(source => ({
-    libraryId: source.libraryId, versionId: source.versionId,
+    libraryId: source.libraryId, version: source.version,
     sheets: source.sheets.map(sheet => ({ sheetId: sheet.id, sheetName: sheet.name, mappings: sheet.mappings,
       workflows: workflows.filter(workflow => workflow.workbookReference !== undefined).map(workflow => {
         return { workflowId: workflow.id, ...workbookFieldCoverage(workflow.requiredWorkbookFields,
@@ -187,7 +187,7 @@ export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWo
     const saved = lastUsed.find(record => record.workflowId === workflow.id) ?? null;
     const compatible = libraries.flatMap(library => library.sheets.flatMap(sheet =>
       sheet.workflows.some(coverage => coverage.workflowId === workflow.id && coverage.status === "compatible")
-        ? [{ libraryId: library.libraryId, versionId: library.versionId, sheetId: sheet.sheetId, sheetName: sheet.sheetName }] : []));
+        ? [{ libraryId: library.libraryId, version: library.version, sheetId: sheet.sheetId, sheetName: sheet.sheetName }] : []));
     return {
     workflowId: workflow.id, requiredWorkbookFields: workflow.requiredWorkbookFields,
     ...(workflow.workbookReference === undefined ? {} : { workbookReference: workflow.workbookReference }),
@@ -224,7 +224,7 @@ export const WorkbookLibraryOriginSchema = z.discriminatedUnion("kind", [
     rowCount: z.number().int().nonnegative(), rowSubject: z.enum(["person", "record"]) }),
   z.strictObject({ kind: z.literal("unavailable"), code: z.literal("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE") }),
 ]);
-export const WorkbookLibraryVersionSchema = z.strictObject({
+const WorkbookLibraryVersionSchema = z.strictObject({
   id: WorkbookIdSchema, name: NameSchema, version: WorkbookRevisionSchema,
   snapshotId: WorkbookIdSchema,
   savedAt: IsoInstantSchema, source: z.enum(["import", "operator", "sharepoint", "retained", "workflow"]),
@@ -232,9 +232,6 @@ export const WorkbookLibraryVersionSchema = z.strictObject({
 export const WorkbookLibrarySnapshotSchema = z.strictObject({
   id: WorkbookIdSchema, libraryId: WorkbookIdSchema, workbook: EditableWorkbookWireSchema,
 }).refine(snapshot => snapshot.workbook.libraryId === snapshot.libraryId);
-export const WorkbookLibraryVersionViewSchema = z.strictObject({
-  libraryId: WorkbookIdSchema, version: WorkbookLibraryVersionSchema, workbook: EditableWorkbookWireSchema,
-}).refine(view => view.libraryId === view.workbook.libraryId);
 export const WorkbookLibraryStateSchema = z.strictObject({
   libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema, selectedVersionId: WorkbookIdSchema,
   origin: WorkbookLibraryOriginSchema,

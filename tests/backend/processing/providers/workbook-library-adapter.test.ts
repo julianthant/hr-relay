@@ -32,7 +32,7 @@ it("reads through the captured-run port without giving the caller a library or v
   const result = ReadWorkbookReference.output.parse(response.response.value.value);
   assert.equal(result.state, "read");
   if (result.state !== "read") assert.fail("Captured version read refused");
-  assert.equal(result.reference.snapshot.versionId, "selected-version");
+  assert.equal(result.reference.snapshot.version, 1);
   assert.deepEqual(calls, [command]);
   for (const extra of [{ libraryId: "foreign" }, { versionId: "live-version" }, { fields: ["eid"] }]) {
     assert.equal(ReadWorkbookReference.input.safeParse({ ...command, ...extra }).success, false);

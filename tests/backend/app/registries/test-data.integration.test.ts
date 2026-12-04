@@ -613,7 +613,7 @@ afterEach(_afterEachFixture0);
     }
   });
 
-  const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
+  const rosterRow = { libraryId: "fixture-library", expectedVersion: 1, sheetId: "fixture-sheet", rowId: "fixture-row" };
   const cases = [
     { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
       startInput: { documentPath: "/fixture/contact.pdf" } },
@@ -680,7 +680,7 @@ afterEach(_afterEachFixture0);
     for (const report of [missing.report, ready.report]) {
       for (const [, value] of entries) {
         const leaves = typeof value === "string" ? [value] : Object.values(value);
-        for (const leaf of leaves) assert.equal(JSON.stringify(report).includes(leaf), false, "private value leaked");
+        for (const leaf of leaves.filter((item): item is string => typeof item === "string")) assert.equal(JSON.stringify(report).includes(leaf), false, "private value leaked");
       }
       assert.equal(JSON.stringify(report).includes("d0000000-0000-4000-8000-000000000001"), false, "private source id leaked");
     }
