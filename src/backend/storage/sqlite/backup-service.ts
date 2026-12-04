@@ -526,7 +526,7 @@ export class AuthorityBackupService {
     this.#requiredGeneration = Math.max(this.#requiredGeneration, request.requiredGeneration);
     this.#coalescedRequests += 1;
     if (this.#inFlight !== undefined) return this.#inFlight;
-    const tracked = this.#runBatch().then(
+    const tracked = this.#runBatch(request.trigger === "schema-migration" && this.#purpose === undefined).then(
       (report) => {
         this.#clearFlight();
         return report;
@@ -546,15 +546,15 @@ export class AuthorityBackupService {
     this.#coalescedRequests = 0;
   }
 
-  async #runBatch(): Promise<AuthorityBackupRunReport> {
+  async #runBatch(upgrading: boolean): Promise<AuthorityBackupRunReport> {
     const manifests: StoppedAuthorityBackupManifest[] = [];
-    manifests.push(await this.#createAtBoundary());
+    manifests.push(await this.#createAtBoundary(upgrading));
     const requiredAfterFirst = Math.max(
       this.#requiredGeneration,
       this.#source.getMeta().authorityGeneration,
     );
     if (manifests[0].authorityGeneration < requiredAfterFirst) {
-      manifests.push(await this.#createAtBoundary());
+      manifests.push(await this.#createAtBoundary(upgrading));
     }
     const requiredAtCompletion = Math.max(
       this.#requiredGeneration,
@@ -576,12 +576,12 @@ export class AuthorityBackupService {
     });
   }
 
-  async #createAtBoundary(): Promise<StoppedAuthorityBackupManifest> {
-    try { return await this.#createOne(); }
+  async #createAtBoundary(upgrading: boolean): Promise<StoppedAuthorityBackupManifest> {
+    try { return await this.#createOne(upgrading); }
     catch (error) {
       if (!(error instanceof Error) || error.message !== "backup-log-boundary-unproved") throw error;
       this.#signal?.throwIfAborted();
-      return this.#createOne();
+      return this.#createOne(upgrading);
     }
   }
 
@@ -616,7 +616,7 @@ export class AuthorityBackupService {
     return writer === undefined;
   }
 
-  async #createOne(): Promise<StoppedAuthorityBackupManifest> {
+  async #createOne(upgrading: boolean): Promise<StoppedAuthorityBackupManifest> {
     this.#admission.assertAuthorityBackupWrite(this.#directory);
     const expected = this.#admission.authorityBackupExpectedSource();
     mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
@@ -661,7 +661,7 @@ export class AuthorityBackupService {
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
       if (withLogs !== (expected.kind === "profile" && inspection.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION)) throw new Error("authority-backup-source-schema-mismatch");
       if (withLogs) {
-        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, stopped, this.#signal); }
+        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, { stopped, upgrading }, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         this.#admission.assertAuthorityBackupWrite(this.#directory);

@@ -42,7 +42,7 @@ export interface DashboardStreamConnection {
   readonly initial: readonly DashboardStreamEnvelope[];
   // Only one next call may be outstanding; concurrent reads refuse rather than aliasing envelopes.
   next(): Promise<DashboardStreamEnvelope | undefined>;
-  /** Envelopes queued and not yet handed out — bounded by the hub's `maxPending`. */
+  /** Envelopes queued and not yet handed out: live ones bounded by the hub's `maxPending`, plus a resume's unread replay. */
   readonly pending: number;
   close(): void;
 }

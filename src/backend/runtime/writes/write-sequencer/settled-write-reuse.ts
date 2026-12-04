@@ -64,6 +64,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
     proofSource: "durable-intent",
     proofValue: JsonValueSchema.parse(proof),
     outputValue,
+    ...(durable.status === "committed" ? { reusedIntentId: durable.writeIntentId } : {}),
   });
 }
 

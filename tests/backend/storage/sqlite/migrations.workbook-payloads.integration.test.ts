@@ -77,7 +77,7 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
 describe("workbook payload migration 38", () => {
   it("is under the current schema 56 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 57);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 58);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

@@ -96,12 +96,12 @@ export async function copyLiveLogDatabases(liveRoot: string, destination: string
  * leave tombstones, so every copied run row has its run or a tombstone in the snapshot; any other row refuses the pair.
  * A stopped copy replays state evidence as the next start would; a live copy refuses evidence still in transit.
  */
-export function sealBackupLogDatabases(statePath: string, destination: string, stopped: boolean): void {
+export function sealBackupLogDatabases(statePath: string, destination: string, mode: boolean | "stopped-upgrade"): void {
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
-    const logs = openLogDatabases(snapshot.path, destination);
+    const logs = openLogDatabases(snapshot.path, destination, mode === "stopped-upgrade" ? mode : "existing");
     try {
-      logs.reconcile(stopped);
+      logs.reconcile(mode !== false);
       logs.assertBackupBoundary();
     } finally { logs.close(); }
   } finally { snapshot.dispose(); }

@@ -1334,6 +1334,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   // Existing rows are valid in the new format without rewriting their contents.
   { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
   RUN_EVIDENCE_MIGRATION,
+  { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

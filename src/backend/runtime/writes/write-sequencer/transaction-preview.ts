@@ -126,6 +126,14 @@ function presentFromProof(
   });
 }
 
+function presentFromProbe(
+  completion: PreviewState["completion"],
+  commitContract: AnyCommitTaskContract,
+  verdict: PresentVerdict,
+): Readonly<{ proof: JsonValue; output: JsonValue }> {
+  return presentFromProof(completion, commitContract, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+}
+
 function refusePendingPreview(state: PreviewState): void {
   const { context, node, keyDigest, durable } = state;
   if (durable === undefined) return;
@@ -218,7 +226,7 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
       + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
     );
   }
-  const settled = presentFromProof(state.completion, commitContract, verdict.proof);
+  const settled = presentFromProbe(state.completion, commitContract, verdict);
   return TransactionDryRunPreviewSchema.parse({
     kind: "transaction-dry-run-preview",
     nodeId: String(node.id),
@@ -234,8 +242,7 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
 
 function previewRepeatEffect(state: PreviewState, verdict: PresentVerdict, source: NonNullable<PreviewState["source"]>): ProbeObservation {
   const { completion, commitContract, consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
-  const raw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-  const settled = presentFromProof(completion, commitContract, raw);
+  const settled = presentFromProbe(completion, commitContract, verdict);
   const proof = { schemaHash: proofSchemaHash, value: settled.proof };
   if (source.acknowledgment !== source.warningDigest
     || !consent?.some((warning) => warning.evidenceDigest === repeatProofDigest(proof, repeatBindings))) {
