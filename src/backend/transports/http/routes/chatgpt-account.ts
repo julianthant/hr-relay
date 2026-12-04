@@ -76,11 +76,11 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
   app.post("/api/v1/settings/chatgpt-account/assistant-access", async c => {
     c.header("Cache-Control", "no-store");
     if (deps.assistantAccess === undefined) return c.notFound();
-    const invalid = wireError("CHATGPT_AUTH_INVALID", ERROR_CATALOG.CHATGPT_AUTH_INVALID.text, false);
+    const invalid = "CHATGPT_AUTH_INVALID";
     let input: unknown;
-    try { input = await c.req.json(); } catch { return c.json(invalid, 400); }
+    try { input = await c.req.json(); } catch { return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400); }
     const parsed = AssistantAccessChangeSchema.safeParse(input);
-    if (!parsed.success) return c.json(invalid, 400);
+    if (!parsed.success) return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400);
     const saved = deps.assistantAccess.set(parsed.data);
     return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
       : c.json(AssistantAccessViewSchema.parse(saved));

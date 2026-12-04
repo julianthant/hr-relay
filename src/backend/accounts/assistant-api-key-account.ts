@@ -25,18 +25,18 @@ type AssistantAccount = Pick<ChatGptAccountService, "inferAssistant" | "listAssi
 type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch };
 type SubscriptionAccount = AssistantAccount & Pick<ChatGptAccountService, "prepareAssistantModelPreference">;
 
-function readKey(path: string): string | undefined {
+function readKey(path: string): { state: "available"; key: string } | { state: "unavailable" } {
   try {
-    if (!noSymlinkAncestry(dirname(path), new Map())) return undefined;
+    if (!noSymlinkAncestry(dirname(path), new Map())) return { state: "unavailable" };
     const file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
-    if (file === undefined) return undefined;
+    if (file === undefined) return { state: "unavailable" };
     try {
       const key = parseEnv(file.bytes.toString("utf8"))["OPENAI_API_KEY"];
-      return typeof key === "string" && /^[A-Za-z0-9_-]{16,4096}$/u.test(key) ? key : undefined;
+      return typeof key === "string" && /^[A-Za-z0-9_-]{16,4096}$/u.test(key) ? { state: "available", key } : { state: "unavailable" };
     } finally { file.bytes.fill(0); }
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
-    return undefined;
+    return { state: "unavailable" };
   }
 }
 
@@ -133,9 +133,9 @@ function inferenceRequest(input: AssistantInferenceRequest, key: string) {
 }
 
 export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): AssistantAccount | undefined {
-  const key = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
-  if (key === undefined) return undefined;
-  const send = createApiRequest(key, options.fetch ?? fetch);
+  const credential = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
+  if (credential.state === "unavailable") return undefined;
+  const { key } = credential, send = createApiRequest(key, options.fetch ?? fetch);
   const authority: ChatGptAccountAuthority = Object.freeze({ revision: null, attemptGeneration: 0, availability: "available" });
   let catalog: AssistantModelCatalog | undefined;
 
