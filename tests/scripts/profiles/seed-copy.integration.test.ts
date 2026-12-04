@@ -19,6 +19,9 @@ import { createNoteTimelineWriter } from "../../../src/backend/storage/events/no
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { importIsolatedProfileData } from "../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { historyArchivePath } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { openReadOnlyDatabase } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { timelineEventFromRow } from "../../../src/backend/storage/sqlite/timeline-repository.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
@@ -210,19 +213,22 @@ it.each([
         try {
           const history = native.dashboardHistory();
           const { runs, notifications } = history.authority;
+          using archive = openReadOnlyDatabase(historyArchivePath(copy.stateRoot), 250);
+          const page = archive.prepare("SELECT * FROM timeline_events WHERE run_id=? ORDER BY cursor LIMIT ?");
+          const timeline = (id: string, limit: number) => page.all(id, limit).map(timelineEventFromRow);
           expect(native.authority.runs.listWorkflows()).toEqual([]);
           expect(native.authority.runs.listNonTerminal()).toEqual([]);
           expect(native.authority.runs.listParkedAtGate()).toEqual([]);
           expect(native.authority.notifications.listByActor("local-operator")).toEqual([]);
           expect(runs.get(imported.envelope.runId)).toEqual(retained);
           expect(notifications.get(importedNotice.notificationId)).toEqual(importedNotice);
-          expect(history.authority.timelineEvents.page({ runId, limit: 20 })).toEqual(importedTimeline);
+          expect(timeline(runId, 20)).toEqual(importedTimeline);
           const generated = runs.listWorkflows().flatMap(workflow => runs.listByWorkflow(workflow)).filter(row => row.envelope.runId !== imported.envelope.runId);
           const notices = notifications.listByActor("local-operator").filter(row => row.notificationId !== importedNotice.notificationId);
           const analytics = startDays.map(from => queryActivitySummaries(history,
             { from, to, generatedAt: clock.now().toISOString() },
             { ledger: createTransactionHistory(history.authority), descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(row => row.descriptor.id === id)?.descriptor } }));
-          const timelines = generated.map(row => history.authority.timelineEvents.page({ runId: row.envelope.runId, limit: 200 }));
+          const timelines = generated.map(row => timeline(row.envelope.runId, 200));
           return { generated, notices, analytics, timelines };
         } finally { native.close(); }
       } finally { admission.release(); }

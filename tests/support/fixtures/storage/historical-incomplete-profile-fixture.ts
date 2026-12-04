@@ -194,7 +194,9 @@ function historicalAuthorityArchive(profileRoot: string, binding: { installation
   if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
     const stage = mkdtempSync(join(directory, ".fixture-logs-"));
     try {
-      initializeLogDatabases(path, stage);
+      const stagedAuthority = join(stage, "state.db");
+      writeFileSync(stagedAuthority, bytes, { mode: 0o600, flag: "wx" });
+      initializeLogDatabases(stagedAuthority, stage);
       const publish = (name: string) => {
         const sourcePath = join(stage, `${name}.db`), bytes = readFileSync(sourcePath);
         renameSync(sourcePath, `${path}.${name}.db`);
