@@ -8,6 +8,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-timeline-fold.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
