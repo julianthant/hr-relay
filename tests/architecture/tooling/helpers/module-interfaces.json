@@ -250,9 +250,12 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
         "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
       "frozenImports": []
@@ -260,12 +263,26 @@
     {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
-      "private": [
-        "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
-        "src/backend/runtime/writes/write-sequencer/write-commit.ts",
-        "src/backend/runtime/writes/write-sequencer/write-staging.ts"
-      ],
+      "private": ["src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts"],
       "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/transaction-probe.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -275,7 +292,18 @@
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-commit.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts"
       ],
       "frozenImports": []
     },
@@ -285,8 +313,10 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-failure.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
-        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"
+        "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts"
       ],
       "frozenImports": []
     },
@@ -297,10 +327,31 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
         "src/backend/runtime/writes/write-sequencer/write-commit.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts",
         "src/backend/runtime/writes/write-sequencer/write-staging.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-settlement.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/write-staging.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []
     },
     {
@@ -324,6 +375,7 @@
         "src/backend/runtime/writes/recovery-activity.ts",
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts"
       ],
       "frozenImports": []

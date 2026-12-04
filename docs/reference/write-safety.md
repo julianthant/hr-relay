@@ -246,7 +246,9 @@ through native authority; ordinary worker logging retains its existing emergency
 Unproved browser or retained-configuration cleanup remains fatal to the worker control, including
 when probe, note drain or activity-end persistence also fails. It cannot become a swallowed refusal.
 
-`captureProof` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+`captureProof` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+
+`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
 ## Dry runs
 
