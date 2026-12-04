@@ -289,7 +289,10 @@
       "private": ["tests/architecture/logs/helpers/redaction-surface-audit/surface-contract.ts"],
       "privateImporters": [
         "tests/architecture/logs/helpers/redaction-surface-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/assistant-surfaces.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/command-result-surfaces.ts",
         "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/workbook-intake-surfaces.ts",
         "tests/architecture/logs/helpers/run-panel-leaf-origins.ts"
       ],
       "frozenImports": []
