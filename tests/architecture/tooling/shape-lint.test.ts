@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,6 +7,7 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import { developmentRatchetBase, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { SHAPE_ARM_RULES } from "./helpers/shape-arms.js";
 import {
   auditShapeBaseline,
   auditShapeRatchet,
@@ -39,7 +41,8 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
   const base = parseShapeBaseline(git(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8"));
   const priorRules = configuredRules(git(["show", `${commit}:${SHAPE_LINT_CONFIG}`]).toString("utf8"));
   const currentRules = configuredRules(readFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), "utf8"));
-  const introduced = [...currentRules].filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
+  const introduced = [...currentRules, ...Object.values(SHAPE_ARM_RULES)]
+    .filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
   if (introduced.length === 0) return base;
 
   // New rules freeze findings from development under the candidate config.
@@ -58,14 +61,26 @@ describe("shape lint", () => {
     assert.deepEqual(violations, [], violations.join("\n"));
   });
 
-  it("reports each enabled rule through the pinned Oxlint config", () => {
+  it("reports each enabled shape rule through the frozen-count audit", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-shape-lint-"));
     const codeLine = "  run();\n";
     const ignoredLines = "\n  // Comment-only line.\n";
     const nestedCallbacks = "run(() => run(() => run(() => {})))";
     const longTest = `import { it } from "vitest";\nit("allows a long nested callback", () => {\n${codeLine.repeat(48)}  ${nestedCallbacks};\n});`;
+    const imports = Array.from({ length: 20 }, (_, index) => `import { dep${index} } from "./dep-${index}.js";`).join("\n");
+    const extraImport = `\nimport { extra, type ExtraOptions } from "./extra.js";`;
+    const typeImports = `\nimport type { A } from "./a.js";\nimport { type B } from "./b.js";`;
+    const exports = Array.from({ length: 16 }, (_, index) => `export const value${index} = ${index};`).join("\n");
     const fixtures = {
       "src/default-export.ts": "export default 1;",
+      "src/import-fan-out.ts": imports + extraImport,
+      "src/import-fan-out-at-limit.ts": `${imports}${typeImports}\nimport { second } from "./dep-0.js";`,
+      "src/backend/app/composition/import-fan-out.ts": imports + extraImport,
+      "src/value-exports.ts": exports,
+      "src/run-types.ts": "export type Run = string;",
+      "scripts/import-fan-out.ts": imports + extraImport,
+      "docs/español/types.md": "",
+      "tests/utils.test.ts": "",
       "scripts/BadName.ts": "export const goodName = 1;",
       "tests/focused.test.ts": `import { it } from "vitest"; it.only("focused", () => {});`,
       "tests/duplicate.test.ts": `import { it } from "vitest"; it("same", () => {}); it("same", () => {});`,
@@ -89,6 +104,7 @@ describe("shape lint", () => {
       "fast-duo/BadName.ts": "export default 1;",
     };
     try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
       copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
       for (const [file, source] of Object.entries(fixtures)) {
         const path = join(root, file);
@@ -102,7 +118,11 @@ describe("shape lint", () => {
         "eslint/max-lines-per-function: src/long-factory.ts has no baseline entry (found 1).",
         "eslint/max-nested-callbacks: src/deep-callbacks.ts has no baseline entry (found 1).",
         "eslint/max-params: tests/params.test.ts has no baseline entry (found 1).",
+        "import/max-dependencies: src/import-fan-out.ts has no baseline entry (found 1).",
         "import/no-default-export: src/default-export.ts has no baseline entry (found 1).",
+        "shape/generic-file-name: docs/español/types.md has no baseline entry (found 1).",
+        "shape/generic-file-name: tests/utils.test.ts has no baseline entry (found 1).",
+        "shape/value-exports: src/value-exports.ts has no baseline entry (found 1).",
         "unicorn/filename-case: scripts/BadName.ts has no baseline entry (found 1).",
         "vitest/no-focused-tests: tests/focused.test.ts has no baseline entry (found 1).",
         "vitest/no-identical-title: tests/duplicate.test.ts has no baseline entry (found 1).",
