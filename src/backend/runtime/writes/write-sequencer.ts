@@ -121,7 +121,6 @@ class FenceLostRaceError extends Error {
 export type {
   TransactionSessionHost,
   WriteSequencerAuthority,
-  WriteSequencerDependencies,
   WriteSequencerHooks,
   WriteSequencerRepositories,
 } from "./write-sequencer/write-sequencer-ports.js";

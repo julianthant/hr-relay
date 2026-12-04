@@ -15,7 +15,7 @@
     "src/backend/runtime/browser/onboarding-duo-provider.ts": 1074,
     "src/backend/runtime/execution/run-execution-walk.ts": 843,
     "src/backend/runtime/workers/worker-sessions.ts": 1311,
-    "src/backend/runtime/writes/write-sequencer.ts": 1625,
+    "src/backend/runtime/writes/write-sequencer.ts": 1624,
     "src/backend/storage/admission/admission.ts": 2030,
     "src/backend/storage/admission/installation.ts": 3352,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
