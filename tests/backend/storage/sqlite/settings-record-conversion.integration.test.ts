@@ -1,4 +1,5 @@
-import { assertRelocatedFixtureLogRows } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { RETIRED_WORKBOOK_TABLES } from "../../../../src/models/config/authority.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -24,6 +25,7 @@ afterEach(world.cleanup);
 
 const ADDED_DEFAULTS = { preventSleepWhileRunning: true, confirmCloseDuringRun: "active-run", notifications: { runFinished: "unfocused", needsYou: true, failures: true, sound: "default" }, sendShortcut: "enter", assistantFullAccess: false };
 const SAVED_BEFORE = { "concurrency.defaultWorkers": { set: 3 }, "preferences.theme": { set: "light" } };
+const retiredTables = new Set<string>(["timeline_events", ...RETIRED_WORKBOOK_TABLES]);
 const CONVERTED_TABLES = ["settings_snapshots", "settings", "commands", "command_audits"];
 const PayloadSchema = z.object({ payload_json: z.string() });
 
@@ -33,7 +35,7 @@ function save(expectedRevision: number, patch: Record<string, unknown>) {
 }
 function tables(database: DatabaseSync) {
   const cutOver = database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION;
-  return Object.fromEntries(migrationTableNames(31).filter(table => !cutOver || table !== "timeline_events").map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
+  return Object.fromEntries(migrationTableNames(31).filter(table => !cutOver || !retiredTables.has(table)).map(table => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }))]));
 }
 function triggers(database: DatabaseSync) {
   return database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN ('settings_snapshots_immutable','command_audits_immutable') ORDER BY name").all().map(row => ({ ...row }));
@@ -94,6 +96,16 @@ async function schema31Store() {
   return { ...f, raw };
 }
 
+function assertRetainedSchema31Rows(path: string, before: ReturnType<typeof tables>, after: ReturnType<typeof tables>): void {
+  for (const [table, rows] of Object.entries(before)) {
+    if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
+    if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+    else if (table === "timeline_events") assertRelocatedFixtureLogRows(path, table, rows);
+    else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preRunsNotificationsSettingsRow(table, row)), rows, table);
+    else assert.deepEqual(after[table], rows, table);
+  }
+}
+
 it("upgrades a schema-31 store: every settings value is kept, the later preference defaults are added, nothing else changes and a save is accepted", async () => {
   const f = await schema31Store();
   try {
@@ -108,13 +120,7 @@ it("upgrades a schema-31 store: every settings value is kept, the later preferen
     upgrade(f.raw);
 
     assert.equal(inspectNormalAuthority(f.raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    const after = tables(f.raw);
-    for (const [table, rows] of Object.entries(before)) {
-      if (table === "database_states") assert.deepEqual(after[table], rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "timeline_events") assertRelocatedFixtureLogRows(f.path, table, rows);
-      else if (CONVERTED_TABLES.includes(table)) assert.deepEqual(after[table]?.map(row => preRunsNotificationsSettingsRow(table, row)), rows, table);
-      else assert.deepEqual(after[table], rows, table);
-    }
+    assertRetainedSchema31Rows(f.path, before, tables(f.raw));
     const upgraded = readAppSettings(f.raw);
     assert.deepEqual(upgraded?.saved, stopped.saved);
     assert.equal(upgraded?.initialization.settings.settingsSchemaHash, SETTINGS_SCHEMA_HASH);

@@ -1,3 +1,4 @@
+import { RETIRED_WORKBOOK_TABLES } from "../../../../src/models/config/authority.js";
 import { z } from "zod";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
 import { WorkerPoolRecordSchema } from "../../../../src/models/run/worker-pool.js";
@@ -33,7 +34,9 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { writePredecessorUncertainRetry } from "../../../support/fixtures/storage/predecessor-worker-custody.js";
-import { assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, PRE_BUILD_RUN_TABLES, digest, readyBoundEight, rawEight, upgradedRunSearch } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, PRE_BUILD_RUN_TABLES, digest, readyBoundEight, rawEight, upgradedRunSearch } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+
+const retiredAuthorityTables = new Set<string>(["timeline_events", "debug_events", ...RETIRED_WORKBOOK_TABLES]);
 
 it("upgrades a genuinely READY bound profile with exact preference conversion, retained historical rows, credentials and replay", async () => {
   const f = await readyBoundEight();
@@ -50,6 +53,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path);
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, pause_state: null })));
@@ -168,9 +172,10 @@ it("automatically upgrades schema 25 with queued work intact", async () => {
     assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
     assert.deepEqual(tables(), [...migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION), ...AUTHORITY_DERIVED_TABLES].sort());
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => table !== "timeline_events" && table !== "debug_events"), "assistant_applied_edits", "assistant_attachments", "assistant_chain_steps", "assistant_chains",
+    assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_attachments", "assistant_chain_steps", "assistant_chains",
       "assistant_conversations", "assistant_messages", "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims", "run_evidence", "run_state_facts", "workbook_payloads"].sort());
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "database_states") assert.deepEqual(after[table].map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === "database_upgrades") { assert.deepEqual(after[table].slice(0, rows.length), rows); assert.equal(after[table].length, rows.length + 1); }
@@ -190,9 +195,10 @@ it("automatically upgrades schema 28 at startup, retiring the empty grant table 
     assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => table !== "timeline_events" && table !== "debug_events"), "assistant_applied_edits", "assistant_chain_steps", "assistant_chains",
+    assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_chain_steps", "assistant_chains",
       "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims", "run_evidence", "run_state_facts", "workbook_payloads"].sort());
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "database_states") assert.deepEqual(after[table].map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === "database_upgrades") { assert.deepEqual(after[table].slice(0, rows.length), rows); assert.equal(after[table].length, rows.length + 1); }
@@ -220,6 +226,7 @@ it.each([8, 11, 12, 13, 14, 15, 16, 19, 20] as const)("automatically upgrades sc
     assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]).sort(),
       (before.runs ?? []).map(row => [row.id, "pending"]).sort());
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (PRE_BUILD_RUN_TABLES.has(table)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
@@ -428,6 +435,7 @@ it("upgrades a frozen schema 23 older-build store through its original fingerpri
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 23, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "worker_slots") continue;
       if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));

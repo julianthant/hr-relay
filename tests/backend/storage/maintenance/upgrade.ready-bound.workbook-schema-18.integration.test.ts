@@ -10,7 +10,7 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { assertRelocatedFixtureLogRows, hostFacts, PRE_BUILD_RUN_TABLES, digest, readyBoundEight, rawEight, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, hostFacts, PRE_BUILD_RUN_TABLES, digest, readyBoundEight, rawEight, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 it.each(workbookFormats.flatMap(format => (["run", "terminal-run", "plan", "consumed-plan"] as const).map(owner => ({ ...format, owner }))))(
   "upgrades schema 18 with compatible $format $owner references, tombstoning pre-build runs", async ({ owner, schema, value }) => {
@@ -36,6 +36,7 @@ it.each(workbookFormats.flatMap(format => (["run", "terminal-run", "plan", "cons
       assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]).sort(), (before.runs ?? []).map(row => [row.id, "pending"]).sort());
     }
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (runOwned && (PRE_BUILD_RUN_TABLES.has(table) || table === "run_results" || table === "run_receipts")) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
