@@ -528,6 +528,11 @@ reads the installation ID and generation zero from `locator.json` schema 3 and d
 the admitted workspace. `root-ownership.ts` checks the `.runtime-owner.json` markers and the
 `.runtime-source-fence.json` fence that prevents reuse of a departed source.
 Established missing, foreign, or malformed authority refuses without an empty replacement.
+`registry-file-witness.ts` observes the registry and its roots, including Windows security
+metadata. `profile-registry-proof.ts` holds dashboard and operation-local read proofs and
+invalidates them around installation mutations. Stopped control receipts, their retained file
+witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
+`control-upgrade-files.ts`, and `control-upgrade-source.ts`.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `admitProfile(profileId)`
 issues setup or runtime access, `admitProfileSettlement(operationId)` binds the matching durable logout
