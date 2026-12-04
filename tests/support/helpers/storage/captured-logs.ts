@@ -66,7 +66,7 @@ export function captureLogs(database: LogPublisherOwner, forward?: (mutation: Lo
 export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot, admission }: BoundProfileStorageFixture) {
   const files = openLogDatabases(path, stateRoot);
   try {
-    files.reconcile();
+    files.reconcile(true);
     const reader = openTimelineLogReader(stateRoot, admission.profileBinding, 500);
     let revision = 0;
     const publish = (mutation: LogMutation) => {
@@ -78,7 +78,7 @@ export function bindFixtureLogFiles(database: FixtureLogOwner, { path, stateRoot
       const logs: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> = { ready: Promise.resolve(),
         committedRevision: () => revision, onTimelineCommitted: () => () => {} };
       const close = () => { unbind(); try { reader.close(); } finally { files.close(); } };
-      return { logs, reader, publish, close };
+      return { logs, reader, publish, close, [Symbol.dispose]: close };
     } catch (error) { reader.close(); throw error; }
   } catch (error) { files.close(); throw error; }
 }

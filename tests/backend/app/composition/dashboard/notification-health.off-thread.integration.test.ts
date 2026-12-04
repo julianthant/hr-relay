@@ -8,7 +8,6 @@ import { createNotificationHealthObserver, readNotificationHealth } from "../../
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import * as authorityInspection from "../../../../../src/backend/storage/sqlite/authority-inspection-off-thread.js";
 import { AuthoritySourceChangedError } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
@@ -17,14 +16,20 @@ const { fixture } = createNotificationCompositionTestWorld();
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const read = (f: Fixture, signal?: AbortSignal) => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock,
   ...(signal === undefined ? {} : { signal }) });
-/** Enough diagnostic events that the whole-store inspection takes over a second; events, unlike live runs, add nothing to the reading's own run list. */
-const LARGE_STORE_EVENTS = 60_000;
+/** Archived notifications increase the inspection workload without adding to the live-run list. */
+const LARGE_STORE_ROWS = 60_000;
 function seedLargeStore(f: Fixture): void {
-  f.db.withAuthorityTransaction(repos => {
-    const events = createDebugEventWriter({ repository: repos.timelineEvents, clock: f.clock, build: "test", development: false });
-    for (let index = 0; index < LARGE_STORE_EVENTS; index++) events.emit({ category: "boot", phase: "settled", area: "event-loop", reason: "event-loop-stall",
-      correlationId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, durationMs: 250 });
-  });
+  using database = new DatabaseSync(f.path);
+  database.prepare(`WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<?),
+    notices(id,fingerprint,at) AS (
+      SELECT printf('00000000-0000-4000-8000-%012d',i),printf('%064x',i),? FROM series
+    ) INSERT INTO notifications
+      (id,actor_id,dedupe_fingerprint,status,seen_count,version,payload_json,publications_json,created_at,updated_at)
+    SELECT id,'local-operator',fingerprint,'unread',1,1,
+      json_object('notificationId',id,'actorId','local-operator','dedupeFingerprint',fingerprint,'trigger','backfill-gap',
+        'channel','ping','status','unread','snooze',json_object('state','not-snoozed'),'title','Synthetic notification',
+        'summary','Historical monitoring fixture','links',json_array(),'count',1,'version',1,'createdAt',at,'updatedAt',at,'lastSeenAt',at),
+      '[]',at,at FROM notices`).run(LARGE_STORE_ROWS, f.clock.now().toISOString());
 }
 
 /** A consistent copy of the store in its own state root, with an audit row whose command does not exist: it fails foreign-key validation. */
