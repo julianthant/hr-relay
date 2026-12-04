@@ -1,4 +1,4 @@
-import { assertRelocatedFixtureLogRows } from "../../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows } from "../../../../support/helpers/storage/ready-bound-upgrade.js";
 import { removeSchema16PersonPreferences, prePreferencesSettingsRow } from "../../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCatalog, removeEmptySchema17OcrReview, removeSchema15RunPause, removeEmptyExclusiveSessionLeaseFixture } from "../../../../support/fixtures/storage/historical-run-schema.js";
 import { restoreEmptyPreMasterWorkbookFixture } from '../../../../support/helpers/workbooks/pre-master-schema.js';
@@ -109,6 +109,7 @@ function custodyConverted(table: string, after: Readonly<Record<string, unknown>
 
 function assertStartupUpgradeRows(path: string, before: ReturnType<typeof rows>, after: ReturnType<typeof rows>): void {
   for (const [table, previous] of Object.entries(before)) {
+    if (assertEmptyRetiredWorkbookTable(path, table, previous)) continue;
     if (custodyConverted(table, after)) continue;
     if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(path, table, previous); continue; }
     if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
@@ -438,6 +439,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
       assert.deepEqual(after.runs ?? [], []);
       assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]), [[f.run.envelope.runId, "pending"]]);
       for (const [table, previous] of Object.entries(before)) {
+        if (assertEmptyRetiredWorkbookTable(currentPath, table, previous)) continue;
         if (custodyConverted(table, after)) continue;
         if (["runs", "deleted_runs", "commands", "command_audits", "timeline_events", "run_search", "run_results", "run_receipts", "run_failures", "run_checkpoints"].includes(table)) continue;
         if (move && ["database_states", "settings", "run_search"].includes(table)) continue;

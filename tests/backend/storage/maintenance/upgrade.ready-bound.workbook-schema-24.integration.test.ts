@@ -14,21 +14,36 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { AuthorityUpgradeRecordSchema } from "../../../../src/models/config/authority.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { assertRelocatedFixtureLogRows, hostFacts, digest, readyBoundEight, rawEight, upgradedRunSearch, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, hostFacts, digest, readyBoundEight, rawEight, upgradedRunSearch, workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
-it.each(workbookFormats.flatMap(format => (['run', 'terminal-run', 'plan', 'consumed-plan'] as const).map(owner => ({ ...format, owner }))))(
+function assertHistoricalBackup(stateRoot: string, before: ReturnType<typeof rawEight>, originalFingerprint: string) {
+  const directory = join(stateRoot, "backups", "authority");
+  const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
+  assert.equal(manifests.length, 1);
+  const manifestName = manifests[0];
+  assert.ok(manifestName);
+  const manifestPath = join(directory, manifestName);
+  const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+  assert.equal(manifest.schemaVersion, 24);
+  assert.equal(manifest.authorityContentFingerprint, originalFingerprint);
+  const backupPath = join(directory, manifest.backupFileName);
+  assert.equal(manifest.sha256, digest(backupPath));
+  assert.deepEqual(rawEight(backupPath, 24), before);
+  return manifestPath;
+}
+
+it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-plan'] as const).map(owner => ({ ...format, owner }))))(
   'upgrades schema 24 $format $owner references through a verified historical backup and strict current readback', async ({ owner, schema, value }) => {
-  const f = await readyBoundEight(owner.includes('run') ? 'queued' : 'idle', 24, false,
+  const f = await readyBoundEight(owner === 'terminal-run' ? 'queued' : 'idle', 24, false,
     { owner, schemaHash: deriveSchemaHash(schema, 'output'), value: JsonValueSchema.parse(schema.parse(value)) });
   try {
     const originalFingerprint = replantOlderBuildAuthority(f.path, 24);
     const before = rawEight(f.path, 24);
-    const result = await (owner === 'run'
-      ? upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)
-      : upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock));
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
     assert.deepEqual(result, { state: 'upgraded', fromSchemaVersion: 24, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: 'unchanged' });
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     for (const [table, rows] of Object.entries(before)) {
+      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
       if (table === 'database_states') assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
       else if (table === 'database_upgrades') assert.deepEqual(after[table]?.slice(0, rows.length), rows);
@@ -40,18 +55,10 @@ it.each(workbookFormats.flatMap(format => (['run', 'terminal-run', 'plan', 'cons
     assert.ok(settled && typeof settled.payload_json === 'string');
     const record = AuthorityUpgradeRecordSchema.parse(JSON.parse(settled.payload_json));
     assert.ok(record.phase === 'settled');
-    const manifests = readdirSync(join(f.stateRoot, "backups", "authority")).filter(name => name.endsWith(".manifest.json"));
-    assert.equal(manifests.length, 1);
-    const manifestName = manifests[0];
-    assert.ok(manifestName);
-    const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(f.stateRoot, "backups", "authority", manifestName), "utf8")));
-    assert.equal(manifest.schemaVersion, 24);
-    assert.equal(manifest.authorityContentFingerprint, originalFingerprint);
-    assert.equal(manifest.sha256, digest(join(f.stateRoot, "backups", "authority", manifest.backupFileName)));
-    assert.deepEqual(rawEight(join(f.stateRoot, "backups", "authority", manifest.backupFileName), 24), before);
+    const manifestPath = assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
     const fresh = f.machine.admitProfile(f.binding.profileId);
     try {
-      const verified = verifyStoppedBackupManifestAtPath(fresh, join(f.stateRoot, "backups", "authority", manifestName));
+      const verified = verifyStoppedBackupManifestAtPath(fresh, manifestPath);
       assert.equal(verified.manifest.schemaVersion, 24);
       assert.equal(verified.manifest.authorityContentFingerprint, originalFingerprint);
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'selection-upgrade-readback' }, systemClock,
@@ -59,5 +66,19 @@ it.each(workbookFormats.flatMap(format => (['run', 'terminal-run', 'plan', 'cons
       try { assert.equal(database.authority.workbooks.lastUsed('person-lookup'), undefined); }
       finally { database.close(); }
     } finally { fresh.release(); }
+  } finally { await f.close(); }
+});
+
+it.each(workbookFormats)(
+  'refuses the schema 24 startup upgrade with an active $format run reference and preserves the source rows', async ({ schema, value }) => {
+  const f = await readyBoundEight('queued', 24, false,
+    { owner: 'run', schemaHash: deriveSchemaHash(schema, 'output'), value: JsonValueSchema.parse(schema.parse(value)) });
+  try {
+    const originalFingerprint = replantOlderBuildAuthority(f.path, 24);
+    const before = rawEight(f.path, 24);
+    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock),
+      { message: 'workbook-no-versions-active-historical-reference' });
+    assert.deepEqual(rawEight(f.path, 24), before);
+    assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
   } finally { await f.close(); }
 });

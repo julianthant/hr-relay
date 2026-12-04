@@ -1,3 +1,7 @@
+import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { decodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
+import type { DatabaseSync } from "node:sqlite";
+import { RETIRED_WORKBOOK_TABLES } from "../../../../src/models/config/authority.js";
 import { z } from "zod";
 import { removeEmptySchema26AssistantHistory, restoreSchema20CompletionFixture, restoreSchema22WorkerCustodyFixture, restoreSchema28AssistantGrants } from "../../fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../fixtures/storage/person-preferences-predecessor.js";
@@ -179,6 +183,29 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
 export function assertGrantTableRetired(path: string) {
   const raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
   try { assert.equal(raw.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name='assistant_grants'").get()?.count, 0); } finally { raw.close(); }
+}
+
+const retiredWorkbookTables = new Set<string>(RETIRED_WORKBOOK_TABLES);
+
+export function assertEmptyRetiredWorkbookTable(path: string, table: string, rows: readonly unknown[]): boolean {
+  if (!retiredWorkbookTables.has(table)) return false;
+  assert.deepEqual(rows, [], `predecessor ${table}`);
+  using raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
+  assert.equal(raw.prepare("SELECT name FROM sqlite_schema WHERE name=?").get(table), undefined, table);
+  return true;
+}
+
+export function assertUpgradedWorkbookRows(database: DatabaseSync, predecessor: Readonly<Record<string, readonly unknown[]>>): void {
+  for (const table of RETIRED_WORKBOOK_TABLES) {
+    assert.equal(database.prepare("SELECT name FROM sqlite_schema WHERE name=?").get(table), undefined, table);
+  }
+  if (!Object.hasOwn(predecessor, "workbook_library")) return;
+  const payload = (row: unknown) => decodeSavedWorkbook(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json));
+  const master = payload(predecessor.workbook_library[0]);
+  const creation = payload(predecessor.workbook_library_history[0]);
+  const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
+  assert.deepEqual(repository.read(master.libraryId), master);
+  assert.deepEqual(repository.creation(master.libraryId), creation);
 }
 
 export function rawEight(path: string, version = 8) {

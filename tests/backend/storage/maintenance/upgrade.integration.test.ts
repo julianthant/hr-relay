@@ -14,7 +14,7 @@ import { existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync } fr
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,it,vi } from "vitest";
-import { z } from "zod";
+import { assertUpgradedWorkbookRows } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 import { backupStoppedAuthority,upgradeStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { verifyStoppedBackupManifestAtPath, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { SQLITE_MIGRATIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, isWorkerCustodyDroppedTable } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -156,7 +156,7 @@ describe("stopped native upgrade admission",()=>{
   }finally{raw.close();}
   return {...f,plan,workbookRows};
  }
- it.each([3,4] as const)("upgrades retained schema %s plans without workers while preserving fields and workbook history",async version=>{
+ it.each([3,4] as const)("upgrades retained schema %s plans without workers while preserving fields, workbook content, and the predecessor backup",async version=>{
   const f=await retainedPlan(version);
   const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
   assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
@@ -172,14 +172,9 @@ describe("stopped native upgrade admission",()=>{
   }finally{current.close();}
   const stored=new DatabaseSync(f.path,{readOnly:true});
   try {
-   for(const [table,rows] of Object.entries(f.workbookRows)) {
-     const columns = table === 'workbook_library' ? 'id,version,created_at,saved_at,payload_json' : 'workbook_id,version,created_at,saved_at,payload_json';
-     const resolved = stored.prepare(`SELECT ${columns},(SELECT payload_json FROM workbook_payloads WHERE digest=json_extract(${table}.payload_json,'$.workbookDigest')) AS workbook_json FROM ${table} ORDER BY rowid`).all()
-      .map(raw => { const { payload_json, workbook_json, ...row } = z.looseObject({ payload_json: z.string(), workbook_json: z.string() }).parse(raw);
-        const { workbookDigest: _digest, ...envelope } = z.looseObject({ workbookDigest: z.string() }).parse(JSON.parse(payload_json));
-        return { ...row, payload: { ...envelope, workbook: z.json().parse(JSON.parse(workbook_json)) } }; });
-     assert.deepEqual(resolved,rows.map(raw => { const { payload_json, ...row } = z.looseObject({ payload_json: z.string() }).parse(raw); return { ...row, payload: z.json().parse(JSON.parse(payload_json)) }; }));
-    }
+   assert.equal(Object.hasOwn(f.workbookRows, "workbook_library"), version === 4);
+   assertUpgradedWorkbookRows(stored, f.workbookRows);
+
    const row=stored.prepare("SELECT payload_json FROM database_upgrades WHERE phase='settled'").get();assert.ok(row);
    const record=AuthorityUpgradeRecordSchema.parse(JSON.parse(String(row.payload_json)));assert.ok(record.phase==="settled");
    const migrations=SQLITE_MIGRATIONS.filter(migration=>migration.version>version);
@@ -192,7 +187,12 @@ describe("stopped native upgrade admission",()=>{
   assert.equal(verified.manifest.schemaVersion,version);
   assert.equal(verified.manifest.authorityContentFingerprint,source.authorityContentFingerprint);
   const prior=new DatabaseSync(verified.backupPath,{readOnly:true});
-  try {assert.deepEqual(JSON.parse(String(prior.prepare("SELECT payload_json FROM run_requests").get()?.payload_json)),f.plan);}finally{prior.close();}
+  try {
+   assert.deepEqual(JSON.parse(String(prior.prepare("SELECT payload_json FROM run_requests").get()?.payload_json)),f.plan);
+   for (const [table, rows] of Object.entries(f.workbookRows)) {
+    assert.deepEqual(prior.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(), rows, table);
+   }
+  } finally { prior.close(); }
  });
  for(const version of [3,4] as const) it.each([{workers:"auto"},{workers:2},{priority:"corrupt"},{plannedBy:""}])(`refuses malformed schema ${version} plan %j without writes`,async patch=>{
   const f=await retainedPlan(version,patch),before=readFileSync(f.path);
