@@ -138,22 +138,24 @@ describe("shape lint", () => {
     const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
     const view = (depth: number) => `${"<div>".repeat(depth - 1)}<div />${"</div>".repeat(depth - 1)}`;
     const fixtures = {
-      "hook-budget.tsx": `export function Panel() { ${hooks.repeat(9)}return <div />; }`,
-      "prop-budget.tsx": `export const Panel = (props: { ${props} k: string }) => <div />;`,
+      "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,
+      "prop-contract.ts": `export interface PropContract { ${props} }`,
+      "prop-budget.tsx": `import type { PropContract } from "./prop-contract.js";
+        export const Panel = (props: PropContract & { k: string }) => <div />;`,
       "jsx-depth.tsx": `export const Panel = () => ${view(7)};`,
       "nested-component.tsx": "export function Parent() { function Child() { return <div />; } return <Child />; }",
       "constant-export.tsx": "export const value = 1; export const Panel = () => <div />;",
       "at-limit.tsx": `export function Panel(props: { ${props} }) { ${hooks.repeat(8)}return ${view(6)}; }`,
+      "other-functions.tsx": `function BuildCallback() { ${hooks.repeat(9)}return () => <div />; }
+        export function Panel() { const callback = () => { ${hooks.repeat(9)} }; return <button onClick={callback} />; }`,
     };
     try {
       execFileSync("git", ["init", "--quiet"], { cwd: root });
       copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
-      for (const folder of ["src/dashboard", "src/dashboard-other", "scripts"]) {
+      for (const folder of ["src/dashboard", "src/dashboard-other", "scripts", "tests", "electron"]) {
         mkdirSync(join(root, folder), { recursive: true });
         for (const [file, source] of Object.entries(fixtures)) writeFileSync(join(root, folder, file), source);
       }
-      mkdirSync(join(root, "electron"));
-      mkdirSync(join(root, "tests"));
       assert.deepEqual(auditShapeBaseline(runShapeLint(root), {}), [
         "react/jsx-max-depth: src/dashboard/jsx-depth.tsx has no baseline entry (found 1).",
         "react/no-unstable-nested-components: src/dashboard/nested-component.tsx has no baseline entry (found 1).",
