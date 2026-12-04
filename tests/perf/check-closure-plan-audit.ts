@@ -20,10 +20,10 @@ import { commitPeerHealthSample, seedStorageReadFixture, type StorageReadFixture
 const RUNS = 1_000;
 /**
  * Tables whose size does not grow with runs or the journal; every other registry table is treated as growing. The workbook
- * library is operator-sized: one row per spreadsheet the operator keeps, not one per run.
+ * library is operator-sized. The SQLite schema catalog grows with schema objects.
  */
 const BOUNDED = new Set(["database_states", "settings", "worker_pools", "worker_slots", "auth_leases", "assistant_model_preference", "workbook_types",
-  "notification_states", "workbook_library", "workbook_library_state"]);
+  "notification_states", "workbook_library", "workbook_library_state", "sqlite_schema"]);
 const RowSchema = z.record(z.string(), z.unknown());
 
 interface ChangeKind { readonly code: string; readonly kind: string; readonly store: "runs" | "closure"; readonly tables: readonly string[];
@@ -74,10 +74,10 @@ function applyChange(database: DatabaseSync, kind: ChangeKind): boolean {
 
 /** The plan names an alias; resolve `<table> AS <alias>` from the statement, and treat virtual tables as input-sized. */
 function scanTable(plan: string, sql: string): string | undefined {
-  const scanned = /^SCAN (?:TABLE )?(\w+)/.exec(plan)?.[1];
+  const scanned = /^SCAN (?:TABLE )?(?:\w+\.)?(\w+)/.exec(plan)?.[1];
   if (scanned === undefined) return undefined;
   if (plan.includes("VIRTUAL TABLE")) return "json_each (virtual)";
-  const alias = new RegExp(`\\b(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${scanned}\\b`, "i").exec(sql)?.[1];
+  const alias = new RegExp(`\\b(?:FROM|JOIN)\\s+(?:\\w+\\.)?(\\w+)\\s+(?:AS\\s+)?${scanned}\\b`, "i").exec(sql)?.[1];
   return alias ?? scanned;
 }
 
