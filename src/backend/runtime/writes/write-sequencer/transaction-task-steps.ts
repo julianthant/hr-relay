@@ -169,10 +169,20 @@ function bufferCommitDiagnostics(ports: StepPorts, context: WriteSequencerContex
   return {
     log: bufferTaskLog(entry => logs.push(entry)),
     observe: (batch: BoundedTaskRecordBatch) => observations.push(batch),
-    deliver(deferredFenceEvent: ExecutorSpanEvent) {
-      for (const entry of logs) ports.log[entry.level](entry.message, entry.fields);
-      ports.emitter.emit(deferredFenceEvent);
-      for (const batch of observations) ports.emitter.emit(observedBatchEvent(context, "commit", taskId, batch));
+    async captureAndDeliver(captureAfterSubmit: () => Promise<void>, deferredFenceEvent: ExecutorSpanEvent) {
+      let captureFailure: Readonly<{ error: unknown }> | undefined;
+      try { await captureAfterSubmit(); }
+      catch (error) { captureFailure = { error }; reportDiagnosticFailure(ports, context); }
+      let emissionFailure: Readonly<{ error: unknown }> | undefined;
+      try {
+        // Flush fallible observations only after commit callback settlement so recording cannot strand a fenced-but-unclicked write.
+        for (const entry of logs) ports.log[entry.level](entry.message, entry.fields);
+        ports.emitter.emit(deferredFenceEvent);
+        for (const batch of observations) ports.emitter.emit(observedBatchEvent(context, "commit", taskId, batch));
+      } catch (error) {
+        emissionFailure = { error };
+      }
+      return { captureFailure, emissionFailure };
     },
   };
 }
