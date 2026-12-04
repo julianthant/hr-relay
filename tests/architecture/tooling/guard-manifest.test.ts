@@ -429,15 +429,14 @@ describe("reviewed architecture guard manifest", () => {
       ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
         .map((file) => `src/backend/runtime/writes/${file}.ts`),
       ...[
-        "inline-write-recovery", "settled-write-reuse", "transaction-admission", "transaction-preview",
-        "transaction-probe", "transaction-task-steps", "write-commit", "write-failure", "write-sequencer-ports",
-        "write-settlement", "write-staging",
+        "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",
+        "transaction-preview", "transaction-probe", "transaction-task-steps", "write-commit", "write-failure",
+        "write-fence", "write-sequencer-ports", "write-settlement", "write-staging",
       ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
       ...[
-        "projection-activity.ts", "projection-background-poll.ts", "projection-day-builder.ts", "projection-day-cache.ts",
-        "projection-day-reads.ts", "projection-logs.ts", "projection-row-evidence.ts", "projection-row-pipeline.ts",
-        "projection-row-reads.ts", "projection-rows.ts", "projection-types.ts", "projection-worker-authority.ts", "projection-worker-cards.ts",
-      ].map((file) => `src/backend/runs/projections/run-queue-projection/${file}`),
+        "activity", "authority-fold", "background-poll", "day-builder", "day-cache", "day-reads", "logs", "publications",
+        "row-evidence", "row-pipeline", "row-reads", "rows", "types", "worker-authority", "worker-cards",
+      ].map((file) => `src/backend/runs/projections/run-queue-projection/projection-${file}.ts`),
       ...installationFiles,
     ];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;

@@ -3,7 +3,7 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../../models/write-safety/protected-input.js";
 import { sanitizeDebugText } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { deriveWriteAuthorityReason, type WriteAuthorityReason, type WriteAuthorityReasonCode } from "../../../../rules/write-safety/write-safety.js";
+import { deriveWriteAuthorityReason, type WriteAuthorityReason, type WriteAuthorityReasonCode, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 
 export function authorityExceptionDetail(error: unknown): string {
@@ -98,4 +98,69 @@ export function aggregateSecondaryFailure(
     `${label}: ${failureMessage(primary)}; secondary failure: ${failureMessage(secondary)}`,
     { cause: primary },
   );
+}
+
+type FencedFailureInput = Readonly<{ run: RunRecord; intent: Pick<WriteIntentRecord, "writeIntentId" | "generation" | "version"> }>;
+type CommitSettlement =
+  | Readonly<{ state: "done"; raw: unknown }>
+  | Readonly<{ state: "failed"; error: unknown }>;
+
+export function postFenceTaskFailure(
+  input: FencedFailureInput, detail: string, reasonCode: WriteAuthorityReasonCode, cause: unknown,
+): PostFenceWriteFailure {
+  // The click may or may not have fired: post-fence uncertainty parks.
+  return new PostFenceWriteFailure({
+    writeIntentId: input.intent.writeIntentId,
+    generation: input.intent.generation,
+    intentVersion: input.intent.version,
+    parkCode: "unknown",
+    message: `${detail}; whether the external write landed is unknown: ${failureMessage(cause)}`,
+    operatorMessage: `${detail}; whether the external write landed is unknown`,
+    authorityReason: authorityReason(input.run, reasonCode, "exception", cause),
+    cause,
+  });
+}
+
+export function requireSuccessfulCommit(
+  input: FencedFailureInput, taskId: string, commitSettlement: CommitSettlement,
+  emissionFailure: Readonly<{ error: unknown }> | undefined,
+): unknown {
+  if (commitSettlement.state === "failed" && emissionFailure !== undefined) {
+    const combined = aggregateSecondaryFailure(
+      commitSettlement.error,
+      emissionFailure.error,
+      `${taskId} task and post-settlement observation emission both failed`,
+    );
+    throw postFenceTaskFailure(input,
+      `${taskId} threw after the fence and its observation writer also failed`,
+      "post-fence-commit-and-observation-exception",
+      combined,
+    );
+  }
+  if (commitSettlement.state === "failed") {
+    throw postFenceTaskFailure(input,
+      `${taskId} threw after the fence`,
+      containsSchemaFailure(commitSettlement.error)
+        ? "commit-output-schema-failure"
+        : "post-fence-commit-exception",
+      commitSettlement.error,
+    );
+  }
+  return commitSettlement.raw;
+}
+
+export function unprovedTransactionLease(
+  run: RunRecord, intent: FencedFailureInput["intent"], taskId: string, error: unknown,
+): PostFenceWriteFailure {
+  return new PostFenceWriteFailure({
+    writeIntentId: intent.writeIntentId,
+    generation: intent.generation,
+    intentVersion: intent.version,
+    parkCode: "unknown",
+    message: `${taskId} transaction lease failed after the fence; whether the external write landed `
+      + `is unknown: ${failureMessage(error)}`,
+    operatorMessage: `${taskId} transaction lease failed after the fence; whether the external write landed is unknown`,
+    authorityReason: authorityReason(run, "post-fence-session-exception", "session", authorityExceptionDetail(error)),
+    cause: error,
+  });
 }
