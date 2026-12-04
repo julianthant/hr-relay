@@ -600,6 +600,23 @@ describe("worker run loop", () => {
       error => error === loopFailure);
   });
 
+  it("ends the worker span as failed when descriptor resolution throws after a claim", async () => {
+    const harness = await loopHarness();
+    const { database } = harness.authority;
+    const logs = captureLogs(database);
+    database.authority.runs.enqueue(personLookupQueuedRun());
+    const failure = new Error("private fixture descriptor details");
+
+    await assert.rejects(runWorkerLoop({ ...harness.deps, resolveExecution: () => { throw failure; } }),
+      error => error === failure);
+    const spans = loggedSpans(logs);
+    assert.ok(spans.some(event => event.t === "run.claimed" && event.runId === RUN_ID));
+    const end = spans.at(-1);
+    assert.ok(end?.t === "span.ended" && end.kind === "worker");
+    assert.equal(end.outcome, "failed");
+    assert.equal(end.errorSummary?.includes(failure.message) ?? false, false);
+  });
+
   it("requires an explicit closure proof classification in the report schema", () => {
     const report = { workerId: "worker-1", workflowId: "person-lookup", outcomes: [], stopped: "idle" };
     assert.equal(WorkerLoopReportSchema.safeParse(report).success, false);

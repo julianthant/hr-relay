@@ -275,6 +275,7 @@ export class DashboardStreamHub {
     lastProjectionGeneration?: number;
   }>, signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
+    if (this.#sourcesDisposed) throw new Error("dashboard stream hub is closed");
     const day = z.iso.date().parse(input.day);
     if (input.run !== undefined && !this.#runPanels.available) throw new Error("dashboard stream does not serve run topics");
     const decision = this.#resumeDecision(input);
@@ -300,6 +301,7 @@ export class DashboardStreamHub {
   async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
     signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
+    if (this.#sourcesDisposed) throw new Error("dashboard stream hub is closed");
     const subscriber = new Subscriber(day, run, {
       maxPending: this.#maxPending,
       currentCursor: () => this.#projection.cursor(),
