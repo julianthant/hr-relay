@@ -61,11 +61,13 @@ test("ordinary live-present preview applies the commit contract proof projection
   assert.deepEqual(h.database.authority.writeIntents.countDryRunEvidenceByRun(run.envelope.runId), {
     writeIntents: 0, writeAttempts: 0, confirmedOperations: 0,
   });
+});
 
-  const real = claimRunning(h.database, h.clock, RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID() })));
-  h.world.events.length = 0;
+test("real execution settles a live-present effect with the same projected proof as preview", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
   h.world.probeResults.push({ state: "present", proof: probed });
-  assert.deepEqual(await h.execute(projecting(contextFor(real.run, real.claim))),
+  assert.deepEqual(await h.execute(projecting(contextFor(run, claim))),
     { disposition: "already-present", proofSource: "live-probe", output: projected, proof: projected });
   assert.deepEqual(h.world.events, ["probe"]);
 });
