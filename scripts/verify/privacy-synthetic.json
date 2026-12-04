@@ -310,7 +310,12 @@
     "e3c9d12db2f5f90f7cbe8d25be825c6cf6b50b54d18f4308a7da8d5241c204d0",
     "f120bb5698d520c5691b6d603a00bfd662d13bf177a04571f9d10c0745dfa2a5"
   ],
-  "publicConfigFiles": [],
+  "publicConfigFiles": [
+    {
+      "path": "electron/release/release-signing-ed25519.pub.pem",
+      "sha256": "550cbaa286dc5ccefd43ae3d4ebfe7c868babf0e2c9deb63dc8d1a7c19521cc9"
+    }
+  ],
   "credentialCanaries": [
     {
       "path": "tests/architecture/runs/evidence-receipt.test.ts",
