@@ -8,6 +8,7 @@ import { ChatGptAccountError, createChatGptAccountService } from "../../../../..
 import { attachWorkerOcrMode, composeWorkerOcr, createWorkerOcrModeReader } from "../../../../../src/backend/app/composition/worker/ocr-access.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
 import { createIpcRouter, type IpcEndpoint } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
+import { AuthoritySourceClosureUnprovedError } from "../../../../../src/backend/storage/source-closure.js";
 import type { AssistantAccessView } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { OCR_EXTRACTION_REQUEST_HASH } from "../../../../../src/models/processing/ocr/extract-form-page.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -112,4 +113,19 @@ it("refuses copy OCR on a lost IPC request before opening the key or using the s
     expect(subscription.withOcrOperation).not.toHaveBeenCalled();
     expect(readKeyFile).not.toHaveBeenCalled();
   } finally { await worker.close(); child.router.close(); }
+});
+
+it("holds worker OCR when it cannot prove closure of the private key source", async () => {
+  const { subscription, deps } = workerDependencies();
+  let mode: AssistantAccessView["mode"] = "api-key";
+  const closure = new AuthoritySourceClosureUnprovedError([new Error("synthetic key source closure failure")]);
+  const readKeyFile = vi.fn((): string => { throw closure; });
+  const worker = composeWorkerOcr({ ...deps, profile: "development", readMode: async () => mode,
+    keyOptions: { get keyFile() { return readKeyFile(); } } });
+  expect((await worker.adapter.invoke(request, options())).response.state).toBe("unavailable");
+  mode = "subscription";
+  expect((await worker.adapter.invoke(request, options())).response.state).toBe("unavailable");
+  expect(subscription.withOcrOperation).not.toHaveBeenCalled();
+  expect(readKeyFile).toHaveBeenCalledOnce();
+  await expect(worker.close()).rejects.toBe(closure);
 });
