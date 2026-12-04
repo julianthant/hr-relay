@@ -213,7 +213,7 @@ async function composeWorkbook(rows: readonly JournalRow[], view?: (records: rea
   const written = table === undefined ? writeXlsxFile(sheet) : writeXlsxFile([
     { sheet: "Relay journal", data: sheet },
     { sheet: table.name, data: [table.columns.map(value => ({ value })),
-      ...table.rows.map(row => row.values.map(value => value === null ? null : { value, ...(typeof value === "string" ? { format: "@" } : {}) }))] },
+      ...table.rows.map(row => row.values.map(value => value === null || value === "" ? null : { value, ...(typeof value === "string" ? { format: "@" } : {}) }))] },
   ]);
   const buffer: unknown = await written.toBuffer();
   if (!Buffer.isBuffer(buffer)) throw new Error("write-excel-file returned a non-Buffer workbook");

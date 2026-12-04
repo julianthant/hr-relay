@@ -67,8 +67,10 @@ export function parsePersonMatchRows(rows: readonly Readonly<{ emplId: string; f
   });
 }
 
+// Ported from legacy:src/systems/ucpath/navigate.ts@06113f30 (classifyPersonSearchSignal): a dialog after Search with no results grid means no match.
 export function assertPersonMatchNoResultsDialog(message: string): void {
-  if (!/no matching person/iu.test(message)) throw new Error("UCPath Match returned an unrecognized search dialog");
+  const text = message.replace(/\s+/gu, " ").trim();
+  if (/error|invalid|required|not authori[sz]ed|unavailable|timed? ?out/iu.test(text)) throw new Error(`UCPath Match returned an error dialog: ${text.slice(0, 200)}`);
 }
 
 const SMART_HR_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL?CONTEXTIDPARAMS=TEMPLATE_ID%3aPTPPNAVCOL&scname=ADMN_UC_ADMIN_LOC_HIRE_NAVCOLL&PanelCollapsible=Y&PTPPB_GROUPLET_ID=UC_HIRE_TASKS_TILE_FL&CRefName=UC_HIRE_TASKS_TILE_FL&AJAXTRANSFER=Y";

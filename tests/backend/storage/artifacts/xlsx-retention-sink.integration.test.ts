@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { it } from "vitest";
+import readXlsxFile from "read-excel-file/node";
 import writeXlsxFile from "write-excel-file/node";
 import { ArtifactSinkConflictError, type ArtifactSinkProjectionRequest } from "../../../../src/backend/storage/artifacts/artifact-sink.js";
 import { createXlsxRetentionSink } from "../../../../src/backend/storage/artifacts/xlsx-retention-sink.js";
@@ -24,6 +25,7 @@ async function withWorkbook(
     original: Buffer;
     prepared: ArtifactRef[];
   }) => Promise<void>,
+  view?: Parameters<typeof createXlsxRetentionSink>[0]["view"],
 ) {
   const root = mkdtempSync(join(tmpdir(), "xlsx-retention-sink-"));
   try {
@@ -45,6 +47,7 @@ async function withWorkbook(
         open: async () => Readable.from([original]),
         put: async () => { throw new Error("unexpected new retained artifact"); },
       },
+      ...(view === undefined ? {} : { view }),
     });
     const request: ArtifactSinkProjectionRequest = {
       row,
@@ -106,4 +109,14 @@ it.each(["file", "symlink", "absent"] as const)("preserves the workbook conflict
       assert.equal(lstatSync(pending).isSymbolicLink(), companion === "symlink");
     }
   });
+});
+
+it("writes an empty string table cell as a blank cell", async () => {
+  const view = () => ({ name: "Results", columns: ["Employee ID", "Name"], rows: [{ id: "row-1", values: ["", "kept"] }] });
+  await withWorkbook([header, journalRow], async ({ path, project }) => {
+    writeFileSync(path, "operator edit");
+    await assert.rejects(project(), ArtifactSinkConflictError);
+    const sheets = await readXlsxFile(readFileSync(`${path}.pending-${id(2)}.xlsx`));
+    assert.deepEqual(sheets.find(sheet => sheet.sheet === "Results")?.data, [["Employee ID", "Name"], [null, "kept"]]);
+  }, view);
 });
