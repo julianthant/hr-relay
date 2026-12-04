@@ -1,12 +1,11 @@
 import { z } from "zod";
 import type { Context, HonoRequest } from "hono";
 import { etag } from "hono/etag";
-import { WorkbookSummarySchema, WorkbookIdSchema, WorkbookRevisionSchema, WorkbookTypeSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema, decodeEditableWorkbook, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
+import { WorkbookSummarySchema, WorkbookIdSchema, WorkbookTypeSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema, decodeEditableWorkbook, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
 import { cellText } from "../../../../rules/spreadsheets/workbook-io.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { type WorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import type { DashboardApp } from "./api-types.js";
-import { PositiveIntegerTextSchema } from "./request-parameters.js";
 import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryImportRequestSchema } from "../../../../models/dashboard/workbook-library.js";
 import type { WorkbookReferenceWorkflow } from "../../../workbooks/workbook-library-service.js";
 import { createPositionedReadResponse } from "../read-reuse.js";
@@ -17,7 +16,6 @@ const WORKBOOK_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
 const LibraryPathSchema = z.strictObject({ libraryId: WorkbookIdSchema });
 const OperationPathSchema = LibraryPathSchema.extend({ operationId: WorkbookIdSchema });
 const VersionPathSchema = LibraryPathSchema.extend({ versionId: WorkbookIdSchema });
-const RevisionPathSchema = LibraryPathSchema.extend({ version: PositiveIntegerTextSchema.pipe(WorkbookRevisionSchema) });
 
 export interface WorkbooksRouteDeps {
   readonly workbooks?: Readonly<{ library: WorkbookLibraryService; workflows: readonly WorkbookReferenceWorkflow[];
@@ -100,10 +98,6 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
   app.get("/api/v1/workbooks/:libraryId/versions/:versionId", c => {
     const { libraryId, versionId } = workbookPath(VersionPathSchema, c.req);
     return c.json(service().library.libraryVersion(libraryId, versionId));
-  });
-  app.get("/api/v1/workbooks/:libraryId/revisions/:version", c => {
-    const { libraryId, version } = workbookPath(RevisionPathSchema, c.req);
-    return c.json(encodeSavedWorkbook(service().library.revision(libraryId, version)));
   });
   app.get("/api/v1/workbooks/:libraryId", c => {
     const { libraryId } = workbookPath(LibraryPathSchema, c.req);

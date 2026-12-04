@@ -24,7 +24,6 @@ function world() {
     workbookOpen: vi.fn(async () => { const saved = versions.at(-1); if (!saved) throw new Error('not found'); return saved; }),
     workbookCreate: vi.fn(async (workbook: unknown) => { const saved = record(workbook, 1); versions.push(saved); return saved; }),
     workbookSave: vi.fn(async (_id: string, expected: number, workbook: unknown) => { assert.equal(expected, versions.at(-1)?.version); const saved = record(workbook, expected + 1); versions.push(saved); return saved; }),
-    workbookRevision: vi.fn(async (_id: string, version: number) => { const saved = versions.find(record => record.version === version); if (!saved) throw new Error('WORKBOOK_REVISION_UNAVAILABLE'); return saved; }),
     workbookCopyMapping: vi.fn<WorkbookLibraryQueries['workbookCopyMapping']>(async () => { throw new Error('Unexpected workbookCopyMapping call'); }),
     workbookHistory: vi.fn(async () => []), workbookCatalog: vi.fn<WorkbookLibraryQueries['workbookCatalog']>(), workbookCompatibility: vi.fn<WorkbookLibraryQueries['workbookCompatibility']>(async () => WorkbookCompatibilitySchema.parse({ workflows: [], libraries: [] })), workbookTypes: vi.fn<WorkbookLibraryQueries['workbookTypes']>(), workbookPutType: vi.fn<WorkbookLibraryQueries['workbookPutType']>(), workbookLibraryVersion: vi.fn<WorkbookLibraryQueries['workbookLibraryVersion']>(), workbookLibraryAction: vi.fn<WorkbookLibraryQueries['workbookLibraryAction']>(), workbookLibraryActionStatus: vi.fn<WorkbookLibraryQueries['workbookLibraryActionStatus']>(),
   } satisfies WorkbookLibraryQueries;
@@ -32,7 +31,7 @@ function world() {
   return { versions, client, adapter, port };
 }
 describe('chat spreadsheet registration', () => {
-  it('registers an attachment once, publishes real version metadata and downloads an exact updated version', async () => {
+  it('registers an attachment once, publishes real version metadata, downloads the current update and refuses an earlier save', async () => {
     const { port, client, adapter, versions } = world();
     const document = { ...newEditableWorkbook(), name: 'Autumn.csv' };
     const request = { operationId: 'attach-1', status: 'Attached' as const, workbook: document };
@@ -45,7 +44,7 @@ describe('chat spreadsheet registration', () => {
     assert.equal(result.state, 'confirmed'); assert.equal(client.workbookSave.mock.calls[0][1], 1);
     if (result.state !== 'confirmed') throw new Error('expected update');
     const download = await port.download(result.file); assert.equal(download.name, 'Autumn-updated.csv'); assert.match(await download.blob.text(), /Alex/);
-    await port.open(first.file); assert.deepEqual(client.workbookRevision.mock.calls.at(-1), [first.file.libraryId, 1]); assert.equal(client.workbookHistory.mock.calls.length, 0);
+    await assert.rejects(port.open(first.file), /SPREADSHEET_CHANGED_SINCE_SAVED/, 'an earlier save is not served from later contents'); assert.equal(client.workbookHistory.mock.calls.length, 0);
     assert.equal(vi.mocked(exportSheetInWorker).mock.calls[0][0].rows[1].cells[0].value, 'Alex');
     assert.equal(adapter.snapshot().files[0].version, 2); assert.equal(adapter.snapshot().files[0].status, 'Updated');
   });
@@ -99,7 +98,7 @@ describe('chat spreadsheet registration', () => {
     const { port, versions, client } = world();
     await port.register({ operationId: 'create', status: 'Attached', workbook: newEditableWorkbook() });
     assert.equal((await port.register({ operationId: 'stale', status: 'Updated', base: { libraryId: 'library-id', version: 9 }, workbook: versions[0].workbook })).state, 'conflict');
-    await assert.rejects(port.open({ libraryId: 'library-id', version: 9, name: 'Untitled.xlsx', status: 'Updated' }), /REVISION_UNAVAILABLE/);
+    await assert.rejects(port.open({ libraryId: 'library-id', version: 9, name: 'Untitled.xlsx', status: 'Updated' }), /SPREADSHEET_CHANGED_SINCE_SAVED/);
     assert.equal(client.workbookSave.mock.calls.length, 0);
   });
 });
