@@ -4,19 +4,19 @@ import { z } from "zod";
 import { ASSISTANT_PLUGIN_MODULES } from "../assistant-tool-egress.js";
 import { REPO_ROOT } from "../../../support/helpers/guard-files.js";
 
-export const SurfaceModuleDispositionSchema = z.strictObject({
+const SurfaceModuleDispositionSchema = z.strictObject({
   module: z.string().min(1),
   state: z.enum(["audited", "no-surface"]),
   reason: z.string().min(20),
 });
-export type SurfaceModuleDisposition = z.infer<typeof SurfaceModuleDispositionSchema>;
+type SurfaceModuleDisposition = z.infer<typeof SurfaceModuleDispositionSchema>;
 
-export const SURFACE_MODULE_ROOTS: readonly string[] = Object.freeze([
+const SURFACE_MODULE_ROOTS: readonly string[] = Object.freeze([
   "src/models/dashboard",
 ]);
 
 /** Surface-bearing modules outside the scanned roots, named one by one. */
-export const EXTRA_SURFACE_MODULES: readonly string[] = Object.freeze([
+const EXTRA_SURFACE_MODULES: readonly string[] = Object.freeze([
   "src/backend/assistant/service.ts",
   ...ASSISTANT_PLUGIN_MODULES,
   "src/models/intake/wire.ts",

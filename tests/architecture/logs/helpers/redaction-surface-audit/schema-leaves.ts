@@ -3,17 +3,15 @@ import { ObservedDataPointWireSchema } from "../../../../../src/models/events/ty
 import { RedactedContactValueSchema } from "../../../../../src/models/processing/normalization/normalize-contact.js";
 import { RedactedFieldSchema, RedactedValueSchema } from "../../../../../src/rules/redaction/redaction.js";
 
-export const SurfaceLeafKindSchema = z.enum([
+type SurfaceLeafKind =
   /** An enum, a literal, a number, a boolean, or a pattern/format-constrained string. */
-  "closed",
+  | "closed"
   /** A `RedactedField`/`RedactedValue` subtree — it carries its own declaration. */
-  "declared-redacted",
+  | "declared-redacted"
   /** An unconstrained string. */
-  "free-text",
+  | "free-text"
   /** Open JSON, an empty object, or an open record. */
-  "open-json",
-]);
-export type SurfaceLeafKind = z.infer<typeof SurfaceLeafKindSchema>;
+  | "open-json";
 
 export interface SurfaceLeaf {
   readonly path: string;
