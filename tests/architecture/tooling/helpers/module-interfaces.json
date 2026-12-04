@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-timeline-fold.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
@@ -8,6 +15,13 @@
         "src/backend/runs/lifecycle/run-terminalization.ts"
       ],
       "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/copy-verifier.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {
