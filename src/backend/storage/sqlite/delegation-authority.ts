@@ -899,7 +899,7 @@ function resolveDelegationRetry(repositories: AuthorityRepositories, manifest: D
       || next === undefined || next.envelope.runId === child.envelope.runId || history.includes(next.envelope.runId)
       || next.envelope.attempt !== retry.replacementAttempt || lifecycleRequest.appVersion !== next.appVersion
       || lifecycleRequest.runtimeConfig.configFingerprint !== next.envelope.configFingerprint) throw new Error("delegation-retry-binding-mismatch");
-    if (retry.scope !== undefined && next.envelope.continuation !== undefined) throw new Error("delegation-retry-scope-continuation-mismatch");
+    if ((retry.scope === undefined) !== (next.envelope.continuation !== undefined)) throw new Error("delegation-retry-scope-continuation-mismatch");
     assertDelegationReplacement(repositories, original, child, next);
     child = next; history.push(next.envelope.runId);
   }
@@ -962,9 +962,8 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
     if (parent.cancelRequested === true || parent.lifecycle.state === "terminal" && repositories.evidenceReceipts.findByRun(parent.envelope.runId) === undefined)
       throw new RunContinuationRefusedError("delegation-accounting-parent-receipt-unavailable");
   }
-  if (scope === undefined && parent.cancelRequested === true && selectedChild.group.manifest.policy.cascadeCancel !== "independent") {
+  if (scope === undefined && parent.cancelRequested === true && selectedChild.group.manifest.policy.cascadeCancel !== "independent")
     throw new Error("delegation-retry-source-unavailable");
-  }
   if (continued !== undefined && (parent.lifecycle.state !== "terminal" || !["failed", "interrupted"].includes(parent.lifecycle.outcome))) throw new Error("delegation-continuation-parent-ineligible");
   if (!accountingMember && parent.delegationRefresh?.phase === "settled" && parent.lifecycle.state !== "terminal" && parent.lifecycle.state !== "parked-gate" && parent.lifecycle.state !== "queued") throw new RunContinuationRefusedError("delegation-refresh-execution-in-progress");
   const refresh = scope === undefined && request.refreshAuthorization !== undefined && continued === undefined && selectedChild.group.manifest.join !== "none"
@@ -972,12 +971,10 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
   if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
   if (scope === undefined && parent.lifecycle.state === "terminal" && continued === undefined && !refresh) {
-    const independentCancellation = parent.lifecycle.outcome === "cancelled"
-      && selectedChild.group.manifest.policy.cascadeCancel === "independent"
+    const independentCancellation = parent.lifecycle.outcome === "cancelled" && selectedChild.group.manifest.policy.cascadeCancel === "independent"
       && delegationCancellationAvailability(repositories, parent.envelope.runId).state === "available";
     const result = repositories.runResults.get(parent.envelope.runId);
-    const receipt = result?.dependencies.find(entry => entry.state === "delegation-resolved"
-      && entry.invocationCommandId === selectedChild.group.invocation.commandId);
+    const receipt = result?.dependencies.find(entry => entry.state === "delegation-resolved" && entry.invocationCommandId === selectedChild.group.invocation.commandId);
     if (!independentCancellation && (parent.lifecycle.outcome !== "done" || parent.completion?.kind !== "done"
       || selectedChild.group.manifest.join !== "none" || result === undefined
       || terminalEvidenceResult(result) !== undefined || result.resultDigest !== parent.completion.resultDigest

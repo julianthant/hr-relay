@@ -6,6 +6,7 @@ import { authenticateOcrOperator } from "../lifecycle/ocr-review-authority.js";
 import { delegationRetryWriteRefusal, childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
 import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
+import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 
 export function aggregateMemberRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
@@ -16,7 +17,10 @@ export function aggregateMemberRetryAvailable(repositories: AuthorityRepositorie
     const target = resolve(run.envelope.workflow);
     if (target?.version !== run.envelope.descriptorVersion || target.contractFingerprint !== run.envelope.contractFingerprint) return false;
     try { return authorizeFinishedEmergencyContactFilingRetry(repositories, run) !== undefined; }
-    catch { return false; }
+    catch (error) {
+      if (!(error instanceof RunContinuationRefusedError)) throw error;
+    }
+    return false;
   }
   if (run.lifecycle.outcome !== "failed") return false;
   const parent = repositories.runs.get(run.envelope.parent.runId), descriptor = resolve(run.envelope.workflow);

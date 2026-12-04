@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
@@ -7,6 +8,7 @@ import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
@@ -70,6 +72,8 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.canonical.kernel.execute(retry).state, "already-applied");
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
     assert.equal(available(filing), false);
+    assert.equal(f.canonical.kernel.execute({ ...command(root), type: "delete" }).state, "rejected");
+    assert.equal(f.canonical.kernel.execute({ ...command(member), type: "delete" }).state, "rejected");
 
     const snapshot = await f.snapshot();
     await world.cleanup();
@@ -82,12 +86,13 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(ancestorEvidence([root, member]), before);
   });
 
-  it("refuses an old version and a direct lifecycle request with no operator authorization", () => {
+  it("refuses an old version, a foreign actor and a direct request with no operator authorization", () => {
     const { member, filing } = stoppedAncestors();
     const stale = command(filing), request = command(filing);
     const runtime = f.database.authority.runtimeConfig.get();
     assert.ok(runtime);
     assert.equal(f.canonical.kernel.execute({ ...stale, target: { ...stale.target, expectedVersion: filing.version - 1 } }).state, "conflict");
+    assert.equal(f.canonical.kernel.execute({ ...command(filing), requestedBy: "foreign-operator" }).state, "rejected");
     const descriptor = f.resolve("onbase");
     assert.ok(descriptor);
     assert.throws(() => f.canonical.lifecycle.retry({
@@ -97,6 +102,24 @@ describe("Stop while a joined filing is held", () => {
     }, descriptor), /delegation-retry-source-unavailable/u);
     assert.deepEqual(f.database.authority.runs.listChildren(member.envelope.runId).map(run => run.envelope.runId), [filing.envelope.runId]);
     assert.equal(available(filing), true);
+  });
+
+  it("refuses both query and command when the active configuration changes", () => {
+    const { member, filing } = stoppedAncestors();
+    const active = f.database.authority.runtimeConfig.get();
+    assert.ok(active);
+    const prior = f.database.authority.configSnapshots.get(active.configSnapshotId);
+    assert.ok(prior);
+    const config = { ...prior.config, actor: { ...prior.config.actor, label: "Changed fixture configuration" } };
+    const configSnapshotId = randomUUID(), configFingerprint = sha256Hex(canonicalJsonStringify(config));
+    f.database.withAuthorityTransaction(repositories => {
+      repositories.configSnapshots.insert({ ...prior, configSnapshotId, config, fingerprint: configFingerprint });
+      repositories.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
+        configFingerprint, activatedAt: f.clock.now().toISOString(), configSnapshotId });
+    });
+    assert.equal(available(filing), false);
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
+    assert.equal(f.database.authority.runs.listChildren(member.envelope.runId).length, 1);
   });
 
   it("refuses a settled filing whose member no longer has its verified Save checkpoint", () => {
@@ -117,9 +140,11 @@ describe("Stop while a joined filing is held", () => {
     await world.cleanup();
     f = await world.reopenTemplate(snapshot, options);
     removeSaveCheckpoint(f.path, member);
-    await assert.rejects(f.raw.step(f.parentRun, signal()),
-      (error: unknown) => error instanceof Error && error.cause instanceof Error
-        && /finished-emergency-contact-filing-save-unproved|delegation-scope-checkpoint/u.test(error.cause.message));
+    await assert.rejects(f.raw.step(f.parentRun, signal()), (error: unknown) => {
+      assert.ok(error instanceof Error && error.cause instanceof Error);
+      assert.match(error.cause.message, /finished-emergency-contact-filing-save-unproved|delegation-approval-source-unavailable/u);
+      return true;
+    });
     assert.equal(f.current(successor.envelope.runId).lifecycle.state, "queued");
     assert.equal(f.filing.imports(), 0);
   });
@@ -160,13 +185,14 @@ describe("Stop while a joined filing is held", () => {
 });
 
 // Model the next shipped member graph in this fixture; the workflow definitions belong to the accounting ticket.
-const accountingMember = compileWorkflow({
+const accountingDefinition: typeof emergencyContactMemberWorkflow = {
   ...emergencyContactMemberWorkflow, version: 2,
   steps: emergencyContactMemberWorkflow.steps.map(([group, entries]) => [group, entries.map(entry => {
     if (entry.kind !== "delegate" || entry.id !== "onbase-filing" || !("policy" in entry)) return entry;
     return { ...entry, join: "all-settled", policy: { ...DelegationPolicySchema.parse(entry.policy), onChildFailed: "allow-partial" } };
   })]),
-});
+};
+const accountingMember = compileWorkflow(accountingDefinition);
 
 describe("all-settled filing edge", () => {
   const settledOptions = { ...options, memberDefinition: accountingMember };
@@ -198,6 +224,8 @@ describe("all-settled filing edge", () => {
     const stepped = await f.raw.step(f.parentRun, signal());
     assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
     assert.equal(stepped.outcome.state, "done");
+    assert.equal(available(stepped.run), false);
+    assert.equal(f.canonical.kernel.execute(command(stepped.run)).state, "rejected");
     assert.equal(f.filing.imports(), 1);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
     assert.deepEqual([root, member].map(run => receipts.ensureReceipt(run.envelope.runId)), issued);

@@ -3,12 +3,15 @@ import { RunDisplayNameSchema } from "../../../models/run/display-name.js";
 import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
-import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertDelegationRetryUnwritten, currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
+import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
+import { parentRefreshAuthorization } from "../lifecycle/run-recovery.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
 import { RerunRefusedError } from "../start/rerun.js";
@@ -31,6 +34,8 @@ export function executeRetry(
   _now: string,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
+  if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID && finishedEmergencyContactFilingAncestors(repositories, current) !== undefined)
+    reject(request, "policy-refused", "Emergency Contact filing Retry requires the local operator.");
   if (current.lifecycle.state === "parked-write") {
     reject(
       request,
@@ -69,8 +74,7 @@ export function executeRetry(
   try {
     if (current.envelope.parent !== undefined) {
       const parent = repositories.runs.get(current.envelope.parent.runId);
-      const parentDescriptor = parent === undefined ? undefined : dependencies.descriptors.resolve(parent.envelope.workflow);
-      const authorization = parent === undefined || parentDescriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(parentDescriptor, parent);
+      const authorization = parentRefreshAuthorization({ resolveDescriptor: id => dependencies.descriptors.resolve(id) }, repositories, current);
       if (parent !== undefined && parent.lifecycle.state === "terminal" && authorization !== undefined
         && workflowDelegationAccounting(authorization, parent) !== undefined) {
         assertDelegationRetryUnwritten(repositories, current, descriptor);

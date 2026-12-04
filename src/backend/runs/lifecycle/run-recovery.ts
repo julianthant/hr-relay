@@ -18,6 +18,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { prepareDelegationRetry } from "../../storage/sqlite/delegation-authority.js";
 import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
+import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import {
   CanonicalRecoverRunRequestSchema,
@@ -318,6 +319,7 @@ function activateDelegationRetry(dependencies: RecoveryDependencies, port: Recov
 
 export function parentRefreshAuthorization(dependencies: Pick<RecoveryDependencies, "resolveDescriptor">,
   repositories: AuthorityRepositories, child: RunRecord) {
+  if (finishedEmergencyContactFilingAncestors(repositories, child) !== undefined) return;
   const parent = child.envelope.parent === undefined ? undefined : repositories.runs.get(child.envelope.parent.runId);
   if (parent === undefined) return;
   const descriptor = dependencies.resolveDescriptor?.(parent.envelope.workflow);
