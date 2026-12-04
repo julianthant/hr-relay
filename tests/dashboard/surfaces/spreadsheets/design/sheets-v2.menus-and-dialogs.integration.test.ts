@@ -99,7 +99,7 @@ it('asks for a name on Clone and sends the clone write', async () => {
   await render();
   await openMenu('Keys.xlsx'); await click(byText('[role="menuitem"]', 'Clone'));
   const name = document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]'); assert.ok(name);
-  assert.equal(name.value, 'Copy of Keys.xlsx');
+  assert.equal(name.value, 'Keys.xlsx copy');
   await type(name, '  Keys 2  '); await click(byText('button', 'Clone'));
   assert.deepEqual(wiring.adapter.cloneLibrary?.mock.calls.at(-1), ['keys', { name: 'Keys 2' }]);
 });
