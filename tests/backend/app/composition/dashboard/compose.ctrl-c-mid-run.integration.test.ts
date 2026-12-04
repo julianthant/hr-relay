@@ -255,8 +255,9 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
   assert.equal(state.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('timeline_events','debug_events')").get(), undefined, diagnostics());
   using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
   const manifest = verifiedShutdownBackup(f.stateRoot);
+  assert.ok("logFiles" in manifest && manifest.logFiles !== undefined, diagnostics());
   const backupPath = join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.timeline.db`);
-  assert.equal(createHash("sha256").update(readFileSync(backupPath)).digest("hex"), manifest.logFiles?.timeline.sha256, diagnostics());
+  assert.equal(createHash("sha256").update(readFileSync(backupPath)).digest("hex"), manifest.logFiles.timeline.sha256, diagnostics());
   using backup = new DatabaseSync(backupPath, { readOnly: true });
   const workerEnds = "SELECT id, payload_json FROM timeline_events WHERE kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='worker' ORDER BY cursor";
   const ended = timeline.prepare(workerEnds).all();

@@ -13,7 +13,7 @@ const AT = new Date("2026-10-10T12:00:00.000Z");
 
 function fixture() {
   const { records, repository } = debugTimelineFixture();
-  return { records, async append(record: DebugTimelineAppend) {
+  return { records, append: async (record: DebugTimelineAppend) => {
     const result = repository.append(record);
     if (result.state === "queued") throw new Error("fixture-receipt-unavailable");
     return result.state;
