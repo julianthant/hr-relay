@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { z } from "zod";
 import { buildRunResult } from "../../../../src/backend/runs/lifecycle/run-result.js";
@@ -9,21 +10,94 @@ import {
   type EvidenceReceiptStore,
 } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { transactionCheckpointProvenance } from "../../../../src/backend/runs/provenance/task-provenance.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
+import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 import { LedgerEntryPayloadSchema } from "../../../../src/rules/runs/ledger.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { registration as separations } from "../../../../src/workflows/separations/index.js";
+import { Plan1CanonicalInput, Plan1Input } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import {
+  absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID,
+  WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify, writeFixtureSessions,
+} from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
+import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor, separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
+
+it("reopens a later run's receipt with the completion kind of the write it reused", async () => {
+  const world = createRunExecutorTestWorld();
+  try {
+    const { definition, descriptor } = compileWorkflow(defineWorkflow({
+      id: "fixture-reused-write-receipt", version: 1, code: "rwr", label: "Reused write receipt", icon: "Search",
+      category: "operations", input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid",
+      surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+      identity: { matchKey: input => input.text }, presentation: { title: () => "Reused write receipt" },
+      scenarios: ["write-fixture/happy"], role: defineWorkflowRole({ kind: "standalone" }),
+      steps: ({ transaction, result }) => {
+        const save = transaction({ id: "save", label: "Save", prepare: WriteFixturePrepare, commit: WriteFixtureSaveCommit,
+          dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 }, [], {
+          prepareBind: ({ input }) => ({ eid: input.emplId }), commitBind: ({ input }) => ({ eid: input.emplId }),
+        });
+        return { steps: [[{ key: "save", label: "Save" }, [save]]], result: result(Plan1Input, [save], ({ input }) => input) };
+      },
+    }));
+    const driver = createWriteFixtureWorld();
+    const stores = buildWriteFixtureRegistry(driver);
+    const { deps, authority: { database, path, clock } } = await world.executorHarness({ descriptor, stores, sessions: writeFixtureSessions(driver) });
+    const sequencer = createWriteSequencer({ ...deps, authority: database, ids: { uuid: randomUUID }, operator: "local-operator" });
+    const execution = canonicalChildExecution({ ...deps, writeSequencer: sequencer }, database, path,
+      id => id === descriptor.id ? descriptor : undefined);
+    driver.probeResults.push(absentProbeEvidence(clock.now().toISOString()));
+    driver.verifyResults.push(WriteFixtureVerify.example);
+
+    const start = (text: string) => execution.start(descriptor, { emplId: WRITE_FIXTURE_EID, mode: "ok", text }, { dryRun: false });
+    const original = start("original item");
+    assert.equal((await execution.execute(original, world.SIGNAL)).outcomes.at(-1)?.state, "done");
+    const receipts = createReceiptService({ database, runReader: execution.lifecycle, descriptors: [descriptor] });
+    const originalReceipt = receipts.ensureReceipt(original.envelope.runId);
+    assert.equal(originalReceipt.actions.find(action => action.proved !== undefined)?.proved?.completion, "save-verify");
+
+    const later = start("later item");
+    assert.notEqual(later.envelope.itemId, original.envelope.itemId);
+    const settled = await execution.execute(later, world.SIGNAL);
+    assert.equal(settled.outcomes.at(-1)?.state, "done");
+    assert.equal(driver.events.filter(event => event.startsWith("commit-click:")).length, 1);
+    const { authority } = database;
+    const [intent] = authority.writeIntents.listByRun(original.envelope.runId);
+    assert.ok(intent?.status === "committed");
+    const laterReceipt = deriveRunEvidenceReceipt({
+      descriptor, run: settled.run, result: authority.runResults.get(later.envelope.runId),
+      checkpoints: authority.runCheckpoints.listByItem(descriptor.id, later.envelope.itemId),
+      writes: [{ intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId) }],
+    }).receipt;
+    assert.equal(authority.evidenceReceipts.insert(laterReceipt).state, "inserted");
+    const revised = compileWorkflow({ ...definition, version: 2 }).descriptor;
+    assert.notEqual(revised.contractFingerprint, descriptor.contractFingerprint);
+    const upgraded = createReceiptService({ database, runReader: execution.lifecycle, descriptors: [revised] });
+    const reopened = upgraded.ensure(later.envelope.runId);
+    const proof = reopened.receipt.actions.find(action => action.proved !== undefined)?.proved;
+    assert.equal(proof?.completion, "save-verify");
+    assert.equal(proof?.proofSource, "durable-intent");
+    assert.equal(reopened.state, "existing");
+    assert.equal(canonicalJsonStringify(reopened.receipt), canonicalJsonStringify(laterReceipt));
+    assert.equal(canonicalJsonStringify(upgraded.ensureReceipt(original.envelope.runId)), canonicalJsonStringify(originalReceipt));
+  } finally {
+    await world.cleanup();
+  }
+});
 
 it("retains the issued receipt bytes across descriptor drift and rejects an extra warning", async () => {
   const fixture = await trustWorld();
