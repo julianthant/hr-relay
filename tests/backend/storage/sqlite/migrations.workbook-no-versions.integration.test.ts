@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
+import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
+import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { historicalWorkbookReference, predecessorWorkbookEdits } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 const originalAt = "2026-11-01T00:00:00.000Z";
 const upgradeAt = "2026-12-04T01:00:00.000Z";
@@ -101,4 +106,46 @@ it("retains pending workbook admission and refuses the upgrade while its receipt
   assert.throws(() => upgrade(database), /workbook-no-versions-unsettled-operation/u);
   assert.equal(database.prepare("SELECT receipt_json FROM workbook_operations").get()?.receipt_json, null);
   assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);
+});
+
+it("marks version-era undo entries unproved and preserves entries with prior content", () => {
+  using database = predecessor();
+  const { created, deleted, legacySave, saved, cell, attachment, workbookLocation } =
+    predecessorWorkbookEdits(workbook("Roster", "Before"), originalAt);
+  const insert = database.prepare("INSERT INTO assistant_applied_edits(id,accepted_message_id,committed_at,payload_json) VALUES(?,?,?,?)");
+  for (const edit of [created, deleted, legacySave, saved, cell]) {
+    insert.run(edit.id, edit.turn.messageId, edit.committedAt, JSON.stringify(edit));
+  }
+
+  upgrade(database);
+
+  const byId = database.prepare("SELECT * FROM assistant_applied_edits WHERE id=?");
+  for (const [edit, extra] of [[created, {}], [deleted, {}], [legacySave, { attachment }]] as const) {
+    const row = AssistantAppliedEditRowSchema.parse(byId.get(edit.id));
+    assert.deepEqual(row.payload_json, { ...edit, details: {
+      kind: "spreadsheets", command: "prior-unproved", libraryId: edit.details.libraryId, ownerRevision: edit.details.ownerRevision,
+      location: workbookLocation, prior: null, next: null, ...extra,
+    } });
+  }
+  for (const edit of [saved, cell]) {
+    const row = byId.get(edit.id);
+    assert.equal(row?.payload_json, JSON.stringify(edit));
+    AssistantAppliedEditRowSchema.parse(row);
+  }
+});
+
+it("refuses to drop historical spreadsheet content while its captured run is queued", () => {
+  using database = predecessor();
+  seedSpreadsheet(database, "Roster", 1);
+  database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
+    .run(CONFIG_SNAPSHOT.configSnapshotId, CONFIG_SNAPSHOT.revision, CONFIG_SNAPSHOT.fingerprint, JSON.stringify(CONFIG_SNAPSHOT), CONFIG_SNAPSHOT.capturedAt);
+  const run = { ...QUEUED_RUN, input: { ...QUEUED_RUN.input, workbookReferences: [historicalWorkbookReference] } };
+  const columns = runRecordColumns(run);
+  const names = Object.keys(columns);
+  database.prepare(`INSERT INTO runs(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`).run(...Object.values(columns));
+
+  assert.throws(() => upgrade(database), /workbook-no-versions-active-historical-reference/u);
+  assert.equal(database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(run.envelope.runId)?.lifecycle_json, columns.lifecycle_json);
+  assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);
+  assert.equal(database.prepare("SELECT count(*) AS count FROM pragma_table_info('workbook_library') WHERE name='sync_context_json'").get()?.count, 0);
 });
