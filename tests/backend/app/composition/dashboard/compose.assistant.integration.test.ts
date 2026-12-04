@@ -5,7 +5,6 @@ import { runWatchScenario } from "../../../assistant/scenarios/run-watch.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites } from "../../../../support/helpers/backend/http-route-harness.js";
 import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantDataTarget, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
 import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
-import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema } from '../../../../../src/models/dashboard/assistant.js';
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
@@ -1047,15 +1046,6 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
       assert.ok(saved);
       return saved;
     };
-    const libraryAction = (change: z.infer<typeof WorkbookLibraryChangeSchema>, operationId = randomUUID()) => {
-      const { version, state } = entry();
-      return workbooks.libraryAction(libraryId, { operationId, expectedVersion: version, expectedRevision: state.revision, change }, at);
-    };
-    const selectNamedVersion = () => {
-      const id = randomUUID();
-      libraryAction({ kind: "create-version", name: "Prior named version", from: { kind: "version", versionId: "original" }, useNow: true }, id);
-      return id;
-    };
     const conversation = await client.assistantHistoryWrite?.({ operation: "create", conversationId, title: "Undo spreadsheet contents" });
     assert.equal(conversation?.state, "saved");
     const measured: number[] = [];
@@ -1082,12 +1072,8 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
       return { ...response, messageId, revision: response.receipt.revision };
     };
     const readSheet = { tool: "read_spreadsheets", args: { view: "list", sheet: null, limit: 5 } };
-    if (scenario.kind === "attachment" || (scenario.kind === "historical" && !scenario.provable)) selectNamedVersion();
-    if (scenario.kind === "historical" && scenario.provable) {
-      workbooks.save({ libraryId, version: 2, createdAt: at, savedAt: at, workbook }, 1);
-    }
     const prior = entry(), priorWorkbook = workbooks.read(libraryId)?.workbook;
-    let targetId: string, editId: string, historyRevision = 1;
+    let editId: string, historyRevision = 1;
     if (scenario.kind === "historical") {
       editId = randomUUID();
       const saved = workbooks.operation(libraryId, { operationId: editId, at, source: { kind: "operator" }, change: {
@@ -1096,11 +1082,10 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
         }] }),
       } });
       assert.equal(saved.state, "applied");
-      targetId = entry().state.selectedVersionId;
       assistantAppliedEdits.insert({ id: editId, actorId: LOCAL_OPERATOR_ACTOR_ID, committedAt: at,
         turn: AssistantAcceptedTurnSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(),
           profileId: context.admission.profileBinding.profileId, epoch: 1, acceptedAt: at, ordinal: 1, acceptedRevision: 2, proposalAnswer: null }),
-        label: "Changed the saved revision of Synthetic tracker", details: { kind: "spreadsheets", command: "save", libraryId,
+        label: "Replaced contents of Synthetic tracker", details: { kind: "spreadsheets", command: "prior-unproved", libraryId,
           location: { kind: "workbook" }, ownerRevision: { version: entry().version, revision: entry().state.revision },
           prior: prior.version, next: saved.version, attachment: { id: randomUUID(), sha256: "f".repeat(64) } } });
     } else {
@@ -1118,11 +1103,8 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
       assert.ok(priorWorkbook);
       assert.deepEqual(edit.details.attachment?.priorWorkbook, encodeEditableWorkbook(priorWorkbook));
       editId = edit.id;
-      targetId = entry().state.selectedVersionId;
     }
     const applied = entry();
-    assert.ok(applied.state.versions.some(version => version.id === targetId));
-    assert.ok(!prior.state.versions.some(version => version.id === targetId));
     const appliedWorkbook = workbooks.read(libraryId)?.workbook;
     assert.notDeepEqual(appliedWorkbook, priorWorkbook);
     if (scenario.kind === "attachment") assert.equal(appliedWorkbook?.sheets[0]?.rows[1]?.cells[0]?.value, "Attachment contents");
@@ -1135,7 +1117,7 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
     });
     const after = entry(), records = assistantAppliedEdits.list(at);
     assert.ok(records.some(row => row.id === editId));
-    if (changed || (scenario.kind === "historical" && !scenario.provable)) {
+    if (changed || scenario.kind === "historical") {
       assert.ok(response.result.state === "no-reply", JSON.stringify(response.result));
       assert.equal(response.result.reason, changed ? "ASSISTANT_UNDO_STALE" : "ASSISTANT_UNDO_PRIOR_UNPROVED");
       assert.equal(ASSISTANT_FAILURES[response.result.reason], changed
@@ -1149,14 +1131,8 @@ it.each(undoWorkbookScenarios)("$name within the assistant budget", async scenar
       const reversal = records.find(row => row.turn.messageId === response.messageId);
       assert.ok(reversal?.details.kind === "spreadsheets");
       assert.equal(records.length, 2);
-      if (scenario.kind === "attachment") {
-        assert.equal(reversal.details.command, "save");
-        assert.equal(after.version, applied.version + 1);
-      } else {
-        assert.equal(reversal.details.command, "delete-version");
-        assert.deepEqual(after.state.versions, prior.state.versions);
-        assert.equal(after.state.selectedVersionId, prior.state.selectedVersionId);
-      }
+      assert.equal(reversal.details.command, "save");
+      assert.equal(after.version, applied.version + 1);
       assert.deepEqual(workbooks.read(libraryId)?.workbook, priorWorkbook);
     }
     assertEditBudget(measured, scenario.kind === "attachment" ? 4 : 2, scenario);

@@ -407,45 +407,28 @@ Its 42 rows bind EID and department, with a supplied effective-date constant. Th
 
 `src/backend/workbooks/` owns the persisted library. Local imported and synced Library entries are
 reference candidates; workflow Results remain outputs. Workflows declare known required fields,
-a lookup key and mode, and writable outputs. Eligibility comes from the selected named version's
-worksheet mappings, independently of the workbook's historical type metadata or filename.
-Each selected worksheet must map every required field exactly once. Captured reference type
-metadata retains its existing wire shape and schema hashes for historical reads. A run's keys
-resolve against the selected worksheet of an explicitly chosen named version and live revision.
-Dates in snapshots are tagged ISO values. Workbook rows do not become run items through this API.
-Key matching retains nonempty strings exactly and compares finite numeric cells by their stable string value. It does not pad numeric keys or coerce booleans, dates, blanks or null. Numeric/string collisions stay ambiguous; snapshots retain original typed cell values.
+a lookup key and mode, and writable outputs. Eligibility comes from the current worksheet mappings.
+Each selected worksheet maps every required field exactly once. Reference keys match nonempty
+strings exactly and compare finite numbers by their string value. Numeric and string collisions
+remain ambiguous. Captures retain typed values, including dates, and keep worksheet and row identities.
 
-Full-roster reads use the adjacent explicit `mode: "all"` request with a library ID, expected CAS
-version and requested fields. They capture every data row in worksheet order, retaining stable
-worksheet/row identities, duplicates and original typed values. Header rows are excluded. A changed
-version refuses rather than selecting the new master. Full-row references have their own schema
-hash and are permanently read-only: they cannot authorize keyed patches or Onboarding row choices.
-Master keyed and all-row requests retain their existing schemas, hashes and semantics, including an empty keyed snapshot for
-`keys: []`. Selected keyed and named all-row references have separate current schemas and hashes. Selected keyed
-references permit paired source-metadata absence; when metadata is present, version ID and name must both be present
-and an explicit requested ID must match. New captures from named sources require the exact ID and name.
-Named all-row references always require both. A fifth active keyed schema retains the published optional physical-row selector and paired source metadata. Its retained values remain readable when the selector is absent; new captures use this schema only for an explicit selected row. The selector requires one lookup key, an explicit library and immutable version, and exactly one matching worksheet/row coordinate. Retained readers dispatch by exactly five declared hashes. Workflow declarations own required fields, key, read mode and writable outputs. The active browser selection
-carries entry, Library, named version, worksheet and expected current revision, plus a physical row only
-when the workflow declares that input capability. Planning captures the chosen worksheet's exact
-mappings and content; confirmation rechecks its current revision and captured identity. Historical
-requests with omitted version IDs retain their original semantics and bytes. Named row data comes
-from that immutable version, never from a master fallback. Existing reference bytes and hashes remain unchanged. The migration 19 guard admits all five active identities across retained run and planned references, including terminal runs and consumed plans; unknown identities refuse before upgrade. Recognizing an older name-only capture grants no new Onboarding output-field or write authority.
+Keyed reads return the requested matches. An empty key list captures no rows. Full-roster reads
+use `mode: "all"` and capture every data row in worksheet order, including duplicates. Their separate
+schema makes full-roster captures read-only.
 
-The live `version` is a CAS revision. Named versions are explicit operator snapshots; saves, run
-patches and manual Sync do not create versions. Existing saved revisions retain their data with
-migration provenance. The immutable creation record independently proves workflow publication replay.
-Operator-approved manual named-version retention preserves the operator-entered version name in local durable workbook authority and its operation journal only; it grants no process or OS notification egress.
+A browser selection carries the library ID, worksheet ID and current content revision. Workflows
+that support physical-row selection can also bind a row coordinate. Planning captures the worksheet's
+mappings and values at that revision. Confirmation checks the revision again. Historical run
+references keep their original bytes and schema hashes for evidence and historical display.
 
-Read-only revision lookup reconstructs the exact CAS revision for chat attachment open/download.
-It starts from immutable creation or a retained migration snapshot, then replays applied journal
-requests with the immutable type fields and cell ownership rules. Operation digests, identities,
-receipts and resulting revisions must agree. Missing proof returns `WORKBOOK_REVISION_UNAVAILABLE`;
-corrupt evidence returns `WORKBOOK_STORAGE_CORRUPT`. Reads neither create named versions nor use
-the current master in place of an older requested revision.
+A save replaces the current spreadsheet. Its content revision guards edits, reads and workbook
+writes. The creation record independently proves workflow publication replay. Clone copies the
+current content to a new entry. Retired naming actions retain their original requests in the local
+journal. Assistant Undo stores the prior content for replacement edits and checks the current
+revision and catalogue revision before restoring it.
 
 All content writers first persist operation identity, digest and admission sequence, then settle the
-oldest pending operation for that workbook in a short transaction. The master, cell ownership and
-receipt journal commit together. Conflicts settle as resolve-required receipts without partial writes.
+oldest pending operation for that workbook in a short transaction. The current content, cell ownership, Sync key evidence and receipt commit together. Conflicts settle as resolve-required receipts without partial writes.
 Prospective content that exceeds the schema's limits settles refused/invalid without changing
 the master or ownership; the queue then continues with its next operation.
 Run patches address canonical fields and stable keys, and fill only empty cells or unchanged Relay

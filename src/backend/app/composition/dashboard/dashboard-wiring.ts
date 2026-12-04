@@ -417,7 +417,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     } });
   const workbookLibrary = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: workbookSync });
   const workbookReadPosition = database.trackAuthorityTables([
-    "workbook_library", "workbook_library_state", "workbook_library_snapshots", "workbook_payloads",
+    "workbook_library", "workbook_library_state", "workbook_payloads",
     "workbook_types", "workflow_workbook_selections",
   ]);
 

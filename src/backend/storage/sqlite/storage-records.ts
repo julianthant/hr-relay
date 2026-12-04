@@ -31,7 +31,7 @@ import { NotificationRecordSchema } from "../../../models/notifications/notifica
 import { RunRecordSchema } from "../../../models/run/record.js";
 import { RunResultRecordSchema } from "../../../models/run/result.js";
 import { StartPlanRecordSchema } from "../../../models/run/start-plan.js";
-import { WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryActionRecordSchema, WorkbookLibrarySnapshotSchema } from "../../../models/dashboard/workbook-library.js";
+import { WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryActionRecordSchema } from "../../../models/dashboard/workbook-library.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { DiagnosticAttachmentSchema, DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
@@ -134,10 +134,8 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   workbook_types: WorkbookTypeSchema,
   workbook_operations: WorkbookOperationSchema,
   workbook_library: SavedWorkbookSchema,
-  workbook_library_history: SavedWorkbookSchema,
   workbook_library_state: WorkbookLibraryStateSchema,
   workbook_library_actions: WorkbookLibraryActionRecordSchema,
-  workbook_library_snapshots: WorkbookLibrarySnapshotSchema,
   workbook_payloads: EditableWorkbookWireSchema,
 } satisfies Record<Exclude<AuthorityTableName, "database_states">, z.ZodType>);
 

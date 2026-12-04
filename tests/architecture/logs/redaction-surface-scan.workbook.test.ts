@@ -19,7 +19,7 @@ it('classifies clone and import names, tags and workbook content for operator lo
     assert.ok(auditSurfaceOrigins(surfaces.map(surface => ({ ...surface, egress })), origins).length > 0);
 });
 
-it('pins all mutable type and values-action origins and rejects each omission or foreign egress', () => {
+it('pins mutable type, historical values-action and Sync key origins and rejects each omission or foreign egress', () => {
   const workbookPaths = [
     'libraryId', 'name', 'sheets[].columnBindings[].fieldId', 'sheets[].columnBindings[].id',
     'sheets[].columnBindings[].sourceHeader', 'sheets[].id', 'sheets[].name',
@@ -33,20 +33,17 @@ it('pins all mutable type and values-action origins and rejects each omission or
       ['wire/workbook-type', ''],
       ['wire/workbook-library-catalog', '[].type.'],
     ].flatMap(([surface, prefix]) => ['fieldLabels', 'requiredFields[]'].map(path => ({ surface, path: `${prefix}${path}` }))),
-    ...[
-      ['request/workbook-library-action', 'change.from.workbook.'],
-      ['wire/workbook-library-action-status', 'record.action.change.from.workbook.'],
-      ['durable/workbook-library-action', 'action.change.from.workbook.'],
-    ].flatMap(([surface, prefix]) => workbookPaths.map(path => ({ surface, path: `${prefix}${path}` }))),
+    ...workbookPaths.map(path => ({ surface: 'durable/workbook-library-action', path: `action.change.from.workbook.${path}` })),
+    ...['sheetId', 'rowId', 'keyFieldId', 'key'].map(path => ({ surface: 'durable/workbook-sync-context', path: `witnesses[].${path}` })),
   ];
-  assert.equal(reviewed.length, 55);
+  assert.equal(reviewed.length, 25);
   const ids = new Set(reviewed.map(entry => entry.surface));
   const surfaces = REDACTION_SURFACES.filter(surface => ids.has(surface.id));
   assert.deepEqual(surfaces.map(surface => surface.id).sort(), [...ids].sort());
   for (const surface of surfaces) assert.equal(surface.egress, surface.id.startsWith('durable/') ? 'durable-authority' : 'operator-loopback');
   const origins = SURFACE_LEAF_ORIGINS.filter(entry => ids.has(entry.surface));
   assert.deepEqual(auditSurfaceOrigins(surfaces, origins), []);
-  const newOrigins = origins.filter(entry => entry.path.includes('change.from.workbook.') || entry.path.endsWith('fieldLabels') || entry.path.endsWith('requiredFields[]'));
+  const newOrigins = origins.filter(entry => entry.surface === 'durable/workbook-sync-context' || entry.path.includes('change.from.workbook.') || entry.path.endsWith('fieldLabels') || entry.path.endsWith('requiredFields[]'));
   assert.deepEqual(newOrigins.map(entry => `${entry.surface}|${entry.path}`).sort(), reviewed.map(entry => `${entry.surface}|${entry.path}`).sort());
   for (const entry of newOrigins) {
     assert.equal(entry.origin, 'captured-hr-value', `${entry.surface}|${entry.path}`);

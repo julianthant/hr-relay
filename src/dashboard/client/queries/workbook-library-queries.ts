@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import {
-  WorkbookImportResultSchema, SavedWorkbookWireSchema, WorkbookListWireSchema, WorkbookHistoryWireSchema,
+  WorkbookImportResultSchema, SavedWorkbookWireSchema, WorkbookListWireSchema,
   WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema,
   encodeEditableWorkbook, decodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary,
   WorkbookTypeSchema,
@@ -32,7 +32,6 @@ export interface WorkbookLibraryQueries {
   workbookCreate(workbook: unknown): Promise<SavedWorkbook>;
   workbookSave(libraryId: string, expectedVersion: number, workbook: unknown): Promise<SavedWorkbook>;
   workbookCopyMapping(libraryId: string, expectedVersion: number, worksheetId: string): Promise<SavedWorkbook>;
-  workbookHistory(libraryId: string): Promise<readonly SavedWorkbook[]>;
 }
 
 function encodeWorkbook(value: unknown) {
@@ -131,13 +130,6 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
       const record = parseOrThrow(SavedWorkbookWireSchema, path, await transport.requestJson(path, { method: "POST", body: JSON.stringify(request) }));
       if (record.libraryId !== libraryId || record.version !== expectedVersion + 1) throw schemaError(path, "copied mapping identity or version mismatch");
       return decodeSavedWorkbook(record);
-    },
-    async workbookHistory(libraryId: string) {
-      const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}/history`;
-      const records = parseOrThrow(WorkbookHistoryWireSchema, path, await transport.requestJson(path));
-      if (records.some((record, index) => record.libraryId !== libraryId || (index > 0 && record.version < records[index - 1].version)
-        || record.createdAt !== records[0].createdAt)) throw schemaError(path, "workbook history identity or revision order mismatch");
-      return records.map(decodeSavedWorkbook);
     },
   });
 }

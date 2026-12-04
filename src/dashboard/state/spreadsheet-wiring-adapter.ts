@@ -12,7 +12,7 @@ import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { NOT_MAPPED, spreadsheetEditorField, type RegisteredSpreadsheet } from '../surfaces/spreadsheets/spreadsheet-fields-model.js';
 
-type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping' | 'workbookHistory'
+type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
   | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
 export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
 type Snapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; error: string;
@@ -185,8 +185,8 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       const current = snapshot.catalog.find(candidate => candidate.libraryId === entry.libraryId);
       if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
       const draft = drafts.get(keyFor(entry.libraryId));
-      const changesData = change.kind === 'link' || change.kind === 'unlink' || change.kind === 'sync' || change.kind === 'use-version' || change.kind === 'remove' || change.kind === 'rename' || change.kind === 'metadata' || change.kind === 'create-version' && change.useNow;
-      if (changesData && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft))) return { state: 'refused', message: 'Save or close the open draft before changing the version in use.' };
+      const changesData = change.kind === 'link' || change.kind === 'unlink' || change.kind === 'sync' || change.kind === 'remove' || change.kind === 'rename' || change.kind === 'metadata';
+      if (changesData && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft))) return { state: 'refused', message: 'Save or close the open draft before changing this spreadsheet.' };
       const action: WorkbookLibraryAction = { operationId: crypto.randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version, change };
       libraryIntents.set(entry.libraryId, action);
       publish({ pendingLibraries: pendingLibraryIds() });
@@ -244,11 +244,6 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
         readReady = true;
         if (!drafts.has(key)) { move(key, { type: 'opened', opened }); publish({ openError: '', opening: undefined }); }
       } catch { if (request === opening) publish({ openError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, opening: undefined }); }
-    },
-    async history(id: string) {
-      const draft = drafts.get(keyFor(id));
-      const libraryId = draft?.opened?.libraryId ?? id;
-      return client.workbookHistory(libraryId);
     },
     async readVersion(libraryId: string, version: number) { const saved = await client.workbookOpen(libraryId); if (saved.version !== version) throw new Error('SPREADSHEET_CHANGED_SINCE_SAVED'); return saved; },
     markRegistered(id: string, version: number, status: "Attached" | "Generated" | "Updated") {

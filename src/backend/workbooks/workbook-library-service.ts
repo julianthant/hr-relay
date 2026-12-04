@@ -1,4 +1,4 @@
-import { WorkbookImportResultSchema, decodeEditableWorkbook, encodeEditableWorkbook, EditableWorkbookSchema, SavedWorkbookSchema, WorkbookIdSchema, WorkbookRevisionSchema, type SavedWorkbook, type WorkbookType, type WorkbookMetadata, type WorkbookOperation, type WorkbookOperationReceipt, WorkbookNamedVersionSchema, WorkbookReferenceSnapshotSchema, WorkbookOperatorOperationRequestSchema, parseCurrentRunWorkbookReference, type RunWorkbookReference, encodeWorkbookCellValue, encodeSavedWorkbook } from "../../models/dashboard/workbooks.js";
+import { WorkbookImportResultSchema, decodeEditableWorkbook, encodeEditableWorkbook, EditableWorkbookSchema, SavedWorkbookSchema, WorkbookIdSchema, type SavedWorkbook, type WorkbookType, type WorkbookMetadata, type WorkbookOperation, type WorkbookOperationReceipt, WorkbookReferenceSnapshotSchema, WorkbookOperatorOperationRequestSchema, parseCurrentRunWorkbookReference, type RunWorkbookReference, encodeWorkbookCellValue, encodeSavedWorkbook } from "../../models/dashboard/workbooks.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { randomUUID } from "node:crypto";
@@ -6,7 +6,6 @@ import { z } from "zod";
 import type { Clock } from "../../rules/time/clock.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, catalogCodeForThrown, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { WorkbookOperationRecord } from "../../models/dashboard/workbooks.js";
-import { HistoricalWorkbookNamedSnapshotSchema } from "../../models/dashboard/workbooks-historical.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema, encodeWorkbookReference } from "../../models/processing/workbooks/read-reference.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
@@ -14,7 +13,7 @@ import { sha256Hex } from "../../rules/validation/sha256.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { copyColumnMapping } from "../../rules/spreadsheets/column-mapping.js";
 import { workbookKey } from "./master-changes.js";
-import { projectWorkbookCompatibility, workbookFieldCoverage, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryVersion, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
+import { projectWorkbookCompatibility, workbookFieldCoverage, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES, MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue } from "../../rules/spreadsheets/workbook-size.js";
 import type { EditableWorkbookWire } from "../../models/dashboard/workbooks.js";
 import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
@@ -25,13 +24,10 @@ export interface WorkbookLibraryRepository {
   rememberLastUsed(value: unknown): WorkflowWorkbookSelectionRecord;
   create(record: SavedWorkbook, origin?: z.infer<typeof WorkbookLibraryOriginSchema>): SavedWorkbook;
   read(libraryId: string): SavedWorkbook | undefined;
-  revision(libraryId: string, version: number): SavedWorkbook;
   list(): readonly SavedWorkbook[];
   listWithType(): readonly Readonly<{ record: SavedWorkbook; typeId: WorkbookMetadata["typeId"] }>[];
   save(record: SavedWorkbook, expectedVersion: number): SavedWorkbook;
-  history(libraryId: string): readonly SavedWorkbook[];
   creation(libraryId: string): SavedWorkbook | undefined;
-  versions(libraryId: string): readonly z.infer<typeof WorkbookNamedVersionSchema>[];
   types(): readonly WorkbookType[];
   putType(value: unknown): WorkbookType;
   metadata(libraryId: string): WorkbookMetadata;
@@ -41,13 +37,11 @@ export interface WorkbookLibraryRepository {
   journal(libraryId: string): readonly WorkbookOperationReceipt[];
   /** Whether an operation for the entry is admitted but not yet settled. */
   hasQueuedOperation(libraryId: string): boolean;
-  snapshot(value: unknown): z.infer<typeof WorkbookReferenceSnapshotSchema> | z.infer<typeof HistoricalWorkbookNamedSnapshotSchema>;
   runOperations(runId: string): readonly WorkbookOperationRecord[];
-  catalog(at?: string): readonly WorkbookLibraryEntry[];
+  catalog(): readonly WorkbookLibraryEntry[];
   libraryState(libraryId: string): WorkbookLibraryState;
   /** Replaces the entry's last finished SharePoint sync. */
   recordSync(libraryId: string, record: WorkbookLibrarySyncRecord): void;
-  libraryVersion(libraryId: string, versionId?: string): Readonly<{ libraryId: string; version: WorkbookLibraryVersion; workbook: EditableWorkbookWire }>;
   libraryActionRecord(libraryId: string, operationId: string): WorkbookLibraryActionRecord | undefined;
   libraryAction(libraryId: string, value: unknown, at: string, sharePointWorkbook?: EditableWorkbookWire): WorkbookLibraryActionResult;
   /** Runs `work`'s repository writes as one write: all of them commit or none do. */
@@ -413,26 +407,24 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
     },
     cloneWorkbook(libraryId: string, value: unknown) {
       const request = input(WorkbookCloneRequestSchema, value);
-      read(libraryId);
+      const source = read(libraryId);
       assertNameAvailable(deps.repository, request.name);
-      const source = deps.repository.libraryVersion(libraryId);
-      return importLocalWorkbook(deps, decodeEditableWorkbook({ ...source.workbook, libraryId: undefined, name: request.name }), request.tags);
+      return importLocalWorkbook(deps, { ...source.workbook, libraryId: undefined, name: request.name }, request.tags);
     },
-    catalog: () => deps.repository.catalog(deps.clock.now().toISOString()).map(entry => entry.sync !== undefined && running.has(entry.libraryId)
+    catalog: () => deps.repository.catalog().map(entry => entry.sync !== undefined && running.has(entry.libraryId)
       ? { ...entry, sync: { ...entry.sync, state: 'running' as const } } : entry),
-    libraryVersion: (libraryId: string, versionId?: string) => deps.repository.libraryVersion(input(WorkbookIdSchema, libraryId), versionId === undefined ? undefined : input(WorkbookIdSchema, versionId)),
     libraryActionRecord: (libraryId: string, operationId: string) => deps.repository.libraryActionRecord(input(WorkbookIdSchema, libraryId), input(WorkbookIdSchema, operationId)),
     libraryActionStatus(libraryId: string, operationId: string) {
       const record = deps.repository.libraryActionRecord(input(WorkbookIdSchema, libraryId), input(WorkbookIdSchema, operationId));
       return WorkbookLibraryActionStatusSchema.parse(record === undefined ? { state: 'absent' }
-        : record.action.change.kind === 'merge' ? { state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }
+        : (!WorkbookLibraryActionSchema.safeParse(record.action).success) ? { state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }
           : { state: 'recorded', record });
     },
     /** Uses the library command's CAS and journal inside the caller's authority transaction. */
     localLibraryAction(libraryId: string, value: unknown, at: string) {
       const action = input(WorkbookLibraryActionSchema, value);
       const { change } = action;
-      if (change.kind === "sync" || change.kind === "create-version" && change.from.kind === "sharepoint") throw new WorkbookLibraryError("WORKBOOK_INVALID");
+      if (change.kind === "sync") throw new WorkbookLibraryError("WORKBOOK_INVALID");
       const replay = deps.repository.libraryActionRecord(libraryId, action.operationId);
       return deps.repository.libraryAction(libraryId, action, replay?.at ?? at);
     },
@@ -454,11 +446,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
           finish({ result: 'ok' });
           return result;
         })));
-      if (action.change.kind === 'create-version' && action.change.from.kind === 'sharepoint') {
-        const name = action.change.name.trim();
-        if (state.versions.some(version => version.name.trim() === name)) throw new WorkbookLibraryError('WORKBOOK_VERSION_NAME_EXISTS');
-        return withDownloadedWorkbook(libraryId, action.operationId, signal, apply);
-      }
       return apply();
     },
     create(value: unknown): SavedWorkbook {
@@ -468,7 +455,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
       return deps.repository.create(input(SavedWorkbookSchema, { libraryId, version: 1, createdAt: now, savedAt: now, workbook: { ...workbook, libraryId } }));
     },
     read,
-    revision: (libraryId: string, version: number) => deps.repository.revision(input(WorkbookIdSchema, libraryId), input(WorkbookRevisionSchema, version)),
     list: () => deps.repository.list(),
     listWithType: () => deps.repository.listWithType(),
     listWire: () => deps.repository.list().map(record => {
@@ -479,22 +465,20 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
       return wire;
     }),
     save,
-    /** Saves a new version in which every worksheet with `worksheetId`'s headers takes its column mapping. */
+    /** Saves the spreadsheet so every worksheet with `worksheetId`'s headers takes its column mapping. */
     copyMapping(libraryId: string, expectedVersion: number, worksheetId: string): SavedWorkbook {
       const current = read(libraryId);
       if (current.version !== expectedVersion) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
       if (!current.workbook.sheets.some(sheet => sheet.id === worksheetId && sheet.columnBindings !== undefined)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
       return save(libraryId, expectedVersion, copyColumnMapping(current.workbook, worksheetId));
     },
-    history(libraryId: string): readonly SavedWorkbook[] { read(libraryId); return deps.repository.history(libraryId); },
-    versions: (libraryId: string) => deps.repository.versions(libraryId),
     types: () => deps.repository.types(),
     putType: (value: unknown) => deps.repository.putType(value),
     metadata: (libraryId: string) => deps.repository.metadata(libraryId),
     journal: (libraryId: string) => deps.repository.journal(libraryId),
     operatorOperation(libraryId: string, operationId: string, value: unknown) {
       const change = input(WorkbookOperatorOperationRequestSchema, value);
-      if (!['save', 'metadata', 'version'].includes(change.kind)) throw new WorkbookLibraryError('WORKBOOK_INVALID');
+      if (change.kind !== 'save' && change.kind !== 'metadata') throw new WorkbookLibraryError('WORKBOOK_INVALID');
       deps.repository.drain(libraryId);
       if (change.kind === 'save') {
         const current = read(libraryId);

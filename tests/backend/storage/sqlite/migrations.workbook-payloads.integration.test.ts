@@ -8,7 +8,7 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -42,18 +42,30 @@ const present = (record: SavedWorkbook | undefined) => { assert.ok(record); retu
 function seed(database: DatabaseSync): void {
   const repository = repositoryOf(database);
   repository.create({ libraryId: "roster", version: 1, createdAt: CREATED, savedAt: CREATED, workbook: roster("Active") });
-  assert.equal(repository.operation("roster", { operationId: "reviewed", source: { kind: "operator" }, at: CREATED,
-    change: { kind: "version", expectedVersion: 1, name: "Reviewed" } }).state, "applied");
   repository.save({ libraryId: "roster", version: 2, createdAt: CREATED, savedAt: SAVED, workbook: roster("On leave") }, 1);
-  repository.libraryAction("roster", { operationId: "use-original", expectedRevision: 2, expectedVersion: 2, change: { kind: "use-version", versionId: "original" } }, USED);
+  repository.save({ libraryId: "roster", version: 3, createdAt: CREATED, savedAt: USED, workbook: roster("Active") }, 2);
 }
 
-/** Every version of the spreadsheet as the library reads it back: current, creation, named versions, library versions and each revision. */
 function readback(database: DatabaseSync): string {
-  const repository = repositoryOf(database), state = repository.libraryState("roster");
-  return canonicalJsonStringify({ current: present(repository.read("roster")), creation: present(repository.creation("roster")), named: repository.versions("roster"),
-    library: state.versions.map(version => repository.libraryVersion("roster", version.id)),
-    revisions: [1, 2, 3].map(version => encodeSavedWorkbook(repository.revision("roster", version))) });
+  const repository = repositoryOf(database);
+  return canonicalJsonStringify({ current: present(repository.read("roster")), creation: present(repository.creation("roster")), journal: repository.journal("roster") });
+}
+
+function retainCopiesForSchema38(database: DatabaseSync) {
+  const creation = encodeSavedWorkbook({ libraryId: "roster", version: 1, createdAt: CREATED, savedAt: CREATED, workbook: roster("Active") });
+  const pending = encodeSavedWorkbook({ ...creation, version: 2, savedAt: SAVED, workbook: roster("On leave") });
+  database.prepare("INSERT INTO workbook_library_history(workbook_id,name,provenance,version,created_at,saved_at,payload_json) VALUES (?,?,?,?,?,?,?)")
+    .run("roster", "Reviewed", "operator", 1, CREATED, CREATED, JSON.stringify(creation));
+  for (const [id, record] of [["original", creation], ["saved", pending]] as const) {
+    database.prepare("INSERT INTO workbook_library_snapshots VALUES (?,?,?)").run(id, "roster", JSON.stringify({ id, libraryId: "roster", workbook: record.workbook }));
+  }
+}
+
+function applySchema38(database: DatabaseSync) {
+  for (const statement of WORKBOOK_PAYLOAD_MIGRATION.statements) {
+    database.exec(statement);
+    if (statement === `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`) migrateWorkbookPayloads(database);
+  }
 }
 
 function currentStore(): DatabaseSync {
@@ -77,33 +89,32 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
 describe("workbook payload migration 38", () => {
   it("is under the current schema 56 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 58);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
 
-  it("stores each distinct workbook once and reads every version back unchanged", () => {
+  it("stores each distinct workbook once and reads every embedded workbook back unchanged", () => {
     const database = currentStore();
     seed(database);
-    const before = readback(database);
     restoreSchema37WorkbookPayloads(database);
+    retainCopiesForSchema38(database);
     const rows = embedded(database);
     assert.deepEqual(rows.map(table => table.length), [1, 1, 1, 3]);
     const copies = storedBytes(database, TABLES);
     database.exec("BEGIN");
-    applyAuthorityMigrationsAfter(database, 37, CAPTURE);
+    applySchema38(database);
     database.exec("COMMIT");
     assert.deepEqual(reassembled(database), rows);
-    assert.equal(readback(database), before);
     const payloads = z.array(z.object({ digest: z.string(), payload_json: z.string() })).parse(database.prepare("SELECT digest,payload_json FROM workbook_payloads").all());
     assert.equal(payloads.length, 2);
     for (const payload of payloads) assert.equal(sha256Hex(payload.payload_json), payload.digest);
     assert.ok(storedBytes(database, [...TABLES, "workbook_payloads"]) * 2 < copies);
-    assert.ok(validateWorkbookLibrary(database) > 0);
+    assert.ok(validateWorkbookLibrary(database, { version: 38 }) > 0);
     assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
   });
 
-  it("keeps the creation record and retained versions immutable and never removes a payload a row still names", () => {
+  it("keeps the creation record immutable and never removes a referenced workbook payload", () => {
     const database = currentStore();
     seed(database);
     const digest = (table: string, where: string) => z.object({ digest: z.string() })
@@ -111,14 +122,8 @@ describe("workbook payload migration 38", () => {
     const original = digest("workbook_creations", "id='roster'");
     assert.throws(() => database.exec("UPDATE workbook_creations SET payload_json=payload_json"), /workbook-evidence-immutable/u);
     assert.throws(() => database.exec("DELETE FROM workbook_creations"), /workbook-evidence-retained/u);
-    assert.throws(() => database.exec("UPDATE workbook_library_history SET payload_json=payload_json"), /workbook-evidence-immutable/u);
-    assert.throws(() => database.exec("DELETE FROM workbook_library_history"), /workbook-evidence-retained/u);
-    assert.throws(() => database.exec("UPDATE workbook_library_snapshots SET payload_json=payload_json"), /workbook-library-snapshot-immutable/u);
     assert.throws(() => database.exec("UPDATE workbook_payloads SET payload_json=payload_json"), /workbook-evidence-immutable/u);
     assert.throws(() => database.prepare("DELETE FROM workbook_payloads WHERE digest=?").run(original), /workbook-payload-referenced/u);
-    // A snapshot removal, were one ever allowed, leaves the workbook the creation record and the library still name.
-    database.exec("DROP TRIGGER workbook_library_snapshots_delete");
-    database.exec(`DELETE FROM workbook_library_snapshots WHERE id='["roster","original"]'`);
     assert.equal(digest("workbook_library", "id='roster'"), original);
     assert.throws(() => database.prepare("DELETE FROM workbook_payloads WHERE digest=?").run(original), /workbook-payload-referenced/u);
     database.prepare("INSERT INTO workbook_payloads(digest,payload_json) VALUES(?,?)").run(sha256Hex("{}"), "{}");
@@ -236,6 +241,7 @@ describe("workbook payload migration 38", () => {
         seed(database);
         before = readback(database);
         restoreSchema37WorkbookPayloads(database);
+        retainCopiesForSchema38(database);
         assert.equal(inspectNativeAuthority(database, 37).schemaVersion, 37);
       } finally { database.close(); }
       const sizeBefore = statSync(f.path).size;
@@ -247,7 +253,7 @@ describe("workbook payload migration 38", () => {
       try {
         assert.equal(inspectNativeAuthority(upgraded).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
         assert.equal(readback(upgraded), before);
-        // Six stored copies of two workbooks become two: the file gives back at least three copies' worth of pages.
+        // The duplicated predecessor payloads shrink after the stopped upgrade.
         assert.ok(sizeBefore - sizeAfter > 3 * storedBytes(upgraded, ["workbook_payloads"]) / 2, `${String(sizeBefore)} -> ${String(sizeAfter)} bytes`);
       } finally { upgraded.close(); }
     } finally { await f.dispose(); }

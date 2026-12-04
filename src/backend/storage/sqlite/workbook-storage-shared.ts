@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { WorkbookLibraryState } from "../../../models/dashboard/workbook-library.js";
 import { EditableWorkbookWireSchema } from "../../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -19,7 +18,7 @@ export function payloadJson(database: DatabaseSync, record: Readonly<{ workbook:
   return JSON.stringify({ ...envelope, workbookDigest: storeWorkbook(database, workbook) });
 }
 
-export function versionNames(versions: WorkbookLibraryState['versions']): Set<string> {
+export function versionNames(versions: readonly { name: string }[]): Set<string> {
   return new Set(versions.map(version => version.name.trim()));
 }
 

@@ -21,7 +21,7 @@ function currentStore() {
   repository.create({ libraryId: 'roster', version: 1, createdAt: at, savedAt: at, workbook: { libraryId: 'roster', name: 'Roster.xlsx', themes: [], hasFormulas: false,
     sheets: [{ id: 'people', name: 'Sheet 1', hidden: [], width: 1, rows: [{ id: 'header', cells: [{ value: 'EID' }] }, { id: 'person', cells: [{ value: '10000001' }] }] }] } });
   repository.libraryAction('roster', { operationId: 'rename-original', expectedRevision: 1, expectedVersion: 1,
-    change: { kind: 'rename-version', versionId: 'original', name: 'Reviewed original' } }, at);
+    change: { kind: 'rename', name: 'Reviewed.xlsx' } }, at);
   return database;
 }
 
@@ -34,12 +34,12 @@ function schema29Store() {
 
 it('is schema version 30, under the current schema 56', () => {
   expect(WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION.version).toBe(30);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(58);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
 });
 
 it('validates a schema-29 library as a predecessor and refuses it as current', () => {
   const database = schema29Store();
-  expect(validateWorkbookLibrary(database, true, true, false)).toBeGreaterThan(0);
+  expect(validateWorkbookLibrary(database, { version: 29 })).toBeGreaterThan(0);
   expect(() => validateWorkbookLibrary(database)).toThrow();
 });
 
@@ -65,7 +65,7 @@ it('refuses to upgrade a schema-29 state that already carries a pin or tags, cha
   const database = schema29Store();
   database.exec(`UPDATE workbook_library_state SET payload_json=json_set(payload_json,'$.pinned',${SYNTHETIC_PIN_TAGS.replace('$TAGS', '$.tags')})`);
   const before = payloads(database, 'workbook_library_state');
-  expect(() => validateWorkbookLibrary(database, true, true, false)).toThrow();
+  expect(() => validateWorkbookLibrary(database, { version: 29 })).toThrow();
   expect(() => upgrade(database)).toThrow(/workbook_pin_tags_already_stored/u);
   expect(payloads(database, 'workbook_library_state')).toEqual(before);
 });
@@ -76,7 +76,7 @@ it('refuses to upgrade a schema-29 recorded action whose result already carries 
     UPDATE workbook_library_actions SET payload_json=json_set(payload_json,'$.result.pinned',${SYNTHETIC_PIN_TAGS.replace('$TAGS', '$.result.tags')});
     CREATE TRIGGER workbook_library_actions_update BEFORE UPDATE ON workbook_library_actions BEGIN SELECT RAISE(ABORT,'workbook-library-action-immutable'); END`);
   const before = payloads(database, 'workbook_library_actions');
-  expect(() => validateWorkbookLibrary(database, true, true, false)).toThrow();
+  expect(() => validateWorkbookLibrary(database, { version: 29 })).toThrow();
   expect(() => upgrade(database)).toThrow(/workbook_pin_tags_already_stored/u);
   expect(payloads(database, 'workbook_library_actions')).toEqual(before);
 });
@@ -87,7 +87,7 @@ it('steps a current store with a library action back through every historical re
     const database = currentStore();
     rewind(database);
     expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(target);
-    expect(validateWorkbookLibrary(database, true, true, false)).toBeGreaterThan(0);
+    expect(validateWorkbookLibrary(database, { version: target })).toBeGreaterThan(0);
     applyAuthorityMigrationsAfter(database, target, CAPTURE);
     expect(validateWorkbookLibrary(database)).toBeGreaterThan(0);
   }

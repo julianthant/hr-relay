@@ -15,4 +15,4 @@
 | Parent / delegated rows / member list | A parent delegates work to child runs. The Queue displays children as delegated rows. The member list contains approved records in source order. Children are not independent operator-started runs. |
 | Settled parent | A parent whose members have all finished. A mixed-outcome EC parent still admits eligible failed-member Retry; UNKNOWN and a committed or unresolved Save refuse. [Dashboard contract](dashboard-surfaces.md) owns member controls. |
 | SharePoint Download | Sync of one SharePoint `.xlsx` or `.csv` into the Spreadsheets library, rather than a workflow. |
-| Spreadsheets library | The typed workbook store, with one mutable master per workbook and manual named versions. [Backend instructions](../../src/backend/AGENTS.md#product-boundaries) own workflow-output placement. |
+| Spreadsheets library | The typed workbook store, with one current content revision per spreadsheet. [Backend instructions](../../src/backend/AGENTS.md#product-boundaries) own workflow-output placement. |

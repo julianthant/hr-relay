@@ -1,7 +1,7 @@
 import { HistoricalCapturedWorkbookWriteSourceSchema } from '../../../../src/models/dashboard/workbooks-historical.js';
 import { applyOlderBuildStatements } from '../../../support/fixtures/storage/older-build-authority.js';
 import { installRetainedMergeFixture } from '../../../support/fixtures/storage/retained-workbook-merge.js';
-import { withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
+import { removeSchema30WorkbookPinTags, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,19 +61,16 @@ it('adds an empty selection authority at 25 and preserves prior mappings, metada
   const f = fixture(), fresh = fixture();
   upgrade(fresh);
   try {
-    const { first, revision } = withCurrentWorkbookLayout(f.database, () => {
+    withCurrentWorkbookLayout(f.database, () => {
       const first = source(f), other = source(f, 'other');
       f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid'], defaultWorkbookId: null });
       f.repository.operation(first.libraryId, { operationId: 'metadata', source: { kind: 'operator' }, at,
         change: { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } } });
       f.repository.operation(other.libraryId, { operationId: 'metadata-other', source: { kind: 'operator' }, at,
         change: { kind: 'metadata', expectedVersion: 1, metadata: { typeId: 'roster', sharePoint: null } } });
-      return { first, revision: f.repository.revision(first.libraryId, 1) };
     });
-    const merge = installRetainedMergeFixture(f.database);
-    const { mergedRevision, sourceRevision } = withCurrentWorkbookLayout(f.database, () => ({
-      mergedRevision: f.repository.revision(merge.libraryId, 2), sourceRevision: f.repository.revision('historical-source', 1) }));
-    expect(mergedRevision.workbook.name).toBe('Merged.xlsx');
+    installRetainedMergeFixture(f.database);
+    removeSchema30WorkbookPinTags(f.database);
     const authorityReason = { version: 1, code: 'post-click-verifier-unknown', evidence: { kind: 'probe', digest: 'a'.repeat(64) } };
     const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: 'parked', parkedCode: 'unknown', message: 'fixture unresolved submit', authorityReason });
     if (intent.status !== 'parked') throw new Error('parked fixture required');
@@ -85,17 +82,10 @@ it('adds an empty selection authority at 25 and preserves prior mappings, metada
     const before = rows(f);
     upgrade(f);
     expect(rows(f)).toEqual(before);
-    withCurrentWorkbookLayout(f.database, () => {
-      expect(f.repository.revision(first.libraryId, 1)).toEqual(revision);
-      expect(f.repository.libraryActionRecord(merge.libraryId, merge.action.operationId)).toEqual(merge);
-      expect(f.repository.revision(merge.libraryId, 2)).toEqual(mergedRevision);
-      expect(f.repository.revision('historical-source', 1)).toEqual(sourceRevision);
-      expect(f.repository.libraryState('historical-source').removed).toBe(true);
-      expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-    });
+    expect(validateWorkbookLibrary(f.database, { version: 25 })).toBeGreaterThan(0);
     expect(f.repository.lastUsed('person-lookup')).toBeUndefined();
     expect(f.database.prepare('SELECT * FROM workflow_workbook_selections').all()).toEqual([]);
-    expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(58);
+    expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
     expect(migrationTableNames(25).filter(table => !migrationTableNames(24).includes(table))).toEqual(['workflow_workbook_selections']);
     expect(tableClassification('workflow_workbook_selections')).toBe('authority');
     expect(auditMigrationTableCoverage()).toEqual([]);
@@ -183,7 +173,7 @@ it('binds the pending-operation guard to the plan digest while retaining histori
 
 function capturedPatch() {
   return { operationId: 'captured-patch', source: { kind: 'run-reference', runId: '11111111-1111-4111-8111-111111111111', referenceDigest: 'a'.repeat(64),
-    authority: { versionId: 'original', sheetId: 'people', keyFieldId: 'email', requiredFields: ['email', 'eid'], writableFields: ['eid'] } }, at,
+    authority: { contentRevision: 1, sheetId: 'people', keyFieldId: 'email', requiredFields: ['email', 'eid'], writableFields: ['eid'] } }, at,
     change: { kind: 'patch', expectedVersion: 1, selection: { sheetId: 'people', rowId: 'person', expectedVersion: 1 }, key: 'example@example.test', values: { eid: '10000001' } } };
 }
 function capturedSource(f: ReturnType<typeof fixture>, extra: Record<string, unknown> = {}, eid: string | null = null) {
@@ -195,12 +185,15 @@ function capturedSource(f: ReturnType<typeof fixture>, extra: Record<string, unk
           { id: 'person', cells: [{ value: 'example@example.test' }, { value: eid }] }] }] } }));
 }
 
-it('applies captured write authority to a General workbook and replays its historical revision and receipt without type ownership', () => {
+it('applies captured write authority to a General workbook and replays its exact settled receipt without type ownership', () => {
   const f = fixture('current');
   try {
     capturedSource(f);
     const operation = capturedPatch();
-    expect(HistoricalCapturedWorkbookWriteSourceSchema.parse(operation.source)).toEqual(operation.source);
+    const { contentRevision: _revision, ...fields } = operation.source.authority;
+    const historical = { ...operation, source: { ...operation.source, authority: { ...fields, versionId: 'original' } } };
+    expect(HistoricalCapturedWorkbookWriteSourceSchema.parse(historical.source)).toEqual(historical.source);
+    expect(() => f.repository.operation('library', historical)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
     expect(WorkbookOperationSchema.parse(operation)).toEqual(operation);
     const first = f.repository.operation('library', operation);
     expect(first.state).toBe('applied');
@@ -208,18 +201,17 @@ it('applies captured write authority to a General workbook and replays its histo
     expect(f.repository.metadata('library').typeId).toBe('general');
     const second = f.repository.read('library');
     expect(second?.version).toBe(2);
-    expect(f.repository.libraryState('library').versions.at(-1)?.source).toBe('workflow');
     expect(f.repository.runOperations(operation.source.runId)[0].operation).toEqual(operation);
     expect(f.repository.operation('library', operation)).toEqual(first);
     const current = f.repository.read('library');
     if (!current) throw new Error('current fixture required');
     f.repository.save({ ...current, version: 3, workbook: { ...current.workbook, name: 'Later.xlsx' } }, 2);
-    expect(f.repository.revision('library', 2)).toEqual(second);
+    expect(f.repository.read('library')?.workbook.name).toBe('Later.xlsx');
     expect(f.repository.journal('library')[0]).toEqual(first);
   } finally { f.database.close(); }
 });
 
-it.each(['read-field', 'foreign-sheet', 'missing-version', 'missing-selection', 'missing-cas', 'selection-cas', 'empty-values', 'duplicate-fields', 'missing-key', 'outside-required', 'extra-authority', 'add', 'operator'] as const)(
+it.each(['read-field', 'foreign-sheet', 'missing-revision', 'missing-selection', 'missing-cas', 'selection-cas', 'empty-values', 'duplicate-fields', 'missing-key', 'outside-required', 'extra-authority', 'add', 'operator'] as const)(
   'refuses invalid captured authority before journal effects: %s', fault => {
   const f = fixture('current');
   try {
@@ -227,7 +219,7 @@ it.each(['read-field', 'foreign-sheet', 'missing-version', 'missing-selection', 
     const operation = capturedPatch();
     const invalid = fault === 'read-field' ? { ...operation, change: { ...operation.change, values: { email: 'changed@example.test' } } }
       : fault === 'foreign-sheet' ? { ...operation, change: { ...operation.change, selection: { ...operation.change.selection, sheetId: 'other' } } }
-      : fault === 'missing-version' ? { ...operation, source: { ...operation.source, authority: { ...operation.source.authority, versionId: undefined } } }
+      : fault === 'missing-revision' ? { ...operation, source: { ...operation.source, authority: { ...operation.source.authority, contentRevision: undefined } } }
       : fault === 'missing-selection' ? { ...operation, change: { ...operation.change, selection: undefined } }
       : fault === 'missing-cas' ? { ...operation, change: { ...operation.change, expectedVersion: undefined } }
       : fault === 'selection-cas' ? { ...operation, change: { ...operation.change, selection: { ...operation.change.selection, expectedVersion: 2 } } }

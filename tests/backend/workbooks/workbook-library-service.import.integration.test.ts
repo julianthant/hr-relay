@@ -1,9 +1,9 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { createWorkbookLibraryRepository } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { createWorkbookLibraryService, type WorkbookLibraryRepository, type WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
-import { encodeEditableWorkbook } from '../../../src/models/dashboard/workbooks.js';
+import { encodeEditableWorkbook, encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
 import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-library-error.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
@@ -20,7 +20,7 @@ const workbook = () => ({ name: 'Roster.xlsx', themes: ['original theme'], hasFo
 
 function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository, clock = manualClock(new Date(at))) {
   const database = new DatabaseSync(':memory:'); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
   let depth = 0;
   // Nested work runs in a savepoint, as authority writes do.
@@ -56,7 +56,7 @@ it('clones the selected current version exactly under a new name without copying
   });
   expect(service.read(id)).toEqual(source);
   expect(service.catalog().find(entry => entry.libraryId === id)).toEqual(before[0]);
-  expect(service.libraryVersion(clone.workbook.libraryId).workbook).toEqual(clone.workbook.workbook);
+  expect(encodeSavedWorkbook(service.read(clone.workbook.libraryId)).workbook).toEqual(clone.workbook.workbook);
 });
 
 it('refuses an existing clone name with a plain sentence and leaves both source and library unchanged', () => {
@@ -88,8 +88,7 @@ it('imports SharePoint once as one linked spreadsheet with a synced version and 
   const entry = service.catalog()[0];
   expect(entry).toMatchObject({ libraryId: imported.workbook.libraryId, name: 'Fall roster',
     metadata: { sharePoint: { url, verifiedAt: at } }, state: { pinned: false, tags: ['Fall', 'Payroll'], origin: { kind: 'local' } } });
-  expect(entry.state.versions.filter(version => version.source === 'sharepoint')).toHaveLength(1);
-  expect(service.libraryVersion(entry.libraryId).version.source).toBe('sharepoint');
+  expect(service.read(entry.libraryId).version).toBe(entry.version);
   expect(service.read(entry.libraryId).workbook.sheets[0].rows[1].cells.map(cell => cell.value)).toEqual(['Remote', 'Ready']);
   expect(service.read(entry.libraryId).version).toBe(imported.workbook.version);
 });

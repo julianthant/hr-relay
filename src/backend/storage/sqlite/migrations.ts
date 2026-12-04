@@ -12,14 +12,14 @@ import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LI
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-migrations.js";
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../models/dashboard/workbooks-historical.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
-import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
@@ -1335,6 +1335,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
   RUN_EVIDENCE_MIGRATION,
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
+  WORKBOOK_NO_VERSIONS_MIGRATION,
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1347,11 +1348,17 @@ export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sour
 }
 
 export type MigrationTableName = AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number]
-  | typeof RETIRED_ASSISTANT_GRANT_TABLE | typeof RETIRED_STATE_LOG_TABLES[number];
+  | typeof RETIRED_ASSISTANT_GRANT_TABLE | typeof RETIRED_STATE_LOG_TABLES[number] | typeof RETIRED_WORKBOOK_TABLES[number];
 
 export function migrationTableNames(version: number): readonly MigrationTableName[] {
   // Content fingerprints hash tables in this order, so pre-custody stores keep the dropped tables where their backups hashed them.
-  const names = AuthorityTableNameSchema.options.flatMap<MigrationTableName>(name => {
+  const registry = AuthorityTableNameSchema.options.flatMap<MigrationTableName>(name => {
+    if (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version) return [name];
+    if (name === "workbook_library") return [name, RETIRED_WORKBOOK_TABLES[0]];
+    if (name === "workbook_library_actions") return [name, RETIRED_WORKBOOK_TABLES[1]];
+    return [name];
+  });
+  const names = registry.flatMap<MigrationTableName>(name => {
     if (name === "worker_slots" && version < WORKER_CUSTODY_SCHEMA_VERSION) return [name, ...WORKER_CUSTODY_DROPPED_TABLES];
     if (version >= LOG_DATABASE_CUTOVER_VERSION) return [name];
     if (name === "artifacts") return [name, "timeline_events"];

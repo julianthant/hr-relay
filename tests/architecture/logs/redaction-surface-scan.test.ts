@@ -372,7 +372,7 @@ describe("redaction surface scan — the declaration audit", () => {
     assert.deepEqual(surfaces.map(surface => surface.id).sort(), [
       "durable/editable-workbook", "durable/saved-workbook", "durable/workbook-operation", "request/workbook-create",
       "request/workbook-operation", "request/workbook-reference", "request/workbook-save", "wire/editable-workbook", "wire/intake-command-result", "wire/saved-workbook",
-      "wire/workbook-history", "wire/workbook-import-result", "wire/workbook-list", "wire/workbook-metadata", "wire/workbook-named-version",
+      "wire/workbook-import-result", "wire/workbook-list", "wire/workbook-metadata",
       "wire/workbook-operation-receipt", "wire/workbook-reference", "wire/workbook-type",
     ]);
     assert.equal(SURFACE_MODULE_DISPOSITIONS.find(entry => entry.module === module)?.state, "audited");
@@ -413,7 +413,6 @@ describe("redaction surface scan — the declaration audit", () => {
       ["durable/editable-workbook", ""], ["wire/editable-workbook", ""],
       ["durable/saved-workbook", "workbook."], ["wire/saved-workbook", "workbook."],
       ["request/workbook-create", "workbook."], ["request/workbook-save", "workbook."],
-      ["wire/workbook-history", "[].workbook."],
     ] as const) {
       for (const path of sensitivePaths) {
         assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === `${prefix}${path}`)?.origin, "captured-hr-value", `${surface}|${prefix}${path}`);
@@ -432,9 +431,8 @@ describe("redaction surface scan — the declaration audit", () => {
     for (const [surface, path] of [["wire/intake-session", "exclusions[].reason"], ["wire/intake-command-result", "request.payload.reason"], ["wire/intake-command-result", "request.reason"], ["wire/worker-command-result", "request.reason"]]) {
       assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "operator-authored", `${surface}|${path}`);
     }
-    for (const surface of ["durable/saved-workbook", "wire/saved-workbook", "wire/workbook-history"]) {
-      const prefix = surface === "wire/workbook-history" ? "[]." : "";
-      for (const path of [`${prefix}libraryId`, `${prefix}workbook.libraryId`]) {
+    for (const surface of ["durable/saved-workbook", "wire/saved-workbook"]) {
+      for (const path of ["libraryId", "workbook.libraryId"]) {
         assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "repository-authored", `${surface}|${path}`);
       }
     }

@@ -23,8 +23,7 @@ const onboardingFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: onboar
 const libraryEntry = (libraryId: string, name: string, worksheets: readonly string[], pinned = false) => WorkbookLibraryEntrySchema.parse({ libraryId, name, version: 2, updatedAt: "2026-11-01T00:00:00Z", rowCount: 1,
   worksheets: worksheets.map(id => ({ id, name: id })), metadata: { typeId: "any", sharePoint: null },
   type: { id: "any", name: "Any", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: libraryId },
-  state: { libraryId, revision: 1, selectedVersionId: "v", removed: false, pinned, tags: [], origin: { kind: "local" },
-    versions: [{ id: "v", name: "v6", snapshotId: "s", version: 2, savedAt: "2026-11-01T00:00:00Z", source: "operator" }, { id: "old", name: "v5", snapshotId: "o", version: 1, savedAt: "2026-10-01T00:00:00Z", source: "operator" }] } });
+  state: { libraryId, revision: 1, removed: false, pinned, tags: [], origin: { kind: "local" } } });
 const source = (libraryId: string, sheets: Readonly<Record<string, readonly string[]>>) => ({ libraryId, version: 2, origin: { kind: "local" as const }, removed: false,
   sheets: Object.entries(sheets).map(([id, fields]) => ({ id, name: id, mappings: fields.map((fieldId, column) => ({ fieldId, column, basis: "manual" as const })) })) });
 function reads(entries: readonly ReturnType<typeof libraryEntry>[], sources: ReturnType<typeof source>[], workflows: Parameters<typeof projectWorkbookCompatibility>[0] = []) {

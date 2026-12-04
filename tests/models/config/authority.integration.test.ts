@@ -96,46 +96,36 @@ afterAll(() => profiles.close());
   };
   const accountingSave = (saved: SavedWorkbook): WorkbookOperation => ({ operationId: 'accounting-save', source: { kind: 'operator' }, at: IsoInstantSchema.parse(CLOCK.now().toISOString()),
     change: { kind: 'save', expectedVersion: 1, workbook: encodeEditableWorkbook({ ...saved.workbook, name: 'Settled.xlsx' }) } });
-  const accountingVersion = (_saved: SavedWorkbook): WorkbookOperation => ({ operationId: 'accounting-version', source: { kind: 'operator' }, at: IsoInstantSchema.parse(CLOCK.now().toISOString()),
-    change: { kind: 'version', expectedVersion: 1, name: 'Reviewed' } });
-  const renameAccountingVersion = (database: AccountingDatabase) => {
+  const renameAccountingWorkbook = (database: AccountingDatabase) => {
     const saved = accountingWorkbook(database), state = database.authority.workbooks.libraryState(saved.libraryId);
     const record = database.authority.workbooks.libraryAction(saved.libraryId, { operationId: 'accounting-version-name', expectedVersion: saved.version,
-      expectedRevision: state.revision, change: { kind: 'rename-version', versionId: state.selectedVersionId, name: 'Reviewed original' } }, CLOCK.now().toISOString());
+      expectedRevision: state.revision, change: { kind: 'rename', name: 'Reviewed.xlsx' } }, CLOCK.now().toISOString());
     assert.deepEqual(database.authority.workbooks.libraryActionRecord(saved.libraryId, record.action.operationId), record);
     assert.deepEqual(database.authority.workbooks.libraryState(saved.libraryId), record.result);
-    assert.equal(record.result.versions[0].name, 'Reviewed original');
+    assert.equal(database.authority.workbooks.read(saved.libraryId)?.workbook.name, 'Reviewed.xlsx');
   };
   const cases: readonly MutationCase[] = [...authorityMutationCases({ prepareRunning, terminalFailureRequest, terminalSuccessRequest, terminalizeForTrust, DIAGNOSTIC_BUNDLE, FAILURE_RECORD, DRY_RUN_SCENARIO_RESULT, OPERATOR_XLSX_EXPORT, CLOCK, ATOMIC_WRITE_COMMIT, databasePaths, INTAKE_MANIFEST, OCR_EXTRACTION, prepareWorkerSlot, claimedWorkerId, prepareDelegationOwners, COMMAND_AUDIT, RUN_CHECKPOINT, OBSERVED_PRESENT_WRITE_INTENT }),
     { table: "assistant_applied_edits", mutate: database => {
       const committedAt = IsoInstantSchema.parse(CLOCK.now().toISOString());
       const edits = database.authority.assistantAppliedEdits;
       const record = edits.insert({
-        id: randomUUID(), actorId: LOCAL_OPERATOR_ACTOR_ID, committedAt, label: "Changed the version name",
+        id: randomUUID(), actorId: LOCAL_OPERATOR_ACTOR_ID, committedAt, label: "Renamed a spreadsheet",
         turn: { conversationId: randomUUID(), messageId: randomUUID(), ordinal: 1, acceptedRevision: 1, acceptedAt: committedAt,
           profileId: database.getMeta().profileId, epoch: 1, proposalAnswer: null },
-        details: { kind: "spreadsheets", libraryId: "accounting", location: { kind: "version", versionId: "original" },
-          command: "rename-version", ownerRevision: { version: 1, revision: 2 }, prior: "Original version", next: "Reviewed" },
+        details: { kind: "spreadsheets", libraryId: "accounting", location: { kind: "workbook" },
+          command: "rename", ownerRevision: { version: 1, revision: 2 }, prior: "Original version", next: "Reviewed" },
       });
       assert.deepEqual(edits.list(committedAt), [record]);
     } },
-    { table: "workbook_library_actions", prepare: prepareAccountingWorkbook, mutate: renameAccountingVersion },
-    { table: "workbook_library_state", prepare: prepareAccountingWorkbook, mutate: renameAccountingVersion },
-    { table: "workbook_library_snapshots", prepare: database => { accountingLibrary(database); }, mutate: database => {
-      const saved = createAccountingWorkbook(database), version = database.authority.workbooks.libraryVersion(saved.libraryId);
-      assert.equal(version.version.id, 'original');
-      assert.deepEqual(version.workbook, encodeEditableWorkbook(saved.workbook));
-    } },
+    { table: "workbook_library_actions", prepare: prepareAccountingWorkbook, mutate: renameAccountingWorkbook },
+    { table: "workbook_library_state", prepare: prepareAccountingWorkbook, mutate: renameAccountingWorkbook },
     { table: "workbook_creations", prepare: database => { accountingLibrary(database); }, mutate: database => {
       const saved = createAccountingWorkbook(database);
       assert.deepEqual(database.authority.workbooks.creation(saved.libraryId), saved);
-      assert.deepEqual(database.authority.workbooks.revision(saved.libraryId, 1), saved);
-      assert.deepEqual(database.authority.workbooks.history(saved.libraryId), []);
     } },
     { table: "workbook_payloads", prepare: database => { accountingLibrary(database); }, mutate: database => {
       const saved = createAccountingWorkbook(database);
       assert.deepEqual(database.authority.workbooks.read(saved.libraryId), saved);
-      assert.deepEqual(database.authority.workbooks.libraryVersion(saved.libraryId).workbook, encodeEditableWorkbook(saved.workbook));
     } },
     { table: "workbook_types", mutate: database => {
       const type = { id: 'accounting', name: 'Accounting type', keyFieldId: null, fields: ['roster.accounting'], defaultWorkbookId: null };
@@ -149,7 +139,6 @@ afterAll(() => profiles.close());
       assert.equal(database.authority.workbooks.enqueue(saved.libraryId, request), sequence);
       assert.deepEqual(database.authority.workbooks.read(saved.libraryId), saved);
       assert.deepEqual(database.authority.workbooks.journal(saved.libraryId), []);
-      assert.deepEqual(database.authority.workbooks.history(saved.libraryId), []);
     } },
     { table: "workbook_library", prepare: database => {
       prepareAccountingWorkbook(database);
@@ -161,27 +150,9 @@ afterAll(() => profiles.close());
       const changed = database.authority.workbooks.read(saved.libraryId);
       assert.ok(changed); assert.equal(changed.version, 2); assert.equal(changed.workbook.name, 'Settled.xlsx');
       assert.deepEqual(database.authority.workbooks.creation(saved.libraryId), saved);
-      assert.deepEqual(database.authority.workbooks.revision(saved.libraryId, 1), saved);
-      assert.deepEqual(database.authority.workbooks.history(saved.libraryId), []);
       const receipt = database.authority.workbooks.journal(saved.libraryId)[0];
       assert.equal(receipt.state, 'applied');
       assert.deepEqual(database.authority.workbooks.operation(saved.libraryId, accountingSave(saved)), receipt);
-    } },
-    { table: "workbook_library_history", prepare: database => {
-      prepareAccountingWorkbook(database);
-      const saved = accountingWorkbook(database);
-      database.authority.workbooks.enqueue(saved.libraryId, accountingVersion(saved));
-    }, mutate: database => {
-      const saved = accountingWorkbook(database);
-      database.authority.workbooks.drain(saved.libraryId);
-      assert.deepEqual(database.authority.workbooks.history(saved.libraryId), [saved]);
-      assert.deepEqual(database.authority.workbooks.versions(saved.libraryId).map(({ name, provenance }) => ({ name, provenance })), [{ name: 'Reviewed', provenance: 'operator' }]);
-      assert.deepEqual(database.authority.workbooks.creation(saved.libraryId), saved);
-      assert.deepEqual(database.authority.workbooks.read(saved.libraryId), saved);
-      const receipt = database.authority.workbooks.journal(saved.libraryId)[0];
-      assert.equal(receipt.state, 'applied');
-      assert.deepEqual(database.authority.workbooks.operation(saved.libraryId, accountingVersion(saved)), receipt);
-      assert.deepEqual(database.authority.workbooks.history(saved.libraryId), [saved]);
     } },
     { table: "workflow_workbook_selections", mutate: database => {
       const saved = database.authority.workbooks.rememberLastUsed({

@@ -43,8 +43,8 @@ function assertWorkbookSchema(path: string): void {
     "SELECT name FROM sqlite_master WHERE type=? AND tbl_name GLOB 'workbook_*' ORDER BY name",
   ).all(type).map(row => row.name);
   const tables = [
-    "workbook_creations", "workbook_library", "workbook_library_actions", "workbook_library_history",
-    "workbook_library_snapshots", "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_types",
+    "workbook_creations", "workbook_library", "workbook_library_actions",
+     "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_types",
   ];
   const operations = ["delete", "insert", "update"];
   assert.deepEqual(names("table"), tables);
@@ -53,8 +53,6 @@ function assertWorkbookSchema(path: string): void {
     ...operations.map(operation => `workbook_operations_run_references_${operation}`),
     "workbook_creations_immutable", "workbook_creations_no_replace", "workbook_creations_retained",
     "workbook_library_actions_delete", "workbook_library_actions_update",
-    "workbook_library_history_immutable", "workbook_library_history_no_replace", "workbook_library_history_retained",
-    "workbook_library_snapshots_delete", "workbook_library_snapshots_update",
     "workbook_operations_immutable", "workbook_operations_retained", "workbook_payloads_immutable", "workbook_payloads_retained",
   ].sort());
 }
@@ -67,7 +65,7 @@ it("creates the workbook tables and triggers when initializing an empty profile"
   } finally { await profile.close(); }
 });
 
-it("opens an upgraded pre-master workbook with retained payloads and distinct version names", async () => {
+it("opens an upgraded pre-master workbook with current content and creation evidence", async () => {
   const profile = await readyBoundEight("idle", 12);
   const at = "2026-01-01T00:00:00.000Z";
   const record = { libraryId: "migration-workbook", version: 1, createdAt: at, savedAt: at,
@@ -91,7 +89,6 @@ it("opens an upgraded pre-master workbook with retained payloads and distinct ve
       const workbooks = database.authority.workbooks;
       assert.deepEqual(workbooks.read(record.libraryId), record);
       assert.deepEqual(workbooks.creation(record.libraryId), record);
-      assert.deepEqual(workbooks.libraryState(record.libraryId).versions.map(({ name }) => name), ["Saved revision 1", "Saved revision 1 (2)"]);
     } finally { admission.release(); }
 
     using raw = new DatabaseSync(profile.path, { readOnly: true });

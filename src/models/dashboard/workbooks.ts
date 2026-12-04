@@ -7,7 +7,6 @@ import { IsoInstantSchema, RunIdSchema, LOCAL_OPERATOR_ACTOR_ID, FingerprintSche
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
 import { populatedSpreadsheetValue, workbookSizeIssue } from "../../rules/spreadsheets/workbook-size.js";
-
 export const WorkbookIdSchema = z.string().min(1);
 export const WorkbookRevisionSchema = z.number().int().positive();
 const NameSchema = z.string().refine(value => value.trim().length > 0);
@@ -61,7 +60,6 @@ export const SavedWorkbookSchema = z.strictObject({ libraryId: WorkbookIdSchema,
 export type SavedWorkbook = z.infer<typeof SavedWorkbookSchema>;
 export const SavedWorkbookWireSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(), createdAt: IsoInstantSchema, savedAt: IsoInstantSchema, workbook: EditableWorkbookWireSchema }).refine(record => record.workbook.libraryId === record.libraryId && Date.parse(record.savedAt) >= Date.parse(record.createdAt));
 export type SavedWorkbookWire = z.infer<typeof SavedWorkbookWireSchema>;
-
 export function encodeWorkbookCellValue(value: EditableWorkbook["sheets"][number]["rows"][number]["cells"][number]["value"]): z.infer<typeof WorkbookCellValueWireSchema> {
   return value instanceof Date ? { type: "date", value: IsoInstantSchema.parse(value.toISOString()) } : value;
 }
@@ -114,7 +112,6 @@ export const WorkbookSummarySchema = z.strictObject({
   && new Set(record.sheets.map(sheet => sheet.name.toLowerCase())).size === record.sheets.length);
 export type WorkbookSummary = z.infer<typeof WorkbookSummarySchema>;
 export const WorkbookListWireSchema = z.array(WorkbookSummarySchema);
-export const WorkbookHistoryWireSchema = z.array(SavedWorkbookWireSchema);
 export const WorkbookCreateRequestSchema = z.strictObject({ workbook: EditableWorkbookWireSchema });
 export const WorkbookImportRequestSchema = z.strictObject({ workbook: EditableWorkbookWireSchema });
 export const WorkbookImportResultSchema = z.strictObject({ workbook: SavedWorkbookWireSchema });
@@ -129,7 +126,6 @@ export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
   }),
 ]);
 export type IntakeCommandResultWire = z.infer<typeof IntakeCommandResultWireSchema>;
-
 const WorkbookReferenceTypeSchema = z.strictObject({
   id: WorkbookIdSchema, name: NameSchema, keyFieldId: FieldSchema.nullable(),
   fields: z.array(FieldSchema), defaultWorkbookId: WorkbookIdSchema.nullable(),
@@ -175,19 +171,20 @@ export const WorkbookWriteSourceSchema = z.discriminatedUnion('kind', [
     authority: z.union([WorkbookReferenceWriteAuthoritySchema, HistoricalWorkbookWriteAuthoritySchema]),
   }),
 ]);
+const WorkbookContentChanges = [
+  z.strictObject({ kind: z.literal('save'), expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema }),
+  z.strictObject({ kind: z.literal('patch'), key: z.string().min(1), values: WorkbookCellValuesSchema,
+    expectedVersion: WorkbookRevisionSchema.optional(),
+    resolves: z.strictObject({ operationId: WorkbookIdSchema, receiptDigest: z.string().regex(/^[a-f\d]{64}$/u) }).optional(),
+    selection: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, expectedVersion: z.number().int().positive() }).optional() }),
+  z.strictObject({ kind: z.literal('add'), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, key: z.string().min(1), values: z.record(FieldSchema, WorkbookCellValueWireSchema) }),
+  z.strictObject({ kind: z.literal('sync'), expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema }),
+] as const;
+const WorkbookMetadataChange = z.strictObject({ kind: z.literal('metadata'), expectedVersion: z.number().int().positive(), metadata: WorkbookMetadataSchema });
 export const WorkbookOperationSchema = z.strictObject({
   operationId: WorkbookIdSchema, source: WorkbookWriteSourceSchema, at: IsoInstantSchema,
-  change: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('save'), expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema }),
-    z.strictObject({ kind: z.literal('patch'), key: z.string().min(1), values: WorkbookCellValuesSchema,
-      expectedVersion: WorkbookRevisionSchema.optional(),
-      resolves: z.strictObject({ operationId: WorkbookIdSchema, receiptDigest: z.string().regex(/^[a-f\d]{64}$/u) }).optional(),
-      selection: z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, expectedVersion: z.number().int().positive() }).optional() }),
-    z.strictObject({ kind: z.literal('add'), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, key: z.string().min(1), values: z.record(FieldSchema, WorkbookCellValueWireSchema) }),
-    z.strictObject({ kind: z.literal('sync'), expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema }),
-    z.strictObject({ kind: z.literal('version'), expectedVersion: z.number().int().positive(), name: NameSchema }),
-    z.strictObject({ kind: z.literal('metadata'), expectedVersion: z.number().int().positive(), metadata: WorkbookMetadataSchema }),
-  ]),
+  change: z.discriminatedUnion('kind', [...WorkbookContentChanges,
+    z.strictObject({ kind: z.literal('version'), expectedVersion: z.number().int().positive(), name: NameSchema }), WorkbookMetadataChange]),
 }).superRefine((op, ctx) => {
   if (op.source.kind === 'run-reference') {
     const change = op.change, authority = op.source.authority;
@@ -215,10 +212,9 @@ export const WorkbookOperationReceiptSchema = z.strictObject({
   if ((receipt.state === 'applied') !== (receipt.reason === undefined) || (receipt.state !== 'applied' && receipt.changes.length !== 0))
     ctx.addIssue({ code: 'custom', message: 'invalid workbook receipt state' });
 });
-export const WorkbookOperatorOperationRequestSchema = WorkbookOperationSchema.shape.change;
+export const WorkbookOperatorOperationRequestSchema = z.discriminatedUnion('kind', [...WorkbookContentChanges, WorkbookMetadataChange]);
 export const WorkbookOperationRecordSchema = z.strictObject({ libraryId: WorkbookIdSchema, operation: WorkbookOperationSchema, receipt: WorkbookOperationReceiptSchema });
 export type WorkbookOperationRecord = z.infer<typeof WorkbookOperationRecordSchema>;
-export const WorkbookNamedVersionSchema = z.strictObject({ name: NameSchema, provenance: z.enum(['operator', 'migration']), snapshot: SavedWorkbookWireSchema });
 const WorkbookReferenceSelectionSchema = z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema,
   sheetId: WorkbookIdSchema, expectedVersion: WorkbookRevisionSchema, fields: z.array(FieldSchema) });
 export const WorkbookReferenceRequestSchema = WorkbookReferenceSelectionSchema.extend({

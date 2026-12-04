@@ -1,3 +1,4 @@
+import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { installRetainedMergeFixture } from '../../support/fixtures/storage/retained-workbook-merge.js';
 import { SQLITE_MIGRATIONS } from '../../../src/backend/storage/sqlite/migrations.js';
 import { projectWorkflowStartReadiness } from '../../../src/backend/runs/queries/bootstrap.js';
@@ -5,7 +6,6 @@ import { ERROR_CATALOG } from '../../../src/models/failures/error-catalog.js';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, verifyCurrentWorkbookReference } from '../../../src/backend/workbooks/workbook-library-service.js';
 import { WorkbookLibraryOriginSchema, WorkbookLibraryChangeSchema, WorkbookLibraryEntrySchema, WorkbookCompatibilitySchema, projectWorkbookCompatibility } from '../../../src/models/dashboard/workbook-library.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
@@ -13,13 +13,12 @@ import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-s
 import type { WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
 import type { z } from 'zod';
 import { encodeEditableWorkbook, RunWorkbookReferenceSchema } from '../../../src/models/dashboard/workbooks.js';
-import { spreadsheetValuesOnly } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync) {
   const database = new DatabaseSync(':memory:'); databases.push(database);
-  for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+  installCurrentWorkbookTables(database);
   const selectionTable = SQLITE_MIGRATIONS.find(migration => migration.version === 25)?.statements
     .find(statement => statement.startsWith('CREATE TABLE workflow_workbook_selections'));
   if (selectionTable === undefined) throw new Error('current workbook selections migration unavailable');
@@ -43,52 +42,6 @@ function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync) {
   return { database, repository, service, record, action, apply, clock };
 }
 
-it('creates from any saved version, renames and uses it, with exact action replay and retained revisions', async () => {
-  const f = fixture(), id = f.record.libraryId;
-  const edited = structuredClone(f.record.workbook);
-  edited.sheets[0].rows[1].cells[1].value = 'Changed, Person';
-  const changed = f.service.save(id, 1, { ...edited, name: 'Later.xlsx' });
-  const request = f.action({ kind: 'create-version', name: 'Original roster', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const created = await f.service.libraryAction(id, request, new AbortController().signal);
-  expect(created.result.selectedVersionId).toBe('revision:2');
-  expect(created.result.versions.find(version => version.id === request.operationId)).toMatchObject({ name: 'Original roster', version: 1 });
-  await f.apply({ kind: 'rename-version', versionId: request.operationId, name: 'Fall hires' });
-  await f.apply({ kind: 'use-version', versionId: request.operationId });
-  expect(f.service.catalog()[0].state.selectedVersionId).toBe(request.operationId);
-  expect(f.service.read(id).version).toBe(changed.version + 1);
-  expect(f.service.read(id).workbook.sheets).toEqual(f.record.workbook.sheets);
-  expect(f.service.revision(id, 1)).toEqual(f.record);
-  expect(await f.service.libraryAction(id, request, new AbortController().signal)).toEqual(created);
-  await expect(f.service.libraryAction(id, { ...request, change: { ...request.change, name: 'Different' } }, new AbortController().signal))
-    .rejects.toMatchObject({ code: 'WORKBOOK_OPERATION_CONFLICT' });
-  expect(f.service.read(id).version).toBe(changed.version + 1);
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
-it('retains edited values as a named version without altering an unsupported original or weakening ordinary saves', async () => {
-  const f = fixture();
-  const original = f.service.create({ ...f.record.workbook, libraryId: undefined, unsupportedMetadata: true, hasFormulas: true,
-    themes: ['synthetic theme'], sheets: f.record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
-      cells: row.cells.map(cell => ({ ...cell, numFmt: '@', background: '#ffffff' })) })) })) });
-  const id = original.libraryId, draft = spreadsheetValuesOnly({ ...original.workbook, sheets: original.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => row.id === 'person' ? { ...row, cells: [row.cells[0], { value: 'Edited synthetic person' }] } : row) })) });
-  expect(() => f.service.save(id, 1, draft)).toThrow(expect.objectContaining({ code: 'WORKBOOK_METADATA_UNSUPPORTED' }));
-  const action = { operationId: 'values-only', expectedRevision: 1, expectedVersion: 1,
-    change: { kind: 'create-version' as const, name: 'Edited values', from: { kind: 'values' as const, workbook: encodeEditableWorkbook(draft) }, useNow: false } };
-  const result = await f.service.libraryAction(id, action, new AbortController().signal);
-  expect(result.result.selectedVersionId).toBe('original');
-  expect(f.service.libraryVersion(id, 'values-only').workbook).toEqual(encodeEditableWorkbook(draft));
-  expect(f.service.libraryVersion(id, 'original').workbook).toEqual(encodeEditableWorkbook(original.workbook));
-  expect(f.service.read(id)).toEqual(original);
-  expect(f.service.revision(id, 1)).toEqual(original);
-  expect(await f.service.libraryAction(id, action, new AbortController().signal)).toEqual(result);
-  await expect(f.service.libraryAction(id, { ...action, change: { ...action.change, name: 'Other' } }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_OPERATION_CONFLICT' });
-  await expect(f.service.libraryAction(id, { ...action, operationId: 'stale' }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
-  await expect(f.service.libraryAction(id, { ...action, operationId: 'metadata', expectedRevision: 2,
-    change: { ...action.change, name: 'With metadata', from: { kind: 'values', workbook: encodeEditableWorkbook(original.workbook) } } }, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_INVALID' });
-  expect(f.service.libraryVersion(id, 'original').workbook).toEqual(encodeEditableWorkbook(original.workbook));
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
 it('edits type labels, membership and required fields while retaining captured reference definitions', () => {
   const f = fixture();
   const before = f.repository.putType({ id: 'type', name: 'Roster', fields: ['eid'], keyFieldId: 'eid', defaultWorkbookId: null });
@@ -103,26 +56,18 @@ it('keeps reference type schemas stable and protects structural edits needed for
   const f = fixture();
   const type = f.repository.putType({ id: 'roster', name: 'Roster', fields: ['eid', 'fullName'], keyFieldId: 'eid', defaultWorkbookId: null });
   await f.apply({ kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } });
-  const captured = f.repository.snapshot({ typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] });
+  const captured = f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] });
   f.repository.putType({ ...type, fieldLabels: { eid: 'Employee number' }, requiredFields: ['eid'] });
-  expect(f.repository.snapshot({ typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['fullName'] }).type).toEqual(captured.type);
+  expect(f.service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: 'people', expectedVersion: f.service.read(f.record.libraryId).version, keyFieldId: 'eid', writableFields: [], typeId: type.id, libraryId: f.record.libraryId, keys: ['10000001'], fields: ['eid', 'fullName'] }).type).toEqual(captured.type);
   expect(() => f.repository.putType({ ...type, fields: ['eid'] })).toThrow(expect.objectContaining({ code: 'WORKBOOK_TYPE_IN_USE' }));
-  expect(f.service.revision(f.record.libraryId, 2).version).toBe(2);
+  expect(f.repository.creation(f.record.libraryId)?.version).toBe(1);
 });
 
-it('refuses stale catalogue authority and keeps selected versions and active-run references undeletable', async () => {
+it('refuses stale content and catalogue revisions', async () => {
   const f = fixture(), id = f.record.libraryId;
-  const stale = f.action({ kind: 'create-version', name: 'Stale', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  const created = await f.apply({ kind: 'create-version', name: 'In use', from: { kind: 'version', versionId: 'original' }, useNow: true });
+  const stale = f.action({ kind: 'pin' });
+  await f.apply({ kind: 'rename', name: 'Updated.xlsx' });
   await expect(f.service.libraryAction(id, stale, new AbortController().signal)).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
-  await expect(f.apply({ kind: 'delete-version', versionId: created.action.operationId })).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_IN_USE' });
-  f.database.prepare('INSERT INTO runs VALUES(?,?,?)').run('run', 'parked-gate', JSON.stringify({ input: { workbookReferences: [{ value: { snapshot: { libraryId: id, version: 1 } } }] } }));
-  await expect(f.apply({ kind: 'delete-version', versionId: 'original' })).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_IN_USE' });
-  await expect(f.apply({ kind: 'remove' })).rejects.toMatchObject({ code: 'WORKBOOK_LIBRARY_IN_USE' });
-  f.database.prepare("UPDATE runs SET state='terminal'").run();
-  await f.apply({ kind: 'delete-version', versionId: 'original' });
-  expect(f.service.revision(id, 1)).toEqual(f.record);
-  expect(f.repository.libraryState(id).versions.some(version => version.id === 'original')).toBe(false);
 });
 
 it('protects unconsumed plans and removes a library entry without deleting retained run evidence', async () => {
@@ -136,34 +81,8 @@ it('protects unconsumed plans and removes a library entry without deleting retai
   expect(f.service.catalog()).toEqual([]);
   expect(f.service.list()).toEqual([]);
   expect(() => f.service.read(id)).toThrow(expect.objectContaining({ code: 'WORKBOOK_NOT_FOUND' }));
-  expect(f.service.revision(id, 1)).toEqual(f.record);
+  expect(f.repository.creation(id)).toEqual(f.record);
   expect(await f.service.libraryAction(id, request, new AbortController().signal)).toEqual(result);
-  expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
-});
-
-it('names a SharePoint version atomically and keeps the prior version in use when requested', async () => {
-  let downloads = 0;
-  const f = fixture({ async withDownload(command, use) {
-    downloads++;
-    return use({ name: 'Fresh.csv', bytes: new TextEncoder().encode('EID,Name\r\n10000001,Fresh Person\r\n').buffer }, {
-      signal: command.signal, assertCurrent: () => command.signal.throwIfAborted(),
-    });
-  } });
-  f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName'], defaultWorkbookId: null });
-  f.service.operatorOperation(f.record.libraryId, 'link', { kind: 'metadata', expectedVersion: 1,
-    metadata: { typeId: 'roster', sharePoint: { url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.xlsx', verifiedAt: '2026-11-02T00:00:00Z' } } });
-  const before = f.service.read(f.record.libraryId);
-  const request = f.action({ kind: 'create-version', name: 'Fresh roster', from: { kind: 'sharepoint' }, useNow: false });
-  const result = await f.service.libraryAction(f.record.libraryId, request, new AbortController().signal);
-  const version = result.result.versions.find(version => version.id === request.operationId);
-  expect(version).toMatchObject({ name: 'Fresh roster', source: 'sharepoint' });
-  expect(result.result.selectedVersionId).toBe('original');
-  expect(f.service.read(f.record.libraryId)).toEqual(before);
-  expect(f.service.libraryVersion(f.record.libraryId, version!.id).workbook.sheets[0].rows[1].cells[1].value).toBe('Fresh Person');
-  expect(await f.service.libraryAction(f.record.libraryId, request, new AbortController().signal)).toEqual(result);
-  await expect(f.apply({ kind: 'create-version', name: ' Fresh roster ', from: { kind: 'sharepoint' }, useNow: false }))
-    .rejects.toMatchObject({ code: 'WORKBOOK_VERSION_NAME_EXISTS' });
-  expect(downloads).toBe(1);
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
 
@@ -190,7 +109,7 @@ it('rejects retired merge commands before lookup or mutation, including complete
   expect(service.libraryActionStatus(historical.libraryId, historical.action.operationId)).toEqual({
     state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text,
   });
-  expect(f.service.revision(historical.libraryId, 2).workbook.name).toBe('Merged.xlsx');
+  expect(f.service.read(historical.libraryId).workbook.name).toBe('Merged.xlsx');
   expect(validateWorkbookLibrary(f.database)).toBeGreaterThan(0);
 });
 
@@ -198,7 +117,7 @@ it('links and unlinks without treating link time as a successful sync', async ()
   const f = fixture();
   await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
   expect(f.service.catalog()[0].metadata.sharePoint?.url).toBe('https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx');
-  expect(f.service.catalog()[0].state.versions.map(version => version.source)).toEqual(['import']);
+  expect(f.service.catalog()[0].version).toBe(f.service.read(f.record.libraryId).version);
   await f.apply({ kind: 'unlink' });
   expect(f.service.catalog()[0].metadata.sharePoint).toBeNull();
 });
@@ -307,8 +226,8 @@ it('rejects retired import fields before effects and keeps explicit default bind
   expect(f.service.read(imported.workbook.libraryId).version).toBe(2);
 });
 
-it('serves selected content time across saves, metadata, retained versions and version selection', async () => {
-  const f = fixture();
+it('serves current save time and revision after metadata changes', async () => {
+  const f = fixture(), id = f.record.libraryId;
   const first = f.service.catalog()[0].updatedAt;
   f.clock.advanceWall(60_000);
   f.service.save(f.record.libraryId, 1, { ...f.record.workbook, name: 'Later.xlsx' });
@@ -316,11 +235,8 @@ it('serves selected content time across saves, metadata, retained versions and v
   expect(latest).not.toBe(first);
   f.clock.advanceWall(60_000);
   await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
-  expect(f.service.catalog()[0].updatedAt).toBe(latest);
-  await f.apply({ kind: 'create-version', name: 'Original copy', from: { kind: 'version', versionId: 'original' }, useNow: false });
-  expect(f.service.catalog()[0].updatedAt).toBe(latest);
-  await f.apply({ kind: 'use-version', versionId: 'original' });
-  expect(f.service.catalog()[0].updatedAt).toBe(first);
+  expect(f.service.catalog()[0].updatedAt).toBe(f.service.read(id).savedAt);
+  expect(f.service.catalog()[0].version).toBe(f.service.read(id).version);
 });
 
 it('keeps local, workflow and unavailable output origins in the workbook catalog', () => {

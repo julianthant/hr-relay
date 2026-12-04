@@ -22,11 +22,26 @@ const NoticeValue = z.strictObject({ status: z.enum(["read", "unread"]),
   snooze: z.discriminatedUnion("state", [z.strictObject({ state: z.literal("not-snoozed") }),
     z.strictObject({ state: z.literal("snoozed"), until: IsoInstantSchema })]) });
 const WorkbookRevision = z.strictObject({ version: PositiveIntSchema, revision: PositiveIntSchema });
-const EditDetailsSchema = z.discriminatedUnion("kind", [
+const NonWorkbookEditDetails = [
   z.strictObject({ kind: z.literal("settings"), path: z.string().min(1), command: z.literal("apply-settings"),
     revision: PositiveIntSchema, prior: SettingValue, next: SettingValue }),
   z.strictObject({ kind: z.literal("notifications"), notificationId: z.uuid(), command: z.enum(["notification-read", "notification-unread"]),
     revision: PositiveIntSchema, prior: NoticeValue, next: NoticeValue }),
+] as const;
+const EditDetailsSchema = z.discriminatedUnion("kind", [
+  ...NonWorkbookEditDetails,
+  z.strictObject({ kind: z.literal("spreadsheets"), libraryId: WorkbookIdSchema, location: z.union([
+    z.strictObject({ kind: z.literal("workbook") }),
+    z.strictObject({ kind: z.literal("cell"), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, column: z.number().int().nonnegative() }),
+  ]), command: z.enum(["rename", "metadata", "link", "prior-unproved", "save"]),
+    ownerRevision: WorkbookRevision, prior: JsonValueSchema, next: JsonValueSchema,
+    attachment: z.strictObject({ id: z.uuid(), sha256: FingerprintSchema,
+      priorWorkbook: EditableWorkbookWireSchema.optional() }).optional() }).refine(edit => edit.attachment?.priorWorkbook === undefined
+        || edit.command === "save" && edit.location.kind === "workbook"
+        && edit.attachment.priorWorkbook.libraryId === edit.libraryId),
+]);
+const PredecessorEditDetailsSchema = z.discriminatedUnion("kind", [
+  ...NonWorkbookEditDetails,
   z.strictObject({ kind: z.literal("spreadsheets"), libraryId: WorkbookIdSchema, location: z.union([
     z.strictObject({ kind: z.literal("workbook") }),
     z.strictObject({ kind: z.literal("version"), versionId: WorkbookIdSchema }),
@@ -51,14 +66,35 @@ const RecordSchema = z.strictObject({
 });
 export type AssistantAppliedEdit = z.infer<typeof RecordSchema>;
 export type AssistantAppliedEditInput = z.input<typeof RecordSchema>;
-export const AssistantAppliedEditRowSchema = z.strictObject({
-  id: z.uuid(), accepted_message_id: z.uuid(), committed_at: IsoInstantSchema,
-  payload_json: z.string().transform((text, context) => {
-    try { const value: unknown = JSON.parse(text); return value; }
-    catch { context.addIssue({ code: "custom", message: "assistant-edit-payload-invalid" }); return z.NEVER; }
-  }).pipe(RecordSchema),
-}).refine(row => row.id === row.payload_json.id && row.accepted_message_id === row.payload_json.turn.messageId
-  && row.committed_at === row.payload_json.committedAt, "assistant-edit-row-mismatch");
+const EditRowColumns = { id: z.uuid(), accepted_message_id: z.uuid(), committed_at: IsoInstantSchema };
+const EditRowPayload = z.string().transform((text, context) => {
+  try { const value: unknown = JSON.parse(text); return value; }
+  catch { context.addIssue({ code: "custom", message: "assistant-edit-payload-invalid" }); return z.NEVER; }
+});
+const editRowMatches = (row: z.infer<z.ZodObject<typeof EditRowColumns>> & { payload_json: Pick<AssistantAppliedEdit, "id" | "turn" | "committedAt"> }) =>
+  row.id === row.payload_json.id && row.accepted_message_id === row.payload_json.turn.messageId && row.committed_at === row.payload_json.committedAt;
+
+export const AssistantAppliedEditRowSchema = z.strictObject({ ...EditRowColumns, payload_json: EditRowPayload.pipe(RecordSchema) })
+  .refine(editRowMatches, "assistant-edit-row-mismatch");
+export const PredecessorAssistantAppliedEditRowSchema = z.strictObject({
+  ...EditRowColumns, payload_json: EditRowPayload.pipe(RecordSchema.extend({ details: PredecessorEditDetailsSchema })),
+}).refine(editRowMatches, "assistant-edit-row-mismatch");
+
+export function migrateWorkbookAssistantEdits(database: DatabaseSync) {
+  const update = database.prepare("UPDATE assistant_applied_edits SET payload_json=? WHERE id=?");
+  for (const raw of database.prepare("SELECT * FROM assistant_applied_edits ORDER BY id").all()) {
+    const { payload_json: record } = PredecessorAssistantAppliedEditRowSchema.parse(raw);
+    const { details } = record;
+    if (details.kind !== "spreadsheets") continue;
+    const retired = details.command.endsWith("-version") || details.location.kind === "version"
+      || details.attachment !== undefined && details.attachment.priorWorkbook === undefined;
+    if (!retired) continue;
+    const converted = RecordSchema.parse({ ...record, details: { kind: "spreadsheets", command: "prior-unproved",
+      libraryId: details.libraryId, ownerRevision: details.ownerRevision, location: { kind: "workbook" }, prior: null, next: null,
+      ...(details.attachment === undefined ? {} : { attachment: { id: details.attachment.id, sha256: details.attachment.sha256 } }) } });
+    if (update.run(canonicalJsonStringify(converted), record.id).changes !== 1) throw new Error("assistant-applied-edit-upgrade-raced");
+  }
+}
 
 export function createAssistantAppliedEditRepository(ports: Readonly<{
   database: DatabaseSync;

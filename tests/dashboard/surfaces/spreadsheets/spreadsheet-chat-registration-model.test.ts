@@ -25,7 +25,7 @@ function world() {
     workbookCreate: vi.fn(async (workbook: unknown) => { const saved = record(workbook, 1); versions.push(saved); return saved; }),
     workbookSave: vi.fn(async (_id: string, expected: number, workbook: unknown) => { assert.equal(expected, versions.at(-1)?.version); const saved = record(workbook, expected + 1); versions.push(saved); return saved; }),
     workbookCopyMapping: vi.fn<WorkbookLibraryQueries['workbookCopyMapping']>(async () => { throw new Error('Unexpected workbookCopyMapping call'); }),
-    workbookHistory: vi.fn(async () => []), workbookCatalog: vi.fn<WorkbookLibraryQueries['workbookCatalog']>(), workbookCompatibility: vi.fn<WorkbookLibraryQueries['workbookCompatibility']>(async () => WorkbookCompatibilitySchema.parse({ workflows: [], libraries: [] })), workbookTypes: vi.fn<WorkbookLibraryQueries['workbookTypes']>(), workbookPutType: vi.fn<WorkbookLibraryQueries['workbookPutType']>(), workbookLibraryAction: vi.fn<WorkbookLibraryQueries['workbookLibraryAction']>(), workbookLibraryActionStatus: vi.fn<WorkbookLibraryQueries['workbookLibraryActionStatus']>(),
+    workbookCatalog: vi.fn<WorkbookLibraryQueries['workbookCatalog']>(), workbookCompatibility: vi.fn<WorkbookLibraryQueries['workbookCompatibility']>(async () => WorkbookCompatibilitySchema.parse({ workflows: [], libraries: [] })), workbookTypes: vi.fn<WorkbookLibraryQueries['workbookTypes']>(), workbookPutType: vi.fn<WorkbookLibraryQueries['workbookPutType']>(), workbookLibraryAction: vi.fn<WorkbookLibraryQueries['workbookLibraryAction']>(), workbookLibraryActionStatus: vi.fn<WorkbookLibraryQueries['workbookLibraryActionStatus']>(),
   } satisfies WorkbookLibraryQueries;
   const adapter = createSpreadsheetWiringAdapter(client), port = createSpreadsheetChatRegistrationPort(adapter);
   return { versions, client, adapter, port };
@@ -44,7 +44,7 @@ describe('chat spreadsheet registration', () => {
     assert.equal(result.state, 'confirmed'); assert.equal(client.workbookSave.mock.calls[0][1], 1);
     if (result.state !== 'confirmed') throw new Error('expected update');
     const download = await port.download(result.file); assert.equal(download.name, 'Autumn-updated.csv'); assert.match(await download.blob.text(), /Alex/);
-    await assert.rejects(port.open(first.file), /SPREADSHEET_CHANGED_SINCE_SAVED/, 'an earlier save is not served from later contents'); assert.equal(client.workbookHistory.mock.calls.length, 0);
+    await assert.rejects(port.open(first.file), /SPREADSHEET_CHANGED_SINCE_SAVED/, 'an earlier save is not served from later contents');
     assert.equal(vi.mocked(exportSheetInWorker).mock.calls[0][0].rows[1].cells[0].value, 'Alex');
     assert.equal(adapter.snapshot().files[0].version, 2); assert.equal(adapter.snapshot().files[0].status, 'Updated');
   });

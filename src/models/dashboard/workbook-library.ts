@@ -3,7 +3,6 @@ import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema, DateOnlySchema, CommandIdSchema } from "../../rules/identity/ids.js";
 import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema } from "./workbooks.js";
 import { SPREADSHEET_FIELDS } from "../fields/workbook-fields.js";
-
 export const WorkbookSourceSelectionSchema = z.strictObject({
   libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
 });
@@ -16,7 +15,6 @@ export const WorkflowWorkbookSelectionRecordSchema = z.strictObject({
 });
 export const WorkflowWorkbookSelectionInputSchema = WorkflowWorkbookSelectionRecordSchema.omit({ revision: true });
 export type WorkflowWorkbookSelectionRecord = z.infer<typeof WorkflowWorkbookSelectionRecordSchema>;
-
 const KnownWorkbookFieldSchema = z.string().refine(value => SPREADSHEET_FIELDS.some(field => field.id === value),
   { message: "unknown workbook field" });
 export const WorkbookFieldRequirementSchema = z.strictObject({
@@ -57,7 +55,6 @@ export interface WorkflowWorkbookSelectionInput {
   readonly usedAt: string;
   readonly sources: readonly Readonly<{ libraryId: string; sheetId: string }>[];
 }
-
 const WorkbookCoverageSchema = z.strictObject({
   workflowId: WorkflowIdSchema, status: z.enum(["compatible", "missing-fields", "duplicate-fields"]),
   reasonCode: z.enum(["WORKBOOK_FIELDS_MISSING", "WORKBOOK_FIELDS_DUPLICATE"]).nullable(),
@@ -130,7 +127,6 @@ export const WorkbookCompatibilitySchema = z.strictObject({
   }
 });
 export type WorkbookCompatibility = z.infer<typeof WorkbookCompatibilitySchema>;
-
 export const WorkbookActiveSelectionSchema = z.strictObject({
   /** Which declaration the pick answers; absent means the workflow's required reference. */
   typeId: WorkbookIdSchema.optional(),
@@ -159,7 +155,6 @@ export const WorkbookActiveSnapshotRequestSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "invalid selected workbook source request" });
   }
 });
-
 export interface WorkbookCompatibilitySource {
   readonly libraryId: string;
   readonly version: number;
@@ -167,7 +162,6 @@ export interface WorkbookCompatibilitySource {
   readonly removed: boolean;
   readonly sheets: readonly Readonly<{ id: string; name: string; mappings: readonly z.infer<typeof WorkbookMappedFieldSchema>[] }>[];
 }
-
 export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWorkbookRequirementInput[],
   sources: readonly WorkbookCompatibilitySource[], lastUsedInput: readonly WorkflowWorkbookSelectionInput[] = []): WorkbookCompatibility {
   const workflows = workflowsInput.map(workflow => WorkflowWorkbookRequirementSchema.parse({
@@ -224,18 +218,21 @@ export const WorkbookLibraryOriginSchema = z.discriminatedUnion("kind", [
     rowCount: z.number().int().nonnegative(), rowSubject: z.enum(["person", "record"]) }),
   z.strictObject({ kind: z.literal("unavailable"), code: z.literal("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE") }),
 ]);
-const WorkbookLibraryVersionSchema = z.strictObject({
+const PredecessorWorkbookVersionSchema = z.strictObject({
   id: WorkbookIdSchema, name: NameSchema, version: WorkbookRevisionSchema,
   snapshotId: WorkbookIdSchema,
   savedAt: IsoInstantSchema, source: z.enum(["import", "operator", "sharepoint", "retained", "workflow"]),
 });
-export const WorkbookLibrarySnapshotSchema = z.strictObject({
+export const PredecessorWorkbookSnapshotSchema = z.strictObject({
   id: WorkbookIdSchema, libraryId: WorkbookIdSchema, workbook: EditableWorkbookWireSchema,
 }).refine(snapshot => snapshot.workbook.libraryId === snapshot.libraryId);
 export const WorkbookLibraryStateSchema = z.strictObject({
-  libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema, selectedVersionId: WorkbookIdSchema,
+  libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema,
   origin: WorkbookLibraryOriginSchema,
-  removed: z.boolean(), pinned: z.boolean(), tags: WorkbookLibraryTagsSchema, versions: z.array(WorkbookLibraryVersionSchema).min(1),
+  removed: z.boolean(), pinned: z.boolean(), tags: WorkbookLibraryTagsSchema,
+});
+export const PredecessorWorkbookStateSchema = WorkbookLibraryStateSchema.extend({
+  selectedVersionId: WorkbookIdSchema, versions: z.array(PredecessorWorkbookVersionSchema).min(1),
 }).superRefine((state, context) => {
   if (new Set(state.versions.map(version => version.id)).size !== state.versions.length
     || !state.versions.some(version => version.id === state.selectedVersionId)) {
@@ -255,18 +252,13 @@ export const WorkbookLibrarySyncStatusSchema = z.strictObject({
   && (sync.lastFailureCode !== undefined) === (sync.lastResult === "failed"), { message: "a finished sync carries its result, and only a failure carries a code" });
 export const WorkbookLibraryEntrySchema = z.strictObject({
   libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema, name: NameSchema,
-  /** Saved time of the selected content, unaffected by metadata or version-label changes. */
+  /** Saved time of the current spreadsheet. */
   updatedAt: IsoInstantSchema,
   worksheets: z.array(z.strictObject({ id: WorkbookIdSchema, name: z.string().min(1) })).min(1),
   rowCount: z.number().int().nonnegative(), metadata: WorkbookMetadataSchema, type: WorkbookTypeSchema,
   state: WorkbookLibraryStateSchema, sync: WorkbookLibrarySyncStatusSchema.optional(),
-  /** Other versions protected from deletion, present when any are held. */
-  heldVersionIds: z.array(WorkbookIdSchema).nonempty().optional(),
 }).refine(entry => entry.libraryId === entry.state.libraryId && entry.metadata.typeId === entry.type.id
-  && (entry.sync === undefined || entry.metadata.sharePoint !== null)
-  && (entry.heldVersionIds === undefined || new Set(entry.heldVersionIds).size === entry.heldVersionIds.length
-    && entry.heldVersionIds.every(id => id !== entry.state.selectedVersionId && entry.state.versions.some(version => version.id === id)))
-  && entry.updatedAt === entry.state.versions.find(version => version.id === entry.state.selectedVersionId)?.savedAt);
+  && (entry.sync === undefined || entry.metadata.sharePoint !== null));
 export const WorkbookLibraryCatalogSchema = z.array(WorkbookLibraryEntrySchema)
   .refine(entries => new Set(entries.map(entry => entry.libraryId)).size === entries.length);
 const CurrentWorkbookLibraryChanges = [
@@ -275,6 +267,14 @@ const CurrentWorkbookLibraryChanges = [
   z.strictObject({ kind: z.literal("unlink") }),
   z.strictObject({ kind: z.literal("rename"), name: NameSchema }),
   z.strictObject({ kind: z.literal("metadata"), metadata: WorkbookMetadataSchema }),
+  z.strictObject({ kind: z.literal("remove") }),
+  z.strictObject({ kind: z.literal("pin") }),
+  z.strictObject({ kind: z.literal("unpin") }),
+  z.strictObject({ kind: z.literal("set-tags"), tags: WorkbookLibraryTagsSchema }),
+] as const;
+export const WorkbookLibraryChangeSchema = z.discriminatedUnion("kind", CurrentWorkbookLibraryChanges);
+const RetainedWorkbookLibraryChangeSchema = z.discriminatedUnion("kind", [
+  ...CurrentWorkbookLibraryChanges,
   z.strictObject({ kind: z.literal("create-version"), name: NameSchema,
     from: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("version"), versionId: WorkbookIdSchema }),
@@ -285,14 +285,6 @@ const CurrentWorkbookLibraryChanges = [
   z.strictObject({ kind: z.literal("rename-version"), versionId: WorkbookIdSchema, name: NameSchema }),
   z.strictObject({ kind: z.literal("delete-version"), versionId: WorkbookIdSchema }),
   z.strictObject({ kind: z.literal("use-version"), versionId: WorkbookIdSchema }),
-  z.strictObject({ kind: z.literal("remove") }),
-  z.strictObject({ kind: z.literal("pin") }),
-  z.strictObject({ kind: z.literal("unpin") }),
-  z.strictObject({ kind: z.literal("set-tags"), tags: WorkbookLibraryTagsSchema }),
-] as const;
-export const WorkbookLibraryChangeSchema = z.discriminatedUnion("kind", CurrentWorkbookLibraryChanges);
-const RetainedWorkbookLibraryChangeSchema = z.discriminatedUnion("kind", [
-  ...CurrentWorkbookLibraryChanges,
   z.strictObject({ kind: z.literal("merge"), name: NameSchema, duplicates: z.enum(["keep-newer", "keep-both"]),
     sources: z.array(z.strictObject({ libraryId: WorkbookIdSchema, expectedVersion: WorkbookRevisionSchema, expectedRevision: WorkbookRevisionSchema })).min(1)
       .refine(sources => new Set(sources.map(source => source.libraryId)).size === sources.length) }),
@@ -308,6 +300,9 @@ const actionRecordIdentity = (record: { libraryId: string; action: { expectedRev
 export const WorkbookLibraryActionRecordSchema = z.strictObject({
   ...ActionRecordFields, action: RetainedWorkbookLibraryActionSchema,
 }).refine(actionRecordIdentity);
+export const PredecessorWorkbookActionRecordSchema = WorkbookLibraryActionRecordSchema.safeExtend({
+  result: PredecessorWorkbookStateSchema,
+});
 export const WorkbookLibraryActionResultSchema = z.strictObject({
   ...ActionRecordFields, action: WorkbookLibraryActionSchema,
 }).refine(actionRecordIdentity);
@@ -318,11 +313,15 @@ export const WorkbookLibraryActionStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("recorded"), record: WorkbookLibraryActionResultSchema }),
 ]);
 
+export const WorkbookReplayContextSchema = z.strictObject({
+  witnesses: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, keyFieldId: z.string().min(1), key: z.string().min(1) })),
+  captured: z.boolean(),
+});
+export type WorkbookReplayContext = z.infer<typeof WorkbookReplayContextSchema>;
 export type WorkbookLibraryState = z.infer<typeof WorkbookLibraryStateSchema>;
 export type WorkbookLibraryEntry = z.infer<typeof WorkbookLibraryEntrySchema>;
 export type WorkbookLibrarySyncRecord = z.infer<typeof WorkbookLibrarySyncRecordSchema>;
 export type WorkbookLibrarySyncStatus = z.infer<typeof WorkbookLibrarySyncStatusSchema>;
-export type WorkbookLibraryVersion = z.infer<typeof WorkbookLibraryVersionSchema>;
 export type WorkbookLibraryAction = z.infer<typeof WorkbookLibraryActionSchema>;
 export type WorkbookLibraryActionResult = z.infer<typeof WorkbookLibraryActionResultSchema>;
 export type WorkbookLibraryActionRecord = z.infer<typeof WorkbookLibraryActionRecordSchema>;

@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { CHANGE_LOG_SCHEMA_VERSION } from "./authority-change-log.js";
-import { AuthorityTableNameSchema } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { validateNotificationMetadata } from "./notification-publications.js";
 import { readonlyAuthorityImage } from "./readonly-authority-snapshot.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
@@ -21,7 +21,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { ASSISTANT_HISTORY_MIGRATION } from "./assistant-history.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { byteAwareRow } from "./assistant-attachments.js";
-import { RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "../../../models/config/authority-schema-versions.js";
+import { RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION, RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, SQLITE_MIGRATIONS, isCurrentAuthoritySchemaVersion, isSupportedStoppedAuthoritySchemaVersion, migrationTableNames, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "./recovery-contracts.js";
 import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, readMetaRow, PageCountRowSchema } from "./authority-connection.js";
@@ -274,7 +274,8 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
   const predecessorTables = [...(expectedSchemaVersion < 10 ? ["explorer_overrides" as const] : []),
     ...(expectedSchemaVersion >= 8 && expectedSchemaVersion < ASSISTANT_GRANT_RETIREMENT_VERSION ? [RETIRED_ASSISTANT_GRANT_TABLE] : []),
     ...(expectedSchemaVersion < WORKER_CUSTODY_SCHEMA_VERSION ? WORKER_CUSTODY_DROPPED_TABLES : []),
-    ...(expectedSchemaVersion < LOG_DATABASE_CUTOVER_VERSION ? RETIRED_STATE_LOG_TABLES : [])];
+    ...(expectedSchemaVersion < LOG_DATABASE_CUTOVER_VERSION ? RETIRED_STATE_LOG_TABLES : []),
+    ...(expectedSchemaVersion < WORKBOOK_NO_VERSIONS_SCHEMA_VERSION ? RETIRED_WORKBOOK_TABLES : [])];
   const tables = predecessorTables.length === 0 ? currentTables : z.array(z.union([currentTables.element,
     z.strictObject({ name: z.enum(predecessorTables), classification: z.literal("authority") }),
   ]));
@@ -285,7 +286,6 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
     profileId: meta.profile_id,
     pageCount: PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count,
     authorityGeneration: meta.authority_generation,
-    // Without run_search the full fingerprint cannot be read; only startup classification asks for this shape.
     authorityContentFingerprint: missingRunSearch ? nonProjectionFingerprint(database) : fingerprint?.finish() ?? authorityContentFingerprint(database),
     quickCheck: "ok",
     foreignKeyViolations: 0,

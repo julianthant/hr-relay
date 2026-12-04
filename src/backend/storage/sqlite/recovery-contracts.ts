@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AuthorityTableNameSchema, ProjectionTableNameSchema } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, ProjectionTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { ConfigSnapshotIdSchema, FingerprintSchema, ItemIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import {
   InstanceSelectionSchema,
@@ -61,7 +61,7 @@ export const BackupCopyInspectionSchema = AuthorityCopyInspectionSchema.extend({
   installationId: z.uuid().optional(),
   profileId: z.uuid().optional(),
   tables: z.array(z.union([AuthorityCopyInspectionSchema.shape.tables.element,
-    z.strictObject({ name: z.enum(["explorer_overrides", RETIRED_ASSISTANT_GRANT_TABLE, ...WORKER_CUSTODY_DROPPED_TABLES]), classification: z.literal("authority") })])),
+    z.strictObject({ name: z.enum(["explorer_overrides", RETIRED_ASSISTANT_GRANT_TABLE, ...WORKER_CUSTODY_DROPPED_TABLES, ...RETIRED_WORKBOOK_TABLES]), classification: z.literal("authority") })])),
   invariantViolations: z.array(z.never()).max(0),
   exactTableRegistry: z.literal(true),
 });

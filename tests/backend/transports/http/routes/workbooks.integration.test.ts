@@ -1,7 +1,7 @@
+import { installCurrentWorkbookTables } from "../../../../support/fixtures/storage/workbook-library-layout.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../../src/models/dashboard/workbooks-historical.js";
 import { DatabaseSync } from 'node:sqlite';
 import { createWorkbookLibraryRepository } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, snapshotWorkbookReference } from '../../../../../src/backend/workbooks/workbook-library-service.js';
 import { buildRunWorkbookSection } from '../../../../../src/backend/runs/workbooks.js';
 import { manualClock } from '../../../../../src/rules/time/clock.js';
@@ -31,7 +31,7 @@ import { sha256Hex } from '../../../../../src/rules/validation/sha256.js';
 import { QUEUED_RUN, START_PLAN } from '../../../../support/fixtures/phase1f-run-fixtures.js';
 import { HASH_B } from '../../../../support/fixtures/phase1c-contract-fixtures.js';
 import { testRunService } from '../../../../support/fixtures/run-lifecycle-fixtures.js';
-import { WorkbookLibraryActionStatusSchema, WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { assertHttpFaultOnly,faultAuthoritySnapshot,disposeHttpRouteHarness, foreignOriginCases, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 
 afterEach(disposeHttpRouteHarness);
@@ -87,9 +87,7 @@ it('refreshes summaries after content and type changes and omits a removed workb
 it('lists the workbook revision and type from the same authority snapshot', async () => {
   const database = new DatabaseSync(':memory:');
   try {
-    for (const migration of [WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE]) {
-      for (const statement of migration.statements) database.exec(statement);
-    }
+    installCurrentWorkbookTables(database);
     function transaction<Result>(work: () => Result): Result {
       database.exec('BEGIN');
       try {
@@ -208,7 +206,7 @@ it('retires workbook routes with no mounted consumer', async () => {
   assert.deepEqual(retired.map(response => response.status), [404, 404, 404, 404, 404, 404]);
 });
 
-it("serves create/list/open/save/conflict/history with exact Date transport and durable CAS", async () => {
+it("serves create/list/open/save/conflict with exact Date transport and durable CAS", async () => {
   const h = await harness();
   const created = await h.app.request("http://localhost/api/v1/workbooks", { method: "POST", headers, body: JSON.stringify({ workbook: encodeEditableWorkbook(workbook) }) });
   assert.equal(created.status, 201);
@@ -223,7 +221,7 @@ it("serves create/list/open/save/conflict/history with exact Date transport and 
   const conflict = await h.app.request(`${path}/save`, { method: "POST", headers, body: JSON.stringify({ expectedVersion: 1, workbook: encodeEditableWorkbook(first.workbook) }) });
   assert.equal(conflict.status, 409); assert.equal((await conflict.json() as { code: string }).code, "WORKBOOK_VERSION_CONFLICT");
   assert.deepEqual(decodeSavedWorkbook(await (await h.app.request(path)).json()), second);
-  assert.deepEqual((await (await h.app.request(`${path}/history`)).json() as unknown[]).map(decodeSavedWorkbook), []);
+  assert.equal((await h.app.request(`${path}/history`)).status, 404);
 });
 it('copies a worksheet\'s column mapping to the worksheets with its headers through the served route', async () => {
   const h = await harness();
@@ -345,7 +343,7 @@ it("imports and saves a large workbook with multibyte cell values", async () => 
   assert.deepEqual(h.database.authority.workbooks.read(first.libraryId), saved);
 });
 
-it('serves persisted types and manual named versions, refusing forged sources and unlinked Sync', async () => {
+it('serves persisted types and current actions, refusing retired actions, forged sources and unlinked Sync', async () => {
   const h = await harness();
   const create = await h.app.request('http://localhost/api/v1/workbooks', { method: 'POST', headers, body: JSON.stringify({ workbook: encodeEditableWorkbook(workbook) }) });
   const first = decodeSavedWorkbook(await create.json()), path = `http://localhost/api/v1/workbooks/${first.libraryId}`;
@@ -360,52 +358,23 @@ it('serves persisted types and manual named versions, refusing forged sources an
   const post = (body: unknown) => h.app.request(`${path}/library-actions`, { method: 'POST', headers, body: JSON.stringify(body) });
   const before = await catalog();
   const request = { operationId: 'reviewed% final', expectedVersion: first.version, expectedRevision: before.state.revision,
-    change: { kind: 'create-version', name: 'Reviewed', from: { kind: 'version', versionId: before.state.selectedVersionId }, useNow: false } };
+    change: { kind: 'pin' } };
   assert.equal((await post(request)).status, 200);
   const after = await catalog();
-  assert.deepEqual(after.state.versions.map(({ id, name, source }) => ({ id, name, source })), [
-    ...before.state.versions.map(({ id, name, source }) => ({ id, name, source })),
-    { id: request.operationId, name: 'Reviewed', source: 'operator' },
-  ]);
+  assert.equal(after.state.pinned, true);
   assert.equal((await post(request)).status, 200);
   assert.deepEqual(await catalog(), after);
   assert.equal((await h.app.request(`${path}/versions/${encodeURIComponent(request.operationId)}`)).status, 404);
+  assert.equal((await post({ ...request, change: { kind: 'delete-version', versionId: 'original' } })).status, 400);
   for (const forged of [{ ...request, source: { kind: 'run', runId: 'foreign' } }, { ...request, at: '2099-01-01T00:00:00.000Z' }, { ...request, operationId: 'run', change: { kind: 'patch', key: '001', values: { 'roster.notes': 'forged' } } }])
     assert.equal((await post(forged)).status, 400);
   const sync = await post({ operationId: 'sync', expectedVersion: first.version, expectedRevision: after.state.revision, change: { kind: 'sync' } });
   assert.equal(sync.status, 409);
   assert.equal((await sync.json() as { code: string }).code, 'WORKBOOK_SYNC_LINK_REQUIRED');
-  const action = async (operationId: string, change: unknown) => {
-    const entry = await catalog();
-    return post({ operationId, expectedVersion: entry.version, expectedRevision: entry.state.revision, change });
-  };
-  for (const [index, change] of [
-    request.change,
-    { kind: 'rename-version', versionId: before.state.selectedVersionId, name: 'Reviewed' },
-  ].entries()) {
-    const duplicate = await action(`duplicate-${index}`, change);
-    assert.equal(duplicate.status, 409);
-    assert.deepEqual(await duplicate.json(), { state: 'error', code: 'WORKBOOK_VERSION_NAME_EXISTS', message: 'A version with this name exists.', retryable: false });
-  }
-  assert.deepEqual(await catalog(), after);
-  assert.equal((await action('keep-own-name', { kind: 'rename-version', versionId: request.operationId, name: 'Reviewed' })).status, 200);
-  const inUse = await action('delete-current', { kind: 'delete-version', versionId: before.state.selectedVersionId });
-  assert.equal(inUse.status, 409);
-  assert.equal((await inUse.json() as { code: string }).code, 'WORKBOOK_VERSION_IN_USE');
-  assert.equal((await action('rename-reviewed', { kind: 'rename-version', versionId: request.operationId, name: 'Approved' })).status, 200);
-  assert.equal((await catalog()).state.versions.find(version => version.id === request.operationId)?.name, 'Approved');
-  const branch = await action('archive-review', { kind: 'create-version', name: 'Archived review', from: { kind: 'version', versionId: request.operationId }, useNow: false });
-  assert.equal(branch.status, 200);
-  assert.equal((await action('delete-reviewed', { kind: 'delete-version', versionId: request.operationId })).status, 200);
-  assert.equal((await h.app.request(`${path}/versions/${encodeURIComponent(request.operationId)}`)).status, 404);
-  const unavailable = await action('copy-deleted', { kind: 'create-version', name: 'Unavailable', from: { kind: 'version', versionId: request.operationId }, useNow: false });
-  assert.equal(unavailable.status, 404);
-  assert.equal((await unavailable.json() as { code: string }).code, 'WORKBOOK_REVISION_UNAVAILABLE');
-  assert.deepEqual((await catalog()).state.versions.map(({ name }) => name), ['Original version', 'Archived review']);
-  assert.equal(h.database.authority.workbooks.read(first.libraryId)?.version, 1);
+
 });
 
-it('protects a version held by a start plan or queued run and keeps the finished run reference after deletion', async () => {
+it('protects a spreadsheet held by a start plan or queued run and keeps the finished run reference after deletion', async () => {
   const h = await harness();
   const { authority } = h.database;
   const client = workbookClient(h.app);
@@ -418,21 +387,17 @@ it('protects a version held by a start plan or queued run and keeps the finished
   });
   const [entry] = await client.workbookCatalog();
   const versionId = 'historical-roster';
-  const created = await client.workbookLibraryAction(libraryId, {
-    operationId: versionId, expectedRevision: entry.state.revision, expectedVersion: entry.version,
-    change: { kind: 'create-version', name: 'Historical roster', from: { kind: 'version', versionId: entry.state.selectedVersionId }, useNow: false },
-  });
   const path = `http://localhost/api/v1/workbooks/${libraryId}`;
   const remove = (operationId: string) => h.app.request(`${path}/library-actions`, {
     method: 'POST', headers, body: JSON.stringify({
-      operationId, expectedRevision: created.result.revision, expectedVersion: entry.version,
-      change: { kind: 'delete-version', versionId },
+      operationId, expectedRevision: entry.state.revision, expectedVersion: entry.version,
+      change: { kind: 'remove' },
     }),
   });
   const assertInUse = async (operationId: string) => {
     const response = await remove(operationId);
     assert.equal(response.status, 409);
-    expect(await response.json()).toMatchObject({ code: 'WORKBOOK_VERSION_IN_USE' });
+    expect(await response.json()).toMatchObject({ code: 'WORKBOOK_LIBRARY_IN_USE' });
   };
 
   const request = { typeId: ONBOARDING_ROSTER_TYPE_ID, libraryId, versionId, keys: ['retained@example.test'], fields: ['email'] };
@@ -448,10 +413,8 @@ it('protects a version held by a start plan or queued run and keeps the finished
     ...START_PLAN, planned, plannedAt, expiresAt, createdAt: plannedAt, updatedAt: plannedAt,
     inputFingerprint: derivePlannedInputFingerprint(planned, START_PLAN.ingressSchemaHash, START_PLAN.canonicalInputSchemaHash),
   }).state, 'inserted');
-  assert.deepEqual((await client.workbookCatalog())[0].heldVersionIds, [versionId]);
   await assertInUse('delete-with-plan');
   h.clock.setWall(new Date(expiresAt));
-  assert.equal((await client.workbookCatalog())[0].heldVersionIds, undefined);
 
   const { people: [person] } = ReadCrmDocumentRows.example;
   const raw = { people: person.subject.value };
@@ -462,7 +425,6 @@ it('protects a version held by a start plan or queued run and keeps the finished
       protectedBindings: [], value: CrmDocDownloadInput.parse(raw) }, workbookReferences: [bound] },
   });
   authority.runs.enqueue(queued);
-  assert.deepEqual((await client.workbookCatalog())[0].heldVersionIds, [versionId]);
   await assertInUse('delete-with-queued-run');
   const { runId, workflow, itemId, attempt, descriptorVersion, contractFingerprint } = queued.envelope;
   const finished = testRunService(h.database, h.clock).transition({
@@ -470,7 +432,6 @@ it('protects a version held by a start plan or queued run and keeps the finished
     lifecycle: { state: 'terminal', outcome: 'discarded', endedAt: expiresAt },
   });
   assert.equal(finished.state, 'applied');
-  assert.equal((await client.workbookCatalog())[0].heldVersionIds, undefined);
   const referenceDigest = sha256Hex(canonicalJsonStringify(bound));
   authority.runCheckpoints.insert({
     workflowId: workflow, itemId, nodeId: 'document-rows', attempt, claimGeneration: queued.claimGeneration,
@@ -494,53 +455,6 @@ it('protects a version held by a start plan or queued run and keeps the finished
     matches: [{ sheetId: 'people', rowId: 'retained', values: { email: 'retained@example.test' } }],
   }]);
 });
-
-it('creates a named version from SharePoint only after its download settles', async () => {
-  let available = false, downloads = 0;
-  const h = await harness({ workbookSync: { async withDownload(command, use) {
-    downloads++;
-    const bytes = new TextEncoder().encode('Label\r\nRemote\r\n').buffer;
-    const result = await use({ name: 'Remote.csv', bytes }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
-    if (!available) throw new WorkbookLibraryError('WORKBOOK_SYNC_CONTEXT_CHANGED');
-    return result;
-  } } });
-  const client = workbookClient(h.app);
-  const saved = await client.workbookCreate({ name: 'Local.csv', themes: [], hasFormulas: false, sheets: [{ id: 'label', name: 'Sheet 1',
-    hidden: [], width: 1, rows: [{ id: 'header', cells: [{ value: 'Label' }] }, { id: 'local', cells: [{ value: 'Local' }] }] }] });
-  const path = `http://localhost/api/v1/workbooks/${saved.libraryId}`;
-  const action = (body: unknown) => h.app.request(`${path}/library-actions`, { method: 'POST', headers, body: JSON.stringify(body) });
-  const change = { kind: 'create-version', name: 'Remote review', from: { kind: 'sharepoint' }, useNow: false };
-  const unlinked = await action({ operationId: 'unlinked', expectedVersion: 1, expectedRevision: 1, change });
-  assert.equal(unlinked.status, 409);
-  assert.equal((await unlinked.json() as { code: string }).code, 'WORKBOOK_SYNC_LINK_REQUIRED');
-  assert.equal(downloads, 0);
-
-  await client.workbookLibraryAction(saved.libraryId, { operationId: 'link', expectedVersion: 1, expectedRevision: 1,
-    change: { kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Remote.csv' } });
-  const [before] = await client.workbookCatalog();
-  const request = { operationId: 'import-version', expectedVersion: before.version, expectedRevision: before.state.revision, change };
-  const unsettled = await action(request);
-  assert.equal(unsettled.status, 409);
-  assert.equal((await unsettled.json() as { code: string }).code, 'WORKBOOK_SYNC_CONTEXT_CHANGED');
-  assert.deepEqual((await client.workbookCatalog())[0], before);
-  const status = await h.app.request(`${path}/library-actions/${request.operationId}`);
-  assert.deepEqual(WorkbookLibraryActionStatusSchema.parse(await status.json()), { state: 'absent' });
-
-  available = true;
-  assert.equal((await action(request)).status, 200);
-  const named = h.database.authority.workbooks.libraryVersion(saved.libraryId, request.operationId);
-  assert.equal(named.version.name, 'Remote review');
-  assert.equal(named.version.source, 'sharepoint');
-  assert.equal(named.workbook.sheets[0].rows[1].cells[0].value, 'Remote');
-  const [after] = await client.workbookCatalog();
-  assert.equal(after.state.selectedVersionId, before.state.selectedVersionId);
-  const duplicate = await action({ ...request, operationId: 'duplicate-version', expectedVersion: after.version, expectedRevision: after.state.revision });
-  assert.equal(duplicate.status, 409);
-  assert.deepEqual(await duplicate.json(), { state: 'error', code: 'WORKBOOK_VERSION_NAME_EXISTS', message: 'A version with this name exists.', retryable: false });
-  assert.equal((await action(request)).status, 200);
-  assert.equal(downloads, 2);
-});
-
 
 it('rejects retired import purpose input and serves a plain import with admitted mutation and a catalog entry', async () => {
   const h = await harness(), wire = encodeEditableWorkbook(workbook);
@@ -581,7 +495,7 @@ it('serves clone as a new import result and refuses an existing name without cre
 it('dispatches a SharePoint import to the authenticated download boundary and serves its linked, tagged result', async () => {
   const database = new DatabaseSync(':memory:');
   try {
-    for (const sql of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(sql);
+    installCurrentWorkbookTables(database);
     database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
     let downloads = 0;
@@ -622,7 +536,7 @@ it.each(['new-merge', 'merge'])('rejects retired merge %s before service or repl
 it('serves a closed retired status without merge payload and rejects its exact completed POST', async () => {
   const database = new DatabaseSync(':memory:');
   try {
-    for (const statement of [...WORKBOOK_LIBRARY_MIGRATION.statements, ...WORKBOOK_MASTER_MIGRATION.statements, ...WORKBOOK_LIBRARY_CATALOG_MIGRATION.statements, ...WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements, ...WORKBOOK_PAYLOAD_TABLE.statements]) database.exec(statement);
+    installCurrentWorkbookTables(database);
     const record = installRetainedMergeFixture(database);
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
     const library = createWorkbookLibraryService({ repository, clock: manualClock(new Date(record.at)), sync: unexpectedWorkbookSync });
@@ -650,7 +564,6 @@ it("refuses malformed workbook path encoding across reads and mutations", async 
   const base = "http://localhost/api/v1/workbooks";
   const requests = [
     new Request(`${base}/%zz`),
-    new Request(`${base}/%zz/history`),
     new Request(`${base}/example/library-actions/%zz`),
     ...["clone", "library-actions", "save"].map(action =>
       new Request(`${base}/%zz/${action}`, { method: "POST", headers, body: "{}" })),

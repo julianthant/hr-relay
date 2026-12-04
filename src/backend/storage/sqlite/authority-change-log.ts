@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RETIRED_WORKBOOK_TABLES, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 /**
@@ -51,7 +51,7 @@ export function singletonChangeKeys(before: SingletonImage, after: SingletonImag
 }
 
 /** The columns of each table's primary key at the current schema, in the order a change entry's `row_key` lists them. */
-export function currentRowKey(table: AuthorityTableName | "timeline_events" | "debug_events"): readonly string[] {
+export function currentRowKey(table: AuthorityTableName | "timeline_events" | "debug_events" | typeof RETIRED_WORKBOOK_TABLES[number]): readonly string[] {
   switch (table) {
     case "deleted_runs": case "run_search": return ["run_id"];
     case "worker_pools": return ["workflow"];
@@ -85,7 +85,7 @@ const all = (...parts: readonly ((image: Image) => string[])[]) => (image: Image
 const none = (): string[] => [];
 
 /** The singleton is compared with the last validated image directly. */
-export type CapturedTable = Exclude<AuthorityTableName, "database_states"> | "timeline_events";
+export type CapturedTable = Exclude<AuthorityTableName, "database_states"> | "timeline_events" | typeof RETIRED_WORKBOOK_TABLES[number];
 
 /**
  * The keys each table's images emit, as SQL over `OLD` or `NEW`. Runs named inside JSON are not listed here: they reach
@@ -162,7 +162,7 @@ export const RUN_REFERENCE_SOURCES = deepFreeze({
 export type RunReferenceSource = keyof typeof RUN_REFERENCE_SOURCES;
 export const RunReferenceSourceSchema = z.enum(["commands", "command_audits", "write_intents", "workbook_operations"]);
 
-const rowKey = (table: AuthorityTableName | "timeline_events", image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
+const rowKey = (table: AuthorityTableName | CapturedTable, image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
 
 /** The run ids one image of a source row references, as a SELECT of `value`; invalid JSON references nothing and is refused by row validation. */
 export function runReferenceSelect(table: RunReferenceSource, image: string): string {
@@ -172,7 +172,7 @@ export function runReferenceSelect(table: RunReferenceSource, image: string): st
 
 /** A source row's own `source:` key, in the text form `run_references` entries carry: its table and its row key as JSON text. */
 const sourceKey = (table: RunReferenceSource, image: string) => `'source:'||json_array('${table}',${rowKey(table, image)}||'')`;
-const isRunReferenceSource = (table: AuthorityTableName | "timeline_events"): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
+const isRunReferenceSource = (table: AuthorityTableName | CapturedTable): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
 
 /**
  * The references the source rows of `table` imply, as `SELECT run_id,table_name,row_key`; `where` narrows the source rows
@@ -277,7 +277,9 @@ export const CHANGE_LOG_MIGRATION = deepFreeze({ version: CHANGE_LOG_SCHEMA_VERS
   "CREATE INDEX commands_request_family_idx ON commands(json_extract(request_json,'$.family'))",
   "CREATE INDEX run_search_build_idx ON run_search(json_extract(metadata_json,'$.buildGeneration'),run_id)",
   ...AuthorityTableNameSchema.options.flatMap(table => table === "database_states" || TABLES_AFTER_CHANGE_LOG.has(table)
-    ? [] : [...changeLogTriggers(table), ...(table === "artifacts" ? changeLogTriggers("timeline_events") : [])]),
+    ? [] : [...changeLogTriggers(table), ...(table === "artifacts" ? changeLogTriggers("timeline_events") : []),
+      ...(table === "workbook_library" ? changeLogTriggers(RETIRED_WORKBOOK_TABLES[0]) : []),
+      ...(table === "workbook_library_actions" ? changeLogTriggers(RETIRED_WORKBOOK_TABLES[1]) : [])]),
   ...runReferenceCaptureTriggers(),
   ...SOURCES.flatMap(runReferenceTriggers),
 ] });

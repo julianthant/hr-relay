@@ -1,25 +1,25 @@
-import { HistoricalWorkbookSnapshotRequestSchema, HistoricalWorkbookNamedSnapshotSchema } from "../../../models/dashboard/workbooks-historical.js";
 import { randomUUID } from "node:crypto";
-import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryEntrySchema, WorkbookLibrarySnapshotSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionRecordSchema, WorkbookLibraryActionResultSchema, WorkbookLibrarySyncRecordSchema, type WorkbookLibrarySyncRecord, type WorkbookLibraryState, type WorkbookLibraryActionRecord } from "../../../models/dashboard/workbook-library.js";
+import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSchema, WorkbookLibraryStateSchema, WorkbookLibraryEntrySchema, PredecessorWorkbookSnapshotSchema, PredecessorWorkbookStateSchema, PredecessorWorkbookActionRecordSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionRecordSchema, WorkbookLibraryActionResultSchema, WorkbookLibrarySyncRecordSchema, type WorkbookLibrarySyncRecord, type WorkbookLibraryState, type WorkbookLibraryActionRecord, type WorkbookReplayContext, WorkbookReplayContextSchema } from "../../../models/dashboard/workbook-library.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { applyMasterChange, WorkbookOwnershipSchema, workbookKey, workbookMatches, type WorkbookOwnership, type WorkbookReplayContext } from "../../workbooks/master-changes.js";
-import { WorkbookReferenceSnapshotSchema, WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookNamedVersionSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
+import { applyMasterChange, replaceWorkbookContent, WorkbookOwnershipSchema } from "../../workbooks/master-changes.js";
+import { WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookReferenceWriteAuthoritySchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library-service.js";
-import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook, type WorkbookOperation, type WorkbookOperationReceipt, type WorkbookType } from "../../../models/dashboard/workbooks.js";
+import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
+import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
+import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
+import { parseCurrentRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
-const WorkbookHoldRowsSchema = z.array(z.strictObject({
-  library_id: z.string(), version_id: z.string().nullable(), revision: z.number().int().nullable(), whole_workbook: z.union([z.literal(0), z.literal(1)]),
-}));
 const workbookCacheCharacters = 32 * 1024 * 1024;
 /** Reads a stored row's payload back into the record it was written from; the caller parses it strictly. */
 function withWorkbook(database: DatabaseSync, json: string): Record<string, unknown> {
@@ -34,193 +34,6 @@ type PayloadReader = (json: string) => Record<string, unknown>;
 type SavedWorkbookReader = (json: string) => SavedWorkbook;
 /** Before schema 38 each row embeds its workbook. */
 const embeddedPayload: PayloadReader = json => z.record(z.string(), z.unknown()).parse(JSON.parse(json));
-
-type KeyedWorkbookChange = Extract<WorkbookOperation['change'], { kind: 'patch' | 'add' }>;
-type SettledWorkbookOperation = { operation: WorkbookOperation; settled: WorkbookOperationReceipt };
-type WorkbookSheet = EditableWorkbookWire['sheets'][number];
-type WorkbookRow = WorkbookSheet['rows'][number];
-type CellEffect = WorkbookOperationReceipt['changes'][number];
-type CellKey = (value: unknown) => string | undefined;
-const literalKey: CellKey = value => typeof value === 'string' ? value : undefined;
-
-function fieldColumns(sheet: WorkbookSheet, field: string) {
-  return sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === field ? [index] : []) ?? [];
-}
-
-function replayKeyedSettlement(workbook: EditableWorkbookWire, version: number, change: KeyedWorkbookChange,
-  receipt: WorkbookOperationReceipt, type: Pick<WorkbookType, 'keyFieldId' | 'fields'> | undefined): EditableWorkbookWire {
-  if (type === undefined || type.keyFieldId === null || Object.keys(change.values).length === 0
-    || Object.keys(change.values).some(field => !type.fields.includes(field))) {
-    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  }
-  const keyField = type.keyFieldId;
-  const address = change.kind === 'add' ? change : change.selection ?? receipt.candidates[0];
-  const sheetIndex = workbook.sheets.findIndex(sheet => sheet.id === address?.sheetId);
-  const sheet = workbook.sheets[sheetIndex];
-  if (address === undefined || sheet === undefined) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const rowIndex = sheet.rows.findIndex(row => row.id === address.rowId);
-  if (change.kind === 'add' ? rowIndex !== -1 || receipt.candidates.length !== 0
-    : rowIndex < (sheet.headerRow ?? 1) || (change.selection === undefined ? receipt.candidates.length !== 1
-      : change.selection.expectedVersion !== version || !receipt.candidates.some(candidate => candidate.sheetId === address.sheetId && candidate.rowId === address.rowId))) {
-    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  }
-  const sourceRow = sheet.rows[rowIndex];
-  const values = new Map(Object.entries(change.values));
-  if (change.kind === 'add' && !values.has(keyField)) values.set(keyField, change.key);
-  const hasRecordedKey = (value: unknown) => value === change.key || workbookKey(value) === change.key;
-  if ((change.kind === 'patch' && !sheet.columnBindings?.some((binding, index) => binding.fieldId === keyField
-    && hasRecordedKey(sourceRow.cells[index]?.value))) || (values.has(keyField) && !hasRecordedKey(values.get(keyField)))) {
-    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  }
-  const cells: (typeof sourceRow)['cells'] = change.kind === 'add'
-    ? Array.from({ length: sheet.width }, () => ({ value: null })) : [...sourceRow.cells];
-  for (const effect of receipt.changes) {
-    const indexes = fieldColumns(sheet, effect.fieldId);
-    const cell = indexes.length === 1 ? cells[indexes[0]] : undefined;
-    if (effect.sheetId !== address.sheetId || effect.rowId !== address.rowId || (effect.key !== undefined && effect.key !== change.key)
-      || cell === undefined || !values.has(effect.fieldId)
-      || canonicalJsonStringify(cell.value) !== canonicalJsonStringify(effect.oldValue)
-      || canonicalJsonStringify(values.get(effect.fieldId)) !== canonicalJsonStringify(effect.newValue)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    const { richText: _richText, hyperlink: _hyperlink, tooltip: _tooltip, ...format } = cell;
-    cells[indexes[0]] = { ...format, value: effect.newValue };
-    values.delete(effect.fieldId);
-  }
-  if (values.size !== 0) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const rows = [...sheet.rows];
-  if (change.kind === 'add') rows.push({ id: address.rowId, cells });
-  else rows[rowIndex] = { ...sourceRow, cells };
-  const sheets = [...workbook.sheets];
-  sheets[sheetIndex] = { ...sheet, rows };
-  return { ...workbook, sheets };
-}
-
-function rowsByKey(workbook: EditableWorkbookWire, keyField: string, keyOf: CellKey) {
-  const byKey = new Map<string, { sheet: WorkbookSheet; row: WorkbookRow }[]>();
-  for (const sheet of workbook.sheets) {
-    const columns = fieldColumns(sheet, keyField);
-    for (const row of sheet.rows.slice(sheet.headerRow ?? 1)) {
-      for (const key of new Set(columns.map(index => keyOf(row.cells[index].value)))) {
-        if (key === undefined) continue;
-        const matches = byKey.get(key);
-        if (matches === undefined) byKey.set(key, [{ sheet, row }]);
-        else matches.push({ sheet, row });
-      }
-    }
-  }
-  return byKey;
-}
-
-function workbookCells(workbook: EditableWorkbookWire, keyField: string | null, keyOf: CellKey) {
-  const rows = keyField === null ? undefined : rowsByKey(workbook, keyField, keyOf);
-  const cells = new Map<string, { sheetId: string; rowId: string; fieldId: string; key?: string; value: WorkbookRow['cells'][number]['value'] }>();
-  for (const sheet of workbook.sheets) {
-    const keyColumn = keyField === null ? undefined : fieldColumns(sheet, keyField)[0];
-    sheet.rows.forEach((row, index) => {
-      const key = keyColumn === undefined ? undefined : keyOf(row.cells[keyColumn].value);
-      const uniqueKey = index >= (sheet.headerRow ?? 1) && key !== undefined && rows?.get(key)?.length === 1 ? key : undefined;
-      row.cells.forEach((cell, column) => {
-        const fieldId = sheet.columnBindings?.[column]?.fieldId ?? `column:${column}`;
-        const address = uniqueKey === undefined ? ['row', sheet.id, row.id, fieldId] : ['key', uniqueKey, fieldId];
-        cells.set(JSON.stringify(address), { sheetId: sheet.id, rowId: row.id, fieldId, ...(uniqueKey === undefined ? {} : { key: uniqueKey }), value: cell.value });
-      });
-    });
-  }
-  return cells;
-}
-
-function workbookCellEffects(before: EditableWorkbookWire, after: EditableWorkbookWire, keyField: string | null, keyOf: CellKey): CellEffect[] {
-  const oldCells = workbookCells(before, keyField, keyOf), newCells = workbookCells(after, keyField, keyOf);
-  return [...new Set([...oldCells.keys(), ...newCells.keys()])].flatMap(id => {
-    const old = oldCells.get(id), next = newCells.get(id), location = next ?? old;
-    const oldValue = old?.value ?? null, newValue = next?.value ?? null;
-    if (location === undefined || canonicalJsonStringify(oldValue) === canonicalJsonStringify(newValue)) return [];
-    const { value: _value, ...address } = location;
-    return [{ ...address, oldValue, newValue }];
-  });
-}
-
-function verifySnapshotEffects(workbook: EditableWorkbookWire, receipt: WorkbookOperationReceipt,
-  keyField: string | null, previous: EditableWorkbookWire | undefined) {
-  if (previous !== undefined) {
-    const stable = (changes: readonly CellEffect[]) => canonicalJsonStringify(changes.map(({ key: _key, ...effect }) => effect));
-    const expected = stable(receipt.changes);
-    if (stable(workbookCellEffects(previous, workbook, keyField, workbookKey)) !== expected
-      && (keyField === null || stable(workbookCellEffects(previous, workbook, keyField, literalKey)) !== expected)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    return;
-  }
-
-  // With no independent predecessor, the exact output still proves the recorded resulting values.
-  const addressOf = ({ sheetId, rowId, fieldId }: CellEffect) => JSON.stringify(['row', sheetId, rowId, fieldId]);
-  const cells = workbookCells(workbook, null, literalKey);
-  const written = new Map<string, CellEffect>();
-  for (const effect of receipt.changes) {
-    if (effect.newValue === null) continue;
-    const address = addressOf(effect), cell = cells.get(address);
-    if (cell === undefined || written.has(address) || canonicalJsonStringify(cell.value) !== canonicalJsonStringify(effect.newValue)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    written.set(address, effect);
-  }
-  for (const effect of receipt.changes) {
-    if (canonicalJsonStringify(effect.oldValue) === canonicalJsonStringify(effect.newValue)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    if (effect.newValue !== null) continue;
-    const address = addressOf(effect), cell = cells.get(address), replacement = written.get(address);
-    // A row or field that changed identity can emit a removal and a replacement at the same address.
-    if (cell !== undefined && cell.value !== null && (replacement === undefined || replacement.key === effect.key)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-  }
-}
-
-// Journal-only Sync predates catalogue snapshots. Its string-key result must prove the exact stored cell changes.
-function replayLiteralKeySync(input: Parameters<typeof applyMasterChange>[0], settled: WorkbookOperationReceipt) {
-  const keyField = input.type?.keyFieldId;
-  if (keyField === undefined || keyField === null || input.type === undefined) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const { workbook, receipt } = applyMasterChange({ ...input, ownership: {} });
-  if (receipt.state !== 'applied') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const before = rowsByKey(input.workbook, keyField, literalKey), after = rowsByKey(workbook, keyField, literalKey);
-  const ownership: WorkbookOwnership = {};
-  for (const sheet of input.workbook.sheets) {
-    const [keyColumn] = fieldColumns(sheet, keyField);
-    for (const row of sheet.rows.slice(sheet.headerRow ?? 1)) {
-      for (const field of input.type.fields) {
-        const owner = input.ownership[JSON.stringify([sheet.id, row.id, field])];
-        if (owner === undefined) continue;
-        const key = row.cells[keyColumn]?.value;
-        const matches = typeof key === 'string' && before.get(key)?.length === 1 ? after.get(key) : undefined;
-        const sourceColumns = fieldColumns(sheet, field);
-        if (matches?.length !== 1 || sourceColumns.length !== 1) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        const target = matches[0], targetColumns = fieldColumns(target.sheet, field);
-        const cell = row.cells[sourceColumns[0]];
-        if (targetColumns.length > 1 || owner.owner === 'relay' && canonicalJsonStringify(owner.value) !== canonicalJsonStringify(cell.value)) {
-          throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        }
-        if (targetColumns.length === 0) {
-          const binding = sheet.columnBindings?.[sourceColumns[0]];
-          if (binding === undefined || target.sheet.columnBindings === undefined) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-          targetColumns.push(target.sheet.width++);
-          target.sheet.columnBindings.push(binding);
-          target.sheet.rows.forEach((item, index) => item.cells.push({ value: index === (target.sheet.headerRow ?? 1) - 1 ? binding.sourceHeader : null }));
-        }
-        const targetCell = target.row.cells[targetColumns[0]];
-        const { richText: _richText, hyperlink: _hyperlink, tooltip: _tooltip, ...format } = targetCell;
-        target.row.cells[targetColumns[0]] = { ...format, ...cell };
-        ownership[JSON.stringify([target.sheet.id, target.row.id, field])] = owner;
-      }
-    }
-  }
-  const changes = workbookCellEffects(input.workbook, workbook, keyField, literalKey);
-  if (settled.candidates.length !== 0 || canonicalJsonStringify(changes) !== canonicalJsonStringify(settled.changes)) {
-    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  }
-  return { workbook, ownership };
-}
 
 const SnapshotRowSchema = z.strictObject({ id: z.string(), workbook_id: z.string(), payload_json: z.string() });
 function selectionFromRow(value: unknown) {
@@ -242,6 +55,85 @@ function storage<T>(work: () => T): T {
     if (cause instanceof WorkbookLibraryError) throw cause;
     throw new WorkbookLibraryError('WORKBOOK_STORAGE_FAILED', { cause });
   }
+}
+
+function readWorkbookType(database: DatabaseSync, id: string) {
+  const row = database.prepare('SELECT payload_json FROM workbook_types WHERE id=?').get(id);
+  return row === undefined ? undefined : stored(() => WorkbookTypeSchema.parse(JSON.parse(PayloadRow.parse(row).payload_json)));
+}
+
+const PayloadRow = z.strictObject({ payload_json: z.string() });
+const QueueRow = z.object({ sequence: z.number(), operation_id: z.string(), digest: z.string(), request_json: z.string(), receipt_json: z.string().nullable() });
+
+function readLibraryState<T extends WorkbookLibraryState>(database: DatabaseSync, id: string, schema: z.ZodType<T>, pinTags = true): T {
+  const row = PayloadRow.parse(database.prepare('SELECT payload_json FROM workbook_library_state WHERE id=?').get(id));
+  let value: unknown = JSON.parse(row.payload_json);
+  if (!pinTags) {
+    if (typeof value !== 'object' || value === null || 'pinned' in value || 'tags' in value)
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    value = { ...value, pinned: false, tags: [] };
+  }
+  const state = schema.parse(value);
+  if (state.libraryId !== id) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return state;
+}
+
+function readLibraryActionRecord(database: DatabaseSync, id: string, operationId: string,
+  format: 'current' | 'predecessor' | 'before-pin-tags' = 'current'): WorkbookLibraryActionRecord | undefined {
+  const raw = database.prepare('SELECT id,workbook_id,operation_id,digest,payload_json FROM workbook_library_actions WHERE workbook_id=? AND operation_id=?').get(id, operationId);
+  if (raw === undefined) return undefined;
+  return stored(() => {
+    const row = z.strictObject({ id: z.string(), workbook_id: z.string(), operation_id: z.string(), digest: z.string(), payload_json: z.string() }).parse(raw);
+    const value = z.looseObject({ result: z.looseObject({}) }).parse(JSON.parse(row.payload_json));
+    const schema = format === 'current' ? WorkbookLibraryActionRecordSchema : PredecessorWorkbookActionRecordSchema;
+    if (format === 'before-pin-tags' && ('pinned' in value.result || 'tags' in value.result))
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    const record = schema.parse(format === 'before-pin-tags' ? { ...value, result: { ...value.result, pinned: false, tags: [] } } : value);
+    if (record.libraryId !== row.workbook_id || record.action.operationId !== row.operation_id
+      || row.id !== JSON.stringify([record.libraryId, record.action.operationId])
+      || sha256Hex(canonicalJsonStringify(record.action)) !== row.digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    return record;
+  });
+}
+
+function workbookInUse(database: DatabaseSync, id: string, at: string) {
+  return database.prepare(`SELECT 1 FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference
+      WHERE runs.state<>'terminal' AND json_extract(reference.value,'$.value.snapshot.libraryId')=?
+    UNION ALL
+    SELECT 1 FROM run_requests,json_each(run_requests.payload_json,'$.planned') planned,json_each(planned.value,'$.workbookReferences') reference
+      WHERE json_type(run_requests.payload_json,'$.consumedBy') IS NULL AND json_extract(run_requests.payload_json,'$.expiresAt')>?
+        AND json_extract(reference.value,'$.value.snapshot.libraryId')=?
+    UNION ALL SELECT 1 FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NULL LIMIT 1`).get(id, at, id, id) !== undefined;
+}
+
+function currentWriteContext(database: DatabaseSync, id: string) {
+  const row = z.strictObject({ ownership_json: z.string(), sync_context_json: z.string(), payload_json: z.string() })
+    .parse(database.prepare('SELECT ownership_json,sync_context_json,payload_json FROM workbook_library WHERE id=?').get(id));
+  return { ownership: WorkbookOwnershipSchema.parse(JSON.parse(row.ownership_json)),
+    context: WorkbookReplayContextSchema.parse(JSON.parse(row.sync_context_json)),
+    payloadDigest: WorkbookReferenceSchema.parse(JSON.parse(row.payload_json)).workbookDigest };
+}
+
+function writeCurrentWorkbook(database: DatabaseSync, input: Readonly<{
+  before: SavedWorkbook; at: string; workbook: EditableWorkbookWire; ownership: z.infer<typeof WorkbookOwnershipSchema>;
+  context: WorkbookReplayContext; metadata: z.infer<typeof WorkbookMetadataSchema>; previousType: string;
+}>) {
+  const { before, at, workbook, ownership, context, metadata, previousType } = input, id = before.libraryId;
+  let changes = 0;
+  if (previousType !== metadata.typeId) {
+    const old = readWorkbookType(database, previousType);
+    if (old?.defaultWorkbookId === id) {
+      database.prepare('UPDATE workbook_types SET payload_json=? WHERE id=?')
+        .run(canonicalJsonStringify({ ...old, defaultWorkbookId: null }), old.id);
+      changes++;
+    }
+  }
+  const updated = SavedWorkbookSchema.parse({ ...before, version: before.version + 1, savedAt: at, workbook: decodeEditableWorkbook(workbook) });
+  const write = database.prepare('UPDATE workbook_library SET version=?,saved_at=?,payload_json=?,metadata_json=?,ownership_json=?,sync_context_json=? WHERE id=? AND version=?')
+    .run(updated.version, at, savedPayloadJson(database, updated), canonicalJsonStringify(metadata),
+      canonicalJsonStringify(ownership), canonicalJsonStringify(context), id, before.version);
+  if (write.changes !== 1) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return changes + 1;
 }
 
 /** Today's workbook operation queue. A null receipt_json is queued. */
@@ -301,33 +193,20 @@ type WorkbookLibraryRepositoryDeps = Readonly<{
   changeKey?(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> | undefined;
   /** Stored JSON characters each decode cache keeps across change keys; 32 MiB by default. */
   decodedCacheCharacters?: number;
-  /** Reads a store from before schema 30, whose states carry no pin or tags yet. */
-  beforePinTags?: boolean;
-  /** Reads a store from before schema 38, whose rows embed their workbooks. */
-  embeddedWorkbooks?: boolean;
 }>;
 
 export function createWorkbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): WorkbookLibraryRepository {
   return workbookLibraryRepository(deps);
 }
 
-function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspectedSaved?: SavedWorkbookReader): WorkbookLibraryRepository {
+function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): WorkbookLibraryRepository {
   const { database } = deps;
-  const payload: PayloadReader = deps.embeddedWorkbooks === true ? embeddedPayload : json => withWorkbook(database, json);
-  const readSaved: SavedWorkbookReader = inspectedSaved ?? (json => decodeSavedWorkbook(payload(json)));
-  const withPinTags = (state: unknown) => {
-    if (deps.beforePinTags !== true) return state;
-    // A predecessor state is strict: a pin or tags already present is not schema-29 data.
-    if (typeof state !== 'object' || state === null || 'pinned' in state || 'tags' in state) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return { ...state, pinned: false, tags: [] };
-  };
+  const readSaved: SavedWorkbookReader = json => decodeSavedWorkbook(withWorkbook(database, json));
   const decodedCacheCharacters = deps.decodedCacheCharacters ?? workbookCacheCharacters;
   const decodedRecords = storedSizeCache<{ row: ReturnType<typeof parseWorkbookRow>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
-  const decodedSnapshots = storedSizeCache<{ row: z.infer<typeof SnapshotRowSchema>; snapshot: z.infer<typeof WorkbookLibrarySnapshotSchema>; characters: number }>(decodedCacheCharacters);
   let cache: {
     key: string;
     records: Map<string, SavedWorkbook>;
-    snapshots: Map<string, z.infer<typeof WorkbookLibrarySnapshotSchema>>;
     list?: readonly SavedWorkbook[];
     catalog?: readonly z.infer<typeof WorkbookLibraryEntrySchema>[];
   } | undefined;
@@ -335,7 +214,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     const change = deps.changeKey?.();
     if (change === undefined) return undefined;
     const key = `${change.authorityGeneration}:${change.dataVersion}:${change.totalChanges}`;
-    if (cache?.key !== key) cache = { key, records: new Map(), snapshots: new Map() };
+    if (cache?.key !== key) cache = { key, records: new Map() };
     return cache;
   };
   const cachedFromRow = (value: unknown) => stored(() => {
@@ -382,12 +261,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     return record;
   };
   const metadata = (id: string) => stored(() => WorkbookMetadataSchema.parse(JSON.parse(z.object({ metadata_json: z.string() }).parse(database.prepare('SELECT metadata_json FROM workbook_library WHERE id=?').get(id)).metadata_json)));
-  const libraryState = (id: string): WorkbookLibraryState => stored(() => {
-    const row = z.strictObject({ payload_json: z.string() }).parse(database.prepare('SELECT payload_json FROM workbook_library_state WHERE id=?').get(id));
-    const state = WorkbookLibraryStateSchema.parse(withPinTags(JSON.parse(row.payload_json)));
-    if (state.libraryId !== id) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return state;
-  });
+  const libraryState = (id: string) => stored(() => readLibraryState(database, id, WorkbookLibraryStateSchema));
   const listCurrent = () => {
     const cached = readCache();
     if (cached?.list !== undefined) return cached.list;
@@ -404,45 +278,10 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     const value = WorkbookLibraryStateSchema.parse(state);
     if (database.prepare('UPDATE workbook_library_state SET payload_json=? WHERE id=?').run(canonicalJsonStringify(value), value.libraryId).changes !== 1) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
   };
-  const librarySnapshot = (id: string, snapshotId: string, cacheSnapshot = true) => stored(() => {
-    const entry = cacheSnapshot ? readCache() : undefined, cached = entry?.snapshots.get(snapshotId);
-    if (cached !== undefined) {
-      if (cached.libraryId !== id) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      return cached;
-    }
-    const row = SnapshotRowSchema.parse(database.prepare('SELECT id,workbook_id,payload_json FROM workbook_library_snapshots WHERE id=?').get(snapshotId));
-    const previous = entry === undefined ? undefined : decodedSnapshots.get(id);
-    const snapshot = previous !== undefined && row.id === previous.row.id && row.workbook_id === previous.row.workbook_id && row.payload_json === previous.row.payload_json
-      ? previous.snapshot : WorkbookLibrarySnapshotSchema.parse(payload(row.payload_json));
-    if (row.id !== snapshot.id || row.workbook_id !== id || snapshot.libraryId !== id) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    if (entry === undefined) return snapshot;
-    const frozen = deepFreeze(snapshot);
-    entry.snapshots.set(snapshotId, frozen);
-    decodedSnapshots.set(id, { row, snapshot: frozen, characters: storedCharacters(database, row.payload_json) });
-    return frozen;
-  });
-  const putLibrarySnapshot = (id: string, versionId: string, workbook: z.infer<typeof WorkbookLibrarySnapshotSchema>["workbook"]) => {
-    const snapshotId = JSON.stringify([id, versionId]);
-    const snapshot = WorkbookLibrarySnapshotSchema.parse({ id: snapshotId, libraryId: id, workbook });
-    database.prepare('INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json) VALUES(?,?,?)').run(snapshotId, id, payloadJson(database, snapshot));
-    return snapshotId;
-  };
-  const libraryVersion = (id: string, versionId?: string) => {
-    const state = libraryState(id);
-    if (state.removed) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
-    const version = state.versions.find(version => version.id === (versionId ?? state.selectedVersionId));
-    if (version === undefined) throw new WorkbookLibraryError('WORKBOOK_REVISION_UNAVAILABLE');
-    return { libraryId: id, version, workbook: librarySnapshot(id, version.snapshotId).workbook };
-  };
-  const type = (id: string) => {
-    const row = database.prepare('SELECT payload_json FROM workbook_types WHERE id=?').get(id);
-    return row === undefined ? undefined : stored(() => WorkbookTypeSchema.parse(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json)));
-  };
   const receipt = (value: unknown) => stored(() => WorkbookOperationReceiptSchema.parse(JSON.parse(z.string().parse(value))));
   const phaseOf = (row: { receipt_json: string | null }): WorkbookOperationPhase => row.receipt_json === null ? 'queued' : receipt(row.receipt_json).state;
-  const queueRow = z.object({ sequence: z.number(), operation_id: z.string(), digest: z.string(), request_json: z.string(), receipt_json: z.string().nullable() });
   const operationRecord = (id: string, value: unknown) => stored(() => {
-    const row = queueRow.parse(value), operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
+    const row = QueueRow.parse(value), operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
     const settled = receipt(row.receipt_json);
     if (operation.operationId !== row.operation_id || sha256Hex(canonicalJsonStringify(operation)) !== row.digest
       || settled.libraryId !== id || settled.operationId !== operation.operationId || settled.sequence !== row.sequence
@@ -454,9 +293,11 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
   const enqueueWork = (id: string, value: unknown) => {
     required(id);
     const operation = WorkbookOperationSchema.parse(value), json = canonicalJsonStringify(JSON.parse(JSON.stringify(operation))), digest = sha256Hex(json);
+    if (operation.change.kind === 'version' || operation.source.kind === 'run-reference' && !WorkbookReferenceWriteAuthoritySchema.safeParse(operation.source.authority).success)
+      throw new WorkbookLibraryError('WORKBOOK_INVALID');
     const existing = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND operation_id=?').get(id, operation.operationId);
     if (existing !== undefined) {
-      const row = queueRow.parse(existing);
+      const row = QueueRow.parse(existing);
       const cell = transitionWorkbookOperation(phaseOf(row), row.digest === digest ? 'enqueue-same' : 'enqueue-other');
       if (cell === 'operation-conflict') throw new WorkbookLibraryError('WORKBOOK_OPERATION_CONFLICT');
       if (cell === 'replay' || cell === 'replay-with-receipt') return { result: row.sequence, changes: 0 };
@@ -465,7 +306,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     if (operation.change.kind === 'patch' && operation.change.resolves !== undefined) {
       const binding = operation.change.resolves;
       const raw = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND operation_id=?').get(id, binding.operationId);
-      const phase = raw === undefined ? 'absent' : phaseOf(queueRow.parse(raw));
+      const phase = raw === undefined ? 'absent' : phaseOf(QueueRow.parse(raw));
       const cell = transitionWorkbookOperation(phase, 'bind-resolution');
       if (cell === 'operation-conflict') throw new WorkbookLibraryError('WORKBOOK_OPERATION_CONFLICT');
       if (cell !== 'admitted') throw new Error(`workbook-operation-bind-${cell}`);
@@ -487,7 +328,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
   const enqueue = (id: string, value: unknown) => storage(() => deps.mutate(() => enqueueWork(id, value)));
   const drainWork = (id: string) => {
     let changes = 0;
-    const queued = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NULL ORDER BY sequence LIMIT 1').all(id).map(row => queueRow.parse(row));
+    const queued = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NULL ORDER BY sequence LIMIT 1').all(id).map(row => QueueRow.parse(row));
     if (queued.length === 0) {
       const sample = database.prepare('SELECT receipt_json FROM workbook_operations WHERE workbook_id=? LIMIT 1').get(id);
       const phase = sample === undefined ? 'absent' : phaseOf(z.object({ receipt_json: z.string().nullable() }).parse(sample));
@@ -500,53 +341,23 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
       const operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
       if (sha256Hex(canonicalJsonStringify(JSON.parse(JSON.stringify(operation)))) !== row.digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
       const before = required(id), meta = metadata(id);
-      const owners = WorkbookOwnershipSchema.parse(JSON.parse(z.object({ ownership_json: z.string() }).parse(database.prepare('SELECT ownership_json FROM workbook_library WHERE id=?').get(id)).ownership_json));
-      const context = operation.change.kind === 'sync' ? reconstructVersion(id, before.version, before) : undefined;
-      if (context !== undefined && (canonicalJsonStringify(encodeSavedWorkbook(context.record)) !== canonicalJsonStringify(encodeSavedWorkbook(before))
-        || canonicalJsonStringify(context.ownership) !== canonicalJsonStringify(owners)
-        || context.typeId !== meta.typeId)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      const applied = applyMasterChange({ workbook: encodeSavedWorkbook(before).workbook, ownership: owners, version: before.version,
-        type: operation.source.kind === 'run-reference' ? undefined : type(meta.typeId), operation, libraryId: id, sequence: row.sequence,
-        ...(context === undefined ? {} : { context: context.context }) });
+      const { ownership, context, payloadDigest } = currentWriteContext(database, id);
+      const applied = applyMasterChange({ workbook: encodeSavedWorkbook(before).workbook, ownership, version: before.version,
+        type: operation.source.kind === 'run-reference' ? undefined : readWorkbookType(database, meta.typeId),
+        operation, libraryId: id, sequence: row.sequence, context });
       let result = applied.receipt;
-      if (Date.parse(operation.at) < Date.parse(before.savedAt)) result = { ...result, state: 'refused', reason: 'invalid', version: before.version, changes: [] };
+      const nextMeta = operation.change.kind === 'metadata' ? operation.change.metadata : meta;
+      if (Date.parse(operation.at) < Date.parse(before.savedAt) || operation.change.kind === 'metadata' && !readWorkbookType(database, nextMeta.typeId))
+        result = { ...result, state: 'refused', reason: 'invalid', version: before.version, changes: [] };
       if (result.state === 'applied') {
-        if (operation.change.kind === 'version') {
-          if (database.prepare('SELECT 1 FROM workbook_library_history WHERE workbook_id=? AND name=?').get(id, operation.change.name))
-            result = { ...result, state: 'refused', reason: 'invalid' };
-          else {
-            database.prepare('INSERT INTO workbook_library_history(workbook_id,name,provenance,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?,?,?)').run(id, operation.change.name, 'operator', before.version, before.createdAt, before.savedAt, savedPayloadJson(database, before)); changes++;
-          }
-        } else {
-          let nextMeta = meta;
-          if (operation.change.kind === 'metadata') {
-            nextMeta = operation.change.metadata;
-            if (!type(nextMeta.typeId)) result = { ...result, state: 'refused', reason: 'invalid' };
-          }
-          if (result.state === 'applied') {
-            if (nextMeta.typeId !== meta.typeId) {
-              const previousType = type(meta.typeId);
-              if (previousType?.defaultWorkbookId === id) {
-                database.prepare('UPDATE workbook_types SET payload_json=? WHERE id=?').run(canonicalJsonStringify({ ...previousType, defaultWorkbookId: null }), previousType.id); changes++;
-              }
-            }
-            const updated = SavedWorkbookSchema.parse({ ...before, version: before.version + 1, savedAt: operation.at,
-              workbook: decodeEditableWorkbook(applied.workbook) });
-            result = { ...result, version: updated.version };
-            database.prepare('UPDATE workbook_library SET version=?,saved_at=?,payload_json=?,metadata_json=?,ownership_json=? WHERE id=?').run(updated.version, updated.savedAt, savedPayloadJson(database, updated), canonicalJsonStringify(nextMeta), canonicalJsonStringify(applied.ownership), id); changes++;
-            const state = libraryState(id);
-            if (state.removed) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
-            const versionId = `revision:${updated.version}`;
-            const snapshotId = operation.change.kind === 'metadata' ? undefined : putLibrarySnapshot(id, versionId, encodeSavedWorkbook(updated).workbook);
-            if (snapshotId !== undefined) changes++;
-            putLibraryState({ ...state, revision: state.revision + 1,
-              ...(snapshotId === undefined ? {} : { selectedVersionId: versionId,
-                versions: [...state.versions, { id: versionId, snapshotId,
-                  name: availableVersionName(operation.source.kind === 'sync' ? 'Synced from SharePoint' : `Saved revision ${updated.version}`, versionNames(state.versions)),
-                  version: updated.version, savedAt: updated.savedAt, source: operation.source.kind === 'sync' ? 'sharepoint' : operation.source.kind === 'run' || operation.source.kind === 'run-reference' ? 'workflow' : 'operator' }] }) });
-            changes++;
-          }
-        }
+        const state = libraryState(id);
+        if (state.removed || operation.change.kind === 'version') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+        changes += writeCurrentWorkbook(database, { before, at: operation.at, workbook: applied.workbook, ownership: applied.ownership,
+          context, metadata: nextMeta, previousType: meta.typeId });
+        changes += Number(database.prepare(`DELETE FROM workbook_payloads WHERE digest=? AND ${WORKBOOK_NO_VERSIONS_MIGRATION.unreferencedPayload}`).run(payloadDigest).changes);
+        putLibraryState({ ...state, revision: state.revision + 1 });
+        result = { ...result, version: before.version + 1 };
+        changes++;
       }
       const settled = database.prepare('UPDATE workbook_operations SET receipt_json=? WHERE sequence=? AND receipt_json IS NULL').run(canonicalJsonStringify(WorkbookOperationReceiptSchema.parse(result)), row.sequence);
       if (settled.changes !== 1) throw new Error('workbook-operation-settle-raced');
@@ -560,269 +371,6 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
   const operation = (id: string, value: unknown) => {
     const sequence = enqueue(id, value); drain(id);
     return storage(() => deps.read(() => receipt(z.object({ receipt_json: z.string() }).parse(database.prepare('SELECT receipt_json FROM workbook_operations WHERE sequence=?').get(sequence)).receipt_json)));
-  };
-  const revisionBaseline = (id: string, version: number, live: SavedWorkbook) => {
-    const creationRow = database.prepare('SELECT payload_json FROM workbook_creations WHERE id=?').get(id);
-    const creation = decodeSavedWorkbook(payload(z.object({ payload_json: z.string() }).parse(creationRow).payload_json));
-    if (creation.libraryId !== id || creation.version !== 1 || creation.createdAt !== live.createdAt) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    const migration = database.prepare("SELECT * FROM workbook_library_history WHERE workbook_id=? AND provenance='migration' AND version<=? ORDER BY version DESC LIMIT 1").get(id, version);
-    const baseline = migration === undefined ? creation : fromRow(readSaved, { ...migration, id });
-    if (baseline.createdAt !== live.createdAt) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return baseline;
-  };
-  const readSettlement = (id: string, raw: unknown): SettledWorkbookOperation | undefined => {
-    const row = queueRow.parse(raw), operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
-    if (operation.operationId !== row.operation_id || sha256Hex(canonicalJsonStringify(JSON.parse(JSON.stringify(operation)))) !== row.digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    if (row.receipt_json === null) return undefined;
-    const settled = receipt(row.receipt_json);
-    if (settled.libraryId !== id || settled.operationId !== operation.operationId || settled.sequence !== row.sequence
-      || settled.at !== operation.at || canonicalJsonStringify(settled.source) !== canonicalJsonStringify(operation.source)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return { operation, settled };
-  };
-  function* settledOperations(id: string, after = 0, through: number | null = null) {
-    // Sorting the journal sequence can retain only row IDs, even when SQLite uses a temporary sort.
-    const coordinates = database.prepare('SELECT sequence FROM workbook_operations WHERE workbook_id=? AND sequence>? AND (? IS NULL OR sequence<=?) ORDER BY sequence');
-    const operationRow = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND sequence=?');
-    for (const { sequence } of coordinates.iterate(id, after, through, through)) {
-      const entry = readSettlement(id, operationRow.get(id, z.number().parse(sequence)));
-      if (entry === undefined) break;
-      yield entry;
-    }
-  }
-  const reconstructVersion = (id: string, version: number, live: SavedWorkbook) => {
-    let record = encodeSavedWorkbook(revisionBaseline(id, version, live)), ownership = WorkbookOwnershipSchema.parse({}), typeId = 'general';
-    const context: WorkbookReplayContext = { witnesses: [], captured: false };
-    if (record.version === version && version !== live.version) return { record: decodeSavedWorkbook(record), ownership, typeId, context };
-    for (const { operation, settled } of settledOperations(id)) {
-      if (settled.state !== 'applied') {
-        if (settled.version !== record.version) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        continue;
-      }
-      const workbookType = operation.source.kind === 'run-reference' ? undefined : type(typeId);
-      if ((operation.source.kind !== 'run-reference' && !workbookType) || Date.parse(operation.at) < Date.parse(record.savedAt)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      const applied = applyMasterChange({ workbook: record.workbook, ownership, version: record.version, type: workbookType,
-        operation, libraryId: id, sequence: settled.sequence, context });
-      const advances = operation.change.kind !== 'version';
-      const expected = { ...applied.receipt, version: record.version + (advances ? 1 : 0) };
-      if (applied.receipt.state !== 'applied' || canonicalJsonStringify(expected) !== canonicalJsonStringify(settled)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      if (operation.change.kind === 'metadata') {
-        typeId = operation.change.metadata.typeId;
-        if (!type(typeId)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
-      if (advances) record = { ...record, version: expected.version, savedAt: operation.at, workbook: applied.workbook };
-      ownership = applied.ownership;
-      if (record.version === version && version !== live.version) return { record: decodeSavedWorkbook(record), ownership, typeId, context };
-    }
-    if (record.version === version) return { record: decodeSavedWorkbook(record), ownership, typeId, context };
-    throw new WorkbookLibraryError('WORKBOOK_REVISION_UNAVAILABLE');
-  };
-  const retainedRevisionWorkbook = (id: string, version: number, savedAt: string, createdAt: string) => {
-    const snapshotId = JSON.stringify([id, `revision:${version}`]);
-    if (database.prepare('SELECT 1 FROM workbook_library_snapshots WHERE id=?').get(snapshotId) !== undefined) {
-      return librarySnapshot(id, snapshotId, false).workbook;
-    }
-    const migration = libraryState(id).versions.find(entry => entry.id === 'current' && entry.version === version);
-    if (migration !== undefined) {
-      if (migration.snapshotId !== JSON.stringify([id, 'current']) || migration.source !== 'retained' || migration.savedAt !== savedAt) {
-        throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
-      return librarySnapshot(id, migration.snapshotId, false).workbook;
-    }
-    const named = database.prepare('SELECT * FROM workbook_library_history WHERE workbook_id=? AND version=? ORDER BY name LIMIT 1').get(id, version);
-    if (named === undefined) return undefined;
-    const proof = fromRow(readSaved, { ...named, id });
-    if (proof.createdAt !== createdAt || proof.savedAt !== savedAt) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return encodeSavedWorkbook(proof).workbook;
-  };
-  type RevisionStep = SettledWorkbookOperation & { typeId: string };
-  type ContentPosition = { kind: 'save' | 'sync' | 'patch' | 'add'; sequence: number; version: number; at: string };
-  const settlementAt = (id: string, position: ContentPosition) => {
-    const row = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND sequence=?').get(id, position.sequence);
-    const entry = readSettlement(id, row);
-    if (entry === undefined || entry.operation.change.kind !== position.kind || entry.settled.state !== 'applied'
-      || entry.settled.version !== position.version || entry.settled.at !== position.at) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return entry;
-  };
-  const independentPredecessor = (baseline: SavedWorkbook, position: ContentPosition | undefined) => {
-    if (position === undefined) return encodeSavedWorkbook(baseline).workbook;
-    const id = baseline.libraryId;
-    const retained = retainedRevisionWorkbook(id, position.version, position.at, baseline.createdAt);
-    if (retained !== undefined || position.kind !== 'save') return retained;
-    const { operation: { change } } = settlementAt(id, position);
-    if (change.kind !== 'save') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    return change.workbook;
-  };
-  const keyedAuthority = ({ operation, typeId }: RevisionStep) => operation.source.kind === 'run-reference'
-    ? { keyFieldId: operation.source.authority.keyFieldId, fields: operation.source.authority.writableFields }
-    : type(typeId);
-  const readKeyedStep = (workbook: EditableWorkbookWire, createdAt: string, step: RevisionStep, change: KeyedWorkbookChange) => {
-    const { settled } = step;
-    const replayed = replayKeyedSettlement(workbook, settled.version - 1, change, settled, keyedAuthority(step));
-    const retained = retainedRevisionWorkbook(settled.libraryId, settled.version, settled.at, createdAt);
-    if (retained !== undefined && canonicalJsonStringify(retained) !== canonicalJsonStringify(replayed)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    return retained ?? replayed;
-  };
-  const replayJournalSync = (baseline: SavedWorkbook, through: ContentPosition) => {
-    const id = baseline.libraryId;
-    const migrationId = JSON.stringify([id, 'current']);
-    const migration = libraryState(id).versions.find(entry => entry.id === 'current');
-    if (database.prepare('SELECT 1 FROM workbook_library_snapshots WHERE id=? AND workbook_id=?').get(migrationId, id) === undefined
-      || (migration !== undefined && through.version > migration.version)) {
-      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    let workbook = encodeSavedWorkbook(baseline).workbook, ownership: WorkbookOwnership = {}, typeId = 'general';
-    for (const { operation, settled } of settledOperations(id, 0, through.sequence)) {
-      const { change } = operation;
-      if (settled.state !== 'applied' || change.kind === 'version') continue;
-      if (change.kind === 'metadata') {
-        typeId = change.metadata.typeId;
-        continue;
-      }
-      const version = settled.version - 1;
-      if (operation.source.kind === 'run-reference') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      if (change.kind === 'patch' || change.kind === 'add') {
-        workbook = readKeyedStep(workbook, baseline.createdAt, { operation, settled, typeId }, change);
-        for (const effect of settled.changes) {
-          const address = JSON.stringify([effect.sheetId, effect.rowId, effect.fieldId]);
-          const owner = ownership[address];
-          if (owner?.owner === 'operator' || (owner?.owner === 'relay'
-            ? canonicalJsonStringify(owner.value) !== canonicalJsonStringify(effect.oldValue) : effect.oldValue !== null && effect.oldValue !== '')) {
-            throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-          }
-          ownership[address] = { owner: 'relay', value: effect.newValue };
-        }
-        continue;
-      }
-      const input = { workbook, ownership, version, type: type(typeId), operation, libraryId: id, sequence: settled.sequence };
-      const applied = applyMasterChange(input);
-      if (change.kind === 'sync' && (applied.receipt.state !== 'applied'
-        || canonicalJsonStringify({ ...applied.receipt, version: settled.version }) !== canonicalJsonStringify(settled))) {
-        ({ workbook, ownership } = replayLiteralKeySync(input, settled));
-      } else {
-        if (applied.receipt.state !== 'applied') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        ({ workbook, ownership } = applied);
-      }
-      const retained = retainedRevisionWorkbook(id, settled.version, settled.at, baseline.createdAt);
-      if (retained !== undefined && canonicalJsonStringify(retained) !== canonicalJsonStringify(workbook)) {
-        throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
-    }
-    return workbook;
-  };
-  const revisionValue = (id: string, version: number): SavedWorkbook => {
-    const live = required(id);
-    if (version === live.version) return live;
-    if (version > live.version) throw new WorkbookLibraryError('WORKBOOK_REVISION_UNAVAILABLE');
-    const baseline = revisionBaseline(id, version, live);
-    if (version === baseline.version) return baseline;
-    let priorVersion = baseline.version, savedAt = baseline.savedAt, typeId = 'general', targetSequence = 0;
-    let previousContent: ContentPosition | undefined;
-    let anchor: { position: ContentPosition; previous: ContentPosition | undefined; typeId: string } | undefined;
-    for (const { operation, settled } of settledOperations(id)) {
-      const { change } = operation;
-      const advances = settled.state === 'applied' && change.kind !== 'version';
-      if (settled.version !== priorVersion + Number(advances) || settled.key !== ('key' in change ? change.key : undefined)
-        || (settled.state === 'applied' && (Date.parse(settled.at) < Date.parse(savedAt)
-          || ('expectedVersion' in change && change.expectedVersion !== undefined && change.expectedVersion !== priorVersion)))) {
-        throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
-      if ((!('key' in change) && settled.candidates.length !== 0)
-        || ((change.kind === 'version' || change.kind === 'metadata') && settled.changes.length !== 0)) {
-        throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
-      if (!advances) continue;
-      if (change.kind === 'metadata') {
-        typeId = change.metadata.typeId;
-        if (!type(typeId)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      } else {
-        const position = { kind: change.kind, sequence: settled.sequence, version: settled.version, at: settled.at };
-        if (change.kind === 'save' || change.kind === 'sync') anchor = { position, previous: previousContent, typeId };
-        previousContent = position;
-      }
-      priorVersion = settled.version;
-      savedAt = settled.at;
-      targetSequence = settled.sequence;
-      if (priorVersion === version) break;
-    }
-    if (priorVersion !== version) throw new WorkbookLibraryError('WORKBOOK_REVISION_UNAVAILABLE');
-
-    let workbook: EditableWorkbookWire;
-    typeId = anchor?.typeId ?? 'general';
-    if (anchor === undefined) {
-      workbook = encodeSavedWorkbook(baseline).workbook;
-    } else {
-      const { operation: { change }, settled } = settlementAt(id, anchor.position);
-      const retained = retainedRevisionWorkbook(id, settled.version, settled.at, baseline.createdAt);
-      if (change.kind === 'save') {
-        if (retained !== undefined && canonicalJsonStringify(retained) !== canonicalJsonStringify(change.workbook)) {
-          throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        }
-        workbook = change.workbook;
-      } else if (change.kind === 'sync') {
-        workbook = retained ?? replayJournalSync(baseline, anchor.position);
-      } else throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      if (change.kind === 'save' || retained !== undefined) {
-        verifySnapshotEffects(workbook, settled, type(typeId)?.keyFieldId ?? null, independentPredecessor(baseline, anchor.previous));
-      }
-    }
-    for (const { operation, settled } of settledOperations(id, anchor?.position.sequence ?? 0, targetSequence)) {
-      if (settled.state !== 'applied') continue;
-      const { change } = operation;
-      if (change.kind === 'metadata') typeId = change.metadata.typeId;
-      else if (change.kind === 'patch' || change.kind === 'add') {
-        workbook = readKeyedStep(workbook, baseline.createdAt, { operation, settled, typeId }, change);
-      }
-    }
-    return decodeSavedWorkbook({ ...baseline, version, savedAt, workbook });
-  };
-  const revision = (id: string, version: number) => storage(() => deps.read(() => stored(() => revisionValue(id, version))));
-  const libraryActionRecord = (id: string, operationId: string): WorkbookLibraryActionRecord | undefined => {
-    const raw = database.prepare('SELECT id,workbook_id,operation_id,digest,payload_json FROM workbook_library_actions WHERE workbook_id=? AND operation_id=?').get(id, operationId);
-    if (raw === undefined) return undefined;
-    return stored(() => {
-      const row = z.strictObject({ id: z.string(), workbook_id: z.string(), operation_id: z.string(), digest: z.string(), payload_json: z.string() }).parse(raw);
-      const parsed = z.looseObject({ result: z.looseObject({}) }).parse(JSON.parse(row.payload_json));
-      const record = WorkbookLibraryActionRecordSchema.parse({ ...parsed, result: withPinTags(parsed.result) });
-      if (record.libraryId !== row.workbook_id || record.action.operationId !== row.operation_id
-        || row.id !== JSON.stringify([record.libraryId, record.action.operationId])
-        || sha256Hex(canonicalJsonStringify(record.action)) !== row.digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      return record;
-    });
-  };
-  const holds = (at: string, id: string | null = null) => {
-    const rows = database.prepare(`WITH references_in_use AS (
-      SELECT json_extract(reference.value,'$.value.snapshot') AS snapshot
-      FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference WHERE runs.state<>'terminal'
-      UNION ALL
-      SELECT json_extract(reference.value,'$.value.snapshot')
-      FROM run_requests,json_each(run_requests.payload_json,'$.planned') planned,json_each(planned.value,'$.workbookReferences') reference
-      WHERE json_type(run_requests.payload_json,'$.consumedBy') IS NULL AND json_extract(run_requests.payload_json,'$.expiresAt')>?
-    ), workbook_holds AS (
-      SELECT json_extract(snapshot,'$.libraryId') AS library_id,json_extract(snapshot,'$.versionId') AS version_id,
-        CASE WHEN json_type(snapshot,'$.versionId') IS NULL THEN json_extract(snapshot,'$.version') END AS revision,0 AS whole_workbook
-      FROM references_in_use
-      UNION
-      SELECT workbook_id,NULL,NULL,1 FROM workbook_operations WHERE receipt_json IS NULL
-    )
-    SELECT * FROM workbook_holds WHERE library_id IS NOT NULL AND (? IS NULL OR library_id=?)`).all(at, id, id);
-    return WorkbookHoldRowsSchema.parse(rows);
-  };
-  const holdsVersion = (hold: z.infer<typeof WorkbookHoldRowsSchema>[number], version: WorkbookLibraryState["versions"][number]) =>
-    hold.whole_workbook === 1 || hold.version_id === version.id || hold.revision === version.version;
-  const inUse = (id: string, at: string, version?: WorkbookLibraryState["versions"][number]) =>
-    holds(at, id).some(hold => version === undefined || holdsVersion(hold, version));
-  const withVersionHolds = (catalog: readonly z.infer<typeof WorkbookLibraryEntrySchema>[], at: string | undefined) => {
-    if (at === undefined || catalog.every(entry => entry.state.versions.length === 1)) return catalog;
-    const byLibrary = Map.groupBy(holds(at), hold => hold.library_id);
-    return catalog.map(entry => {
-      const relevant = byLibrary.get(entry.libraryId);
-      if (relevant === undefined) return entry;
-      const heldVersionIds = entry.state.versions.filter(version => version.id !== entry.state.selectedVersionId
-        && relevant.some(hold => holdsVersion(hold, version))).map(version => version.id);
-      return heldVersionIds.length === 0 ? entry : { ...entry, heldVersionIds };
-    });
   };
   const repository: WorkbookLibraryRepository = {
     lastUsed: workflowId => storage(() => deps.read(() => lastUsed(workflowId))),
@@ -841,26 +389,24 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
         .run(record.workflowId, record.revision, record.acceptedCommandId, record.usedAt, canonicalJsonStringify(record));
       return { result: record, changes: 1 };
     })),
-    catalog: at => storage(() => deps.read(() => {
+    catalog: () => storage(() => deps.read(() => {
       const cached = readCache();
-      if (cached?.catalog !== undefined) return withVersionHolds(cached.catalog, at);
+      if (cached?.catalog !== undefined) return cached.catalog;
       const catalog = database.prepare('SELECT * FROM workbook_library ORDER BY saved_at DESC,id').all().flatMap(raw => {
         const current = cachedFromRow(raw), state = libraryState(current.libraryId);
         if (state.removed) return [];
-        const selected = state.versions.find(version => version.id === state.selectedVersionId);
-        if (selected === undefined) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-        const record = librarySnapshot(current.libraryId, selected.snapshotId), meta = metadata(current.libraryId), workbookType = type(meta.typeId);
+        const meta = metadata(current.libraryId), workbookType = readWorkbookType(database, meta.typeId);
         if (workbookType === undefined) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
         const last = meta.sharePoint === null ? undefined : lastSync(current.libraryId);
         const sync = meta.sharePoint === null ? {} : { sync: last === undefined || last.url !== meta.sharePoint.url ? { state: 'idle' }
           : { state: 'idle', lastFinishedAt: last.finishedAt, lastResult: last.result, ...(last.result === 'failed' ? { lastFailureCode: last.code } : {}) } };
-        return [WorkbookLibraryEntrySchema.parse({ libraryId: current.libraryId, version: current.version, name: current.workbook.name, updatedAt: selected.savedAt,
-          worksheets: record.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name })),
-          rowCount: record.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
+        return [WorkbookLibraryEntrySchema.parse({ libraryId: current.libraryId, version: current.version, name: current.workbook.name, updatedAt: current.savedAt,
+          worksheets: current.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name })),
+          rowCount: current.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
           state, metadata: meta, type: workbookType, ...sync })];
       });
       if (cached !== undefined) cached.catalog = deepFreeze(catalog);
-      return withVersionHolds(catalog, at);
+      return catalog;
     })),
     libraryState: id => storage(() => deps.read(() => libraryState(id))),
     atomically: work => storage(() => deps.mutate(() => ({ result: work(), changes: 0 }))),
@@ -870,15 +416,14 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
       if (changes !== 1) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
       return { result: undefined, changes };
     })),
-    libraryVersion: (id, versionId) => storage(() => deps.read(() => libraryVersion(id, versionId))),
-    libraryActionRecord: (id, operationId) => storage(() => deps.read(() => libraryActionRecord(id, operationId))),
+    libraryActionRecord: (id, operationId) => storage(() => deps.read(() => readLibraryActionRecord(database, id, operationId))),
     libraryAction: (id, value, atValue, sharePointWorkbook) => {
       const parsed = WorkbookLibraryActionSchema.safeParse(value);
       if (!parsed.success) throw new WorkbookLibraryError('WORKBOOK_INVALID', { cause: parsed.error });
       const action = parsed.data;
       return storage(() => deps.mutate(() => {
         const at = IsoInstantSchema.parse(atValue);
-        const replay = libraryActionRecord(id, action.operationId);
+        const replay = readLibraryActionRecord(database, id, action.operationId);
         if (replay !== undefined) {
           if (canonicalJsonStringify(replay.action) !== canonicalJsonStringify(action)) throw new WorkbookLibraryError('WORKBOOK_OPERATION_CONFLICT');
           return { result: WorkbookLibraryActionResultSchema.parse(replay), changes: 0 };
@@ -895,68 +440,10 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
           if (result.state !== 'applied') throw new WorkbookLibraryError(result.reason === 'metadata-unsupported' ? 'WORKBOOK_METADATA_UNSUPPORTED' : 'WORKBOOK_INVALID');
           next = libraryState(id);
         };
-        const selected = (versionId: string) => {
-          const version = state.versions.find(version => version.id === versionId);
-          if (version === undefined) throw new WorkbookLibraryError('WORKBOOK_REVISION_UNAVAILABLE');
-          return version;
-        };
-        if (change.kind === 'create-version') {
-          const name = change.name.trim();
-          if (versionNames(state.versions).has(name)) throw new WorkbookLibraryError('WORKBOOK_VERSION_NAME_EXISTS');
-          let version: number, snapshotId: string;
-          if (change.from.kind === 'sharepoint') {
-            const meta = metadata(id);
-            if (sharePointWorkbook === undefined || meta.sharePoint === null) throw new WorkbookLibraryError('WORKBOOK_SYNC_LINK_REQUIRED');
-            const mapped = applyMasterChange({ workbook: encodeSavedWorkbook(before).workbook, ownership: {}, version: before.version,
-              type: type(meta.typeId), libraryId: id, sequence: 1,
-              operation: { operationId: action.operationId, source: { kind: 'sync', syncId: action.operationId }, at,
-                change: { kind: 'sync', expectedVersion: before.version, workbook: sharePointWorkbook } } });
-            if (mapped.receipt.state !== 'applied') throw new WorkbookLibraryError('WORKBOOK_SYNC_LAYOUT_CHANGED');
-            snapshotId = putLibrarySnapshot(id, action.operationId, mapped.workbook);
-            changes++;
-            version = before.version;
-          } else if (change.from.kind === 'values') {
-            const workbook = change.from.workbook;
-            if (workbook.libraryId !== id || workbook.hasFormulas || workbook.unsupportedMetadata || Object.values(workbook.themes).length
-              || workbook.sheets.some(sheet => sheet.rows.some(row => row.cells.some(cell => Object.keys(cell).some(key => key !== 'value'))))) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-            snapshotId = putLibrarySnapshot(id, action.operationId, workbook);
-            version = before.version;
-            changes++;
-          } else {
-            const source = selected(change.from.versionId);
-            version = source.version;
-            snapshotId = source.snapshotId;
-          }
-          if (change.useNow && snapshotId !== selected(state.selectedVersionId).snapshotId) {
-            const snapshot = librarySnapshot(id, snapshotId);
-            apply({ operationId: `library:${action.operationId}`, source: { kind: 'operator' }, at,
-              change: { kind: 'save', expectedVersion: before.version, workbook: { ...snapshot.workbook, name: before.workbook.name } } });
-            next.versions = [...state.versions];
-          }
-          next.versions.push({ id: action.operationId, snapshotId, name, version, savedAt: at,
-            source: change.from.kind === 'sharepoint' ? 'sharepoint' : 'operator' });
-          next.selectedVersionId = change.useNow ? action.operationId : state.selectedVersionId;
-        } else if (change.kind === 'sync') {
+        if (change.kind === 'sync') {
           if (sharePointWorkbook === undefined || metadata(id).sharePoint === null) throw new WorkbookLibraryError('WORKBOOK_SYNC_LINK_REQUIRED');
           apply({ operationId: `library:${action.operationId}`, source: { kind: 'sync', syncId: action.operationId }, at,
             change: { kind: 'sync', expectedVersion: before.version, workbook: sharePointWorkbook } });
-        } else if (change.kind === 'rename-version') {
-          selected(change.versionId);
-          const name = change.name.trim();
-          if (state.versions.some(version => version.id !== change.versionId && version.name.trim() === name)) {
-            throw new WorkbookLibraryError('WORKBOOK_VERSION_NAME_EXISTS');
-          }
-          next.versions = next.versions.map(version => version.id === change.versionId ? { ...version, name } : version);
-        } else if (change.kind === 'delete-version') {
-          const version = selected(change.versionId);
-          if (state.selectedVersionId === version.id || inUse(id, at, version)) throw new WorkbookLibraryError('WORKBOOK_VERSION_IN_USE');
-          next.versions = next.versions.filter(candidate => candidate.id !== version.id);
-        } else if (change.kind === 'use-version') {
-          const version = selected(change.versionId), snapshot = librarySnapshot(id, version.snapshotId);
-          apply({ operationId: `library:${action.operationId}`, source: { kind: 'operator' }, at,
-            change: { kind: 'save', expectedVersion: before.version, workbook: { ...snapshot.workbook, name: before.workbook.name } } });
-          next.versions = [...state.versions];
-          next.selectedVersionId = version.id;
         } else if (change.kind === 'rename') {
           apply({ operationId: `library:${action.operationId}`, source: { kind: 'operator' }, at,
             change: { kind: 'save', expectedVersion: before.version, workbook: encodeSavedWorkbook({ ...before, workbook: { ...before.workbook, name: change.name } }).workbook } });
@@ -971,9 +458,9 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
           apply({ operationId: `library:${action.operationId}`, source: { kind: 'operator' }, at,
             change: { kind: 'metadata', expectedVersion: before.version, metadata: { ...metadata(id), sharePoint: change.kind === 'unlink' ? null : { url: change.url, verifiedAt: at } } } });
         } else {
-          if (inUse(id, at)) throw new WorkbookLibraryError('WORKBOOK_LIBRARY_IN_USE');
+          if (workbookInUse(database, id, at)) throw new WorkbookLibraryError('WORKBOOK_LIBRARY_IN_USE');
           next.removed = true;
-          const workbookType = type(metadata(id).typeId);
+          const workbookType = readWorkbookType(database, metadata(id).typeId);
           if (workbookType?.defaultWorkbookId === id) {
             database.prepare('UPDATE workbook_types SET payload_json=? WHERE id=?').run(canonicalJsonStringify({ ...workbookType, defaultWorkbookId: null }), workbookType.id);
             changes++;
@@ -993,17 +480,14 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
       const json = savedPayloadJson(database, record);
       database.prepare('INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)').run(record.libraryId, record.version, record.createdAt, record.savedAt, json);
       database.prepare('INSERT INTO workbook_creations(id,payload_json) VALUES(?,?)').run(record.libraryId, json);
-      const state = WorkbookLibraryStateSchema.parse({ libraryId: record.libraryId, revision: 1, selectedVersionId: 'original', removed: false, pinned: false, tags: [], origin,
-        versions: [{ id: 'original', snapshotId: JSON.stringify([record.libraryId, 'original']), name: 'Original version', version: 1, savedAt: record.savedAt, source: 'import' }] });
+      const state = WorkbookLibraryStateSchema.parse({ libraryId: record.libraryId, revision: 1, removed: false, pinned: false, tags: [], origin });
       database.prepare('INSERT INTO workbook_library_state(id,payload_json) VALUES(?,?)').run(record.libraryId, canonicalJsonStringify(state));
-      putLibrarySnapshot(record.libraryId, 'original', encodeSavedWorkbook(record).workbook);
-      return { result: required(record.libraryId), changes: 4 };
+      return { result: required(record.libraryId), changes: 3 };
     })),
     read: id => storage(() => deps.read(() => {
       const record = current(id);
       return record === undefined || libraryState(id).removed ? undefined : record;
     })),
-    revision,
     creation: id => storage(() => deps.read(() => {
       const row = database.prepare('SELECT payload_json FROM workbook_creations WHERE id=?').get(id);
       return row === undefined ? undefined : stored(() => readSaved(z.object({ payload_json: z.string() }).parse(row).payload_json));
@@ -1017,57 +501,18 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
       if (result.state !== 'applied') throw new WorkbookLibraryError(result.reason === 'version-conflict' ? 'WORKBOOK_VERSION_CONFLICT' : 'WORKBOOK_INVALID');
       return SavedWorkbookSchema.parse(record);
     },
-    history: id => repository.versions(id).map(entry => decodeSavedWorkbook(entry.snapshot)),
-    versions: id => storage(() => deps.read(() => {
-      required(id);
-      return database.prepare('SELECT * FROM workbook_library_history WHERE workbook_id=? ORDER BY version,name').all(id).map(raw => {
-        const row = z.object({ name: z.string(), provenance: z.string() }).parse(raw);
-        return stored(() => WorkbookNamedVersionSchema.parse({ ...row, snapshot: encodeSavedWorkbook(fromRow(readSaved, { ...raw, id })) }));
-      });
-    })),
     types: () => storage(() => deps.read(() => database.prepare('SELECT payload_json FROM workbook_types ORDER BY id').all().map(row => WorkbookTypeSchema.parse(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json))))),
     putType: value => storage(() => deps.mutate(() => {
       const record = WorkbookTypeSchema.parse(value);
       if (record.defaultWorkbookId !== null && metadata(record.defaultWorkbookId).typeId !== record.id) throw new WorkbookLibraryError('WORKBOOK_INVALID');
       if (!record.fields.length) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-      const before = type(record.id);
+      const before = readWorkbookType(database, record.id);
       if (before && (before.keyFieldId !== record.keyFieldId || canonicalJsonStringify(before.fields) !== canonicalJsonStringify(record.fields))
         && (record.id === 'general' || database.prepare("SELECT 1 FROM workbook_operations WHERE json_extract(request_json,'$.change.metadata.typeId')=? LIMIT 1").get(record.id))) throw new WorkbookLibraryError('WORKBOOK_TYPE_IN_USE');
       database.prepare('INSERT INTO workbook_types(id,payload_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json').run(record.id, canonicalJsonStringify(record));
       return { result: record, changes: 1 };
     })),
     metadata: id => storage(() => deps.read(() => { required(id); return metadata(id); })),
-    snapshot: value => storage(() => deps.read(() => {
-      const request = HistoricalWorkbookSnapshotRequestSchema.parse(value), workbookType = type(request.typeId);
-      if (!workbookType || workbookType.keyFieldId === null || request.fields.some(field => !workbookType.fields.includes(field))) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-      const id = request.libraryId ?? workbookType.defaultWorkbookId;
-      if (!id) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
-      const record = required(id);
-      if (libraryState(id).removed) throw new WorkbookLibraryError('WORKBOOK_NOT_FOUND');
-      if ("mode" in request && request.expectedVersion !== record.version) throw new WorkbookLibraryError('WORKBOOK_VERSION_CONFLICT');
-      if (metadata(id).typeId !== workbookType.id) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-      const selected = "versionId" in request ? libraryVersion(id, request.versionId) : undefined;
-      const workbook = selected === undefined ? encodeSavedWorkbook(record).workbook : selected.workbook, keyField = workbookType.keyFieldId;
-      const values = (sheet: typeof workbook.sheets[number], row: typeof workbook.sheets[number]["rows"][number]) =>
-        Object.fromEntries(request.fields.map(field => {
-          const indexes = sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === field ? [index] : []) ?? [];
-          if (indexes.length !== 1) throw new WorkbookLibraryError('WORKBOOK_INVALID');
-          return [field, row.cells[indexes[0]].value];
-        }));
-      const schema = selected === undefined ? WorkbookReferenceSnapshotSchema : HistoricalWorkbookNamedSnapshotSchema;
-      const { fieldLabels: _labels, requiredFields: _required, ...referenceType } = workbookType;
-      return deepFreeze(schema.parse({ libraryId: id, version: record.version, type: referenceType,
-        ...(selected === undefined ? {} : { versionId: selected.version.id, versionName: selected.version.name }),
-        worksheets: workbook.sheets.map(sheet => ({ sheetId: sheet.id, name: sheet.name })),
-        rows: "mode" in request ? workbook.sheets.flatMap(sheet => sheet.rows.slice(sheet.headerRow ?? 1).map(row => ({
-          key: `${sheet.id}#${row.id}`, state: "matched", matches: [{ sheetId: sheet.id, rowId: row.id, values: values(sheet, row) }],
-        }))) : request.keys.map(key => {
-          const matches = workbookMatches(workbook, keyField, key);
-          return { key, state: matches.length === 0 ? 'missing' : matches.length === 1 ? 'matched' : 'ambiguous',
-            matches: matches.map(({ sheetId, rowId, sheet, row }) => ({ sheetId, rowId,
-              values: values(sheet, row) })) };
-        }) }));
-    })),
     enqueue, drain, operation,
     hasQueuedOperation: (id: string) => storage(() => deps.read(() => { required(id); return database.prepare('SELECT 1 FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NULL LIMIT 1').get(id) !== undefined; })),
     journal: id => storage(() => deps.read(() => { required(id); return database.prepare('SELECT receipt_json FROM workbook_operations WHERE workbook_id=? AND receipt_json IS NOT NULL ORDER BY sequence').all(id).map(row => receipt(row.receipt_json)); })),
@@ -1075,6 +520,108 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
       .map(raw => { const row = z.object({ workbook_id: z.string() }).parse(raw); return operationRecord(row.workbook_id, raw); }))),
   };
   return repository;
+}
+
+function readPredecessorSnapshot(database: DatabaseSync, id: string, snapshotId: string) {
+  const row = SnapshotRowSchema.parse(database.prepare('SELECT id,workbook_id,payload_json FROM workbook_library_snapshots WHERE id=?').get(snapshotId));
+  const snapshot = PredecessorWorkbookSnapshotSchema.parse(withWorkbook(database, row.payload_json));
+  if (snapshot.id !== row.id || id !== row.workbook_id || snapshot.libraryId !== id)
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return snapshot;
+}
+
+function readPredecessorSettlement(database: DatabaseSync, id: string, sequence: number) {
+  const row = QueueRow.parse(database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND sequence=?').get(id, sequence));
+  const operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
+  const settled = WorkbookOperationReceiptSchema.parse(JSON.parse(z.string().parse(row.receipt_json)));
+  if (operation.operationId !== row.operation_id || sha256Hex(canonicalJsonStringify(operation)) !== row.digest
+    || settled.libraryId !== id || settled.operationId !== operation.operationId || settled.sequence !== sequence
+    || settled.at !== operation.at || canonicalJsonStringify(settled.source) !== canonicalJsonStringify(operation.source))
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return { operation, settled };
+}
+
+function predecessorBaseline(database: DatabaseSync, live: SavedWorkbook) {
+  const id = live.libraryId;
+  const readSaved = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
+  const creationRow = PayloadRow.parse(database.prepare('SELECT payload_json FROM workbook_creations WHERE id=?').get(id));
+  const creation = readSaved(creationRow.payload_json);
+  const retained = database.prepare("SELECT workbook_id AS id,version,created_at,saved_at,payload_json FROM workbook_library_history WHERE workbook_id=? AND provenance='migration' ORDER BY version DESC LIMIT 1").get(id);
+  const baseline = retained === undefined ? creation : fromRow(readSaved, retained);
+  if (creation.libraryId !== id || creation.version !== 1 || creation.createdAt !== live.createdAt || baseline.createdAt !== live.createdAt)
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return baseline;
+}
+
+/** Proves the predecessor's live ownership and extracts its captured row keys before the journal's snapshots disappear. */
+function replayPredecessorMaster(database: DatabaseSync, before: SavedWorkbook) {
+  const id = before.libraryId;
+  let record = encodeSavedWorkbook(predecessorBaseline(database, before)), ownership = WorkbookOwnershipSchema.parse({}), typeId = 'general';
+  const context: WorkbookReplayContext = { witnesses: [], captured: false };
+  for (const row of database.prepare('SELECT sequence FROM workbook_operations WHERE workbook_id=? ORDER BY sequence').iterate(id)) {
+    const sequence = z.number().parse(row.sequence), { operation, settled } = readPredecessorSettlement(database, id, sequence);
+    if (settled.state !== 'applied') {
+      if (settled.version !== record.version) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+      continue;
+    }
+    const type = operation.source.kind === 'run-reference' ? undefined : readWorkbookType(database, typeId);
+    if ((operation.source.kind !== 'run-reference' && !type) || Date.parse(operation.at) < Date.parse(record.savedAt))
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    const applied = applyMasterChange({ workbook: record.workbook, ownership, version: record.version, type, operation, libraryId: id, sequence, context });
+    const advances = operation.change.kind !== 'version';
+    const expected = { ...applied.receipt, version: record.version + Number(advances) };
+    if (applied.receipt.state !== 'applied' || canonicalJsonStringify(expected) !== canonicalJsonStringify(settled))
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    if (operation.change.kind === 'metadata') {
+      typeId = operation.change.metadata.typeId;
+      if (!readWorkbookType(database, typeId)) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    }
+    if (advances) record = { ...record, version: expected.version, savedAt: operation.at, workbook: applied.workbook };
+    ownership = applied.ownership;
+  }
+  if (canonicalJsonStringify(record) !== canonicalJsonStringify(encodeSavedWorkbook(before)))
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return { context, ownership, typeId };
+}
+
+function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkbook, now: string) {
+  const id = before.libraryId;
+  const { selectedVersionId, versions, ...state } = readLibraryState(database, id, PredecessorWorkbookStateSchema);
+  const selected = versions.find(version => version.id === selectedVersionId);
+  if (!selected) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  const snapshot = readPredecessorSnapshot(database, id, selected.snapshotId);
+  const { ownership, context, typeId } = replayPredecessorMaster(database, before);
+  const raw = z.strictObject({ metadata_json: z.string(), ownership_json: z.string() })
+    .parse(database.prepare('SELECT metadata_json,ownership_json FROM workbook_library WHERE id=?').get(id));
+  const metadata = WorkbookMetadataSchema.parse(JSON.parse(raw.metadata_json));
+  if (typeId !== metadata.typeId || canonicalJsonStringify(ownership) !== canonicalJsonStringify(WorkbookOwnershipSchema.parse(JSON.parse(raw.ownership_json))))
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  const master = encodeSavedWorkbook(before).workbook, workbook = { ...snapshot.workbook, name: before.workbook.name };
+  if (canonicalJsonStringify(master) === canonicalJsonStringify(workbook)) {
+    database.prepare('UPDATE workbook_library SET sync_context_json=? WHERE id=?').run(canonicalJsonStringify(context), id);
+  } else {
+    const replaced = replaceWorkbookContent(master, workbook, ownership, context.witnesses);
+    context.witnesses = replaced.witnesses;
+    const at = Date.parse(now) > Date.parse(before.savedAt) ? now : before.savedAt;
+    writeCurrentWorkbook(database, { before, at, workbook: replaced.workbook, ownership, context, metadata, previousType: typeId });
+  }
+  database.prepare('UPDATE workbook_library_state SET payload_json=? WHERE id=?').run(canonicalJsonStringify(WorkbookLibraryStateSchema.parse(state)), id);
+}
+
+/** Runs transactionally after adding the sync context column and before dropping the predecessor tables. */
+export function migrateWorkbookCurrentContent(database: DatabaseSync, now: string) {
+  if (database.prepare('SELECT 1 FROM workbook_operations WHERE receipt_json IS NULL LIMIT 1').get() !== undefined)
+    throw new Error('workbook-no-versions-unsettled-operation');
+  const activeReferences = database.prepare(`SELECT reference.value AS bound
+    FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference WHERE runs.state<>'terminal'`);
+  for (const { bound } of activeReferences.iterate()) {
+    const reference = SchemaBoundCanonicalValueSchema.parse(JSON.parse(z.string().parse(bound)));
+    if (parseCurrentRunWorkbookReference(reference) === undefined) throw new Error('workbook-no-versions-active-historical-reference');
+  }
+  validateWorkbookLibrary(database, { version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1 });
+  const read = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
+  for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())
+    promotePredecessorWorkbook(database, fromRow(read, raw), now);
 }
 
 function validateWorkbookPayload(raw: unknown) {
@@ -1094,7 +641,7 @@ function workbookInspectionReaders(database: DatabaseSync) {
   const wireSchema = z.custom<EditableWorkbookWire>(value => typeof value === 'object' && value !== null && wireProofs.has(value));
   const savedWire = SavedWorkbookWireSchema.safeExtend({ workbook: wireSchema });
   const savedNative = SavedWorkbookSchema.safeExtend({ workbook: z.custom<NativeWorkbook>(value => typeof value === 'object' && value !== null && nativeProofs.has(value)) });
-  const snapshot = WorkbookLibrarySnapshotSchema.safeExtend({ workbook: wireSchema });
+  const snapshot = PredecessorWorkbookSnapshotSchema.safeExtend({ workbook: wireSchema });
   const rowByDigest = database.prepare('SELECT digest,payload_json FROM workbook_payloads WHERE digest=?');
   const remember = (raw: unknown): InspectedPayload => {
     const entry = validateWorkbookPayload(raw);
@@ -1116,77 +663,119 @@ function workbookInspectionReaders(database: DatabaseSync) {
       nativeProofs.add(workbook);
       return Object.freeze(savedNative.parse({ ...record, workbook }));
     },
-    snapshot(json: string) {
+    snapshot: (json: string) => {
       const { envelope, payload } = read(json);
       return snapshot.parse({ ...envelope, workbook: payload.workbook });
     },
   };
 }
 
-/**
- * Validates the whole library in the layout of its schema: master (13), catalog (18), pin and tags (30), sync status (36), payloads (38).
- * `payloadDigests` checks only those payload rows instead of every one.
- */
-export function validateWorkbookLibrary(database: DatabaseSync, master = true, catalog = true, pinTags = true, syncStatus = pinTags, payloads = syncStatus,
-  payloadDigests?: ReadonlySet<string>): number {
-  const read: PayloadReader = payloads ? json => withWorkbook(database, json) : embeddedPayload;
-  const inspected = payloads && payloadDigests === undefined && database.isTransaction ? workbookInspectionReaders(database) : undefined;
+/** Validates the library in the stored schema's layout. */
+export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string> }> = {}): number {
+  const { version = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, payloadDigests } = options;
+  const layout = { master: version >= 13, catalog: version >= 18, pinTags: version >= 30, syncStatus: version >= 36,
+    payloads: version >= 38, current: version >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION };
+  const read: PayloadReader = layout.payloads ? json => withWorkbook(database, json) : embeddedPayload;
+  const inspected = layout.payloads && payloadDigests === undefined && database.isTransaction ? workbookInspectionReaders(database) : undefined;
   const readSaved: SavedWorkbookReader = inspected?.saved ?? (json => decodeSavedWorkbook(read(json)));
-  if (!master) {
-    const records = database.prepare('SELECT * FROM workbook_library').all().map(raw => fromRow(readSaved, raw));
-    return records.reduce((total, record) => {
-      const history = database.prepare('SELECT workbook_id AS id,version,created_at,saved_at,payload_json FROM workbook_library_history WHERE workbook_id=? ORDER BY version').all(record.libraryId).map(raw => fromRow(readSaved, raw));
-      if (history.length !== record.version || history.some((entry, index) => entry.version !== index + 1) || canonicalJsonStringify(encodeSavedWorkbook(history[history.length - 1])) !== canonicalJsonStringify(encodeSavedWorkbook(record))) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      return total + 1 + history.length;
-    }, 0);
-  }
-  const repository = workbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('workbook-validation-read-only'); }, beforePinTags: !pinTags, embeddedWorkbooks: !payloads }, readSaved);
-  let count = repository.types().length;
-  const payloadRows = !payloads ? [] : payloadDigests === undefined ? database.prepare('SELECT digest,payload_json FROM workbook_payloads ORDER BY digest').iterate()
+  const records = database.prepare('SELECT * FROM workbook_library ORDER BY id').all().map(raw => fromRow(readSaved, raw));
+  if (!layout.master) return validatePreMasterHistory(database, records, readSaved);
+  let count = database.prepare('SELECT * FROM workbook_types').all().map(raw => {
+    const row = z.strictObject({ id: z.string(), payload_json: z.string() }).parse(raw);
+    if (WorkbookTypeSchema.parse(JSON.parse(row.payload_json)).id !== row.id) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    return row.id;
+  }).length;
+  const payloadRows = !layout.payloads ? [] : payloadDigests === undefined ? database.prepare('SELECT digest,payload_json FROM workbook_payloads ORDER BY digest').iterate()
     : [...payloadDigests].flatMap(digest => database.prepare('SELECT digest,payload_json FROM workbook_payloads WHERE digest=?').all(digest));
   for (const raw of payloadRows) {
     if (inspected === undefined) validateWorkbookPayload(raw);
     else inspected.remember(raw);
     count++;
   }
-  const records = database.prepare('SELECT * FROM workbook_library ORDER BY id').all().map(raw => fromRow(readSaved, raw));
   for (const record of records) {
-    const creation = repository.creation(record.libraryId), metadata = repository.metadata(record.libraryId);
-    if (!creation || creation.version !== 1 || creation.createdAt !== record.createdAt || (!repository.types().some(type => type.id === metadata.typeId))) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    WorkbookOwnershipSchema.parse(JSON.parse(z.object({ ownership_json: z.string() }).parse(database.prepare('SELECT ownership_json FROM workbook_library WHERE id=?').get(record.libraryId)).ownership_json));
-    count += 2 + repository.versions(record.libraryId).length + repository.journal(record.libraryId).length;
-    for (const raw of database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? ORDER BY sequence').all(record.libraryId)) {
-      const row = z.object({ sequence: z.number(), operation_id: z.string(), digest: z.string(), request_json: z.string(), receipt_json: z.string().nullable() }).parse(raw);
-      const operation = WorkbookOperationSchema.parse(JSON.parse(row.request_json));
-      if (operation.operationId !== row.operation_id || sha256Hex(canonicalJsonStringify(JSON.parse(JSON.stringify(operation)))) !== row.digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      if (row.receipt_json !== null) {
-        const receipt = WorkbookOperationReceiptSchema.parse(JSON.parse(row.receipt_json));
-        if (receipt.sequence !== row.sequence || receipt.libraryId !== record.libraryId || receipt.operationId !== row.operation_id || receipt.version > record.version) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      }
+    count += stored(() => validateWorkbookMaster(database, record, readSaved, layout.current));
+    if (!layout.catalog) continue;
+    if (layout.current) {
+      count += validateWorkbookCatalogue(database, readLibraryState(database, record.libraryId, WorkbookLibraryStateSchema), layout);
+    } else {
+      const state = readLibraryState(database, record.libraryId, PredecessorWorkbookStateSchema, layout.pinTags);
+      count += validatePredecessorSnapshots(database, state, inspected?.snapshot ?? (json => PredecessorWorkbookSnapshotSchema.parse(read(json))));
+      count += validateWorkbookCatalogue(database, state, layout);
     }
-    if (!catalog) continue;
-    const state = repository.libraryState(record.libraryId);
-    const snapshots = database.prepare('SELECT id,workbook_id,payload_json FROM workbook_library_snapshots WHERE workbook_id=? ORDER BY id').all(record.libraryId);
-    const ids = new Set<string>();
-    for (const raw of snapshots) {
-      const row = z.strictObject({ id: z.string(), workbook_id: z.string(), payload_json: z.string() }).parse(raw);
-      const snapshot = stored(() => inspected === undefined ? WorkbookLibrarySnapshotSchema.parse(read(row.payload_json)) : inspected.snapshot(row.payload_json));
-      if (snapshot.id !== row.id || snapshot.libraryId !== row.workbook_id || snapshot.libraryId !== record.libraryId) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-      ids.add(snapshot.id);
-    }
-    if (state.versions.some(version => !ids.has(version.snapshotId))) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    if (syncStatus) {
-      const sync = z.strictObject({ sync_json: z.string().nullable() }).parse(database.prepare('SELECT sync_json FROM workbook_library_state WHERE id=?').get(record.libraryId)).sync_json;
-      if (sync !== null) WorkbookLibrarySyncRecordSchema.parse(JSON.parse(sync));
-    }
-    count += snapshots.length;
-    const actions = database.prepare('SELECT operation_id FROM workbook_library_actions WHERE workbook_id=? ORDER BY id').all(record.libraryId);
-    for (const raw of actions) {
-      const operationId = z.strictObject({ operation_id: z.string() }).parse(raw).operation_id;
-      const action = repository.libraryActionRecord(record.libraryId, operationId);
-      if (action === undefined || action.result.revision > state.revision) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-    }
-    count += 1 + actions.length;
   }
   return count;
+}
+
+function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {
+  return records.reduce((total, record) => {
+    const history = database.prepare('SELECT workbook_id AS id,version,created_at,saved_at,payload_json FROM workbook_library_history WHERE workbook_id=? ORDER BY version').all(record.libraryId).map(raw => fromRow(readSaved, raw));
+    if (history.length !== record.version || history.some((entry, index) => entry.version !== index + 1)
+      || canonicalJsonStringify(encodeSavedWorkbook(history[history.length - 1])) !== canonicalJsonStringify(encodeSavedWorkbook(record)))
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    return total + 1 + history.length;
+  }, 0);
+}
+
+function validateWorkbookMaster(database: DatabaseSync, record: SavedWorkbook, readSaved: SavedWorkbookReader, current: boolean) {
+  const id = record.libraryId, row = PayloadRow.parse(database.prepare('SELECT payload_json FROM workbook_creations WHERE id=?').get(id));
+  const creation = readSaved(row.payload_json);
+  const data = z.object({ metadata_json: z.string(), ownership_json: z.string() })
+    .parse(database.prepare('SELECT metadata_json,ownership_json FROM workbook_library WHERE id=?').get(id));
+  const { typeId } = WorkbookMetadataSchema.parse(JSON.parse(data.metadata_json));
+  if (creation.libraryId !== id || creation.version !== 1 || creation.createdAt !== record.createdAt || !readWorkbookType(database, typeId))
+    throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  if (current) currentWriteContext(database, id);
+  else WorkbookOwnershipSchema.parse(JSON.parse(data.ownership_json));
+  let count = 2;
+  if (!current) {
+    const history = database.prepare('SELECT workbook_id AS id,version,created_at,saved_at,payload_json,name,provenance FROM workbook_library_history WHERE workbook_id=?').all(id);
+    for (const row of history) {
+      z.object({ name: z.string().min(1), provenance: z.enum(['operator', 'migration']) }).parse(row);
+      fromRow(readSaved, row);
+    }
+    count += history.length;
+  }
+  for (const row of database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? ORDER BY sequence').iterate(id)) {
+    const { receipt_json: receipt, sequence, operation_id: operationId, request_json: json, digest } = QueueRow.parse(row);
+    const operation = WorkbookOperationSchema.parse(JSON.parse(json));
+    if (operation.operationId !== operationId || sha256Hex(canonicalJsonStringify(operation)) !== digest)
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    if (receipt === null) continue;
+    const settled = WorkbookOperationReceiptSchema.parse(JSON.parse(receipt));
+    if (settled.sequence !== sequence || settled.libraryId !== id || settled.operationId !== operationId || settled.version > record.version)
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    count++;
+  }
+  return count;
+}
+
+function validatePredecessorSnapshots(database: DatabaseSync, state: z.infer<typeof PredecessorWorkbookStateSchema>,
+  readSnapshot: (json: string) => z.infer<typeof PredecessorWorkbookSnapshotSchema>) {
+  const rows = database.prepare('SELECT id,workbook_id,payload_json FROM workbook_library_snapshots WHERE workbook_id=? ORDER BY id').all(state.libraryId);
+  const ids = new Set<string>();
+  for (const raw of rows) {
+    const row = SnapshotRowSchema.parse(raw), snapshot = readSnapshot(row.payload_json);
+    if (snapshot.id !== row.id || snapshot.libraryId !== row.workbook_id || snapshot.libraryId !== state.libraryId)
+      throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+    ids.add(snapshot.id);
+  }
+  if (state.versions.some(version => !ids.has(version.snapshotId))) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  return rows.length;
+}
+
+function validateWorkbookCatalogue(database: DatabaseSync, state: WorkbookLibraryState,
+  layout: Readonly<{ syncStatus: boolean; current: boolean; pinTags: boolean }>) {
+  const id = state.libraryId;
+  if (layout.syncStatus) {
+    const sync = z.strictObject({ sync_json: z.string().nullable() }).parse(database.prepare('SELECT sync_json FROM workbook_library_state WHERE id=?').get(id)).sync_json;
+    if (sync !== null) WorkbookLibrarySyncRecordSchema.parse(JSON.parse(sync));
+  }
+  const actions = database.prepare('SELECT operation_id FROM workbook_library_actions WHERE workbook_id=? ORDER BY id').all(id);
+  for (const raw of actions) {
+    const operationId = z.strictObject({ operation_id: z.string() }).parse(raw).operation_id;
+    const action = readLibraryActionRecord(database, id, operationId,
+      layout.current ? 'current' : layout.pinTags ? 'predecessor' : 'before-pin-tags');
+    if (action === undefined || action.result.revision > state.revision) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
+  }
+  return 1 + actions.length;
 }
