@@ -8,7 +8,8 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
-| Dry-run preview, subject observation, fence, commit, and saved-effect verification | `src/backend/runtime/writes/write-sequencer.ts` |
+| Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Lease acquisition, subject observation, fence, commit, and saved-effect verification | `src/backend/runtime/writes/write-sequencer.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
 | Negative recovery evidence | `src/rules/write-safety/write-safety.ts` |
@@ -203,7 +204,7 @@ The sequencer measures probe completion to fence with the injected monotonic clo
 
 ### Binding the staged page
 
-`buildBindingProof` in `write-sequencer.ts` observes the subject after preparation on the retained lease. `SubjectProofSchema` binds run, attempt, lease, task, staged page state, observation, and matching expected/observed identity digests.
+`observeStagedSubject` in `write-sequencer/write-staging.ts` observes the subject after preparation on the retained lease. `SubjectProofSchema` binds run, attempt, lease, task, staged page state, observation, and matching expected/observed identity digests.
 
 Person binding normalizes the declared `eid` or `name` and requires exact equality. The commit contract selects the expected identity and observation. For example, UCPath termination binds the independently observed displayed name and Kuali finalization binds the displayed EID.
 
@@ -246,7 +247,9 @@ through native authority; ordinary worker logging retains its existing emergency
 Unproved browser or retained-configuration cleanup remains fatal to the worker control, including
 when probe, note drain or activity-end persistence also fails. It cannot become a swallowed refusal.
 
-`captureProof` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+`captureProof` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+
+`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
 ## Dry runs
 
@@ -385,7 +388,7 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 ## Not built yet
 
-- Artifact subject observation remains a refusal in `buildBindingProof`; the first artifact-writing workflow needs its implemented observation arm.
+- `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
 - ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.

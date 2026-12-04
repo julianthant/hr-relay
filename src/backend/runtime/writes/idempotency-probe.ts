@@ -6,7 +6,7 @@ import { acceptsRecheckTransactionId } from "../../../rules/write-safety/parked-
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import type { TransactionSessionHost } from "./write-sequencer.js";
+import type { TransactionSessionHost } from "./write-sequencer/write-sequencer-ports.js";
 import {
   beginBoundedTask,
   RunnableTaskSchema,

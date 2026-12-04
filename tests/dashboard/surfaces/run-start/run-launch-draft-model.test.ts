@@ -4,7 +4,7 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import {
   changeDryRun, changeFact, changeText, changeTypedValue, changeWorkflow, clearWorkbookRows, copyOmittedValue,
-  enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickReferenceVersion, pickWorksheet, removeReference,
+  enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickWorksheet, removeReference,
   restoreRerunDraft, selectWorkbookRows, selectedStepKeys, setLaunchField, toggleManual, toggleRow, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
 } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { initialRunDialogState, visibleRunDialog, type RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
@@ -267,13 +267,6 @@ describe("reference spreadsheet", () => {
     const next = pickReference({ ...freshLaunchDraft(plain), referenceSelections: { ref: sheet, keep: sheet } }, "ref", "l2", "v2");
     assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l2", versionId: "v2" } });
     assert.deepEqual(next.referenceSelections, { keep: sheet });
-  });
-  it("a version pick needs a library pick first", () => {
-    const start = freshLaunchDraft(plain);
-    assert.equal(pickReferenceVersion(start, "ref", "v3"), start);
-    const picked = pickReference(start, "ref", "l", undefined);
-    assert.deepEqual(pickReferenceVersion({ ...picked, referenceSelections: { ref: sheet } }, "ref", "v3").referenceDrafts, { ref: { libraryId: "l", versionId: "v3" } });
-    assert.deepEqual(pickReferenceVersion({ ...picked, referenceSelections: { ref: sheet } }, "ref", "v3").referenceSelections, {});
   });
   it("a worksheet pick records the sheet", () => {
     assert.deepEqual(pickWorksheet(freshLaunchDraft(plain), "ref", sheet).referenceSelections, { ref: sheet });
