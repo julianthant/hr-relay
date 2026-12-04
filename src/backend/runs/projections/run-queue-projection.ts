@@ -1,43 +1,23 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { buildActivityReport, failureStepOfTaskSpans, type ActivityReportRow } from "../queries/activity-analytics.js";
-import { isQueueMember, isQueueTopLevel, type QueueParent } from "../../../models/dashboard/queue-parent.js";
-import { titleCasePersonName } from "../../../models/fields/cell-coercion.js";
+import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../models/run/worker-slot.js";
-import { displayScalar } from "../queries/data.js";
-import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
-import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
-import { assertRunStateTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
-import { readStoredGateRecords, readStoredRunTitle, storedWorkflowView, UNAVAILABLE_NOTIFICATION_SUMMARY } from "../queries/stored-run-read.js";
-import { runStatePresentation, type StepPresentation } from "./run-state-presentation.js";
+import { assertRunStateTimelineCompatible } from "../queries/run-timeline-compatibility.js";
+import { runStatePresentation } from "./run-state-presentation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
-import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection, type ServedRunProjection } from "./served-run-projection.js";
-
 import { z } from "zod";
-import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
-import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
-import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
   DashboardDayWireSchema,
   WorkerCardUnavailableReasonSchema,
-  QUEUE_NOT_STARTING_NO_WORKER,
   QueueStatusSchema,
-  QueueSurfaceWireSchema,
-  TERMINAL_QUEUE_STATUSES,
-  UNAVAILABLE_WORKFLOW_ID,
-  UNAVAILABLE_WORKFLOW_LABEL,
   type DashboardDayWire,
   type QueueSurfaceWire,
-  type QueueRecordMembers,
 } from "../../../models/dashboard/projection.js";
 import {
   type ActivityLedgerBlock,
@@ -47,9 +27,7 @@ import {
 import { DashboardDayPatchSchema, QueueDayCountsSchema } from "../../../models/dashboard/subscription.js";
 import { RowRevisionSchema } from "../../../models/dashboard/primitives.js";
 import {
-  PositiveIntSchema,
   LocalDateSchema,
-  EidSchema,
   ProjectionCursorSchema,
   IsoInstantSchema,
   RunIdSchema,
@@ -60,56 +38,22 @@ import {
   type RunId,
 } from "../../../rules/identity/ids.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
-import type { RunSummary, DelegationWaitState } from "../../../models/run/summary.js";
-import {
-  projectReceiptForOperator,
-  type OperatorReceiptProjection,
-  type RunEvidenceReceipt,
-} from "../../../models/trust/evidence.js";
-import {
-  projectFailureForOperator,
-  type FailureRecord,
-} from "../../../models/trust/failure.js";
-import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
-import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { RunSessionRecord } from "../../../models/run/session.js";
-import type { WorkerPoolRecord } from "../../../models/run/worker-pool.js";
-import { queueRowActions } from "./queue-row-actions.js";
-import { allowsSubjectIdentity, resolveResultTitle, verifiedResultDisplayValue, resolveSubjectTitle } from "./run-subject-title.js";
-import { lastRunOf, stepInterruptOf, workerCardOf, type WorkerCardWire } from "./worker-cards.js";
+import type { RunSummary } from "../../../models/run/summary.js";
+import type { SpanEventWire } from "../../../models/events/types.js";
+import { lastRunOf, workerCardOf, type WorkerCardWire } from "./worker-cards.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../storage/sqlite/dashboard-background-read-worker.js";
 import type { TimelineRepository } from "../../../models/events/timeline.js";
 import { readTimelineRecords, timelineSpanLocation } from "../../storage/events/timeline-reader.js";
-import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { deriveRunStatus, foldCategoryState, panelKindOf, taskStateOf, type TaskExecutionState } from "../../../rules/runs/run-status.js";
-import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
 import { RunTimelineFold, type ProjectedRunLogSnapshot, type RunFoldRecord } from "./run-timeline-fold.js";
+import { openQueueRowRead, servedWorkflowId, type QueueRowRead } from "./run-queue-projection/projection-row-reads.js";
+import { projectQueueRow } from "./run-queue-projection/projection-rows.js";
+import type { CheckQueueDaySources, QueueProjectionReadDeps, ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
 
+export type { ServedSummaryQueries } from "./run-queue-projection/projection-types.js";
 export type { ProjectedRunLogEntry, ProjectedRunLogSnapshot, RunFoldRecord } from "./run-timeline-fold.js";
 
-function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
-  if (descriptor === undefined) return false;
-  const support = workflowDryRunSupport(descriptor);
-  return support.state === "unsupported" && support.reason === "no-transaction-node";
-}
-
-/* ── dependencies ────────────────────────────────────────────────────────── */
-
-// Production summaries share the authority snapshot; fixture readers may omit this port.
-export interface ServedSummaryQueries {
-  withSnapshot<T>(read: () => T): T;
-  dayCounts(fromDay: string, toDay: string): ReadonlyMap<string, number>;
-  queue(input: { fromDay: string; toDay: string; limit: number; topLevel: boolean; workflow?: string; after?: { localDay: string; runId: string } }): {
-    items: readonly { runId: string; localDay: string; shape: string; parent: QueueParent | null; title: string; status: QueueSurfaceWire["status"]; children: readonly { runId: string }[] }[];
-    next: { localDay: string; runId: string } | null;
-  };
-  itemAttempts(day: string, items: readonly { workflowId: string; itemId: string }[]): readonly RunRecord[];
-  activity(from: string, to: string): ActivityReportWire;
-}
-
-type CheckQueueDaySources = AuthorityDatabase["checkQueueDaySources"];
 type QueueDaySources = Exclude<Parameters<CheckQueueDaySources>[1], number | undefined>;
 
 interface CachedQueueDay {
@@ -131,10 +75,9 @@ interface QueueDayPatch {
   sameWorkers: boolean;
 }
 
-export interface RunQueueProjectionDeps {
+export interface RunQueueProjectionDeps extends QueueProjectionReadDeps {
   readonly assistantUsage?: (from: string, to: string, generatedAt: string) => ActivityAssistantUsage;
   readonly timeline: TimelineRepository;
-  readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries };
   readonly stateRoot: string;
   readonly clock: Clock;
   readonly appVersion: string;
@@ -144,57 +87,6 @@ export interface RunQueueProjectionDeps {
   readonly ledger: {
     foldActivityRange(from: string, to: string): ActivityLedgerBlock;
   };
-  /** Narrow authority read view; the projection never mutates authority. */
-  readonly authority: {
-    batchMemberRetryAvailable?(run: RunRecord): boolean;
-    aggregateMemberRetryAvailable?(run: RunRecord): boolean;
-    queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
-    delegationWait?(runId: string): DelegationWaitState | null;
-    reviewAvailable?(runId: string): boolean;
-    recordMembers?(run: RunRecord, children: readonly RunRecord[]): QueueRecordMembers | undefined;
-    listCheckpoints: RunTimelineEvidenceSource["authority"]["listCheckpoints"];
-    listGateResults: RunTimelineEvidenceSource["authority"]["listGateResults"];
-    runStateFacts: Pick<AuthorityRepositories["runStateFacts"], "list" | "lastClaim" | "changes">;
-
-    listWorkerSlots?(): readonly WorkerSlotRecord[];
-    /** A copy's sample cards: served on Sessions, never pool members, so Add and readback count only real slots. */
-    listSampleWorkerSlots?(): readonly WorkerSlotRecord[];
-    listWorkerRuns?(workerId: string): readonly RunRecord[];
-    /** The profile runtime's worker pool members; absent where no pool runs (then no worker card is served). */
-    workerMembers?(): readonly WorkerMemberView[];
-    /** Whether a capacity step for the workflow is still starting its members. */
-    workerStartupPending?(workflowId: string): boolean;
-    heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
-    /** Whether the run holds an `attempting` (fenced, unsettled) write intent. */
-    writeInFlight?(runId: string): boolean;
-    /** An unchanged key skips the live-run read. */
-    changeKey?(): number | undefined;
-    checkDaySources?: CheckQueueDaySources;
-    nextDuoLeaseExpiry?(nowMs: number): number;
-
-    listWorkerPools(): readonly WorkerPoolRecord[];
-    listRunBatches(): readonly RunSessionRecord[];
-    getRunBatch(batchId: string): RunSessionRecord | undefined;
-
-    getFailure(failureId: string): FailureRecord | undefined;
-    getReceipt(runId: string): RunEvidenceReceipt | undefined;
-
-    canonicalPerson?(runId: string): RunSummary["person"];
-    /** Whether an assistant start command created this run. */
-    startedByAssistant?(runId: string): boolean;
-
-    latestCheckpoint(
-      workflowId: string,
-      itemId: string,
-      nodeId: string,
-    ): RunCheckpointRecord | undefined;
-  };
-  readonly queueCapabilities?: (workflowId: string) => Readonly<{
-    sessionItemScope?: boolean;
-    groupedBatchLayout?: boolean;
-  }> | undefined;
-  readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
-
   readonly scheduleRebuild?: (rebuild: () => void) => void;
   /** Builds the day on the navigation lane; without it the day is built here. */
   readonly dayLane?: DashboardDayLane;
@@ -320,43 +212,6 @@ interface CanonicalProjectionSnapshot {
   readonly children: ReadonlyMap<string, readonly RunRecord[]>;
 }
 
-interface QueueReadContext {
-  runs: Map<string, RunRecord>;
-  reviewAvailability?: Map<string, boolean>;
-  parents: Map<string, QueueParent | null>;
-  links: Map<string, LinkedRunView>;
-  receipts: Map<string, ReceiptView | undefined>;
-  titles: Map<string, string>;
-  presentation: Map<string, ReturnType<typeof runStatePresentation>>;
-}
-
-/* ── helpers ─────────────────────────────────────────────────────────────── */
-
-function surfaceKindOf(shape: RunQueuedWire["shape"]): "single" | "preview" | "operation" {
-  if (shape === "operation") return "operation";
-  if (shape === "operation-member") return "single";
-  return shape;
-}
-
-
-// Read the receipt once per surface; facts and warnings must share one receipt verdict.
-type ReceiptView = OperatorReceiptProjection;
-
-type WarningVerdict =
-  | { kind: "not-terminal"; status: QueueSurfaceWire["status"] }
-  | { kind: "unread" }
-  | { kind: "withheld"; reason: string }
-  | { kind: "none" }
-  | { kind: "present"; count: number; first: string };
-
-// Activity uses the receipt verdict from the surface fold so its aggregate cannot disagree with the row.
-interface SurfaceFold {
-  readonly surface: ServedRunProjection<QueueSurfaceWire>;
-  readonly warningVerdict: WarningVerdict;
-}
-
-
-const MEMBER_PREVIEW_LIMIT = 3;
 const DAY_CACHE_LIMIT = 16;
 
 const PROJECTION_SPAN_TYPES = [
@@ -402,9 +257,6 @@ function mergeReplayPages(left: Iterator<ProjectionEvent>, right: Iterator<Proje
     }
   })();
 }
-
-type LinkedRunView = QueueSurfaceWire["linkedRuns"][number];
-
 
 /* ── the projection ──────────────────────────────────────────────────────── */
 
@@ -781,7 +633,7 @@ export class RunQueueProjection {
     });
     return this.#deps.reader.withRunTreeSnapshot(present, runs => {
       const byId = new Map<string, RunRecord>(runs.map(run => [run.envelope.runId, run])), children = canonicalRunChildren(runs);
-      const context = this.#readContext(runs);
+      const context = openQueueRowRead(this.#deps, { runs });
       return runIds.flatMap(runId => {
         const run = byId.get(runId);
         return run === undefined ? [] : [this.#surface(run, children.get(runId) ?? [], context)];
@@ -790,11 +642,11 @@ export class RunQueueProjection {
   }
 
   #workerLastRun(claim: ReturnType<AuthorityRepositories["runStateFacts"]["lastClaim"]>,
-    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueReadContext): NonNullable<WorkerCardWire["lastRun"]> {
+    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueRowRead): NonNullable<WorkerCardWire["lastRun"]> {
     const read = claim === undefined ? undefined : readRun(claim.runId);
     const run = read?.state === "present" && read.disposition === "live" ? read.run : undefined;
     return lastRunOf({ claim: claim === undefined ? undefined : { runId: claim.runId, attempt: claim.attempt }, run,
-      steps: run === undefined ? [] : this.#presentation(context, run).steps,
+      steps: run === undefined ? [] : context.presentation(run).steps,
       taskIdOf: (nodeId, spanPath) => run === undefined ? undefined : this.#taskIdOf(run, nodeId, spanPath) });
   }
 
@@ -812,7 +664,7 @@ export class RunQueueProjection {
   }
 
   #workerTimeline(runId: string, surfaces: readonly QueueSurfaceWire[],
-    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueReadContext): NonNullable<WorkerCardWire["timeline"]> {
+    readRun: RunQueueProjectionDeps["reader"]["read"], context: QueueRowRead): NonNullable<WorkerCardWire["timeline"]> {
     const read = readRun(runId);
     if (read.state !== "present" || read.disposition !== "live") return { state: "unavailable", reason: "run-unavailable" };
     const descriptor = this.#deps.descriptors.resolve(read.run.envelope.workflow);
@@ -820,7 +672,7 @@ export class RunQueueProjection {
       || descriptor.contractFingerprint !== read.run.envelope.contractFingerprint)) {
       try {
         assertRunStateTimelineCompatible(read.run, descriptor.timeline, this.#deps.authority,
-          this.#presentation(context, read.run).steps);
+          context.presentation(read.run).steps);
       } catch (error) {
         if (error instanceof LogIdentityRefusedError) return { state: "unavailable", reason: "timeline-incompatible" };
         throw error;
@@ -857,7 +709,7 @@ export class RunQueueProjection {
       let statusCandidate: { day: string; replacement: QueueSurfaceWire } | undefined;
       const snapshot = this.#canonicalSnapshot();
       const { byId, children } = snapshot;
-      const context = this.#readContext(snapshot.runs);
+      const context = openQueueRowRead(this.#deps, { runs: snapshot.runs });
       const affectedIds = new Set(affected.runIds);
       for (const runId of affected.runIds) {
         const path = new Set<string>();
@@ -900,7 +752,7 @@ export class RunQueueProjection {
         if (previous?.surface === surface) continue;
         let holder = authority;
         while (holder.envelope.parent !== undefined) {
-          if (this.#parentFact(context, holder)?.visibility === "linked") break;
+          if (context.parentFact(holder)?.visibility === "linked") break;
           const parent = byId.get(holder.envelope.parent.runId);
           if (parent === undefined) throw new ProjectionDegradedError("queue-parent-source-unavailable");
           if (searchPartitionDay(new Date(parent.envelope.enqueuedAt)) !== day) crossDayMembersChanged = true;
@@ -987,617 +839,18 @@ export class RunQueueProjection {
     return fingerprint;
   }
 
-  /* ── the authority join ────────────────────────────────────────────────── */
-
-  #operatorWait(authority: RunRecord): QueueSurfaceWire["operatorWait"] {
-    const claim = runClaim(authority);
-    if (claim === undefined) return { state: "absent" };
-    const worker = this.#deps.authority.workerMembers?.().find(view => view.member.workerId === claim.workerId);
-    if (worker?.state !== "running" || worker.activity?.runId !== authority.envelope.runId) return { state: "absent" };
-    const lease = this.#deps.authority.heldDuoLeases?.(claim.workerId)[0];
-    return lease === undefined ? { state: "absent" } : { state: "present", kind: "duo", ...lease };
-  }
-
-  #status(authority: RunRecord, delegationWait = this.#deps.authority.delegationWait?.(authority.envelope.runId), operatorWait = this.#operatorWait(authority)): QueueSurfaceWire["status"] {
-    const status = deriveRunStatus({ ...authority, delegationWait });
-    return status === "running" && operatorWait.state === "present" ? "awaiting-approval" : status;
-  }
-
-
-  #endedAt(
-    authority: RunRecord,
-    status: QueueSurfaceWire["status"],
-  ): { state: "present"; value: string } | { state: "absent"; reason: string } {
-    return TERMINAL_QUEUE_STATUSES.has(status) && authority.lifecycle.state === "terminal"
-      ? { state: "present", value: authority.lifecycle.endedAt }
-      : { state: "absent", reason: `run is ${status} and has not ended` };
-  }
-
-  // Measure waiting from the gate record, never the last task span.
-  #gateOpenedAt(
-    authority: RunRecord,
-    status: QueueSurfaceWire["status"],
-  ): { state: "present"; value: string } | { state: "absent"; reason: string } {
-    if (status !== "awaiting-approval") {
-      return { state: "absent", reason: `run is ${status} and is not waiting on a gate` };
-    }
-    if (authority.lifecycle.state === "parked-gate") {
-      return { state: "present", value: authority.lifecycle.parkedAt };
-    }
-    return {
-      state: "absent",
-      reason: "run reads awaiting-approval but no parked-gate lifecycle dates the gate",
-    };
-  }
-
-
-  #liveMessage(
-    authority: RunRecord,
-    status: QueueSurfaceWire["status"],
-  ): { state: "present"; value: string } | { state: "absent"; reason: string } {
-    const { lifecycle } = authority;
-    if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") {
-      if (status === "failed") {
-        return {
-          state: "absent",
-          reason: "the run span reports a failure authority has not settled, so no failure record exists to mirror",
-        };
-      }
-      return TERMINAL_QUEUE_STATUSES.has(status)
-        ? { state: "absent", reason: `run settled ${status}; only a failed run carries an error sentence` }
-        : { state: "absent", reason: `run is ${status}; no producer authors a live progress sentence on this wire` };
-    }
-    const { failureId } = lifecycle;
-    if (failureId === undefined) {
-      return { state: "absent", reason: "run settled failed without a structured failure record" };
-    }
-    const failure = this.#deps.authority.getFailure(failureId);
-    if (failure === undefined) {
-      return {
-        state: "absent",
-        reason: `run settled failed against failure ${failureId}, which authority does not hold`,
-      };
-    }
-    return { state: "present", value: projectFailureForOperator(failure, retainedRunProtectedBindings(authority).length > 0).summary };
-  }
-
-
-  #warningVerdict(status: QueueSurfaceWire["status"], receipt: ReceiptView | undefined, retired: boolean): WarningVerdict {
-    if (!TERMINAL_QUEUE_STATUSES.has(status)) return { kind: "not-terminal", status };
-    if (receipt === undefined) return { kind: "unread" };
-    const first = receipt.value.warnings[0];
-    if (first === undefined) return { kind: "none" };
-    // A retired workflow's warning prose can quote stored sample values.
-    return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
-  }
-
-  #warnings(
-    verdict: WarningVerdict,
-  ): { state: "present"; count: number; first: string } | { state: "absent"; reason: string } {
-    switch (verdict.kind) {
-      case "not-terminal":
-        return { state: "absent", reason: `run is ${verdict.status} and has not produced a terminal result` };
-      case "unread":
-        return {
-          state: "absent",
-          reason: "no evidence receipt has been derived for this run, so its warning set is unknown",
-        };
-      case "withheld":
-        return { state: "absent", reason: verdict.reason };
-      case "none":
-        return { state: "absent", reason: "this run's evidence receipt records no warning" };
-      case "present":
-        return { state: "present", count: verdict.count, first: verdict.first };
-    }
-  }
-
-
-  #subjectTitle(workflowId: string, authority: RunRecord): string | undefined {
-    return resolveSubjectTitle(
-      this.#deps.descriptors.resolve(workflowId)?.subjectProjection,
-      { workflowId, itemId: authority.envelope.itemId },
-      this.#deps.authority,
-    );
-  }
-
-  #resultSubtitle(run: RunRecord, descriptor: AnyWorkflowDescriptor, receipt: ReceiptView | undefined, fieldPath: string): QueueSurfaceWire["subtitle"] {
-    const absent = { state: "absent", reason: "this run has no resolved EID available for its subtitle" } as const;
-    if (receipt === undefined || !allowsSubjectIdentity(run, descriptor)) return absent;
-    const raw = verifiedResultDisplayValue(run, receipt.value, fieldPath, "subtitle");
-    if (raw === undefined) return absent;
-    const eid = EidSchema.nullable().parse(raw);
-    return eid === null ? absent : { state: "present", value: eid };
-  }
-
-  #resultOutcome(run: RunRecord, receipt: ReceiptView | undefined, projection: AnyWorkflowDescriptor["outcomeProjection"]): QueueSurfaceWire["outcome"] {
-    if (projection === undefined || receipt === undefined
-      || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return undefined;
-    const value = receipt.value;
-    if (value.runId !== run.envelope.runId || value.traceId !== run.envelope.traceId || value.attempt !== run.envelope.attempt
-      || value.workflowId !== run.envelope.workflow || value.descriptorFingerprint !== run.envelope.contractFingerprint
-      || value.configFingerprint !== run.envelope.configFingerprint) throw new ProjectionDegradedError("result-outcome-receipt-identity-mismatch");
-    const verification = value.verification.find(entry => entry.id === deriveEvidenceEntryId(value.receiptId, "verification", "completion.terminal-result"));
-    if (verification?.obligation !== "completion.terminal-result" || verification.verdict !== "verified") return undefined;
-    const fact = value.output.find(entry => entry.id === deriveEvidenceEntryId(value.receiptId, "output", projection.fieldPath));
-    if (fact?.state !== "satisfied" || fact.value.state !== "allowed") return undefined;
-    const raw = fact.value.rawValue === undefined ? fact.value.value : fact.value.rawValue;
-    const outcome = projection.cases.find(entry => entry.value === raw);
-    if (outcome === undefined) throw new ProjectionDegradedError("result-outcome-value-undeclared");
-    return { label: outcome.label, tone: outcome.tone };
-  }
-
-  #pipeline(run: RunRecord, state: ReturnType<typeof runStatePresentation>, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
-    if (state.revision === 0) return [];
-    const { workflow } = run.envelope;
-    const runTerminal = run.lifecycle.state === "terminal";
-    const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
-    const descriptor = this.#deps.descriptors.resolve(workflow);
-    const resolvedGates = new Set<string>(readStoredGateRecords(this.#deps, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
-    const spanByNode = new Map<string, StepPresentation>();
-
-    const executionsByNode = new Map<string, StepPresentation[]>();
-    for (const span of state.steps) {
-      const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-      if (nodeId !== undefined) spanByNode.set(nodeId, span);
-      const key = nodeId ?? span.name;
-      const bucket = executionsByNode.get(key);
-      if (bucket === undefined) executionsByNode.set(key, [span]);
-      else bucket.push(span);
-    }
-    const stepState = (
-      span: StepPresentation | undefined,
-    ): "pending" | TaskExecutionState => (span === undefined ? "pending" : taskStateOf(span.outcome));
-
-    const stepMeasurement = (nodeId: string): { durationMs?: number; executions?: number } => {
-      const executions = executionsByNode.get(nodeId) ?? [];
-      let ms = 0;
-      let measured = false;
-      for (const span of executions) {
-        if (span.startedAt === undefined || span.endedAt === undefined) continue;
-        const started = Date.parse(span.startedAt);
-        const ended = Date.parse(span.endedAt);
-        if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) continue;
-        ms += ended - started;
-        measured = true;
-      }
-      return {
-        ...(measured ? { durationMs: ms } : {}),
-        ...(executions.length >= 2 ? { executions: executions.length } : {}),
-      };
-    };
-    const resolveWithoutDescriptor = runTimelineOwnerResolver();
-    if (descriptor === undefined) {
-      const observed = new Map<string, { label: string; span: StepPresentation }>();
-      for (const span of state.steps) {
-        const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
-        if (resolveWithoutDescriptor(nodeId).kind === "unowned-reference") continue;
-        observed.set(nodeId, { label: span.name, span });
-      }
-      return [...observed].map(([id, { label, span }]) => {
-        const { durationMs, executions } = stepMeasurement(id);
-        return {
-          id,
-          label,
-          state: stepState(span),
-          ...(durationMs === undefined ? {} : { durationSec: Math.round(durationMs / 1000) }),
-          ...(executions === undefined ? {} : { executions }),
-        };
-      });
-    }
-    const recorded = hasRunDescriptorDrift(run, descriptor) ? [
-      ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
-      ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
-    ].filter(({ id }) => resolveWithoutDescriptor(id).kind === "unowned-reference") : [];
-    return projectRunTimeline(descriptor.timeline, recorded).map((category) => {
-      const members = category.nodes.filter(({ id }) =>
-        referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
-      const states = members.map(({ id }) => {
-        if (openGates.has(id)) return "blocked";
-        if (resolvedGates.has(id)) return "done";
-        return stepState(spanByNode.get(id));
-      });
-      const measurements = members.map(({ id }) => stepMeasurement(id));
-      const measured = measurements.filter((entry) => entry.durationMs !== undefined);
-      const executionCounts = measurements.flatMap((entry) => entry.executions === undefined ? [] : [entry.executions]);
-      const executions = executionCounts.length === 0 ? undefined : Math.max(...executionCounts);
-      const durationMs = measured.reduce((sum, entry) => {
-        if (entry.durationMs === undefined) throw new Error("run-pipeline: measured duration is unavailable");
-        return sum + entry.durationMs;
-      }, 0);
-      return {
-        id: String(category.key),
-        label: category.label,
-        state: wait !== null && wait !== undefined && (String(category.key) === wait.nodeId || category.nodes.some(node => String(node.id) === wait.nodeId))
-          ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, runTerminal),
-        ...(measured.length > 0 ? { durationSec: Math.round(durationMs / 1000) } : {}),
-        ...(executions === undefined ? {} : { executions }),
-      };
-    });
-  }
-
-
-  #runNumber(authority: RunRecord): { state: "present"; value: number } | { state: "absent"; reason: string } {
-    return authority.runNumber === undefined
-      ? { state: "absent", reason: "workflow ordinal was not recorded at enqueue" }
-      : { state: "present", value: authority.runNumber };
-  }
-
-
-  #session(authority: RunRecord, operation: boolean): QueueSurfaceWire["session"] {
-    if (authority.sessionId === undefined) return { state: "absent", reason: "no session grouping was recorded for this run or its retry source" };
-    const batch = this.#deps.authority.getRunBatch(authority.sessionId);
-    if (batch === undefined || batch.workflow !== authority.envelope.workflow) throw new Error(`workflow batch ${authority.sessionId} is missing or belongs to another workflow`);
-    const capabilities = this.#deps.queueCapabilities?.(authority.envelope.workflow);
-    const sessionScoped = capabilities?.sessionItemScope === true && authority.envelope.parent === undefined;
-    return { state: "present", sessionId: batch.sessionId, itemScope: sessionScoped ? "session" : "workflow",
-      origin: batch.origin,
-      presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
-        groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
-  }
-
-
-  #readContext(runs: readonly RunRecord[] = []): QueueReadContext {
-    const parents = new Map<string, QueueParent | null>();
-    for (const run of runs) if (run.envelope.parent === undefined) parents.set(run.envelope.runId, null);
-    return { runs: new Map(runs.map(run => [run.envelope.runId, run])), parents, links: new Map(), receipts: new Map(), titles: new Map(), presentation: new Map() };
-  }
-
-  #presentation(context: QueueReadContext, run: RunRecord) {
-    const id = run.envelope.runId;
-    const held = context.presentation.get(id);
-    if (held !== undefined) return held;
-    const state = runStatePresentation(run, this.#deps.authority.runStateFacts);
-    context.presentation.set(id, state);
-    return state;
-  }
-
-  #projectionRun(context: QueueReadContext, runId: string): RunRecord | undefined {
-    const known = context.runs.get(runId);
-    if (known !== undefined) return known;
-    const existence = this.#deps.reader.read(runId);
-    if (existence.state !== "present" || existence.disposition !== "live") return undefined;
-    context.runs.set(runId, existence.run);
-    return existence.run;
-  }
-
-  #readRun(context: QueueReadContext, runId: string): RunRecord {
-    const run = this.#projectionRun(context, runId);
-    if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
-    return run;
-  }
-
-  #parentFact(context: QueueReadContext, run: RunRecord): QueueParent | null {
-    if (run.envelope.parent === undefined) return null;
-    if (!context.parents.has(run.envelope.runId)) {
-      for (const [runId, parent] of this.#deps.authority.queueParents([run.envelope])) context.parents.set(runId, parent);
-    }
-    const parent = context.parents.get(run.envelope.runId);
-    if (parent === undefined || parent === null || parent.runId !== run.envelope.parent.runId) throw new ProjectionDegradedError("queue-parent-source-unavailable");
-    return parent;
-  }
-
-  #reviewAvailable(context: QueueReadContext, runId: string): boolean {
-    const cached = context.reviewAvailability?.get(runId);
-    if (cached !== undefined) return cached;
-    const available = this.#deps.authority.reviewAvailable?.(runId) === true;
-    context.reviewAvailability?.set(runId, available);
-    return available;
-  }
-
-  #servedWorkflowId(workflowId: RunRecord["envelope"]["workflow"]) {
-    return this.#deps.descriptors.resolve(workflowId) === undefined ? UNAVAILABLE_WORKFLOW_ID : workflowId;
-  }
-
   /** Summary seeks and attempt history key on the stored workflow; served rows carry the neutral ID for retired workflows. */
-  #storedWorkflowId(context: QueueReadContext, surface: QueueSurfaceWire, patch: QueueDayPatch | undefined) {
+  #storedWorkflowId(context: QueueRowRead, surface: QueueSurfaceWire, patch: QueueDayPatch | undefined) {
     if (surface.workflowUnavailable !== true) return surface.workflowId;
-    const stored = context.runs.get(surface.runId)?.envelope.workflow
+    const stored = context.knownRun(surface.runId)?.envelope.workflow
       ?? patch?.previous.sources.relationships.find(source => source.runId === surface.runId)?.workflowId;
     if (stored === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
     return WorkflowIdSchema.parse(stored);
   }
 
-  #runLink(context: QueueReadContext, run: RunRecord): LinkedRunView {
-    const known = context.links.get(run.envelope.runId);
-    if (known !== undefined) return known;
-    const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
-      workflowId: this.#servedWorkflowId(run.envelope.workflow), label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
-      panelKind: panelKindOf(run.envelope.shape, this.#reviewAvailable(context, run.envelope.runId)), status: this.#status(run) };
-    context.links.set(run.envelope.runId, link);
-    return link;
+  #surface(run: RunRecord, children: readonly RunRecord[], read: QueueRowRead): QueueSurfaceWire {
+    return projectQueueRow({ run, children, read, deps: this.#deps }).surface;
   }
-
-  #receipt(context: QueueReadContext, run: RunRecord, status: QueueSurfaceWire["status"]): ReceiptView | undefined {
-    if (context.receipts.has(run.envelope.runId)) return context.receipts.get(run.envelope.runId);
-    const stored = TERMINAL_QUEUE_STATUSES.has(status) ? this.#deps.authority.getReceipt(run.envelope.runId) : undefined;
-    const receipt = stored === undefined ? undefined : projectReceiptForOperator(stored);
-    context.receipts.set(run.envelope.runId, receipt);
-    return receipt;
-  }
-
-  #title(context: QueueReadContext, run: RunRecord, receipt: ReceiptView | undefined): string {
-    const known = context.titles.get(run.envelope.runId);
-    if (known !== undefined) return known;
-    const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = serveRunProjection(RunSubjectTitleSchema, readStoredRunTitle(storedWorkflowView(() => descriptor, run.envelope.workflow), run, () =>
-      (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#presentation(context, run).admission?.title ?? run.envelope.runId),
-      run, id => this.#projectionRun(context, id));
-    context.titles.set(run.envelope.runId, title);
-    return title;
-  }
-
-  #parentWire(context: QueueReadContext, run: RunRecord) {
-    const fact = this.#parentFact(context, run);
-    if (fact === null) return null;
-    const parent = this.#readRun(context, fact.runId), link = this.#runLink(context, parent);
-    return { ...link, ...fact, title: this.#title(context, parent, this.#receipt(context, parent, link.status)) };
-  }
-
-  #linkedRuns(children: readonly RunRecord[], context: QueueReadContext): readonly LinkedRunView[] {
-    return children.filter(child => this.#parentFact(context, child)?.visibility === "linked").map(child => this.#runLink(context, child));
-  }
-
-
-  #memberPreview(
-    members: readonly RunRecord[],
-    context: QueueReadContext,
-  ): { state: "present"; value: string } | { state: "absent"; reason: string } {
-    if (members.length === 0) return { state: "absent", reason: "this group has fanned out to no members yet" };
-    const shown = members.slice(0, MEMBER_PREVIEW_LIMIT).map((member) => {
-      return this.#title(context, member, this.#receipt(context, member, this.#status(member)));
-    });
-    const remaining = members.length - shown.length;
-    return { state: "present", value: remaining > 0 ? `${shown.join(", ")} +${String(remaining)} more` : shown.join(", ") };
-  }
-
-  #facts(
-    context: QueueReadContext,
-    authority: RunRecord,
-    descriptor: AnyWorkflowDescriptor | undefined,
-    status: QueueSurfaceWire["status"],
-    receipt: ReceiptView | undefined,
-  ): QueueSurfaceWire["facts"] {
-    if (!TERMINAL_QUEUE_STATUSES.has(status)) return { state: "absent", reason: `run is ${status} and has not produced a terminal result` };
-    if (receipt === undefined) return { state: "absent", reason: "no evidence receipt has been derived for this run, so its outputs are unknown" };
-    if (descriptor === undefined || descriptor.details.length === 0) {
-      if (receipt.value.output.length === 0) return { state: "absent", reason: "this run's evidence receipt records no output fact" };
-      return { state: "absent", reason: descriptor === undefined
-        ? "this workflow's detail declaration is unavailable" : "this workflow declares no detail fields" };
-    }
-    const value = receipt.value;
-    const run = authority.envelope;
-    if (value.runId !== run.runId || value.traceId !== run.traceId || value.attempt !== run.attempt
-      || value.workflowId !== run.workflow || value.descriptorFingerprint !== run.contractFingerprint
-      || value.configFingerprint !== run.configFingerprint) throw new ProjectionDegradedError("detail-receipt-identity-mismatch");
-    const factValue = (source: Readonly<{ nodeId: string; fieldPath: string }> | Readonly<{ kind: "result"; fieldPath: string }>) => {
-      const node = "nodeId" in source;
-      const obligation = node ? `node.${source.nodeId}` : "completion.terminal-result";
-      const verification = value.verification.find(entry => entry.id === deriveEvidenceEntryId(value.receiptId, "verification", obligation));
-      const factId = deriveEvidenceEntryId(value.receiptId, node ? "observation" : "output", node ? `${source.nodeId}.${source.fieldPath}` : source.fieldPath);
-      const fact = (node ? value.observations : value.output).find(entry => entry.id === factId);
-      if (verification?.obligation !== obligation || verification.verdict !== "verified" || !verification.evidence.includes(evidenceEntryRef(factId))
-        || fact?.state !== "satisfied" || fact.value.state !== "allowed") return undefined;
-      return fact.value.rawValue === undefined ? fact.value.value : fact.value.rawValue;
-    };
-    const inputValue = (path: string): unknown => {
-      let current: unknown = descriptor.canonicalInput.parse(authority.input.parsed.value);
-      for (const segment of path.split(".")) {
-        if (typeof current !== "object" || current === null || Array.isArray(current) || !Object.hasOwn(current, segment)) {
-          throw new ProjectionDegradedError("detail-input-condition-path-unavailable");
-        }
-        current = Reflect.get(current, segment);
-      }
-      return current;
-    };
-    const chips: { label: string; value: string }[] = [];
-    const privateValue = runCanaryValueTest(authority, id => this.#projectionRun(context, id));
-    for (const detail of descriptor.details) {
-      if (detail.display === "badge") continue;
-      if (detail.when !== undefined) {
-        const condition = detail.when.source.kind === "input" ? inputValue(detail.when.source.fieldPath)
-          : factValue({ kind: "result", fieldPath: detail.when.source.fieldPath });
-        if (condition === undefined) return { state: "absent", reason: `detail ${detail.key} has no verified condition value` };
-        if (condition !== detail.when.equals) continue;
-      }
-      const source = detail.source;
-      const resolved = "kind" in source && source.kind === "input-title"
-        ? workflowPlanning(descriptor).title(authority.input.parsed.value) : factValue(source);
-      if (resolved === undefined) return { state: "absent", reason: `detail ${detail.key} has no verified value` };
-      if (resolved === null || typeof resolved === "string" && resolved.trim() === "") continue;
-      if (privateValue(resolved)) {
-        chips.push({ label: detail.label, value: "Redacted" });
-        continue;
-      }
-      if (detail.display === "person-name") {
-        if (typeof resolved !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
-        chips.push({ label: detail.label, value: titleCasePersonName(resolved) });
-        continue;
-      }
-      chips.push({ label: detail.label, value: typeof resolved === "object" ? JSON.stringify(resolved) : displayScalar(resolved) });
-    }
-    return chips.length === 0 ? { state: "absent", reason: "this run has no applicable detail values" } : { state: "present", value: chips };
-  }
-
-  /** A queued row shows why its workflow's workers cannot take it. */
-  #notStarting(workflowId: string, status: QueueSurfaceWire["status"]): QueueSurfaceWire["notStarting"] {
-    if (status !== "queued") return undefined;
-    const slots = this.#deps.authority.listWorkerSlots?.();
-    const views = this.#deps.authority.workerMembers?.();
-    if (slots === undefined || views === undefined) return undefined;
-    const active = slots.filter(slot => slot.workflow === workflowId && slot.retiredAt === null);
-    const viewOf = (workerId: string) => views.find(view => view.member.workerId === workerId);
-    const live = active.filter(slot => {
-      const view = viewOf(slot.workerId);
-      return view !== undefined && view.state !== "exited";
-    });
-    if (live.length === 0) {
-      if (this.#deps.authority.workerStartupPending?.(workflowId) === true) return undefined;
-      for (const slot of active) {
-        const exit = viewOf(slot.workerId)?.exit;
-        if (exit?.outcome === "setup-refused" && exit.settlement === "settled") {
-          return { code: exit.failureCode, summary: operatorFailureSentence(exit.failureCode) };
-        }
-      }
-      const exited = active.some(slot => viewOf(slot.workerId)?.state === "exited");
-      return exited ? QUEUE_NOT_STARTING_NO_WORKER : undefined;
-    }
-    const ordered = [...live].sort((left, right) => left.workerId < right.workerId ? -1 : left.workerId > right.workerId ? 1 : 0);
-    const refusals = ordered.flatMap(slot => {
-      const refusal = viewOf(slot.workerId)?.activity?.refusal;
-      return refusal === undefined ? [] : [refusal];
-    });
-    if (refusals.length !== ordered.length) return undefined;
-    const refusal = refusals[0];
-    if (refusal === undefined) return undefined;
-    return { code: refusal.code, summary: refusal.summary ?? operatorFailureSentence(refusal.code) };
-  }
-
-  #surfaceFold(authority: RunRecord, children: readonly RunRecord[], context: QueueReadContext): SurfaceFold {
-    const queued = authority.envelope;
-    const state = this.#presentation(context, authority);
-    const admission = state.admission;
-    context.runs.set(queued.runId, authority);
-    for (const child of children) context.runs.set(child.envelope.runId, child);
-    const shape = queued.shape;
-    const delegationWait = this.#deps.authority.delegationWait?.(queued.runId);
-    const operatorWait = this.#operatorWait(authority);
-    const status = this.#status(authority, delegationWait, operatorWait);
-    // Nonterminal rows read no receipt; terminal facts and warnings share one read.
-    const receipt = this.#receipt(context, authority, status);
-    const descriptor = this.#deps.descriptors.resolve(queued.workflow);
-    const warningVerdict = this.#warningVerdict(status, receipt, descriptor === undefined);
-    const reviewAvailable = this.#reviewAvailable(context, queued.runId);
-    const recordMembers = this.#deps.authority.recordMembers?.(authority, children);
-
-    const members = children.filter(member => isQueueMember({ parent: this.#parentFact(context, member), status: this.#status(member) }));
-    const operation = shape === "operation" || members.length > 0 || recordMembers !== undefined;
-    const memberChildIds = members.map((member) => member.envelope.runId);
-    const failedTerminalMembers = members.filter((member) => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
-    const terminalMembers = members.filter((member) => member.lifecycle.state === "terminal");
-    const displayName: QueueSurfaceWire["displayName"] = authority.displayName === undefined
-      ? { state: "absent", reason: "the operator has not renamed this run" }
-      : retainedRunProtectedBindings(authority).length > 0
-        ? { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON }
-        : { state: "present", value: authority.displayName };
-    const pending = pendingInterruptOf(authority);
-    const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";
-    const pauseControl: NonNullable<QueueSurfaceWire["pauseControl"]> = { expectedVersion: authority.version,
-      state: pauseUnavailable ? "unavailable" : pending === "pause-requested" ? "pause-pending" : pending === "paused" ? "paused" : "running",
-      ...(descriptor === undefined || pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
-    const claim = runClaim(authority);
-    const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
-    const notStarting = this.#notStarting(queued.workflow, status);
-    const serve = (value: unknown) => serveRunProjection(QueueSurfaceWireSchema, value, authority, id => this.#projectionRun(context, id));
-    const base = {
-      runId: queued.runId,
-      itemId: queued.itemId,
-      ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
-      traceId: queued.traceId,
-      attempt: queued.attempt,
-      parent: this.#parentWire(context, authority),
-      ...(admission === undefined ? {} : { actorId: admission.actorId }),
-      ...(this.#deps.authority.startedByAssistant?.(queued.runId) !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: authority.envelope.dryRun || descriptorIsReadOnly(descriptor) } }),
-      // Use the enqueued app build; the serving build cannot describe when this run began.
-      appVersion: authority.appVersion === undefined
-        ? { state: "absent", reason: "app build was not recorded at enqueue" }
-        : { state: "present", value: authority.appVersion },
-      descriptorVersion: authority.envelope.descriptorVersion,
-      descriptorHash: queued.contractFingerprint,
-      configFingerprint: queued.configFingerprint,
-      resolvedInstances: Object.entries(queued.resolvedInstance).map(([system, instance]) => ({ system, instance })),
-
-      dryRun: authority.envelope.dryRun,
-      ...(authority.pause === undefined ? {} : { pause: authority.pause }),
-      pauseControl,
-      ...(interrupt === undefined ? {} : { interrupt }),
-
-      priority: authority.envelope.priority,
-      runNumber: this.#runNumber(authority),
-      session: this.#session(authority, operation),
-      linkedRuns: this.#linkedRuns(children, context),
-      startedAt: queued.enqueuedAt,
-      updatedAt: authority.updatedAt,
-      endedAt: this.#endedAt(authority, status),
-      gateOpenedAt: this.#gateOpenedAt(authority, status),
-
-      title: this.#title(context, authority, receipt),
-      displayName,
-      subtitle: descriptor?.subtitleProjection !== undefined ? this.#resultSubtitle(authority, descriptor, receipt, descriptor.subtitleProjection.fieldPath) : descriptor === undefined || admission?.subtitle == null || (authority.input.parsed.protectedBindings === undefined
-        && authority.input.parsed.value !== null && typeof authority.input.parsed.value === "object"
-        && Object.hasOwn(authority.input.parsed.value, "timekeeperName"))
-        ? { state: "absent", reason: "the start plan proposed no subtitle" }
-        : { state: "present", value: admission.subtitle },
-      outcome: this.#resultOutcome(authority, receipt, descriptor?.outcomeProjection),
-      facts: this.#facts(context, authority, descriptor, status, receipt),
-      status,
-      operatorWait,
-      ...(notStarting === undefined ? {} : { notStarting }),
-      ...(status === "cancelled" ? { cancelledBy: cancelledBy(authority) } : {}),
-      liveMessage: interrupt?.step === "finish-write" ? { state: "present", value: "Finishing the save first" }
-        : pauseControl.state === "pause-pending" ? { state: "present", value: "Restarts this step on Resume" }
-        : pauseControl.state === "paused" ? { state: "present", value: "Pause recorded. Resume to continue." } : this.#liveMessage(authority, status),
-      warnings: this.#warnings(warningVerdict),
-      pipeline: this.#pipeline(authority, state, delegationWait),
-      panelKind: panelKindOf(shape, reviewAvailable),
-      availableSections: [
-        "logs",
-        ...(reviewAvailable ? ["review"] : []),
-        "context-data",
-        "context-attempts",
-        ...(authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "failed" ? ["failure"] : []),
-      ],
-
-      actions: queueRowActions(descriptor === undefined
-        ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
-        : descriptor.actions, {
-        pauseControl,
-        interrupted: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "interrupted",
-        status,
-        cancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
-        rowRevision: authority.version,
-        dryRun: authority.envelope.dryRun,
-        isChild: authority.envelope.parent !== undefined,
-        parkedWrite: authority.lifecycle.state === "parked-write",
-
-        memberCount: shape === "operation" ? memberChildIds.length : 0,
-        isMember: shape === "operation-member",
-        named: authority.displayName !== undefined,
-
-        hasReviewPanel: descriptor?.capabilities?.review ?? false,
-        batchMemberRetryAvailable: this.#deps.authority.batchMemberRetryAvailable?.(authority) === true,
-        aggregateMemberRetryAvailable: this.#deps.authority.aggregateMemberRetryAvailable?.(authority) === true,
-      }),
-      rowRevision: authority.version,
-    };
-    if (operation) {
-      return {
-        warningVerdict,
-        surface: serve({
-          ...base,
-          surfaceKind: "operation",
-          memberRunIds: memberChildIds,
-          ...(recordMembers === undefined ? {} : { recordMembers }),
-          memberRollup: {
-            total: memberChildIds.length,
-            terminal: terminalMembers.length,
-            failed: failedTerminalMembers.length,
-          },
-          memberPreview: this.#memberPreview(members, context),
-        }),
-      };
-    }
-    return {
-      warningVerdict,
-      surface: serve({ ...base, surfaceKind: surfaceKindOf(shape) }),
-    };
-  }
-
-  #surface(authority: RunRecord, children: readonly RunRecord[], context: QueueReadContext): QueueSurfaceWire {
-    return this.#surfaceFold(authority, children, context).surface;
-  }
-
-
 
   buildDashboardDayWire(day: string): DashboardDayWire {
     if (this.#health.state === "degraded") {
@@ -1763,16 +1016,16 @@ export class RunQueueProjection {
     }
   }
 
-  #selectedDaySurfaces(day: string, summaries: ServedSummaryQueries, context: QueueReadContext, patch?: QueueDayPatch): QueueSurfaceWire[] {
+  #selectedDaySurfaces(day: string, summaries: ServedSummaryQueries, context: QueueRowRead, patch?: QueueDayPatch): QueueSurfaceWire[] {
     const surfaces: QueueSurfaceWire[] = [];
     const readPage = (afterId: string | undefined, limit: number, workflow?: string) => {
       const page = summaries.queue({ fromDay: day, toDay: day, topLevel: false, limit, workflow,
         ...(afterId === undefined ? {} : { after: { localDay: day, runId: afterId } }) });
-      for (const summary of page.items) context.parents.set(summary.runId, summary.parent);
+      for (const summary of page.items) context.rememberParent(summary.runId, summary.parent);
       for (const summary of page.items) {
         if (summary.localDay !== day) throw new ProjectionDegradedError("queue-summary-day-mismatch");
-        const authority = this.#readRun(context, summary.runId);
-        const children = summary.children.map(child => this.#readRun(context, child.runId));
+        const authority = context.readRun(summary.runId);
+        const children = summary.children.map(child => context.readRun(child.runId));
         const surface = this.#surface(authority, children, context);
         // A running run whose worker holds a Duo lease reads awaiting-approval; the stored summary cannot see the lease.
         const duoWait = summary.status === "running" && surface.status === "awaiting-approval" && surface.operatorWait.state === "present";
@@ -1790,7 +1043,7 @@ export class RunQueueProjection {
     if (patch === undefined || !patch.sameWorkers) return fullDay();
 
     const selected = patch.dayRunIds.map(runId => ({
-      runId, workflowId: this.#readRun(context, runId).envelope.workflow,
+      runId, workflowId: context.readRun(runId).envelope.workflow,
     }));
     const reusable = new Map<string, QueueSurfaceWire>();
     for (const surface of patch.previous.wire.queueSurfaces) {
@@ -1834,9 +1087,9 @@ export class RunQueueProjection {
     const monthTo = monthEnd.toISOString().slice(0, 10);
     const monthCounts = new Map<string, number>();
     const summaries = this.#deps.reader.summaries;
-    let context: QueueReadContext;
+    let context: QueueRowRead;
     if (summaries !== undefined) {
-      context = { ...this.#readContext(), reviewAvailability: new Map() };
+      context = openQueueRowRead(this.#deps, { cacheReview: true });
       for (const surface of this.#selectedDaySurfaces(parsedDay, summaries, context, patch)) surfaces.push(surface);
       if (patch === undefined) {
         for (const [day, count] of summaries.dayCounts(monthFrom, monthTo)) monthCounts.set(day, count);
@@ -1852,12 +1105,12 @@ export class RunQueueProjection {
     } else {
       // Explicit fixture-only compatibility. Production composition always supplies summaries.
       const runs = listCanonicalRuns(this.#deps.reader, "live");
-      context = this.#readContext(runs);
+      context = openQueueRowRead(this.#deps, { runs });
       fixtureRuns = runs;
       const children = canonicalRunChildren(runs);
       for (const authority of runs) {
         const rowDay = searchPartitionDay(new Date(authority.envelope.enqueuedAt));
-        if (rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: this.#parentFact(context, authority) })) {
+        if (rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: context.parentFact(authority) })) {
           monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
         }
         if (rowDay !== parsedDay) continue;
@@ -1873,9 +1126,9 @@ export class RunQueueProjection {
       if (missing.length === 0) break;
       this.#deps.reader.withRunTreeSnapshot(missing, runs => {
         const children = canonicalRunChildren(runs);
-        for (const run of runs) context.runs.set(run.envelope.runId, run);
+        for (const run of runs) context.rememberRun(run);
         for (const runId of missing) {
-          const run = this.#readRun(context, runId);
+          const run = context.readRun(runId);
           related.set(runId, run);
           surfaces.push(this.#surface(run, children.get(runId) ?? [], context));
         }
@@ -1897,7 +1150,7 @@ export class RunQueueProjection {
         && parent?.surfaceKind === "operation" && parent.memberRunIds.includes(envelope.runId);
       if (surface === undefined || (!selectedDayIds.has(envelope.runId) && !relatedMember)
         || (!relatedMember && searchPartitionDay(new Date(envelope.enqueuedAt)) !== parsedDay)
-        || surface.workflowId !== this.#servedWorkflowId(envelope.workflow) || surface.itemId !== envelope.itemId
+        || surface.workflowId !== servedWorkflowId(this.#deps.descriptors, envelope.workflow) || surface.itemId !== envelope.itemId
         || surface.attempt !== envelope.attempt || Number(surface.rowRevision) !== Number(candidate.version)) {
         throw new ProjectionDegradedError("queue-attempt-history-membership-mismatch");
       }
@@ -1954,7 +1207,7 @@ export class RunQueueProjection {
           const lastRun = showLastRun ? this.#workerLastRun(claim, readSharedRun, context) : undefined;
           const timelineRunId = runId ?? (lastRun?.state === "present" ? lastRun.runId : undefined);
           const workerRun = timelineRunId === undefined ? undefined : readSharedRun(timelineRunId);
-          const foldRevision = workerRun?.state === "present" ? this.#presentation(context, workerRun.run).revision : 0;
+          const foldRevision = workerRun?.state === "present" ? context.presentation(workerRun.run).revision : 0;
           workerCards.push(workerCardOf({ slot: member, view, foldRevision,
             startupPending: !samples.has(member) && this.#deps.authority.workerStartupPending?.(member.workflow) === true,
             ...(samples.has(member) ? { sample: true } : {}),
@@ -2020,14 +1273,14 @@ export class RunQueueProjection {
         if (!patch.affected.has(source.runId)) relationships.set(source.runId, source);
       }
     }
-    for (const { envelope } of context.runs.values()) {
+    for (const { envelope } of context.runs()) {
       relationships.set(envelope.runId, { runId: envelope.runId, parentId: envelope.parent?.runId ?? null,
         workflowId: envelope.workflow, itemId: envelope.itemId, day: searchPartitionDay(new Date(envelope.enqueuedAt)) });
     }
     const runIds = new Set([...relationships.keys(), ...sharedRuns]);
     const reusable = new Set<string>();
     for (const surface of surfaces) {
-      const run = context.runs.get(surface.runId);
+      const run = context.knownRun(surface.runId);
       if (run === undefined) {
         if (patch?.previous.reusable.has(surface.runId)) reusable.add(surface.runId);
       } else {
@@ -2061,7 +1314,7 @@ export class RunQueueProjection {
     const activityRows: ActivityReportRow[] = [];
     const people: RunSummary["person"][] = [];
     const runs = listCanonicalRuns(this.#deps.reader, "live");
-    const context = this.#readContext(runs);
+    const context = openQueueRowRead(this.#deps, { runs });
     const children = canonicalRunChildren(runs);
     for (const authority of runs) {
       const { envelope, lifecycle } = authority;
@@ -2073,13 +1326,13 @@ export class RunQueueProjection {
         people.push(this.#deps.authority.canonicalPerson?.(runId)
           ?? { state: "unavailable", reason: "canonical-result-reader-unavailable" });
       }
-      if (!isQueueTopLevel({ parent: this.#parentFact(context, authority) })) continue;
-      const { surface, warningVerdict } = this.#surfaceFold(authority, children.get(runId) ?? [], context);
+      if (!isQueueTopLevel({ parent: context.parentFact(authority) })) continue;
+      const { surface, warningVerdict } = projectQueueRow({ run: authority, children: children.get(runId) ?? [], read: context, deps: this.#deps });
       const durationMs = lifecycle.state === "terminal" && surface.endedAt.state === "present"
         ? Math.max(0, Date.parse(surface.endedAt.value) - Date.parse(surface.startedAt))
         : null;
       const failureStep = surface.status === "failed"
-        ? failureStepOfTaskSpans(this.#presentation(context, authority).steps, this.#deps.descriptors.resolve(workflow)?.timeline)
+        ? failureStepOfTaskSpans(context.presentation(authority).steps, this.#deps.descriptors.resolve(workflow)?.timeline)
         : undefined;
       let terminal: ActivityReportRow["terminal"];
       if (lifecycle.state === "terminal") {
@@ -2095,7 +1348,7 @@ export class RunQueueProjection {
       }
       const completion = warningVerdict.kind === "present" ? "warnings"
         : warningVerdict.kind === "none" ? "readBack" : "warningsUnknown";
-      activityRows.push({ day, enqueuedAt, workflowId: this.#servedWorkflowId(workflow), runId, parentRunId: envelope.parent?.runId ?? null,
+      activityRows.push({ day, enqueuedAt, workflowId: servedWorkflowId(this.#deps.descriptors, workflow), runId, parentRunId: envelope.parent?.runId ?? null,
         status: surface.status, lifecycleState: lifecycle.state, durationMs, completion,
         ...(terminal === undefined ? {} : { terminal }), ...(failureStep === undefined ? {} : { failureStep }) });
     }
@@ -2114,9 +1367,4 @@ export class RunQueueProjection {
 
 export function createRunQueueProjection(deps: RunQueueProjectionDeps): RunQueueProjection {
   return new RunQueueProjection(deps);
-}
-
-function cancelledBy(run: RunRecord): NonNullable<QueueSurfaceWire["cancelledBy"]> {
-  const summary = run.lifecycle.state === "terminal" ? run.lifecycle.errorSummary : undefined;
-  return summary?.startsWith("RUN_LOGOUT_CANCELLED:") === true ? "logout" : summary?.startsWith("RUN_STALE_QUEUE_CANCELLED:") === true ? "stale-queue" : "operator";
 }
