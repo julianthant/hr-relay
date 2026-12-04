@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { buildRunResult } from "../../../../src/backend/runs/lifecycle/run-result.js";
 import {
   deriveRunEvidenceReceipt,
   ensureRunEvidenceReceipt,
   type EvidenceReceiptStore,
 } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
+import { transactionCheckpointProvenance } from "../../../../src/backend/runs/provenance/task-provenance.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
+import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
+import { LedgerEntryPayloadSchema } from "../../../../src/rules/runs/ledger.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
-import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 it("retains the issued receipt bytes across descriptor drift and rejects an extra warning", async () => {
   const fixture = await trustWorld();
@@ -70,4 +79,77 @@ it("retains the issued receipt bytes across descriptor drift and rejects an extr
   } finally {
     await fixture.dispose();
   }
+});
+
+function reusedWriteReceipt() {
+  const descriptor = separationsKualiFinalizationDescriptor;
+  const fixture = kualiReceiptEvidence();
+  const source = RunRecordSchema.parse(fixture.run);
+  const write = fixture.writes[0];
+  assert.ok(write?.intent.status === "committed" && source.completion?.kind === "done");
+  const { intent } = write;
+  const originalRows = fixture.checkpoints.map(row => RunCheckpointRecordSchema.parse(row));
+  const checkpoint = originalRows.find(row => row.nodeId === "finalize-kuali");
+  assert.ok(checkpoint);
+  const committed = TransactionOutcomeSchema.parse(checkpoint.output.value);
+  assert.equal(committed.disposition, "committed");
+  const ledger = LedgerEntryPayloadSchema.parse({
+    runId: intent.runId, traceId: source.envelope.traceId, attempt: intent.runAttempt,
+    workflowId: intent.workflowId, itemId: intent.itemId, writeIntentId: intent.writeIntentId,
+    intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest,
+    system: intent.system, instance: "prod", idempotencyKey: intent.idempotencyKey,
+    idempotencyKeyDigest: intent.idempotencyKeyDigest, proof: intent.completionProof, completionKind: "save-verify",
+    proofSource: committed.proofSource, confirmedAt: intent.confirmedAt, configFingerprint: source.envelope.configFingerprint,
+    dryRun: false, fencedAt: intent.fencedAt, operator: "local-operator", externalOccurredAt: { state: "absent" },
+    subject: intent.bindingProof.kind === "subject-match"
+      ? { state: "present", value: intent.bindingProof.expected } : { state: "absent" },
+  });
+  const publication = { checkpoint, ledger };
+  const runId = RunIdSchema.parse("d1264233-dd33-4bc5-afaf-c2bf52ea693f");
+  const observedAt = new Date(Date.parse(checkpoint.writtenAt) + 1_000).toISOString();
+  const outcome = TransactionOutcomeSchema.parse({
+    disposition: "already-present", proofSource: "durable-intent", proof: committed.proof,
+    output: committed.output, observedAt,
+  });
+  const checkpoints = originalRows.map(row => RunCheckpointRecordSchema.parse(row === checkpoint
+    ? { ...row, runId, output: { ...row.output, value: outcome }, writtenAt: observedAt,
+      provenance: transactionCheckpointProvenance(outcome, observedAt) }
+    : { ...row, runId }));
+  const { completion, ...sourceFields } = source;
+  const envelope = { ...source.envelope, runId, traceId: TraceIdSchema.parse("kt-170849-d126") };
+  const { record: result } = buildRunResult(descriptor, {
+    ...sourceFields, envelope, version: completion.expectedVersion,
+    lifecycle: { state: "running", workerId: completion.claim.workerId, claimedAt: source.createdAt, heartbeatAt: observedAt },
+  }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), manualClock(new Date(observedAt)));
+  const run = RunRecordSchema.parse({
+    ...source, envelope, lifecycle: { state: "terminal", outcome: "done", endedAt: observedAt }, updatedAt: observedAt,
+    completion: { ...completion, authorizedAt: observedAt, resultDigest: result.resultDigest },
+  });
+  const issued = deriveRunEvidenceReceipt({ descriptor, run, result, checkpoints, writes: [write] }).receipt;
+  const store: EvidenceReceiptStore = {
+    getRun: () => run,
+    getResult: () => result,
+    getFailure: () => undefined,
+    listCheckpointsByRun: () => checkpoints,
+    listWritesByRun: () => [write],
+    listGateResultsByRun: () => [],
+    readConfirmedWrite: id => id === intent.writeIntentId ? publication : undefined,
+    findReceiptByRun: () => issued,
+    insertReceipt: candidate => ({ state: "existing", record: RunEvidenceReceiptSchema.parse(candidate) }),
+  };
+  const wiring = createCapabilityWiringTestWorld();
+  const revised = wiring.fixtureDescriptor(descriptor.id, descriptor.code, wiring.providersOnlyContract);
+  assert.notEqual(revised.contractFingerprint, issued.descriptorFingerprint);
+  return { store, runId, issued, revised };
+}
+
+it("reopens an already-present receipt after descriptor drift using the earlier confirmation", () => {
+  const { store, runId, issued, revised } = reusedWriteReceipt();
+  const commit = issued.actions.find(action => action.proved !== undefined);
+  assert.ok(commit?.proved);
+  assert.equal(commit.proved.completion, "save-verify");
+  assert.equal(commit.proved.proofSource, "durable-intent");
+  const reopened = ensureRunEvidenceReceipt(store, revised, runId);
+  assert.equal(reopened.state, "existing");
+  assert.equal(canonicalJsonStringify(reopened.receipt), canonicalJsonStringify(issued));
 });
