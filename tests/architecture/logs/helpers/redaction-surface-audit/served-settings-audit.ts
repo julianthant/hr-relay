@@ -7,10 +7,10 @@ import { EditableSettingsPathSchema, EditableSettingsWireSchema } from "../../..
 import { ProtectedSettingsInspectionSchema } from "../../../../../src/models/storage/storage-status.js";
 import { surfaceLeaves } from "./schema-leaves.js";
 
-export const D331ServedValueClassSchema = z.enum(["closed-literal", "identifier-free"]);
-export type D331ServedValueClass = z.infer<typeof D331ServedValueClassSchema>;
+const D331ServedValueClassSchema = z.enum(["closed-literal", "identifier-free"]);
+type D331ServedValueClass = z.infer<typeof D331ServedValueClassSchema>;
 
-export const D331ServedSurfaceSchema = z.enum([
+const D331ServedSurfaceSchema = z.enum([
   "protected-settings-doctor",
   "protected-settings-readback",
   "frontend-bootstrap",
@@ -19,14 +19,14 @@ export const D331ServedSurfaceSchema = z.enum([
   "host-display",
   "settings-apply-refusal",
 ]);
-export type D331ServedSurface = z.infer<typeof D331ServedSurfaceSchema>;
+type D331ServedSurface = z.infer<typeof D331ServedSurfaceSchema>;
 
-export const D331ServedLeafDispositionSchema = z.strictObject({
+const D331ServedLeafDispositionSchema = z.strictObject({
   surface: D331ServedSurfaceSchema,
   path: z.string().min(1),
   valueClass: D331ServedValueClassSchema,
 });
-export type D331ServedLeafDisposition = z.infer<typeof D331ServedLeafDispositionSchema>;
+type D331ServedLeafDisposition = z.infer<typeof D331ServedLeafDispositionSchema>;
 
 interface ExpectedD331ServedLeaf extends D331ServedLeafDisposition {
   readonly evidence: string;
