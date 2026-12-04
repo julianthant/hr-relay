@@ -305,7 +305,6 @@ export class RuntimeLifetimeLock {
     await this.#closing;
     return survivors;
   }
-
   close(): Promise<void> {
     try { assertSourceClosuresProved(this.#sourceFailures); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error("runtime source closure unproved", { cause: error })); }
     return this.#closing ??= (async () => {
