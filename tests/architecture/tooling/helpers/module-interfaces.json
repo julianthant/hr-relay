@@ -11,10 +11,10 @@
       "frozenImports": []
     },
     {
-      "folder": "src/backend/runs/provenance",
-      "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
-      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
-      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/copy-verifier.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {
@@ -66,6 +66,13 @@
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
+      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
       "frozenImports": []
     },
     {
