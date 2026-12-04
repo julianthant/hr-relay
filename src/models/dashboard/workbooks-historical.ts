@@ -89,7 +89,7 @@ export const RunWorkbookSelectedRowReferenceSchema = z.strictObject({ request: W
 });
 export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
   .refine(historicalKeyedMatches);
-const hasExactFields = (values: Record<string, unknown>, fields: readonly string[]) =>
+const hasExactFields = (values: object, fields: readonly string[]) =>
   Object.keys(values).length === fields.length && fields.every(field => Object.hasOwn(values, field));
 export const RunWorkbookAllRowsReferenceSchema = z.strictObject({ request: WorkbookAllRowsRequestSchema, snapshot: WorkbookReferenceSnapshotSchema }).superRefine(({ request, snapshot }, ctx) => {
   const sheets = new Set(snapshot.worksheets.map(sheet => sheet.sheetId)), rows = new Set<string>();
