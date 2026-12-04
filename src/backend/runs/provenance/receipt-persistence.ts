@@ -4,6 +4,7 @@ import { RunRecordSchema } from "../../../models/run/record.js";
 import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../models/trust/evidence.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js";
 import type { WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -16,9 +17,12 @@ export interface ReceiptWriteEvidence {
 }
 
 export type ReadConfirmedWrite = (writeIntentId: string) => Pick<ConfirmationPublication, "checkpoint" | "ledger"> | undefined;
+type ReusedReceiptWrite = ReceiptWriteEvidence & Readonly<{ publication: ConfirmationPublication }>;
+type ReadReusedWrite = (writeIntentId: string) => ReusedReceiptWrite | undefined;
 
 export interface ReceiptBuildInput {
   readonly readConfirmedWrite?: ReadConfirmedWrite;
+  readonly readReusedWrite?: ReadReusedWrite;
   readonly schemaReader?: EvidenceSchemaReader;
   readonly settlementVersion?: number;
   readonly descriptor: AnyWorkflowDescriptor;
@@ -47,6 +51,7 @@ export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
 /** What the ensure step needs from authority. Reads only, plus the one insert. */
 export interface EvidenceReceiptStore {
   readonly readConfirmedWrite?: ReadConfirmedWrite;
+  readonly readReusedWrite?: ReadReusedWrite;
   readonly schemaReader?: EvidenceSchemaReader;
   refreshedSettlementVersion?(runId: string): number | undefined;
   getRun(runId: string): unknown;
@@ -67,6 +72,36 @@ export type EnsureReceiptOutcome = Readonly<{
   state: "derived" | "existing";
   receipt: RunEvidenceReceipt;
 }>;
+
+export class ReceiptWriteCompletionAuthorityUnavailableError extends Error {
+  constructor() {
+    super("receipt-write-completion-authority-unavailable");
+    this.name = "ReceiptWriteCompletionAuthorityUnavailableError";
+  }
+}
+
+export function readReusedReceiptWrite(read: ReadReusedWrite | undefined, record: RunCheckpointRecord, taskId: string): ReusedReceiptWrite | undefined {
+  const link = record.reusedWrite;
+  if (link === undefined) return undefined;
+  const write = read?.(link.writeIntentId);
+  if (write?.intent.status !== "committed" || write.intent.taskId !== taskId || write.intent.writeIntentId !== link.writeIntentId
+    || write.publication.timeline.eventId !== link.publicationEventId) throw new ReceiptWriteCompletionAuthorityUnavailableError();
+  return write;
+}
+
+export function findReceiptWriteByTask(writes: readonly ReceiptWriteEvidence[], runId: string,
+  nodeId: string, taskId: string): ReceiptWriteEvidence | undefined {
+  const matchingWrites = writes.filter(entry => entry.intent.taskId === taskId);
+  if (matchingWrites.length > 1) {
+    throw new Error(
+      `run ${runId} supplies ${matchingWrites.length} write intents for commit contract `
+      + `${taskId} (${matchingWrites.map(entry => entry.intent.writeIntentId).join(", ")}); `
+      + `the checkpoint for node "${nodeId}" names no intent id, so the fence identity cannot be `
+      + "attributed to one of them — refusing to guess which intent proved this write",
+    );
+  }
+  return matchingWrites[0];
+}
 
 export function ensureReceiptFromStore(
   store: EvidenceReceiptStore,
@@ -90,6 +125,7 @@ export function ensureReceiptFromStore(
   const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
   const { receipt: derived } = deriveReceipt({
     ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
+    ...(store.readReusedWrite === undefined ? {} : { readReusedWrite: store.readReusedWrite }),
     ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
     descriptor,
     run,

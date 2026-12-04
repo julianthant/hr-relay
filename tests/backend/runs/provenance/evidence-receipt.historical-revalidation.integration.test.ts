@@ -80,11 +80,14 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     const { authority } = database;
     const [intent] = authority.writeIntents.listByRun(original.envelope.runId);
     assert.ok(intent?.status === "committed");
-    const laterReceipt = deriveRunEvidenceReceipt({
+    const laterCheckpoints = authority.runCheckpoints.listByItem(descriptor.id, later.envelope.itemId);
+    const write = { intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId) };
+    const settledEvidence = {
       descriptor, run: settled.run, result: authority.runResults.get(later.envelope.runId),
-      checkpoints: authority.runCheckpoints.listByItem(descriptor.id, later.envelope.itemId),
-      writes: [{ intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId) }],
-    }).receipt;
+    };
+    // Issue the fixture receipt without the new lookup so the baseline reaches the reopen step.
+    const earlierCheckpoints = laterCheckpoints.map(({ reusedWrite: _link, ...checkpoint }) => checkpoint);
+    const laterReceipt = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: earlierCheckpoints, writes: [write] }).receipt;
     assert.equal(authority.evidenceReceipts.insert(laterReceipt).state, "inserted");
     const revised = compileWorkflow({ ...definition, version: 2 }).descriptor;
     assert.notEqual(revised.contractFingerprint, descriptor.contractFingerprint);
@@ -96,6 +99,22 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.equal(reopened.state, "existing");
     assert.equal(canonicalJsonStringify(reopened.receipt), canonicalJsonStringify(laterReceipt));
     assert.equal(canonicalJsonStringify(upgraded.ensureReceipt(original.envelope.runId)), canonicalJsonStringify(originalReceipt));
+
+    const next = start("another item");
+    assert.equal((await execution.execute(next, world.SIGNAL)).outcomes.at(-1)?.state, "done");
+    const initial = receipts.ensure(next.envelope.runId);
+    assert.equal(initial.state, "derived");
+    assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.proofSource, "durable-intent");
+    assert.equal(initial.receipt.actions.find(action => action.proved !== undefined)?.proved?.completion, "save-verify");
+
+    const publication = authority.writeIntents.getPublication(intent.writeIntentId);
+    assert.ok(publication);
+    const wrongPublication = laterCheckpoints.map(record => ({ ...record,
+      reusedWrite: { writeIntentId: intent.writeIntentId, publicationEventId: randomUUID() },
+    }));
+    assert.throws(() => deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: wrongPublication,
+      readReusedWrite: () => ({ ...write, publication }),
+    }), ReceiptWriteCompletionAuthorityUnavailableError);
   } finally {
     await world.cleanup();
   }
