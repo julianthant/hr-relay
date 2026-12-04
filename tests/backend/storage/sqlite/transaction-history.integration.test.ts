@@ -130,8 +130,8 @@ afterEach(_afterEachFixture0);
     assert.equal(w.history.foldActivityRange(localDatePart(new Date(boundary)), localDatePart(new Date(boundary))).systems[0].entries, 1);
   });
   it("selects retained offsets by instant before and after run deletion", async () => {
-    const w = await world(), day = "2026-08-04";
-    const start = new Date(`${day}T00:30:00`), end = new Date("2026-08-05T00:00:00");
+    const w = await world(), selectedDay = "2026-08-04";
+    const start = new Date(`${selectedDay}T00:30:00`), end = new Date("2026-08-05T00:00:00");
     const retainedOffset = (value: Date) => `${new Date(value.getTime() - 7 * 60 * 60 * 1000).toISOString().slice(0, -1)}-07:00`;
     const offset = retainedOffset(start), utc = start.toISOString();
     const matching = w.commit(14, { confirmedAt: offset });
@@ -139,8 +139,9 @@ afterEach(_afterEachFixture0);
     w.commit(16, { confirmedAt: retainedOffset(end) });
     w.commit(17, { confirmedAt: end.toISOString() });
     const assertDay = () => {
-      assert.deepEqual(w.history.query({ from: day, to: day }).rows.map(row => row.confirmedAt).sort(), [offset, utc].sort());
-      assert.equal(w.history.foldActivityRange(day, day).systems[0]?.entries, 2);
+      const history = w.history.query({ from: selectedDay, to: selectedDay });
+      assert.deepEqual(history.rows.map(row => row.ledger.confirmedAt).sort(), [offset, utc].sort());
+      assert.equal(w.history.foldActivityRange(selectedDay, selectedDay).systems[0]?.entries, 2);
     };
     assertDay();
     const runId = matching.commit.transaction.runId;
