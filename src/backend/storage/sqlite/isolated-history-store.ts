@@ -412,9 +412,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   42: () => undefined, // The new assistant tables live in the person database.
   43: () => undefined, // Assistant message payloads live in the person database.
   44: upgradeArchivedSettings,
-  45: archive => {
-    for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement);
-  },
+  45: archive => { for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement); },
   46: () => undefined, // Applied assistant edits live in the person database.
   47: () => undefined, // Version names live in the workbook catalogue in the person database.
   48: () => undefined, // Activity's confirmation index is copied from the native store below.

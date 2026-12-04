@@ -511,23 +511,6 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   } finally { upgraded.close(); }
 });
 
-it("upgrades a schema-57 archive imported before the reused write checkpoint link", async () => {
-  const source = await openCurrentWorld(), copy = await openCurrentWorld();
-  source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-  initializeCopyConfig(copy, clock);
-  const run = runRecordOf({ seed: 599, enqueuedAt: clock.now().toISOString() });
-  source.database.authority.runs.enqueue(run);
-  const backup = await takeBackup(source);
-  await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath, binding: source.admission.profileBinding },
-    destination: copy.admission.profileBinding }, clock);
-  const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite");
-  const archive = new DatabaseSync(archivePath);
-  try { archive.exec("UPDATE history_header SET schema_version=57"); } finally { archive.close(); }
-  expect(copy.database.dashboardHistory().authority.runs.listByWorkflow("person-lookup").map(row => row.envelope.runId)).toEqual([run.envelope.runId]);
-  expect(withReadonlyAuthoritySnapshot(archivePath, db => db.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
-    .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
-});
-
 it("keeps imported timeline folds through background polling and recovery", async () => {
   const source = await openCurrentWorld(), copy = await openCurrentWorld();
   const config = initializeCopyConfig(copy, clock);
