@@ -564,6 +564,6 @@ describe("table-sql-owner", () => {
     const sources = gitVisibleFiles(["src"]).filter(path => /\.[cm]?[jt]sx?$/u.test(path))
       .map(path => ({ path, text: readFileSync(resolve(REPO_ROOT, path), "utf8") }));
     const errors = auditSqlOwnership(sources, TABLE_OWNERS, EXTRA_SQL, TRANSACTION_EXCEPTIONS);
-    expect(errors, errors.join("\n")).toEqual([]);
+    expect(errors, errors.map(error => `Error: ${error}`).join("\n")).toEqual([]);
   });
 });

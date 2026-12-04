@@ -71,11 +71,11 @@ export const EXTRA_SQL = {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
       artifacts: 2, auth_leases: 5, authority_changes: 15, command_audits: 10, commands: 26, database_states: 7,
-      database_upgrades: 2, debug_events: 1, delegation_dependencies: 4, deleted_runs: 8, diagnostic_files: 1,
+      database_upgrades: 2, delegation_dependencies: 4, deleted_runs: 8, diagnostic_files: 1,
       diagnostic_snapshots: 3, dryrun_results: 2, exclusive_session_leases: 1, gate_results: 2,
-      history_command_order: 1, run_checkpoints: 9, run_delegations: 2, run_failures: 6, run_receipts: 5,
+      history_command_order: 1, run_checkpoints: 9, run_delegations: 2, run_evidence: 5, run_failures: 6, run_receipts: 5,
       run_references: 3, run_results: 8, run_search: 1, run_state_facts: 1, runs: 45, settings_snapshots: 4,
-      timeline_events: 7, write_attempts: 6, write_intents: 13,
+      write_attempts: 6, write_intents: 13,
     },
     dynamic: "76b53a307b45c476e9fa3d000d097914b03931c5908d0c1766b524bed9e4f786",
   },
@@ -186,6 +186,15 @@ export const EXTRA_SQL = {
     },
     dynamic: "9705221401b424cddf183f07d464ef4ac4c0efa84c96fc84a91a31bf698df817",
   },
+  [`${SQLITE}log-database-maintenance.ts`]: {
+    reason: "Adopts and verifies predecessor log rows across the original and destination databases.",
+    tables: { database_states: 1, debug_events: 1, log_position: 1, timeline_events: 1 },
+  },
+  [`${SQLITE}log-database-reconcile.ts`]: {
+    reason: "Replays owned state evidence, reconciles the archive, and prunes the two log sidecars.",
+    tables: { debug_events: 2, deleted_runs: 2, expired_run_evidence: 4, log_position: 3, run_evidence: 1, runs: 1, timeline_events: 5 },
+    dynamic: "59b66cad875e34f77e580a754af58de7db76f9f1db573a11873b4c608c2f5889fd",
+  },
   [`${SQLITE}migrations.ts`]: {
     reason: "Defines migration indexes from the reviewed index specifications.",
     dynamic: "f14f41d3e8e3565ec7d10d434ab64aed00e46c35deb506798e3cc31f1c280459",
@@ -194,7 +203,6 @@ export const EXTRA_SQL = {
     reason: "Removes owned native evidence and authenticates the remaining deletion closure.",
     tables: {
       command_audits: 1, commands: 2, deleted_runs: 2, diagnostic_snapshots: 1, run_checkpoints: 1, runs: 4,
-      timeline_events: 1,
     },
     dynamic: "e34a264f55d10f2c6fddc5d91b27894e8db411b49a4703a8e986a8038de4141d",
   },
@@ -219,7 +227,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}restore-write-fences.ts`]: {
     reason: "Verifies that offline restore preserves required run, artifact, and write evidence.",
     tables: {
-      artifacts: 1, deleted_runs: 1, exclusive_session_leases: 1, runs: 1, timeline_events: 1, write_attempts: 1,
+      artifacts: 1, deleted_runs: 1, exclusive_session_leases: 1, runs: 1, write_attempts: 1,
       write_intents: 1,
     },
     dynamic: "b60a6b78942d227ff0de45845dc59df7faecb6e7aa5631351dc0a8b3af26ecd0",
@@ -265,11 +273,11 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}timeline-repository.ts`]: {
     reason: "Reads committed timeline rows and verifies run and deletion custody.",
-    tables: { authority_changes: 1, deleted_runs: 1, run_search: 1, runs: 3, timeline_events: 10 },
+    tables: { authority_changes: 1, deleted_runs: 1, run_evidence: 3, run_search: 1, runs: 3, timeline_events: 5 },
   },
   [`${SQLITE}transaction-selection.ts`]: {
     reason: "Combines retained timeline and write-intent evidence for the selected transaction.",
-    tables: { timeline_events: 2, write_intents: 2 },
+    tables: { run_evidence: 2, write_intents: 2 },
   },
   [`${SQLITE}upgrade-status.ts`]: {
     reason: "Reads the committed upgrade journal for stopped upgrade status.",
