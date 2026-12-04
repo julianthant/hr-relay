@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
+import { delegatedCandidateEligible } from "../../../src/backend/runs/lifecycle/run-claim-admission.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { DelegationRetryRequestSchema } from "../../../src/backend/storage/sqlite/delegation-contracts.js";
 import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sqlite/native-lifecycle-request.js";
+import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
+import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
@@ -26,6 +29,20 @@ const signal = () => new AbortController().signal;
 const command = (run: RunRecord) => f.runCommand("retry", f.current(run.envelope.runId));
 const available = (run: RunRecord) => aggregateMemberRetryAvailable(f.database.authority, f.canonical.lifecycle,
   f.current(run.envelope.runId), f.resolve);
+
+function activateChangedConfiguration() {
+  const active = f.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const prior = f.database.authority.configSnapshots.get(active.configSnapshotId);
+  assert.ok(prior);
+  const config = { ...prior.config, actor: { ...prior.config.actor, label: "Changed fixture configuration" } };
+  const configSnapshotId = randomUUID(), configFingerprint = sha256Hex(canonicalJsonStringify(config));
+  f.database.withAuthorityTransaction(repositories => {
+    repositories.configSnapshots.insert({ ...prior, configSnapshotId, config, fingerprint: configFingerprint });
+    repositories.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
+      configFingerprint, activatedAt: f.clock.now().toISOString(), configSnapshotId });
+  });
+}
 
 function stoppedAncestors() {
   const root = f.current();
@@ -58,7 +75,8 @@ function removeSaveCheckpoint(path: string, member: RunRecord) {
   raw.exec("COMMIT");
 }
 
-function substituteFilingAnchor(member: RunRecord, filing: RunRecord) {
+function rewriteFilingRetry(member: RunRecord, filing: RunRecord,
+  alter: (request: ReturnType<typeof DelegationRetryRequestSchema.parse>) => ReturnType<typeof DelegationRetryRequestSchema.parse>) {
   const authority = f.database.authority;
   const slot = authority.dependencies.listByParentRun(member.envelope.runId)
     .find(dependency => dependency.childRunId === filing.envelope.runId);
@@ -66,10 +84,9 @@ function substituteFilingAnchor(member: RunRecord, filing: RunRecord) {
   const id = lifecycleCommandId("delegation-retry", { dependencyId: slot.dependencyId, previousRunId: filing.envelope.runId });
   const record = authority.lifecycleJournal.getCommand(id), audit = authority.lifecycleJournal.findAuditByCommand(id);
   assert.ok(record && "kind" in record && record.kind === "run-lifecycle" && audit && "kind" in audit && audit.kind === "run-lifecycle");
-  const request = DelegationRetryRequestSchema.parse(record.request);
-  assert.ok(request.scope);
-  const altered = { ...request, scope: { ...request.scope, source: request.scope.root } };
-  const changed = { ...record, request: altered, requestFingerprint: runLifecycleRequestFingerprint(record.operation, altered) };
+  const altered = alter(DelegationRetryRequestSchema.parse(record.request));
+  const changed = { ...record, request: altered, requestFingerprint: runLifecycleRequestFingerprint(record.operation, altered),
+    fence: { kind: "version", expectedVersion: altered.expectedVersion } };
   const requestJson = canonicalJsonStringify(changed), auditJson = canonicalJsonStringify({ ...audit, request: changed });
   using raw = new DatabaseSync(f.path);
   const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'command_audits_immutable'").get()?.sql;
@@ -149,20 +166,40 @@ describe("Stop while a joined filing is held", () => {
 
   it("refuses both query and command when the active configuration changes", () => {
     const { member, filing } = stoppedAncestors();
-    const active = f.database.authority.runtimeConfig.get();
-    assert.ok(active);
-    const prior = f.database.authority.configSnapshots.get(active.configSnapshotId);
-    assert.ok(prior);
-    const config = { ...prior.config, actor: { ...prior.config.actor, label: "Changed fixture configuration" } };
-    const configSnapshotId = randomUUID(), configFingerprint = sha256Hex(canonicalJsonStringify(config));
-    f.database.withAuthorityTransaction(repositories => {
-      repositories.configSnapshots.insert({ ...prior, configSnapshotId, config, fingerprint: configFingerprint });
-      repositories.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
-        configFingerprint, activatedAt: f.clock.now().toISOString(), configSnapshotId });
-    });
+    activateChangedConfiguration();
     assert.equal(available(filing), false);
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "rejected");
     assert.equal(f.database.authority.runs.listChildren(member.envelope.runId).length, 1);
+  });
+
+  it("runs newer Emergency Contact work while an older retry with stale configuration stays queued and explains its refusal in Logs", async () => {
+    const { root, member, filing } = stoppedAncestors();
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    const retry = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(retry);
+    f.clock.setWall(new Date(Date.parse(retry.createdAt) + 1000));
+    activateChangedConfiguration();
+    const input = EmergencyContactInputSchema.parse(root.input.parsed.value);
+    const workbookReferences = root.input.workbookReferences?.map(bound => {
+      const reference = parseCurrentRunWorkbookReference(bound);
+      assert.ok(reference);
+      const { libraryId, sheetId, expectedVersion } = reference.request;
+      return { entry: 1, libraryId, sheetId, expectedVersion };
+    });
+    assert.ok(workbookReferences?.length);
+    const other = f.raw.start(f.root.descriptor, { ...input, roster: null, readingId: randomUUID(), extractWithOcr: false,
+      reading: { kind: "subscription" }, onbaseFiling: "skip" }, { dryRun: true, workbookReferences });
+    assert.ok(other.createdAt > retry.createdAt);
+    using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
+    const step = await f.raw.step(root, signal());
+    assert.equal(step.run.envelope.runId, other.envelope.runId);
+    assert.equal(step.outcome.state, "yielded-delegation");
+    assert.deepEqual(f.current(retry.envelope.runId), retry);
+    assert.equal(delegatedCandidateEligible(f.database.authority, retry, root.envelope.workflow, f.resolve), false);
+    assert.equal(f.filing.imports(), 0);
+    const reason = "finished-emergency-contact-filing-runtime-mismatch";
+    assert.equal(logs.reader.searchStepNotes(reason, retry.envelope.runId).length, 1);
+    assert.deepEqual(logs.reader.searchStepNotes(reason, other.envelope.runId), []);
   });
 
   it("refuses a settled filing whose member no longer has its verified Save checkpoint", () => {
@@ -197,13 +234,36 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
     const successor = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.retryOf === filing.envelope.runId);
     assert.ok(successor);
-    substituteFilingAnchor(member, filing);
+    rewriteFilingRetry(member, filing, request => {
+      assert.ok(request.scope);
+      return { ...request, scope: { ...request.scope, source: request.scope.root } };
+    });
+    using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
     await assert.rejects(f.raw.step(f.parentRun, signal()), (error: unknown) => {
       assert.ok(error instanceof Error && error.cause instanceof Error);
-      assert.match(error.cause.message, /finished-emergency-contact-filing-retry-scope-drifted/u);
+      assert.match(error.cause.message, /"reason":"none-eligible"/u);
       return true;
     });
+    assert.equal(logs.reader.searchStepNotes("finished-emergency-contact-filing-retry-scope-drifted", successor.envelope.runId).length, 1);
     assert.equal(f.current(successor.envelope.runId).lifecycle.state, "queued");
+    assert.equal(f.filing.imports(), 0);
+  });
+
+  it("refuses another Retry when a historical retry journal skips its settled dependency version", async () => {
+    const { member, filing } = stoppedAncestors();
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    f.filing.next.unavailable = 1;
+    const step = await f.raw.step(f.parentRun, signal());
+    assert.equal(step.run.envelope.retryOf, filing.envelope.runId);
+    assert.equal(step.outcome.state, "failed");
+    assert.equal(available(step.run), true);
+    rewriteFilingRetry(member, filing, request => DelegationRetryRequestSchema.parse({
+      ...request, expectedVersion: request.expectedVersion + 1,
+    }));
+    assert.equal(available(step.run), false);
+    const refused = f.canonical.kernel.execute(command(step.run));
+    assert.ok(refused.state === "rejected");
+    assert.equal(refused.code, "RUN_CONTINUATION_REFUSED");
     assert.equal(f.filing.imports(), 0);
   });
 
@@ -307,6 +367,24 @@ describe("all-settled filing edge", () => {
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
     assert.deepEqual([root, member].map(run => receipts.ensureReceipt(run.envelope.runId)), issued);
     assert.equal(ancestorEvidence([root, member]), before);
+  });
+
+  it("answers Delete with the retained checkpoint refusal after the scoped filing settles", async () => {
+    const [member] = f.children();
+    assert.ok(member);
+    const [filing] = f.database.authority.runs.listChildren(member.envelope.runId);
+    assert.ok(filing);
+    assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "done");
+    const root = f.current();
+    assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
+    const step = await f.raw.step(root, signal());
+    assert.equal(step.run.envelope.retryOf, filing.envelope.runId);
+    assert.equal(step.outcome.state, "done");
+    const before = ancestorEvidence([root, member, filing, f.current(step.run.envelope.runId)]);
+    const deleted = f.canonical.kernel.execute({ ...command(root), type: "delete" });
+    assert.ok(deleted.state === "rejected");
+    assert.equal(deleted.message, "This run owns a checkpoint still referenced by retained evidence.");
+    assert.equal(ancestorEvidence([root, member, filing, f.current(step.run.envelope.runId)]), before);
   });
 });
 
