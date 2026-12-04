@@ -77,11 +77,13 @@
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
         "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
         "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts",
         "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts",
         "src/backend/runs/projections/run-queue-projection/projection-logs.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
         "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
@@ -108,6 +110,7 @@
         "src/backend/runs/projections/run-queue-projection.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
         "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts",
         "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
         "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts"
       ],
@@ -120,7 +123,8 @@
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts"
+        "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
       ],
       "frozenImports": []
     },
@@ -141,11 +145,18 @@
     {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
-      "private": [
-        "src/backend/runs/projections/run-queue-projection/projection-day-cache.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts"
-      ],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-day-cache.ts"],
       "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-day-reads.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -158,10 +169,7 @@
     {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
-      "private": [
-        "src/backend/runs/projections/run-queue-projection/projection-logs.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-worker-authority.ts"
-      ],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-logs.ts"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
         "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts"
@@ -171,7 +179,28 @@
     {
       "folder": "src/backend/runs/projections",
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": ["src/backend/runs/projections/run-queue-projection/projection-worker-authority.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": ["src/backend/runs/projections/run-queue-projection/projection-background-poll.ts"],
+      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/projections",
+      "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "private": [
+        "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
+      ],
       "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
       "frozenImports": []
     },
