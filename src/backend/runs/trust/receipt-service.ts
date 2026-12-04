@@ -146,6 +146,13 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
     }
     const outcome = ensureRunEvidenceReceipt({ ...store,
       readConfirmedWrite: intentId => repositories.writeIntents.getPublication(intentId),
+      readReusedWrite: intentId => {
+        const intent = repositories.writeIntents.get(intentId);
+        if (intent?.status !== "committed") return undefined;
+        const publication = repositories.writeIntents.getPublication(intentId);
+        if (publication === undefined) return undefined;
+        return { intent, publication };
+      },
       listGateResultsByRun: id => {
         if (id !== runId) throw new Error("TRUST_RECEIPT_GATE_OWNER_MISMATCH");
         return repositories.gateResults.listByRun(id);

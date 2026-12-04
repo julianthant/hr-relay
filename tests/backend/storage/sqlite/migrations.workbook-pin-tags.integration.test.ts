@@ -34,7 +34,7 @@ function schema29Store() {
 
 it('is schema version 30, under the current schema 56', () => {
   expect(WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION.version).toBe(30);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(57);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(58);
 });
 
 it('validates a schema-29 library as a predecessor and refuses it as current', () => {
