@@ -29,7 +29,8 @@ export function receiptWarningVerdict(
   return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
 }
 
-export function warningSummary(verdict: WarningVerdict): QueueSurfaceWire["warnings"] {
+export function warningSummary(verdict: WarningVerdict):
+  { state: "present"; count: number; first: string } | { state: "absent"; reason: string } {
   switch (verdict.kind) {
     case "not-terminal":
       return { state: "absent", reason: `run is ${verdict.status} and has not produced a terminal result` };
