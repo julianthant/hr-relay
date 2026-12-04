@@ -147,6 +147,10 @@ describe("shape lint", () => {
       "prop-contract.ts": `export interface PropContract { ${props} }`,
       "prop-budget.tsx": `import type { PropContract } from "./prop-contract.js";
         export const Panel = (props: PropContract & { k: string }) => <div />;`,
+      "inherited-library-props.tsx": `import type { LibraryProps } from "fixture-lib";
+        import type { PropContract } from "./prop-contract.js";
+        type Props = PropContract & LibraryProps;
+        export const Panel = (props: Props) => <div />;`,
       "jsx-depth.tsx": `export const Panel = () => ${view(7)};`,
       "nested-component.tsx": "export function Parent() { function Child() { return <div />; } return <Child />; }",
       "constant-export.tsx": "export const value = 1; export const Panel = () => <div />;",
@@ -157,6 +161,9 @@ describe("shape lint", () => {
     try {
       execFileSync("git", ["init", "--quiet"], { cwd: root });
       copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
+      const library = join(root, "node_modules", "fixture-lib");
+      mkdirSync(library, { recursive: true });
+      writeFileSync(join(library, "index.d.ts"), "export interface LibraryProps { libraryOnly: string }");
       for (const folder of ["src/dashboard", "src/dashboard-other", "scripts", "tests", "electron"]) {
         mkdirSync(join(root, folder), { recursive: true });
         for (const [file, source] of Object.entries(fixtures)) writeFileSync(join(root, folder, file), source);

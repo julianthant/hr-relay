@@ -143,15 +143,25 @@ function componentHookCount(
   return returnsView ? hooks : undefined;
 }
 
-function componentPropCount(parameter: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker): number {
+function componentPropCount(
+  parameter: ts.ParameterDeclaration | undefined,
+  checker: ts.TypeChecker,
+  program: ts.Program,
+): number {
   if (!parameter) return 0;
   const parameterType = checker.getTypeAtLocation(parameter);
   const type = checker.getBaseConstraintOfType(parameterType) ?? parameterType;
   const variants = type.isUnion() ? type.types : [type];
-  return new Set(variants.flatMap(variant => checker.getPropertiesOfType(variant).map(property => property.getName()))).size;
+  const properties = variants.flatMap(variant => checker.getPropertiesOfType(variant));
+  const relayProperties = properties.filter(property => property.declarations?.some(declaration => {
+    const source = declaration.getSourceFile();
+    return !program.isSourceFileFromExternalLibrary(source) && !program.isSourceFileDefaultLibrary(source);
+  }));
+  return new Set(relayProperties.map(property => property.getName())).size;
 }
 
-function countReactViolations(source: ts.SourceFile, checker: ts.TypeChecker) {
+function countReactViolations(source: ts.SourceFile, program: ts.Program) {
+  const checker = program.getTypeChecker();
   let hooks = 0;
   let props = 0;
   function visit(node: ts.Node): void {
@@ -159,7 +169,7 @@ function countReactViolations(source: ts.SourceFile, checker: ts.TypeChecker) {
       const hookCount = componentHookCount(node.body, node.parameters, checker);
       if (hookCount !== undefined) {
         if (hookCount > COMPONENT_HOOK_LIMIT) hooks++;
-        if (componentPropCount(node.parameters[0], checker) > COMPONENT_PROP_LIMIT) props++;
+        if (componentPropCount(node.parameters[0], checker, program) > COMPONENT_PROP_LIMIT) props++;
       }
     }
     ts.forEachChild(node, visit);
@@ -183,11 +193,10 @@ export function reactComponentFindings(cwd: string, files: readonly string[]): R
       target: ts.ScriptTarget.ES2024,
       types: [],
     });
-    const checker = program.getTypeChecker();
     for (const file of dashboard) {
       const source = program.getSourceFile(resolve(cwd, file));
       if (!source) throw new Error(`Cannot scan Dashboard component source ${file}.`);
-      const { hooks, props } = countReactViolations(source, checker);
+      const { hooks, props } = countReactViolations(source, program);
       if (hooks > 0) hookFindings[file] = hooks;
       if (props > 0) propFindings[file] = props;
     }
