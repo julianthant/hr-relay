@@ -264,6 +264,46 @@
       "interfaces": ["src/dashboard/kit/kit-page.tsx"],
       "private": ["src/dashboard/kit/sections/**"],
       "frozenImports": []
+    },
+    {
+      "folder": "tests/architecture/logs/helpers",
+      "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/surface-contract.ts"],
+      "privateImporters": [
+        "tests/architecture/logs/helpers/redaction-surface-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/run-panel-leaf-origins.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "tests/architecture/logs/helpers",
+      "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/schema-leaves.ts"],
+      "privateImporters": [
+        "tests/architecture/logs/helpers/redaction-surface-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts",
+        "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",
+        "tests/backend/assistant/plugins/registry.test.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "tests/architecture/logs/helpers",
+      "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/redacted-name-audit.ts"],
+      "privateImporters": [
+        "tests/architecture/logs/helpers/redaction-surface-audit.ts",
+        "tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "tests/architecture/logs/helpers",
+      "interfaces": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
+      "private": ["tests/architecture/logs/helpers/redaction-surface-audit/origin-audit.ts"],
+      "privateImporters": ["tests/architecture/logs/helpers/redaction-surface-audit.ts"],
+      "frozenImports": []
     }
   ],
   "frozenReexportFiles": [
