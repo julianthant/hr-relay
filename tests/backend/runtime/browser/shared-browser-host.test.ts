@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { it } from "vitest";
+import { createSharedBrowserHost } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+
+function browserSessionInterface() {
+  const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
+  const deadlines = new Map<number, () => void>();
+  const processes: { crash(): void; closed: boolean }[] = [];
+  const host = createSharedBrowserHost({
+    clock,
+    scheduler: { schedule(deadline, callback) {
+      deadlines.set(deadline, callback);
+      return { cancel() { deadlines.delete(deadline); } };
+    } },
+    async launch() {
+      let disconnect = () => {};
+      const process = { closed: false, crash() { this.closed = true; disconnect(); } };
+      processes.push(process);
+      return {
+        async openTab() {
+          let closed = false;
+          return { isClosed: () => closed, async close() { closed = true; }, authenticated: false };
+        },
+        async close() { process.crash(); },
+        onDisconnect(callback) { disconnect = callback; },
+      };
+    },
+  });
+  const signal = new AbortController().signal;
+  return { host, processes, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity" } as const };
+}
+
+it("serves different systems from one process and retains the authenticated tab after worker release", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  try {
+    const [ucpath, crm] = await Promise.all([
+      host.acquire({ ...request, system: "ucpath" }),
+      host.acquire({ ...request, system: "crm" }),
+    ]);
+    assert.equal(processes.length, 1);
+    assert.notEqual(ucpath.tab, crm.tab);
+    ucpath.tab.authenticated = true;
+    await ucpath.release({ closeTab: false });
+    assert.equal(processes[0]?.closed, false);
+    const next = await host.acquire({ ...request, system: "ucpath" });
+    assert.equal(next.tab, ucpath.tab);
+    assert.equal(next.tab.authenticated, true);
+    await Promise.all([next.release({ closeTab: false }), crm.release({ closeTab: false })]);
+  } finally { await host.close(); }
+});
+
+it("admits one UCPath attachment at a time and relaunches after the process is lost", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  try {
+    const first = await host.acquire({ ...request, system: "ucpath" });
+    const wait = new AbortController();
+    const second = host.acquire({ ...request, system: "ucpath", signal: wait.signal });
+    wait.abort(new Error("waiting run cancelled"));
+    await assert.rejects(second, /waiting run cancelled/u);
+    assert.equal(processes.length, 1);
+    assert.ok(processes[0]);
+    processes[0].crash();
+    assert.throws(first.assertCurrent);
+    await first.release({ closeTab: true });
+    const replacement = await host.acquire({ ...request, system: "ucpath" });
+    assert.equal(processes.length, 2);
+    assert.notEqual(replacement.tab, first.tab);
+    await replacement.release({ closeTab: false });
+  } finally { await host.close(); }
+});
+
+it("closes five minutes after the last attachment releases", async () => {
+  const { host, processes, deadlines, clock, request } = browserSessionInterface();
+  const lease = await host.acquire({ ...request, system: "onbase" });
+  assert.equal(deadlines.size, 0);
+  await lease.release({ closeTab: true });
+  assert.equal(lease.tab.isClosed(), true);
+  const expire = deadlines.get(clock.monotonicMs() + 300_000);
+  assert.ok(expire);
+  expire();
+  await host.close();
+  assert.equal(processes[0]?.closed, true);
+});

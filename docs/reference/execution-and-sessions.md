@@ -8,7 +8,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 ## 0. Execution model
 
 `src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
-Separate workers provide parallelism and own separate browser resources.
+Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
 reclaim as ordinary delegation. A read-only child returns ordinary observations. A preview child
@@ -24,7 +24,7 @@ owns preview eligibility, accounting and receipts.
 | Worker slot | `WorkerSlotRecord` in `src/models/run/worker-slot.ts`; `worker_slots` stores its workflow, global `ordinal`, `poolIndex`, and `membershipRevision`. |
 | Worker lifetime | `WorkerMemberView` in `src/backend/runtime/workers/worker-pool.ts` tracks the supervised child’s lifetime ID, version, process, directive, and observed exit. |
 | Browser session | A resource's `sessionId`; `WorkerSessionManager` owns the context-backed driver, and `browser_sessions` stores observed identity and health. |
-| Profile | `<browserProfileRoot>/w<ordinal>/<system>`; `workerProfileDirectory` in `src/backend/runtime/browser/browser-session-factory.ts` derives the path from an admitted slot. |
+| Workflow browser profile | `<browserProfileRoot>/workflow-host`, registered under the active profile. The dashboard owns the Chromium process and workers lease individual tabs. |
 | Driver lease | Callback access through `WorkerSessionManager.withDriver` or the write sequencer's `withTransactionDriver`. |
 | Workflow batch | `RunSessionRecord.sessionId` in `src/models/run/session.ts`; `run_batches` stores the grouping, and member run rows carry `batch_id`. |
 | Duo lease | One credential-keyed row in `auth_leases`, exposed through `authority.duoCeremonyLeases`. |
@@ -354,19 +354,19 @@ transaction check is separate from authentication and browser reuse.
 
 ### 6.2 Observed closure
 
-`PlaywrightWorkerSessionFactory` launches full bundled Chromium with `channel: "chromium"` in a
-persistent context. The configured Duo extension needs that browser and context combination.
-`assertFastDuoReady` checks the workflow extension manifest and admitted signing source before launch
-when `features.duoWebAuthn` is enabled.
+The dashboard starts bundled Chromium on demand in a persistent workflow profile. A worker attaches
+over its parent IPC channel and receives CDP access to its system's tab. A second UCPath attachment
+waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
+broker checks the durable ceremony lease against the attached worker, system and generation.
 
-The factory's `#closeWithProof` bounds page and context closure by `browser.closeProofMs`, whose
-default is 15,000 ms. It checks that every captured page is closed, no open replacement page
-remains, and the context emitted its close event before releasing the in-process profile reservation.
-It does not inspect browser PIDs or Chromium markers. Before claim, the manager retains a matching
-owned context or probes native profile availability through the same launcher and verifies closure.
-The probe reads no HR credentials, provisions no Duo state and performs no authentication or task
-callback. Chromium profile-in-use refusal reports `BROWSER_PROFILE_STILL_CLOSING`; the selected run
-remains unclaimed. Selection and version are checked again after asynchronous preparation.
+Run settlement detaches the worker after its browser operations settle. For a healthy tab the
+host preserves its authenticated state. An OnBase release also proves page closure before releasing
+the durable identity lease. A Chromium disconnect invalidates its attachments and interrupts the
+owning workers so the existing claim recovery can settle the interrupted work.
+
+The host closes Chromium after five minutes without an attachment. Process exit and the page/context
+close proof must both settle before releasing the profile reservation. The durable root is included
+in backup, restore and profile closure. Direct native contexts still use their page/context close proof.
 
 `WorkerSessionManager.closeAll` throws `WorkerSessionClosureUnprovedError`, an `AggregateError`
 retaining cleanup failures, when closure cannot be proved. `runWorkerLoop` returns accumulated

@@ -1,0 +1,180 @@
+import { lstatSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { BrowserContext, Page } from "playwright";
+import type { Config } from "../../../models/config/schema.js";
+import { requireSecret, type ProtectedSecretSource } from "../../../models/config/secrets.js";
+import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
+import type { Clock } from "../../../rules/time/clock.js";
+import type { RuntimeAdmission } from "../../storage/admission/admission.js";
+import { WORKFLOW_BROWSER_DIRECTORY } from "../../storage/browser-root-contract.js";
+import {
+  assertPrivateProfilePath, createBrowserRoots, profileReservations, type BrowserRootLaunch, type BrowserRootLaunchInput,
+} from "../../storage/browser-roots.js";
+import type { DuoSigningSource } from "../../storage/configuration/duo-signing.js";
+import { assertFastDuoReady, browserSignInFingerprint, DuoProvisioningError } from "./browser-session-factory.js";
+import { deleteOwnedExtension, stageFastDuoExtension } from "./fast-duo-extension.js";
+import {
+  chromiumProfileInUse, closeContextWithProof, createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER,
+  observeContextLifecycle, type BrowserDeadlineScheduler, type OwnedBrowserProcess,
+} from "./native-browser.js";
+import { fitNativeWindow } from "./native-viewport.js";
+import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
+import { provisionWorkflowDuo } from "./workflow-duo-provider.js";
+
+type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
+interface Options {
+  readonly admission: RuntimeAdmission;
+  readonly config: Config;
+  readonly clock: Clock;
+  readonly scheduler: BrowserDeadlineScheduler;
+  readonly secrets: ProtectedSecretSource;
+  readonly duo: DuoSigningSource;
+}
+
+class WorkflowChromium {
+  readonly profileDirectory: string;
+  readonly #options: Options;
+  readonly #tabs = new WeakMap<Page, NativeTab>();
+
+  constructor(options: Options) {
+    this.#options = options;
+    this.profileDirectory = join(options.config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
+  }
+
+  #rootInput(credentialFingerprint: string | null): BrowserRootLaunchInput {
+    return { profileId: this.#options.admission.profileBinding.profileId, profileRoot: this.#options.config.paths.browserProfileRoot,
+      profileDirectory: this.profileDirectory, credentialFingerprint, owner: { kind: "workflow-host" } };
+  }
+
+  async launch(mode: BrowserPresentationMode) {
+    const { config, admission, duo } = this.#options;
+    const roots = createBrowserRoots(admission);
+    admission.assertProfileRuntime();
+    assertFastDuoReady(config, duo);
+    const fingerprint = browserSignInFingerprint(config, this.#options.secrets, "ucpath", "prod", duo);
+    const machineRoot = admission.captureBrowserRegistryContext().machineRoot;
+    const known = roots.inventory().roots.find(row => join(machineRoot, row.directory) === this.profileDirectory);
+    if (known !== undefined && known.credentialFingerprint !== fingerprint) await this.discard();
+    if (profileReservations.has(this.profileDirectory)) throw new Error("Shared browser profile is reserved");
+    assertPrivateProfilePath(config.paths.browserProfileRoot, this.profileDirectory);
+    const custody = roots.beginLaunch(this.#rootInput(fingerprint));
+    profileReservations.add(this.profileDirectory);
+    return await openChromium(this.#options, { custody, mode, profileDirectory: this.profileDirectory, tabs: this.#tabs });
+  }
+
+  async attach(page: Page, input: Pick<Parameters<CdpPipe["attach"]>[0], "deliver" | "disconnected">) {
+    const native = this.#tabs.get(page);
+    if (native === undefined || page.isClosed()) throw new Error("Shared browser tab is unavailable");
+    const session = await native.context.newCDPSession(page);
+    const target = await session.send("Target.getTargetInfo").finally(() => session.detach());
+    const connection = await native.pipe.attach({
+      targetId: target.targetInfo.targetId, ...input, cookieHost: () => URL.parse(page.url())?.hostname ?? "",
+    });
+    return { ...connection, revision: native.revision };
+  }
+
+  async startDuo(page: Page, assertScope: () => void) {
+    const native = this.#tabs.get(page);
+    if (native === undefined || !this.#options.config.features.duoWebAuthn) throw new DuoProvisioningError();
+    return await provisionWorkflowDuo({
+      config: this.#options.config, context: native.context, source: this.#options.duo,
+      accountName: requireSecret("ucpathUserId", this.#options.secrets),
+      assertOwner: assertScope, assertSigningScope: assertScope,
+    });
+  }
+
+  async discard(): Promise<void> {
+    if (lstatSync(this.profileDirectory, { throwIfNoEntry: false }) === undefined) throw new Error("Shared browser profile is absent");
+    await createBrowserRoots(this.#options.admission).withUnused(this.profileDirectory, createNativeBrowserProbe({
+      clock: this.#options.clock, scheduler: this.#options.scheduler, launchTimeoutMs: this.#options.config.timeouts.sessionAcquireMs,
+      closeProofMs: this.#options.config.browser.closeProofMs, signal: new AbortController().signal,
+    }), async unused => { unused.remove(); }, this.#rootInput(null));
+  }
+
+  async closeTab(page: Page, closeMain: boolean): Promise<void> {
+    const descendants = async () => {
+      const family = new Set([page]);
+      const candidates = await Promise.all(page.context().pages().map(async candidate => ({ candidate, opener: await candidate.opener() })));
+      for (let size = 0; size !== family.size;) {
+        size = family.size;
+        for (const { candidate, opener } of candidates) if (opener !== null && family.has(opener)) family.add(candidate);
+      }
+      if (!closeMain) family.delete(page);
+      return [...family].filter(candidate => !candidate.isClosed());
+    };
+    await Promise.all((await descendants()).map(tab => tab.close({ runBeforeUnload: false })));
+    if ((await descendants()).length !== 0) throw new Error("Shared browser tab closure is unproved");
+  }
+
+}
+export function workflowChromium(options: Options) {
+  return new WorkflowChromium(options);
+}
+
+type NativeTab = Readonly<{ context: BrowserContext; pipe: CdpPipe; revision: number }>;
+interface LaunchState {
+  readonly custody: BrowserRootLaunch;
+  readonly mode: BrowserPresentationMode;
+  readonly profileDirectory: string;
+  readonly tabs: WeakMap<Page, NativeTab>;
+}
+
+async function openChromium(options: Options, state: LaunchState) {
+  const { custody, mode, profileDirectory, tabs } = state, { config } = options;
+  const extensionDirectory = join(profileDirectory, "relay-extension");
+  let process: OwnedBrowserProcess | undefined, pipe: CdpPipe | undefined;
+  let context: BrowserContext;
+  try {
+    mkdirSync(profileDirectory, { recursive: true, mode: 0o700 });
+    if (config.features.duoWebAuthn) {
+      deleteOwnedExtension(config.paths.browserProfileRoot, extensionDirectory);
+      stageFastDuoExtension(config.paths.duoExtensionDir, extensionDirectory, "workflow");
+    }
+    context = await DEFAULT_BROWSER_LAUNCHER.launch({
+      profileDirectory, extensionDirectory,
+      headless: mode === "headless", acceptDownloads: false, downloadsPath: config.paths.downloadsDir,
+      viewport: null, timeoutMs: config.timeouts.sessionAcquireMs,
+      ...(config.features.duoWebAuthn ? {} : { nativeOnly: true }),
+      ownedProcess: owned => { process = owned; }, sharedPipe: owned => { pipe = owned; },
+    });
+    if (process === undefined || pipe === undefined) throw new Error("Shared Chromium ownership is unavailable");
+    custody.opened();
+  } catch (error) {
+    if (chromiumProfileInUse(error) || process?.exited() === true) {
+      custody.closing();
+      custody.closed();
+      profileReservations.delete(profileDirectory);
+    } else custody.uncertain(error);
+    throw error;
+  }
+  return hostBrowser(options, state, { context, pipe, process });
+}
+
+function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
+  context: BrowserContext; pipe: CdpPipe; process: OwnedBrowserProcess;
+}>) {
+  const { custody, mode, profileDirectory, tabs } = state, { config } = options;
+  const { context, pipe, process: ownedProcess } = opened;
+  const native = { context, pipe, revision: custody.generation };
+  const lifecycle = observeContextLifecycle(context);
+  return {
+    async openTab() {
+      const page = await context.newPage();
+      if (mode === "headed") await fitNativeWindow(page);
+      else await page.setViewportSize({ width: config.display.screenWidth, height: config.display.screenHeight });
+      tabs.set(page, native);
+      return page;
+    },
+    onDisconnect(callback: () => void) { context.on("close", callback); },
+    async close() {
+      try {
+        custody.closing();
+        await ownedProcess.stop(config.browser.closeProofMs, true);
+        await closeContextWithProof({ clock: options.clock, scheduler: options.scheduler, closeProofMs: config.browser.closeProofMs },
+          context, lifecycle, "workflow-host", "worker-stop");
+        custody.closed();
+        profileReservations.delete(profileDirectory);
+      } catch (error) { custody.uncertain(error); }
+    },
+  };
+}

@@ -299,7 +299,6 @@ async function waitForOperation<Result>(
   }
 }
 
-
 export interface RunConfigFingerprintBinding {
   bindRunConfigFingerprint(
     fingerprint: Fingerprint,
@@ -308,7 +307,7 @@ export interface RunConfigFingerprintBinding {
       runId: string;
       descriptorFingerprint: string;
     }>,
-  ): void;
+  ): void | (() => Promise<void>);
   releaseRunConfigFingerprint(): void;
 }
 
@@ -351,7 +350,6 @@ async function waitForTransactionOperation<Result>(operation: Promise<Result>, s
   }
 }
 
-
 export async function withBoundRunConfigFingerprint<Result>(
   sessions: RunConfigFingerprintBinding,
   fingerprint: Fingerprint,
@@ -362,11 +360,11 @@ export async function withBoundRunConfigFingerprint<Result>(
     descriptorFingerprint: string;
   }>,
 ): Promise<Result> {
-  sessions.bindRunConfigFingerprint(fingerprint, browserMode, screenshotContext);
+  const releaseTabs = sessions.bindRunConfigFingerprint(fingerprint, browserMode, screenshotContext);
   try {
     return await operation();
   } finally {
-    sessions.releaseRunConfigFingerprint();
+    try { await releaseTabs?.(); } finally { sessions.releaseRunConfigFingerprint(); }
   }
 }
 
@@ -579,7 +577,6 @@ export class WorkerSessionManager {
       acceptDownloads: resource.acceptDownloads, exclusive: resource.exclusive, health: workerSessionHealth(state), observedAt: this.#clock.now().toISOString() }));
   }
 
-
   bindRunConfigFingerprint(
     fingerprint: Fingerprint,
     browserMode?: BrowserPresentationMode,
@@ -587,7 +584,7 @@ export class WorkerSessionManager {
       runId: string;
       descriptorFingerprint: string;
     }>,
-  ): void {
+  ): void | (() => Promise<void>) {
     const parsed = FingerprintSchema.parse(fingerprint);
     if (this.#controlInFlight) throw new WorkerControlRefusal("worker-browser-control-in-progress");
     if (this.#runConfigFingerprint !== undefined) {
@@ -604,6 +601,7 @@ export class WorkerSessionManager {
         runId: screenshotContext.runId,
         descriptorFingerprint: screenshotContext.descriptorFingerprint,
       });
+    if (this.#factory.sharedBrowserHost) return () => this.closeAll("parked");
   }
 
   releaseRunConfigFingerprint(): void {
@@ -1261,7 +1259,8 @@ export class WorkerSessionManager {
       if (proof.sessionId !== resource.sessionId || proof.system !== resource.system) {
         throw new Error(`${resource.system} close proof does not identify the resource that was closed`);
       }
-      if (proof.pagesClosed !== true || proof.contextClosed !== true) {
+      const shared = this.#session(system).browser?.factory.sharedBrowserHost === true;
+      if (shared ? proof.tabReleased !== true || (exclusive && proof.pagesClosed !== true) : proof.pagesClosed !== true || proof.contextClosed !== true) {
         throw new Error(`${resource.system} close proof is missing page/context closure`);
       }
       if (resource.exclusive !== exclusive) {

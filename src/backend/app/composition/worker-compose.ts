@@ -1,5 +1,6 @@
 import { composeWorkerArtifactProjector } from "./worker/artifact-output.js";
 import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.js";
+import { createWorkflowBrowserClient } from "../../runtime/browser/workflow-browser-client.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../../storage/configuration/duo-credential-store.js";
 import { DuoSetupRefusal } from "../../storage/configuration/duo-signing.js";
 import type { WorkerSetupRefusalCode } from "../../../models/run/worker-control.js";
@@ -354,6 +355,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
+  const browserHost = input.lifetimeLock instanceof WorkerRuntimeLifetimeLock ? createWorkflowBrowserClient() : undefined;
   let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
   slowOperations.attach(debugEvents);
@@ -418,10 +420,8 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       if (error instanceof PreflightAdmissionRefusal && workerPreflightRefusal(error) !== undefined) bootRefusal = error;
       throw error;
     }
-
   const scheduler = createTimeoutDeadlineScheduler(clock);
   const emitter = createTimelineEmitter({ repository: loggingRepository, clock });
-
   const artifacts = createContentAddressedArtifactWriter({
     admission,
   });
@@ -436,7 +436,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
-
   let readMode: ReturnType<typeof createWorkerOcrModeReader> | undefined;
   const { adapter: ocr, close } = composeWorkerOcr({ profile: runtimeProfile, artifacts, clock, assertCurrent,
     readMode: async signal => readMode?.(signal),
@@ -462,6 +461,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }),
     ...(input.sessionFactory === undefined ? {} : {sessionFactory:input.sessionFactory}),
     ...(input.createSessionFactory === undefined ? {} : {createSessionFactory:input.createSessionFactory}),
+    ...(browserHost === undefined ? {} : { browserHost }),
     ...(input.duoCeremony === undefined ? {} : {duoCeremony:input.duoCeremony})});
   const ownedResources = resources;
   const baselineResources = (() => {
@@ -471,7 +471,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       throw error;
     }
   })();
-
   const forwardStop = (reason: string) => (): void => {
     receivedProcessSignal = true;
     stopController.abort(new Error(reason));
@@ -508,7 +507,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         + "under this worker id",
       );
     }
-
     const paused = (): boolean => database.authority.workerSlots.get(workerId)?.paused === true;
     let stopRequested = false;
     let boundSessions: WorkerSessionManager | undefined;
@@ -529,10 +527,12 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     if (launch !== undefined) {
       if (send === undefined || !process.connected || process.disconnect === undefined) throw new Error("runtime-parent-channel-required");
       const disconnect = process.disconnect.bind(process);
-      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); stopController.abort(error); };
+      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); browserHost?.disconnect(error); stopController.abort(error); };
       router = createIpcRouter({ on: (event, listener) => process.on(event, listener), off: (event, listener) => process.off(event, listener),
         disconnect }, fail);
       const routed = router;
+      browserHost?.bind(routed, message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); },
+        { browserLost: () => stopController.abort(new Error("Shared Chromium disconnected")), fault: fail });
       workerNominatim?.attach(routed);
       if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(routed, (message, done) => { send(message, undefined, undefined, done); });
       const opened = createWorkerChildChannel({ send: message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); }, clock,
@@ -572,7 +572,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         } catch (error) { fail(error); }
       });
     }
-
     let report: WorkerLoopReport;
     let stopGateSources: () => Promise<void> = async () => undefined;
     try {
@@ -730,6 +729,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     try { await logChannel?.drain(); } catch (error) { cleanupErrors.push(error); }
   }
   removeLogPublisher?.();
+  browserHost?.disconnect(new Error("Worker browser IPC closed"));
   router?.close();
   let databaseClosureProven = false;
   try {

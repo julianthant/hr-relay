@@ -11,6 +11,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, retainAuthoritySourceClosure } from "../../storage/source-closure.js";
 import { installNativeSsoGuard } from "../../systems/browser-shared/ucsd-sso-guard.js";
 import { fitNativeWindow } from "./native-viewport.js";
+import { createSharedCdpPipe } from "./shared-cdp-pipe.js";
 
 export class BrowserLaunchUncertainError extends BrowserSessionClosureUnprovedError {
   constructor(errors: readonly unknown[], message: string, options?: ErrorOptions) {
@@ -50,6 +51,7 @@ export interface PersistentContextLauncher {
     nativeOnly?: true;
     disablePasswordManager?: true;
     ownedProcess?: (process: OwnedBrowserProcess) => void;
+    sharedPipe?: (pipe: ReturnType<typeof createSharedCdpPipe>) => void;
   }>): Promise<BrowserContext>;
 }
 
@@ -117,6 +119,8 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     close() { writePipe.end(); readPipe.destroy(); },
   };
   const decoder = new StringDecoder("utf8");
+  const scoped = input.sharedPipe === undefined ? undefined : createSharedCdpPipe(transport);
+  if (scoped !== undefined) input.sharedPipe?.(scoped);
   let pending = "";
   const disconnect = () => { transport.onclose?.("DUO_SETUP_TRANSPORT_CLOSED"); };
   writePipe.on("error", disconnect); readPipe.on("error", disconnect); readPipe.on("close", disconnect);
@@ -135,7 +139,7 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
   const stopped = exit.then(async () => { await closed; throw new Error(profileInUse && exited ? PROFILE_IN_USE_MESSAGES[0] : "DUO_SETUP_OPEN_FAILED", birthFailure === undefined ? undefined : { cause: birthFailure }); });
   startup.connecting = (async () => {
     // Owned Duo windows retain Chromium's native viewport when Playwright attaches.
-    const browser = await chromium.connectOverCDP(transport, { timeout: timeoutMs, noDefaults: true });
+    const browser = await chromium.connectOverCDP(scoped?.host ?? transport, { timeout: timeoutMs, noDefaults: true });
     const context = browser.contexts()[0];
     if (!context || browser.contexts().length !== 1) throw new Error("DUO_SETUP_OPEN_FAILED");
     const pipe = await browser.newBrowserCDPSession();
