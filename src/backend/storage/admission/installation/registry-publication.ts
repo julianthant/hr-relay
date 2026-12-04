@@ -91,13 +91,17 @@ function assertSignUpUnchanged(before: SignUpOperation, input: SignUpOperation):
     || before.onboarding?.finish !== undefined && canonicalJsonStringify(input.onboarding?.finish) !== canonicalJsonStringify(before.onboarding.finish)) fail("profile-signup-intent-changed");
 }
 
+function assertNewProfileOperation(document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
+  if (input.kind === "sign-up" && !creating) fail("profile-signup-intent-unissued");
+  if (input.kind === "logout" && !document.profiles.some(row => row.profileId === input.profileId)) fail("profile-logout-unregistered");
+  if (input.kind === "duo-reenrol" && (input.commit !== undefined || input.abort !== undefined || input.draft.attempts.length !== 0
+    || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready" && row.duoState === "ready"))) fail("profile-duo-reenrol-unissued");
+}
+
 function assertProfileOperation(directory: string, document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
   const path = join(directory, `${input.operationId}.json`);
   if (!lstatMaybe(path)) {
-    if (input.kind === "sign-up" && !creating) fail("profile-signup-intent-unissued");
-    if (input.kind === "logout" && !document.profiles.some(row => row.profileId === input.profileId)) fail("profile-logout-unregistered");
-    if (input.kind === "duo-reenrol" && (input.commit !== undefined || input.abort !== undefined || input.draft.attempts.length !== 0
-      || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready" && row.duoState === "ready"))) fail("profile-duo-reenrol-unissued");
+    assertNewProfileOperation(document, input, creating);
     return;
   }
   const before = readStrict(path, ProfileOperationSchema);

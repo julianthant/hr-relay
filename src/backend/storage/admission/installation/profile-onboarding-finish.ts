@@ -68,10 +68,17 @@ function onboardedProfileEntries(locator: InstallationLocator, intent: FinishInt
   const added = document.profiles.filter(row => !priorDocument.profiles.some(prior => prior.profileId === row.profileId));
   const verifier = verifiers.profiles.filter(row => !priorVerifiers.profiles.some(prior => prior.profileId === row.profileId));
   if (intent.installationId !== locator.installationId || operation.phase !== "publishing" || operation.credentials.phase !== "ready"
-    || added.length !== 1 || verifier.length !== 1 || added[0]?.profileId !== operation.profileId || verifier[0]?.profileId !== operation.profileId
-    || verifier[0].emailKey !== operation.emailKey || priorVerifiers.profiles.some(row => row.emailKey === operation.emailKey)
-    || added[0].relayEmail !== operation.relay?.email || operation.relay !== undefined && !matchesOnboardingRelay(operation.relay, verifier[0])) fail("profile-onboarding-finish-invalid");
+    || added.length !== 1 || verifier.length !== 1 || added[0]?.profileId !== operation.profileId
+    || verifier[0]?.profileId !== operation.profileId) fail("profile-onboarding-finish-invalid");
+  assertOnboardingVerifierBinding(added[0], verifier[0], operation, priorVerifiers);
   return { added: added[0], verifier: verifier[0] };
+}
+
+function assertOnboardingVerifierBinding(added: ProfileRegistryRow, verifier: OnboardingVerifierRow, operation: SignUpOperation,
+  priorVerifiers: z.infer<typeof ProfileVerifierDocumentSchema>): void {
+  if (verifier.emailKey !== operation.emailKey || priorVerifiers.profiles.some(row => row.emailKey === operation.emailKey)
+    || added.relayEmail !== operation.relay?.email
+    || operation.relay !== undefined && !matchesOnboardingRelay(operation.relay, verifier)) fail("profile-onboarding-finish-invalid");
 }
 
 export function assertOnboardingFinishPublicationDocument(locator: InstallationLocator, intent: FinishIntent): void {
