@@ -65,7 +65,7 @@ function heldDescriptor(id: string) {
 }
 const descriptor = heldDescriptor("separations");
 
-const disposers: (() => Promise<void>)[] = [];
+const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); });
 function screenshotFor(clock: Clock, sessionId: BrowserSessionId) {
   return async () => ({ state: "available" as const, sessionId, pageVersion: 1, observedAt: clock.now().toISOString(),
