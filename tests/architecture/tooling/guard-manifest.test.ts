@@ -429,9 +429,9 @@ describe("reviewed architecture guard manifest", () => {
       ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
         .map((file) => `src/backend/runtime/writes/${file}.ts`),
       ...[
-        "inline-write-recovery", "settled-write-reuse", "transaction-admission", "transaction-preview",
-        "transaction-probe", "transaction-task-steps", "write-commit", "write-failure", "write-sequencer-ports",
-        "write-settlement", "write-staging",
+        "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",
+        "transaction-preview", "transaction-probe", "transaction-task-steps", "write-commit", "write-failure",
+        "write-fence", "write-sequencer-ports", "write-settlement", "write-staging",
       ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
       ...[
         "activity", "authority-fold", "background-poll", "day-builder", "day-cache", "day-reads", "logs", "publications",
