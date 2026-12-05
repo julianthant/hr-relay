@@ -4,7 +4,7 @@ import * as admissionModule from "../../../../src/backend/storage/admission/admi
 
 const { RuntimeAdmission } = admissionModule;
 
-// The issued surface callers reach; the admission split moves members between private modules without changing it.
+// The current class surface. Each #2039 facet PR moves names from these lists into its facet's list; only EXPORTS stays fixed.
 const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
