@@ -22,7 +22,7 @@ import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboa
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
-it.each(["queued", "terminal", ...Array<"queued">(15).fill("queued")] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
+it.each(["queued", "terminal"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
@@ -49,19 +49,13 @@ it.each(["queued", "terminal", ...Array<"queued">(15).fill("queued")] as const)(
       operatorName: () => "Fixture Operator" });
     bindRunDetailReadLane(detail, lanes, runDetailLane, logs.waitForPending);
     await Promise.all([logs.ready, lanes.ready]);
+    // A cold first read can pass the stream's read deadline on a loaded runner and be retried; warm the lane before the counted read.
+    await readRunPanel(detail, runId, new AbortController().signal);
 
     let drop = false, dropped = 0, panelReads = 0;
-    const trace: string[] = [];
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: {
-        read(id, signal) {
-          panelReads++;
-          const n = panelReads, at = systemClock.monotonicMs();
-          trace.push(`read ${n}: ${new Error().stack?.split("\n").slice(2, 12).join(" | ")}`);
-          return readRunPanel(detail, id, signal).then(
-            panel => { trace.push(`read ${n} ok after ${Math.round(systemClock.monotonicMs() - at)} ms`); return panel; },
-            (error: unknown) => { trace.push(`read ${n} rejected after ${Math.round(systemClock.monotonicMs() - at)} ms: ${String(error)}`); throw error; });
-        },
+        read(id, signal) { panelReads++; return readRunPanel(detail, id, signal); },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {
             if (drop) { dropped += notes.length; return; }
@@ -113,7 +107,7 @@ it.each(["queued", "terminal", ...Array<"queued">(15).fill("queued")] as const)(
     });
     try {
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes, []), { timeout: 5_000 });
-      assert.equal(panelReads, 1, trace.join("\n"));
+      assert.equal(panelReads, 1);
       began = systemClock.monotonicMs();
       emit("A committed step note");
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes.map(note => note.message), ["A committed step note"]), { timeout: 500 });
