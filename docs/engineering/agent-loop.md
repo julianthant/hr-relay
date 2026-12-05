@@ -6,14 +6,15 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![The operator writes a ticket. The sweep, a script that runs every few minutes, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](../images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent, and later a reviewer agent. The coder pushes, task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and every installed app updates itself from it.](../images/agent-loop.svg)
 
 ## The roles
 
 | Role | What it does |
 | --- | --- |
-| Operator (me) | Decides what gets built, approves designs and live dry runs, and starts every production release. |
-| Orchestrator | An agent that works the questions, stuck tickets and rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It writes no code. |
+| Operator (me) | Says what to build, approves designs and live dry runs, and starts every production release. |
+| Orchestrator | An agent I talk to. It opens a planner for new work, makes the rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It writes no code. |
+| Planner | An agent the orchestrator opens. It works out the design with me and writes the tickets. It writes no code. |
 | Sweep | A script that runs every few minutes. It reads the project board, starts a coder on each ready ticket, starts a reviewer when a coder asks for one, relays the verdict and cleans up after a merge. |
 | Coder | Owns one ticket in one worktree, stays inside the paths the ticket names and pushes only its own `task/**` branch. |
 | Reviewer | Always a different model from the coder. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
@@ -23,11 +24,13 @@ changes with the work; the pairing rule does not.
 
 ## One ticket, start to merge
 
-1. **Ticket.** A GitHub issue on the project board names the outcome, the paths the coder owns,
-   the checks, the stop condition and the coder and reviewer for it. Any open ticket with no open
-   blocker is ready.
-2. **Claim and worktree.** The sweep claims the ticket, so two coders can never hold it, and starts
-   a coder in a fresh worktree on `task/<feature>/<lane>`, branched from `development`.
+1. **Ticket.** I tell the orchestrator what I want. It opens a planner, and the planner writes
+   the tickets. A ticket is a GitHub issue on the project board. It names the outcome, the paths
+   the coder owns, the checks, the stop condition and the coder and reviewer for it. Any open
+   ticket with no open blocker is ready.
+2. **Sweep, claim and worktree.** A ticket does not go straight to a coder. The sweep picks it up,
+   claims it so two coders can never hold it, and starts a coder in a fresh worktree on
+   `task/<feature>/<lane>`, branched from `development`.
 3. **Code.** The coder stays inside the owned paths and asks before it touches anything else. New
    behavior starts with a failing test.
 4. **Task CI.** Every push runs the fast plan on that commit: lint, typecheck and build, the
@@ -53,7 +56,8 @@ changes with the work; the pairing rule does not.
   to the run. Each fix goes through the same loop.
 - **Staging.** I preview staging myself.
 - **Release.** On my go, the [release command](../../scripts/release/README.md) merges, tags `main`
-  and restarts production.
+  and restarts production. The tagged release is signed, and each installed app picks it up as
+  an update.
 
 ## Why it is fast
 

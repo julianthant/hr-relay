@@ -15,9 +15,10 @@ the rebuild.
 > Relay is a personal project. It is not affiliated with or endorsed by UC San Diego, and this
 > repository contains no real employee data.
 
-![The Relay dashboard showing a Person Lookup queue and one finished run. Every name and ID is made up.](docs/images/relay-dashboard.png)
+![The Relay dashboard with a Work-Study queue and one finished run open. The run's log lists each step with the values it read and the write it made. Beside it, the Assistant proposes a Person Lookup dry run and waits for a typed yes. Every name and ID is made up.](docs/images/relay-dashboard.png)
 
-*Demo data: every name and ID in the screenshot is made up.*
+*Demo data: every name and ID is made up. The left capture is a finished run with its log. The right
+capture is the Assistant, which opens beside the dashboard.*
 
 ## What it does
 
@@ -32,30 +33,30 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
+| More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full
-dry run against the real systems and my sign-off. More workflows will be added. The
-[workflows page](docs/product/workflows.md) explains how each one works.
+dry run against the real systems and my sign-off. The [workflows page](docs/product/workflows.md)
+explains how each one works.
 
 ## How it works
 
 Relay is one TypeScript codebase that runs on one machine. There is no Relay server. A run travels
 through a handful of services.
 
-![The dashboard sends a start command to the local API. The command service validates it, records it and puts a run on the run queue. A worker claims the run and works its steps: the system driver signs in and reads and fills pages on the university systems, and the write sequencer saves an intent, submits once and looks for proof. The worker saves a checkpoint and evidence for every step in the run store, and the live stream sends each change back to the dashboard.](docs/images/run-flow.svg)
+![Top row, starting a run: the dashboard sends a start command to the local API, the command service validates and records it, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.](docs/images/run-flow.svg)
 
-- **Dashboard and local API.** I start a run in the dashboard. It sends a start command to the
-  local API, which accepts requests from this machine only.
-- **Command service and run queue.** The command service validates the command, records it and
-  puts the run on the run queue, all in one SQLite transaction.
-- **Worker and system driver.** A worker is a separate process. It claims the run and works its
-  steps. The system driver signs in through SSO and Duo in a browser Relay owns, then reads and
-  fills pages on the university systems. [Fast Duo](docs/product/sign-in-and-duo.md) answers the
-  Duo prompt, so parallel runs need no phone.
-- **Write sequencer.** A step that changes a record goes through the write sequencer. It saves the
-  intent first, submits once and looks for proof of the result.
-- **Run store and live stream.** The worker saves a checkpoint and evidence for every step. The
-  live stream sends each change to the dashboard, so I watch the run as it happens.
+- **Starting a run.** I start a run in the dashboard. It sends a start command to the local API,
+  which accepts requests from this machine only. The command service validates and records the
+  command, and the run waits on the run queue.
+- **Doing the work.** A worker is a separate process. It claims the run and works its steps. Reads
+  go straight to the system driver, which signs in through SSO and Duo in a browser Relay owns and
+  then reads and fills pages. Writes go through the write sequencer first. It saves the intent,
+  allows one submit and looks for proof. Only the system driver touches the university systems.
+  [Fast Duo](docs/product/sign-in-and-duo.md) answers the Duo prompt, so parallel runs need no
+  phone.
+- **Recording it.** The worker saves a checkpoint and evidence for every step in the run store.
+  The live stream sends each change back to the dashboard, so I watch the run as it happens.
 
 Anything uncertain parks the run until I answer. That covers an identity to confirm, scanned text
 to check and a write whose result is unclear.
@@ -94,19 +95,21 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 they merged more than 1,100 pull requests.
 
-![The operator writes a ticket. The sweep, a script that runs every few minutes, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](docs/images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent, and later a reviewer agent. The coder pushes, task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and every installed app updates itself from it.](docs/images/agent-loop.svg)
 
-- **One ticket, one coder, one worktree.** A ticket names the paths its coder owns, so many tickets
-  run in parallel.
-- **A sweep keeps it moving.** A script picks up each ready ticket, starts its coder and starts a
-  reviewer when the coder asks for one. An orchestrator agent handles the rulings.
+- **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
+  planner writes the tickets.
+- **A sweep starts the work.** A script picks up each ready ticket and starts a coder agent in its
+  own worktree. A ticket names the paths its coder owns, so many tickets run in parallel.
 - **CI on every push.** The fast plan runs lint, typecheck, the privacy scan, unit and architecture
   tests, and only the integration tests the change affects.
-- **A reviewer on a different model.** It judges one exact commit and answers PUSH or FIX. A new
-  commit needs a new verdict.
+- **A reviewer on a different model.** The sweep starts it when the coder asks. It judges one exact
+  commit and answers PUSH or FIX. A new commit needs a new verdict.
 - **Nobody merges by hand.** A pull request merges itself when its required checks pass.
 - **A full run before staging.** Every suite runs when `development` is pushed to staging. If it
   is red, the orchestrator files a fix ticket for each failure.
+- **A release updates every app.** On my go, staging goes to `main`. The release is tagged and
+  signed, and each installed app picks it up as an update.
 - **The rules are tests.** About 100 architecture guards cap file size, function shape, duplication
   and dead code, and keep the layers apart.
 

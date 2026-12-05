@@ -2,7 +2,7 @@
 
 What happens between pressing Start and seeing the result, and which file owns each step.
 
-![The dashboard sends a start command to the local API. The command service validates it, records it and puts a run on the run queue. A worker claims the run and works its steps: the system driver signs in and reads and fills pages on the university systems, and the write sequencer saves an intent, submits once and looks for proof. The worker saves a checkpoint and evidence for every step in the run store, and the live stream sends each change back to the dashboard.](../images/run-flow.svg)
+![Top row, starting a run: the dashboard sends a start command to the local API, the command service validates and records it, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.](../images/run-flow.svg)
 
 ## From Start to result
 

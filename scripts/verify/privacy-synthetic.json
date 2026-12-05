@@ -50,7 +50,7 @@
   "fixtureFiles": [
     {
       "path": "docs/images/relay-dashboard.png",
-      "sha256": "04a8cd995c620ed556e4cec6963b09f75ff2a209f5cab79339686f6943f96801"
+      "sha256": "0cb857976dd44cff86d15ea1bf0e6584ebf1af4120828cd24208db2e7cc6543a"
     },
     {
       "path": "src/dashboard/assets/ocr/detect-test-1.webp",

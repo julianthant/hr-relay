@@ -1,79 +1,99 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 1012 412" width="1012" height="412" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -30 1052 430" width="1052" height="430" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="t">How a change reaches production</title>
-<desc id="d">The operator writes a ticket. The sweep, a script that runs every few minutes, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.</desc>
+<desc id="d">I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent, and later a reviewer agent. The coder pushes, task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and every installed app updates itself from it.</desc>
 <defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
-<rect x="-1.5" y="-1.5" width="1011" height="411" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+<rect x="-31.5" y="-29.5" width="1051" height="429" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
 
-<path d="M104 92 L104 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M474 92 L474 109 Q474 117 466 117 L332 117 Q324 117 324 125 L324 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M534 92 L534 109 Q534 117 542 117 L676 117 Q684 117 684 125 L684 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M180 174 L228 174" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M380 174 L428 174" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M580 174 L628 174" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M780 174 L828 174" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
-<path d="M484 206 L484 218 Q484 226 476 226 L332 226 Q324 226 324 218 L324 206" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
-<path d="M684 206 L684 244 Q684 252 676 252 L302 252 Q294 252 294 244 L294 206" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
-<path d="M904 206 L904 290" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M828 322 L780 322" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M628 322 L580 322" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
-<path d="M428 322 L380 322" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M704 354 L704 372 Q704 380 696 380 L112 380 Q104 380 104 372 L104 354" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
-<path d="M104 290 L104 206" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<text x="111" y="121" font-size="11.5" fill="#555555" text-anchor="start">writes</text>
-<text x="399" y="110" font-size="11.5" fill="#555555" text-anchor="middle">starts</text>
-<text x="609" y="110" font-size="11.5" fill="#555555" text-anchor="middle">starts</text>
-<text x="404" y="167" font-size="11.5" fill="#555555" text-anchor="middle">push</text>
-<text x="604" y="167" font-size="11.5" fill="#555555" text-anchor="middle">green</text>
-<text x="804" y="167" font-size="11.5" fill="#16764a" text-anchor="middle">PUSH</text>
-<text x="404" y="241" font-size="11.5" fill="#ab3232" text-anchor="middle">red</text>
-<text x="489" y="267" font-size="11.5" fill="#ab3232" text-anchor="middle">FIX, with findings</text>
-<text x="604" y="315" font-size="11.5" fill="#16764a" text-anchor="middle">green</text>
-<text x="404" y="315" font-size="11.5" fill="#555555" text-anchor="middle">go</text>
-<text x="404" y="395" font-size="11.5" fill="#ab3232" text-anchor="middle">red: a fix ticket for each failure</text>
-<text x="111" y="252" font-size="11.5" fill="#555555" text-anchor="start">files</text>
-<rect x="28" y="28" width="152" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
-<text x="104" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Operator</text>
-<text x="104" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">decides the work,</text>
-<text x="104" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">signs off releases</text>
-<rect x="428" y="28" width="152" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="504" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Sweep</text>
-<text x="504" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">a script: picks up</text>
-<text x="504" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">tickets, starts agents</text>
-<rect x="28" y="142" width="152" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="104" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Ticket</text>
-<text x="104" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">owned paths,</text>
-<text x="104" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">checks, done-when</text>
-<rect x="228" y="142" width="152" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
-<text x="304" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Coder agent</text>
-<text x="304" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">one ticket,</text>
-<text x="304" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">its own worktree</text>
-<rect x="428" y="142" width="152" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="504" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Task CI</text>
-<text x="504" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">the fast plan,</text>
-<text x="504" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">on every push</text>
-<rect x="628" y="142" width="152" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
-<text x="704" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Reviewer agent</text>
-<text x="704" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">a different model,</text>
-<text x="704" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">one exact commit</text>
-<rect x="828" y="142" width="152" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="904" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Pull request</text>
-<text x="904" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">merges itself on</text>
-<text x="904" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">required checks</text>
-<rect x="28" y="290" width="152" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
-<text x="104" y="311.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Orchestrator</text>
-<text x="104" y="328.5" font-size="11.5" fill="#666666" text-anchor="middle">an agent: rulings,</text>
-<text x="104" y="343.5" font-size="11.5" fill="#666666" text-anchor="middle">files fix tickets</text>
-<rect x="228" y="290" width="152" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
-<text x="304" y="319" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">main</text>
-<text x="304" y="336" font-size="11.5" fill="#666666" text-anchor="middle">production, tagged</text>
-<rect x="428" y="290" width="152" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
-<text x="504" y="319" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">staging</text>
-<text x="504" y="336" font-size="11.5" fill="#666666" text-anchor="middle">operator preview</text>
-<rect x="628" y="290" width="152" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="704" y="311.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Full run</text>
-<text x="704" y="328.5" font-size="11.5" fill="#666666" text-anchor="middle">every suite, on the</text>
-<text x="704" y="343.5" font-size="11.5" fill="#666666" text-anchor="middle">push to staging</text>
-<rect x="828" y="290" width="152" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
-<text x="904" y="319" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">development</text>
-<text x="904" y="336" font-size="11.5" fill="#666666" text-anchor="middle">integrates tickets</text>
+<path d="M28 338 L6 338 Q-2 338 -2 330 L-2 8 Q-2 0 6 0 L299 0 Q307 0 307 8 L307 26" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<text x="10" y="-7" font-size="11.5" fill="#ab3232" text-anchor="start">red: the orchestrator files a fix ticket for each failure</text>
+<path d="M182 60 L222 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M392 60 L432 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M586 60 L634 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M788 60 L836 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M943 92 L943 154" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M883 92 L883 115 Q883 123 875 123 L537 123 Q529 123 529 131 L529 154" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M836 186 L788 186" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M634 186 L586 186" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M432 186 L384 186" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<path d="M230 186 L182 186" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M731 218 L731 230 Q731 238 739 238 L885 238 Q893 238 893 230 L893 218" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<path d="M529 218 L529 256 Q529 264 537 264 L915 264 Q923 264 923 256 L923 218" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<path d="M105 218 L105 306" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M182 338 L230 338" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<path d="M384 338 L432 338" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M586 338 L634 338" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M788 338 L836 338" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="202" y="39" font-size="11.5" fill="#555555" text-anchor="middle">what</text>
+<text x="202" y="53" font-size="11.5" fill="#555555" text-anchor="middle">I want</text>
+<text x="412" y="53" font-size="11.5" fill="#555555" text-anchor="middle">opens</text>
+<text x="610" y="53" font-size="11.5" fill="#555555" text-anchor="middle">writes</text>
+<text x="812" y="53" font-size="11.5" fill="#555555" text-anchor="middle">ready</text>
+<text x="950" y="127" font-size="11.5" fill="#555555" text-anchor="start">starts</text>
+<text x="706" y="116" font-size="11.5" fill="#555555" text-anchor="middle">starts</text>
+<text x="812" y="179" font-size="11.5" fill="#555555" text-anchor="middle">push</text>
+<text x="610" y="179" font-size="11.5" fill="#555555" text-anchor="middle">green</text>
+<text x="408" y="179" font-size="11.5" fill="#16764a" text-anchor="middle">PUSH</text>
+<text x="812" y="253" font-size="11.5" fill="#ab3232" text-anchor="middle">red</text>
+<text x="726" y="279" font-size="11.5" fill="#ab3232" text-anchor="middle">FIX, with findings</text>
+<text x="206" y="331" font-size="11.5" fill="#16764a" text-anchor="middle">green</text>
+<text x="408" y="331" font-size="11.5" fill="#555555" text-anchor="middle">go</text>
+<text x="610" y="331" font-size="11.5" fill="#555555" text-anchor="middle">tag</text>
+<text x="812" y="331" font-size="11.5" fill="#555555" text-anchor="middle">update</text>
+<rect x="28" y="28" width="154" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="105" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Operator</text>
+<text x="105" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">says what to build,</text>
+<text x="105" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">signs off releases</text>
+<rect x="222" y="28" width="170" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="307" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Orchestrator</text>
+<text x="307" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">an agent: opens planners,</text>
+<text x="307" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">files fix tickets</text>
+<rect x="432" y="28" width="154" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="509" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Planner</text>
+<text x="509" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">an agent: writes</text>
+<text x="509" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">the tickets</text>
+<rect x="634" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="711" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Ticket</text>
+<text x="711" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">owned paths,</text>
+<text x="711" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">checks, done-when</text>
+<rect x="836" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="913" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Sweep</text>
+<text x="913" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">a script: starts the</text>
+<text x="913" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">agents for each ticket</text>
+<rect x="836" y="154" width="154" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="913" y="175.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Coder agent</text>
+<text x="913" y="192.5" font-size="11.5" fill="#666666" text-anchor="middle">one ticket,</text>
+<text x="913" y="207.5" font-size="11.5" fill="#666666" text-anchor="middle">its own worktree</text>
+<rect x="634" y="154" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="711" y="175.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Task CI</text>
+<text x="711" y="192.5" font-size="11.5" fill="#666666" text-anchor="middle">the fast plan,</text>
+<text x="711" y="207.5" font-size="11.5" fill="#666666" text-anchor="middle">on every push</text>
+<rect x="432" y="154" width="154" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="509" y="175.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Reviewer agent</text>
+<text x="509" y="192.5" font-size="11.5" fill="#666666" text-anchor="middle">a different model,</text>
+<text x="509" y="207.5" font-size="11.5" fill="#666666" text-anchor="middle">one exact commit</text>
+<rect x="230" y="154" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="307" y="175.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Pull request</text>
+<text x="307" y="192.5" font-size="11.5" fill="#666666" text-anchor="middle">merges itself on</text>
+<text x="307" y="207.5" font-size="11.5" fill="#666666" text-anchor="middle">required checks</text>
+<rect x="28" y="154" width="154" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="105" y="183" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">development</text>
+<text x="105" y="200" font-size="11.5" fill="#666666" text-anchor="middle">integrates tickets</text>
+<rect x="28" y="306" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="105" y="327.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Full run</text>
+<text x="105" y="344.5" font-size="11.5" fill="#666666" text-anchor="middle">every suite, on the</text>
+<text x="105" y="359.5" font-size="11.5" fill="#666666" text-anchor="middle">push to staging</text>
+<rect x="230" y="306" width="154" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="307" y="335" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">staging</text>
+<text x="307" y="352" font-size="11.5" fill="#666666" text-anchor="middle">operator preview</text>
+<rect x="432" y="306" width="154" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="509" y="335" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">main</text>
+<text x="509" y="352" font-size="11.5" fill="#666666" text-anchor="middle">production, tagged</text>
+<rect x="634" y="306" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="711" y="327.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Release</text>
+<text x="711" y="344.5" font-size="11.5" fill="#666666" text-anchor="middle">a signed, tagged</text>
+<text x="711" y="359.5" font-size="11.5" fill="#666666" text-anchor="middle">build</text>
+<rect x="836" y="306" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="913" y="327.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Installed apps</text>
+<text x="913" y="344.5" font-size="11.5" fill="#666666" text-anchor="middle">each one updates</text>
+<text x="913" y="359.5" font-size="11.5" fill="#666666" text-anchor="middle">itself</text>
 </svg>
