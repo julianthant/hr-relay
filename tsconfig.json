@@ -24,7 +24,6 @@
     "scripts/**/*",
     "electron/**/*",
     "vitest.config.ts",
-    "vite.dashboard.config.ts",
-    "vite.mocks.config.ts"
+    "vite.dashboard.config.ts"
   ]
 }

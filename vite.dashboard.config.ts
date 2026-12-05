@@ -1,10 +1,11 @@
+/// <reference types="vite/client" />
 import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-policy.js";
 /** Development proxies keep the typed client on the BFF's same origin. */
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { writeDashboardBuildIdentity, DASHBOARD_BUILD_COMMAND, type DashboardBuildCommand } from "./src/backend/app/composition/dashboard/build-identity.js";
+import { writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
 import {
   DASHBOARD_FRONTEND_HOST,
   DASHBOARD_FRONTEND_OWNER_PATH,
@@ -22,7 +23,7 @@ const ownerNonce = ownerNonceInput === undefined
   ? undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
 
-export function dashboardConfig(distDir = resolve(import.meta.dirname, "dist/dashboard"), buildScript: DashboardBuildCommand = DASHBOARD_BUILD_COMMAND) {
+export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
 return defineConfig({
   root: "src/dashboard",
   plugins: [{
@@ -50,8 +51,7 @@ return defineConfig({
     closeBundle() {
       writeDashboardBuildIdentity({
         repoRoot: import.meta.dirname,
-        distDir,
-        buildScript,
+        distDir: outDir,
       });
     },
   }, react(), tailwindcss()],
@@ -61,7 +61,7 @@ return defineConfig({
     },
   },
   build: {
-    outDir: distDir,
+    outDir,
     emptyOutDir: true,
     // Build the dashboard and design-system specimen together.
     rolldownOptions: {
@@ -87,7 +87,6 @@ return defineConfig({
     strictPort: true,
   },
 });
-
 }
 
 export default dashboardConfig();
