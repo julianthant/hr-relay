@@ -47,6 +47,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const toggleRef = useRef<HTMLButtonElement>(null);
   const consoleRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
   const [limit, setLimit] = useState(DEFAULT_HEIGHT);
@@ -67,7 +68,11 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     resize(event.key === "ArrowUp" ? height + RESIZE_STEP : Math.min(height, consoleRef.current?.offsetHeight || height) - RESIZE_STEP);
   };
   const actionable = data.state === "ready" && !data.stale;
-  const workers = data.state === "ready" ? data.workers : [];
+  const all = data.state === "ready" ? data.workers : [];
+  const live = all.filter(worker => worker.ended !== true);
+  // With nothing live, ended workers stay in view: they are all there is to Retry or Remove.
+  const ended = live.length === 0 ? [] : all.filter(worker => worker.ended === true);
+  const workers = live.length === 0 ? all : live.concat(showEnded ? ended : []);
   const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
   const pendingAdd = operations.add?.state === "pending" && operations.add.request.action === "add" ? operations.add.request : undefined;
   const adding = pendingAdd !== undefined;
@@ -91,9 +96,11 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     <p role="status" className="sr-only">{announcement}</p>
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
-      {data.state === "ready" ? data.workers.length || pendingAdd ? <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
+      {data.state === "ready" ? all.length || pendingAdd ? <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
         {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
         {workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
+        {ended.length > 0 && <BareButton type="button" aria-expanded={showEnded} className={cn("shrink-0 self-center px-3 text-body text-ui-muted", dsFocus)} onClick={() => setShowEnded(value => !value)}>
+          {showEnded ? "Hide" : "Show"} {ended.length} ended</BareButton>}
       </div> : <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div> : data.state === "loading" ? <SessionsSkeleton /> : <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{data.reason}</p></div>}
       </div>
     </div>}
