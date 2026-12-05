@@ -20,6 +20,13 @@ export interface ObservedFact {
   readonly detail: string;
 }
 
+const DUO_HOST = "duosecurity.com";
+
+export function isDuoOrigin(url: URL | null): boolean {
+  return url?.protocol === "https:" && url.port === "" && url.username === "" && url.password === ""
+    && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
+}
+
 function describeCause(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -118,11 +125,11 @@ export async function assertAuthenticatedApplication(
 
 // A settle timeout proves nothing; the caller probes again either way.
 async function settleNavigation(page: Page, timeout: number): Promise<void> {
-  try {
-    await page.waitForLoadState("networkidle", { timeout });
-  } catch {
-    // The next probe decides.
-  }
+  // Duo's prompt polls and never goes idle; reaching it already settles the redirect.
+  await Promise.any([
+    Promise.resolve().then(() => page.waitForLoadState("networkidle", { timeout })),
+    Promise.resolve().then(() => page.waitForURL(url => isDuoOrigin(url), { waitUntil: "commit", timeout })),
+  ]).catch(() => undefined);
 }
 
 export function defineVerifiedLoginRecipe(input: Readonly<{

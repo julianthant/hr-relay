@@ -5,7 +5,7 @@ import type { Frame, JSHandle, Locator, Page } from "playwright";
 import { recordBrowserAction } from "./action-notes.js";
 import { assertDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
-import { probeAbsentControl } from "./authenticated-application.js";
+import { isDuoOrigin, probeAbsentControl } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError, DuoTerminalRefusalError } from "./login-contract.js";
 import type {
@@ -19,12 +19,6 @@ import { systemClock } from "../../../rules/time/clock.js";
 
 
 
-const DUO_HOST = "duosecurity.com";
-
-function isDuoOrigin(url: URL | null): boolean {
-  return url?.protocol === "https:" && url.port === "" && url.username === "" && url.password === ""
-    && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
-}
 
 const SSO_SUBMIT_SELECTOR = 'button[name="_eventId_proceed"]';
 const TRAINING_REMINDER_SELECTOR = 'input[type="submit"][value*="Continue Log In"], button:has-text("Continue Log In")';
@@ -291,13 +285,17 @@ export async function waitForSsoForm(
   system: BrowserSystemId,
   context: SystemLoginContext,
   token: DuoCeremonyLeaseToken,
-): Promise<void> {
+): Promise<"sso-form" | "duo"> {
   context.assertCurrent();
   assertDuoCeremonyLeaseToken(token, { system });
   context.assertCurrent();
-  await raceCancellation(
-    () => ssoSubmitButton(context.page)
-      .waitFor({ state: "visible", timeout: context.config.timeouts.navigationMs }),
+  // An existing SSO session can redirect straight to Duo, where no credential form will appear.
+  const timeout = context.config.timeouts.navigationMs;
+  const landing = await raceCancellation(
+    () => Promise.any([
+      ssoSubmitButton(context.page).waitFor({ state: "visible", timeout }).then(() => "sso-form" as const),
+      Promise.resolve().then(() => context.page.waitForURL(url => isDuoOrigin(url), { waitUntil: "commit", timeout })).then(() => "duo" as const),
+    ]).catch((error: unknown) => { throw error instanceof AggregateError ? error.errors[0] : error; }),
     system,
     "sso-form",
     context,
@@ -313,6 +311,7 @@ export async function waitForSsoForm(
     );
   });
   context.assertCurrent();
+  return landing;
 }
 
 
@@ -328,6 +327,8 @@ export async function submitSsoForm(
   };
   assertCurrent();
   const { page } = context;
+  // Duo already holds the top frame: the SSO session skipped the form, so no credential is typed.
+  if (isDuoOrigin(URL.parse(page.url()))) return;
   try {
     const path = requireSsoPath(new URL(page.url()).pathname);
     if (path === NEW_KRONOS_SSO_PATH && system !== "new-kronos") throw new Error("UCSD_SSO_SCOPE");
