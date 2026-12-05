@@ -1,4 +1,4 @@
-import { assertServedBundle } from "./mock-world/bundle.js";
+import { assertServedBundle } from "./served-fixtures/bundle.js";
 import { restrictedJpegDiagnosticFixture } from "./mock-world/diagnostic-jpeg-fixture.js";
 import { registerFixtureActivityRoutes } from "./mock-world/fixture-activity-routes.js";
 import { FIXTURE_COMMAND_RESULTS } from "./mock-world/fixture-day.js";
