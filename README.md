@@ -122,7 +122,10 @@ development documentation. It checks that the pages under `docs/` still describe
 request changes.
 
 [The agent loop](docs/engineering/agent-loop.md) walks through one ticket, and
-[code quality](docs/engineering/code-quality.md) lists the guards.
+[code quality](docs/engineering/code-quality.md) lists the guards. The skills and instructions the
+agents load live in [`dot-agents`](https://github.com/julianthant/dot-agents). I am rebuilding the
+loop as a framework for any codebase in
+[`agentic-loop`](https://github.com/julianthant/agentic-loop), which is planned and not built yet.
 
 ## Tech stack
 

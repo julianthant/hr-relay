@@ -73,6 +73,11 @@ sequence, owned by [`write-sequencer.ts`](../../src/backend/runtime/writes/write
 6. An unknown or unclear result parks the write and waits for me. I resolve it with evidence; it is
    never retried blind.
 
+Step 3 is what makes a crash safe. The write intent is a row that says this run is about to submit
+this exact change. If Relay stops between the click and the proof, the row is still there when it
+starts again. Relay then knows a save may already have happened, so it parks the write for me
+instead of clicking a second time.
+
 The [write safety reference](../reference/write-safety.md) has the full contract.
 
 ## How the dashboard stays live

@@ -18,6 +18,9 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
 touches real records. "Built" means the code is there and the dashboard does not offer it yet.
 
+More workflows are coming. Each one starts as an HR task I do by hand often enough to be worth
+automating.
+
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.

@@ -68,6 +68,16 @@ changes with the work; the pairing rule does not.
 - A verdict is bound to a commit hash, so "reviewed" and "green" always describe the same code.
 - An agent near its context limit writes a handoff, and a fresh session continues from it.
 
+## What comes next
+
+The loop above runs on scripts that grew with this project. I am rebuilding it as one framework
+that works for any codebase. It is planned, not built yet.
+
+- [`agentic-loop`](https://github.com/julianthant/agentic-loop) will hold the framework: one
+  long-running loop that starts ready tickets and restarts a coder that stops answering.
+- [`dot-agents`](https://github.com/julianthant/dot-agents) holds what the agents read: the
+  skills, hooks and instructions they load on every machine.
+
 ## What stays with me
 
 - What gets built, and in what order.
