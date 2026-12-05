@@ -43,12 +43,13 @@ explains how each one works.
 Relay is one TypeScript codebase that runs on one machine. There is no Relay server. A run travels
 through a handful of services.
 
-![Top rows, starting a run: I start a run in the dashboard, or I ask the Assistant. A direct start goes from the local API to the command service. A message goes to the assistant service, which runs on my ChatGPT subscription. It proposes a run or command and sends it to the command service only after I reply yes. The command service validates and records the command, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.](docs/images/run-flow.svg)
+![Top rows, starting a run: I start a run in the dashboard, or I ask the Assistant. A direct start goes from the local API to the command service. A message goes to the assistant service, which uses my ChatGPT subscription. The example follows a proposed run. When I reply yes, Relay sends the confirmed proposal to the command service. The command service validates and records the command, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.](docs/images/run-flow.svg)
 
 - **Starting a run.** I start a run in the dashboard, or I ask the Assistant. Both go through the
-  local API, which accepts requests from this machine only. The Assistant runs on my ChatGPT
-  subscription. It proposes a run or a command and sends it on only after I reply yes. The command
-  service validates and records the command, and the run waits on the run queue.
+  local API, which accepts requests from this machine only. The Assistant uses my ChatGPT
+  subscription. When I reply yes to a proposed run, the command service validates and records the
+  command, and the run waits on the run queue. The [Assistant guide](docs/product/assistant.md)
+  explains which read sessions and dry runs can start directly.
 - **Doing the work.** A worker is a separate process. It claims the run and works its steps. Reads
   go straight to the system driver, which signs in through SSO and Duo in a browser Relay owns and
   then reads and fills pages. Writes go through the write sequencer first. It saves the intent,

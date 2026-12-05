@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-94 24 1018 500" width="1018" height="500" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="t">How a run travels through Relay</title>
-<desc id="d">Top rows, starting a run: I start a run in the dashboard, or I ask the Assistant. A direct start goes from the local API to the command service. A message goes to the assistant service, which runs on my ChatGPT subscription. It proposes a run or command and sends it to the command service only after I reply yes. The command service validates and records the command, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.</desc>
+<desc id="d">Top rows, starting a run: I start a run in the dashboard, or I ask the Assistant. A direct start goes from the local API to the command service. A message goes to the assistant service, which uses my ChatGPT subscription. The example follows a proposed run. When I reply yes, Relay sends the confirmed proposal to the command service. The command service validates and records the command, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.</desc>
 <defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
 <rect x="-93.5" y="24.5" width="1017" height="499" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
 
@@ -22,8 +22,8 @@
 <text x="229" y="173" font-size="11.5" fill="#555555" text-anchor="middle">command</text>
 <text x="229" y="187" font-size="11.5" fill="#555555" text-anchor="middle">or message</text>
 <text x="309" y="126" font-size="11.5" fill="#555555" text-anchor="end">my message</text>
-<text x="617" y="119" font-size="11.5" fill="#555555" text-anchor="start">its command,</text>
-<text x="617" y="133" font-size="11.5" fill="#555555" text-anchor="start">after my yes</text>
+<text x="617" y="119" font-size="11.5" fill="#555555" text-anchor="start">confirmed</text>
+<text x="617" y="133" font-size="11.5" fill="#555555" text-anchor="start">proposal</text>
 <text x="463" y="173" font-size="11.5" fill="#555555" text-anchor="middle">checked</text>
 <text x="463" y="187" font-size="11.5" fill="#555555" text-anchor="middle">request</text>
 <text x="697" y="173" font-size="11.5" fill="#555555" text-anchor="middle">queued</text>
@@ -45,8 +45,8 @@
 <text x="112" y="215.5" font-size="11.5" fill="#666666" text-anchor="middle">ask the Assistant</text>
 <rect x="368" y="50" width="190" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="463" y="71.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Assistant service</text>
-<text x="463" y="88.5" font-size="11.5" fill="#666666" text-anchor="middle">on my ChatGPT subscription;</text>
-<text x="463" y="103.5" font-size="11.5" fill="#666666" text-anchor="middle">proposes, then waits</text>
+<text x="463" y="88.5" font-size="11.5" fill="#666666" text-anchor="middle">uses my ChatGPT subscription</text>
+<text x="463" y="103.5" font-size="11.5" fill="#666666" text-anchor="middle">to propose a run</text>
 <rect x="262" y="162" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="346" y="191" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Local API</text>
 <text x="346" y="208" font-size="11.5" fill="#666666" text-anchor="middle">on this machine only</text>
