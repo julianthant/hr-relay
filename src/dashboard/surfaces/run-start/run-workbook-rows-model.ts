@@ -6,7 +6,7 @@ import { encodeEditableWorkbook, type EditableWorkbookWire } from "../../../mode
 import type { InputRunSurface, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { previewRunInput, type RunInputPreview } from "./run-start-model.js";
 
-export interface WorkbookRowCoordinate {
+interface WorkbookRowCoordinate {
   readonly sheetId: string;
   readonly rowId: string;
 }
@@ -45,22 +45,7 @@ export function workbookRowChoices(workbook: EditableWorkbookWire, keyFieldId: s
   });
 }
 
-const rowIdentity = ({ sheetId, rowId }: WorkbookRowCoordinate): string => JSON.stringify([sheetId, rowId]);
-
-export function resolveWorkbookRowSelection(choices: readonly WorkbookRowChoice[], selected: readonly WorkbookRowCoordinate[]): readonly WorkbookRowChoice[] {
-  const known = new Set(choices.map(rowIdentity));
-  const identities = new Set<string>();
-  for (const coordinate of selected) {
-    const identity = rowIdentity(coordinate);
-    if (!known.has(identity)) throw new Error("RUN_WORKBOOK_ROW_SELECTION_UNKNOWN");
-    if (identities.has(identity)) throw new Error("RUN_WORKBOOK_ROW_SELECTION_DUPLICATE");
-    identities.add(identity);
-  }
-  return choices.filter(choice => identities.has(rowIdentity(choice)));
-}
-
-export function previewWorkbookRows(surface: InputRunSurface, choices: readonly WorkbookRowChoice[], selected: readonly WorkbookRowCoordinate[], draft: TypedInputDraft = {}): RunInputPreview {
-  const rows = resolveWorkbookRowSelection(choices, selected);
+export function previewWorkbookRows(surface: InputRunSurface, rows: readonly WorkbookRowChoice[], draft: TypedInputDraft = {}): RunInputPreview {
   const entries = rows.map((row, index) => ({ index, sourceText: `${row.sourceLabel}: ${row.key.state === "available" ? row.key.value : WORKBOOK_ROW_UNAVAILABLE_TEXT[row.key.reason]}` }));
   if (rows.length === 0) return { entries, submissions: [], problem: null };
   if (surface.workbookRows === undefined) return { entries, submissions: [], problem: "Saved-row input is unavailable for this workflow." };

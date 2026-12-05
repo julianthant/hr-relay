@@ -32,7 +32,7 @@ const display = {
           version: undefined, keyFieldId: undefined, selectedSheetIds: undefined },
         state: "idle", choices: [], error: null,
       },
-      rowSource: "", rowSelectionFresh: true, rowChoices: [],
+      rowsToRun: [],
     },
   },
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),

@@ -9,7 +9,6 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
 afterAll(world.releaseTemplates);
-
 it("serves a native admitted failed-member Retry and withdraws it after replacement", async () => {
   const f = await world.fixture();
   const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,

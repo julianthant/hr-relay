@@ -241,7 +241,6 @@ const REFERENCE = {
   "several-menu": several("The worksheet menu of a several-worksheet reference, three checked", chooseThree),
   "two-start": reference("Onboarding Start with People and Archive selected", onboardingReads, RUN_DIALOG_ONBOARDING_CATALOG, { workflowId: onboarding.id, then: async page => {
     await chooseRoster(page);
-    await dialog(page).getByRole("checkbox", { name: /^Select Archive/u }).click();
     await dialog(page).getByRole("button", { name: "Roster worksheets, Archive" }).click();
     await page.getByRole("menuitemcheckbox", { name: "People" }).click();
     await waitForTwoWorksheets(page);

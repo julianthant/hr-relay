@@ -507,6 +507,13 @@ Ignored `config/test-data.local.json` owns private canary values and private doc
 `src/backend/storage/configuration/test-data-local.ts` own those schemas and readers.
 Unknown, unavailable, or pending subjects block before private input reads or browser composition.
 Application settings, credentials, and environment files are not test-input fallbacks.
+
+Private subjects, PDFs, and workbook values for dry runs and manual tests live in ignored
+`tests/data/<workflow-id>/`, with one folder per workflow ID. This directory lives only in the
+main checkout. Workers in linked worktrees read it by absolute path from the main checkout.
+It holds no credentials. The privacy check rejects indexed entries under `tests/data/` before
+reading their contents and reports only the directory and the `private-test-data-path` rule.
+
 [Guards and tests](guards-and-tests.md) owns test command and fixture details.
 
 ## Installation roots, boot, and maintenance
