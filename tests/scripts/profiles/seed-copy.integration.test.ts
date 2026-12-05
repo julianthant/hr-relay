@@ -116,7 +116,7 @@ it("refreshes and serves the standalone demo with privacy-safe data and read-onl
   expect(history.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBeGreaterThan(30);
   expect(history.prepare("SELECT count(*) AS total FROM timeline_events").get()?.total).toBeGreaterThan(100);
   expect(history.prepare("SELECT count(*) AS total FROM notifications").get()?.total).toBeGreaterThan(0);
-  const databases = readdirSync(profile, { recursive: true }).filter(path => /\.(?:db|sqlite)$/u.test(path));
+  const databases = readdirSync(profile, { encoding: "utf8", recursive: true }).filter(path => /\.(?:db|sqlite)$/u.test(path));
   for (const path of databases) {
     using db = new DatabaseSync(join(profile, path), { readOnly: true });
     const scanPath = path.endsWith("imported-history.sqlite") ? "tests/scripts/profiles/generated-demo-history.txt" : "tests/scripts/profiles/generated-demo-settings.txt";
@@ -168,6 +168,7 @@ async function expectDemoDashboard(entry: string, env: NodeJS.ProcessEnv,
   }
   expect((await client.notificationSnapshot()).length).toBeGreaterThan(0);
   expect((await client.workbookCatalog()).map(book => book.name)).toEqual(expect.arrayContaining(["Sample Work Study Roster.xlsx", "Sample Onboarding Tracker.xlsx"]));
+  assert.ok(client.assistantHistory && client.assistantConversation);
   const { selectedId } = await client.assistantHistory();
   assert.ok(selectedId);
   expect((await client.assistantConversation(selectedId)).messages).toHaveLength(4);

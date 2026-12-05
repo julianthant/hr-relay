@@ -29,7 +29,7 @@ export function docsDemoWorkspace(): string {
 
 export function hasDocsDemoMarker(workspace: string): boolean {
   if (basename(dirname(workspace)) !== docsDemo.directory || workspace !== docsDemoWorkspace() || !noSymlinkAncestry(workspace, new Map())) return false;
-  const file = readPrivateFile(join(workspace, docsDemo.marker), { label: "docs demo marker", maxBytes: 64 });
+  const file = readPrivateFile(join(workspace, docsDemo.marker), { label: "managed data", maxBytes: 64 });
   if (file === undefined) return false;
   if (file.bytes.toString("utf8") !== docsDemo.markerValue) throw new Error("docs-demo-marker-invalid");
   return true;

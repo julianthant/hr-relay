@@ -80,8 +80,9 @@ async function createDemoIdentity(machine: RuntimeAdmission, at: string): Promis
     onboardingDuo: demoDuo, activity: { hasUnquiescedWork: () => false } });
   try {
     await session.recoverOnboarding();
-    const draft = session.signUp({ firstName: docsDemo.firstName, lastName: docsDemo.lastName, email: docsDemo.email,
-      createdAt: at, password: randomUUID(), ucpathUsername: `relay-demo-${randomUUID()}@ucsd.edu`, ucpathPassword: randomUUID() });
+    const fields = { firstName: docsDemo.firstName, lastName: docsDemo.lastName, email: docsDemo.email,
+      createdAt: at, password: randomUUID(), ucpathUsername: `relay-demo-${randomUUID()}@ucsd.edu`, ucpathPassword: randomUUID() };
+    const draft = session.signUp(fields);
     if (draft.state !== "onboarding") throw new Error("docs-demo-signup-refused");
     const started = await session.startOnboardingDuo(draft.token, draft.operationId, "key");
     const attempt = started.methods.key.attemptId;
