@@ -1,4 +1,6 @@
 import type { AuthorityConnection } from "./authority-repositories/connection.js";
+import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
+import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
 import { createStartPlanRepository } from "./authority-repositories/start-plans.js";
@@ -16,7 +18,7 @@ import { evidenceSchemaSourceDigest, type EvidenceSchemaConversion, type Evidenc
 import { deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementContext, runSettlementColumns } from "./run-settlement-row.js";
+import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementColumns } from "./run-settlement-row.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
 import { AuthenticatedRunContinuation, continuationDelegationGroups } from "./run-continuation-delegation.js";
@@ -33,19 +35,17 @@ import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journa
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
-import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord,ConfigSnapshotWriteSchema } from "../../../models/config/snapshot.js";
+import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord } from "../../../models/config/snapshot.js";
 import { RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-index.js";
 import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import { ConfirmationPublicationSchema,confirmationPublicationFromRow,confirmedOperationTimeline,reconstructConfirmedOperation,type ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
-import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, timelineCheckpointReference, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
+import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { StoredOcrExtractionSchema } from "../../../models/ocr/stored-extraction.js";
-import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import { DeletedRunRecordSchema,RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
+import { RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
 import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
 import { RunResultRecordSchema, readRunPreviewResult,createRunTerminalEvidenceResult,deriveCheckpointOutputDigest,deriveCheckpointProvenanceDigest,deriveTerminalFailureDigest,terminalDelegationDependencyRecord,terminalGateDependencyRecord,refreshedRunSettlement,terminalEvidenceResult,type RunResultRecord } from "../../../models/run/result.js";
@@ -58,7 +58,7 @@ import { deriveBulkChildCommand,deriveBulkChildCommandId } from "../../../rules/
 import { CommandRowStateSchema } from "../../../rules/commands/command-lifecycle.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, BulkParentCommandRecordSchema, BulkRunCommandAcceptanceRecordSchema, CommandAuditRecordSchema, CommandIdentityConflictError, CommandIdReusedError, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, type StoredAuthorityCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { parseCommand } from "../../../rules/commands/parse-command.js";
-import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { capturedInstantClock } from "../../../rules/time/clock.js";
@@ -80,7 +80,6 @@ import { fixedLayoutOutputPaths,fixedLayoutSettingsUpdate,readFixedLayoutIntent,
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import { historyArchivePath, attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
-import { createRunCheckpointReads } from "./run-checkpoint-reads.js";
 import { privatePathRejects } from "../private-path.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
@@ -102,7 +101,7 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
-import { appendRunStateFact, createRunStateFacts, runStateFactFromRow, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
+import { appendRunStateFact, runStateFactFromRow } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, type RunClaimOutcome, type RunUpdateOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
@@ -112,16 +111,14 @@ import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepo
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
-import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import { hasOnlyInitialWorkbookType } from "./workbook-migrations.js";
-import { DryRunScenarioResultSchema } from "../../../models/trust/dry-run-scenario-result.js";
 import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
-import { RunCheckpointRecordSchema, checkpointLookupKey, checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
+import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { BrowserSystemIdSchema, CommandIdSchema, FailureFingerprintSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, CommandIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -151,7 +148,7 @@ import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOp
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, CanonicalRunClaimOutcome, RunRepository } from "./authority-repositories.js";
-import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, JsonRowSchema, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion, CURRENT_READERS, readDelegationRefreshCommands } from "./authority-run-evidence.js";
+import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, JsonRowSchema, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion, readDelegationRefreshCommands } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { type StoredRow, validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
@@ -488,8 +485,14 @@ export class AuthorityDatabase implements Disposable {
     if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#validatedExternalDataVersion = admittedDataVersion;
     this.#repositoryConnection = {
       admission: this.#admission,
+      native: () => this.#database,
+      now: () => this.#clock.now(),
       prepare: (sql) => this.#database.prepare(sql),
       readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
+      insertSimpleRecord: (table, { key, input, schema, createdAt }) => this.#insertSimpleRecord(table, key, input, schema, createdAt),
+      withReadSnapshot: (read) => this.#withReadSnapshot(read),
+      validateExternalQuerySources: () => { this.#validateExternalQuerySources(); },
+      readProjectedSettlement: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.settlements, key, read),
       parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
       authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
       withAuthorityTransaction: (work) => this.withAuthorityTransaction(work),
@@ -4100,33 +4103,12 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  #listFailures(sql: string, parameter: string): readonly FailureRecord[] {
-    const rows = this.#database.prepare(sql).all(parameter);
-    return Object.freeze(rows.map((row) => this.#parseNativeRow("run_failures",row,FailureRecordSchema)));
-  }
 
 
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
   #buildAuthorityRepositories(): AuthorityRepositories {
-    const runStateFacts = createRunStateFacts(this.#database);
-    const appendRunFact = (runId: string, fact: RunAdmissionFact | RunStepFact, claim?: Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1]) =>
-      this.#authorityWrite("run_state_facts", () => {
-        const raw = this.#database.prepare("SELECT * FROM main.runs WHERE id=?").get(runId);
-        if (raw === undefined) throw new Error("run-state-fact-owner-missing");
-        const run = runRecordFromRow(raw);
-        const owner = fact.kind === "admitted" ? undefined : runClaim(run);
-        if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
-          : fact.attempt !== run.envelope.attempt || claim === undefined) {
-          throw new Error("run-state-fact-owner-mismatch");
-        }
-        if (fact.kind !== "admitted" && (owner === undefined
-          || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
-          throw new WorkerControlRefusal("worker-execution-lost");
-        }
-        return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
-      });
     const assistantPorts = { database: this.#database, read: <T>(work: () => T) => this.#withReadSnapshot(work),
       mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => this.#authorityWrite(table, work),
       profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
@@ -4164,231 +4146,16 @@ export class AuthorityDatabase implements Disposable {
         },
         publishLog: (record, required) => this.#publishLogAfterCommit({ kind: "append", record }, required), publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
       }),
-      runStateFacts: {
-        list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
-        admission: runId => this.#withReadSnapshot(() => runStateFacts.admission(runId)),
-        lastClaim: workerId => this.#withReadSnapshot(() => runStateFacts.lastClaim(workerId)),
-        changes: after => this.#withReadSnapshot(() => {
-          const position = changeLogHighWater(this.#database);
-          if (after === undefined || after > position || position - after > 512) return { position, runIds: null };
-          if (after === position) return { position, runIds: [] };
-          const changes = readAuthorityChanges(this.#database, after, position - after);
-          if (changes.length !== position - after) return { position, runIds: null };
-          const runIds = new Set<string>();
-          for (const change of changes) {
-            if (!["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"].includes(change.table)) continue;
-            for (const key of change.keys) if (key.startsWith("run:")) runIds.add(key.slice(4));
-          }
-          return { position, runIds: [...runIds] };
-        }),
-        admit: appendRunFact,
-        step: (runId, claim, fact) => appendRunFact(runId, fact, claim),
-      },
+      ...createRunOutcomeRepositories(this.#repositoryConnection),
+      ...createEvidenceReceiptRepositories(this.#repositoryConnection),
       runs: this.#buildRunRepository(),
-      failures: Object.freeze({
-        get: (failureId: string) => this.#readRecord("run_failures", failureId, FailureRecordSchema),
-        listByRun: (runId: string) => this.#listFailures(
-          "SELECT * FROM run_failures WHERE run_id = ? ORDER BY created_at, id",
-          RunIdSchema.parse(runId),
-        ),
-        listByFingerprint: (fingerprint: string) => this.#listFailures(
-          "SELECT * FROM run_failures WHERE fingerprint = ? ORDER BY created_at, id",
-          FailureFingerprintSchema.parse(fingerprint),
-        ),
-        countByFingerprint: (fingerprint: string) => CountRowSchema.parse(this.#database.prepare(`
-          SELECT count(*) AS count FROM run_failures WHERE fingerprint = ?
-        `).get(FailureFingerprintSchema.parse(fingerprint))).count,
-      }),
       diagnosticBundles: createDiagnosticBundleRepository(this.#repositoryConnection),
 
 
       intakeSessions: imports.sessions,
       intakeManifests: imports.manifests,
 
-      ocrExtractions: Object.freeze({
-        insert: (input: unknown) => {
-          const reading = OcrPageReadingSchema.parse(input);
-          const stored = StoredOcrExtractionSchema.parse({ ...reading, binding: "source-bound" });
-          const record = stored.extraction, key = stored.extractionId;
-          const json = canonicalJsonStringify(stored);
-          return this.#authorityWrite("artifacts", () => {
-            const existing = this.#readRecord("artifacts", key, StoredOcrExtractionSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new Error("ocr-extraction-replay-conflict");
-              }
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO artifacts
-                (id, kind, version, form_type, source_sha256, source_page, page_kind, page_fingerprint, source_kind, payload_json, created_at)
-              VALUES (?, 'extracted', 1, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-              key, record.formType, record.sourceSha256, record.sourcePage,
-              record.pageKind, record.pageFingerprint, record.source.kind, json, record.readAt,
-            );
-            return { result: Object.freeze({ state: "inserted" as const, record: stored }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        get: (extractionId: string) =>
-          this.#readRecord("artifacts", extractionId, StoredOcrExtractionSchema),
-        findBySource: (sourceSha256: string) => this.#database.prepare(`
-          SELECT * FROM artifacts WHERE kind='extracted' AND source_sha256 = ? ORDER BY source_page, id
-        `).all(sourceSha256).map((row) =>
-          extractedArtifactFromRow(row)),
-      }),
-      evidenceReceipts: Object.freeze({
-        insert: (input: unknown) => {
-          const record = RunEvidenceReceiptSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          const settlement = readRunSettlementRow(this.#database,record.runId);
-          if (settlement === undefined) throw new Error("receipt-current-settlement-unavailable");
-          const terminal = runSettlementContext(settlement);
-          assertRefreshedReceiptSettlement(this.#database,record,settlement);
-          return this.#authorityWrite("run_receipts", () => {
-            const existing = this.#readRecord("run_receipts", record.receiptId, RunEvidenceReceiptSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new Error(`evidence receipt ${record.receiptId} already exists with different content`);
-              }
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO run_receipts
-                (id, run_id, settlement_version, workflow, attempt, result, confidence, failure_id, payload_json, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-              record.receiptId, record.runId, terminal.version, record.workflowId, record.attempt,
-              record.result, record.confidence,
-              record.failure.state === "present" ? record.failure.value : null,
-              json, record.generatedAt,
-            );
-            return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        get: (receiptId: string) => this.#readRecord("run_receipts", receiptId, RunEvidenceReceiptSchema),
-        listByRun: (runId: string) => this.#database.prepare(`
-          SELECT * FROM run_receipts WHERE run_id = ? ORDER BY id
-        `).all(RunIdSchema.parse(runId)).map((row) =>
-          this.#parseNativeRow("run_receipts",row,RunEvidenceReceiptSchema)),
-        findByRun: (runId: string) => {
-          const row = this.#database.prepare(`
-            SELECT receipt.* FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
-              AND settlement.settlement_version=receipt.settlement_version JOIN runs run ON run.id=settlement.run_id
-            WHERE receipt.run_id=? AND ${CURRENT_RUN_SETTLEMENT_SQL}
-          `).get(RunIdSchema.parse(runId));
-          if (row === undefined) return undefined;
-          return this.#parseNativeRow("run_receipts",row,RunEvidenceReceiptSchema);
-        },
-      }),
-      dryRunScenarioResults: Object.freeze({
-        insert: (input: unknown) => {
-          const record = DryRunScenarioResultSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("dryrun_results", () => {
-            const existing = this.#readRecord(
-              "dryrun_results",
-              record.resultId,
-              DryRunScenarioResultSchema,
-            );
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new Error(`dry-run scenario result ${record.resultId} already exists with different content`);
-              }
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            if (record.execution.state === "started") {
-              const run = this.#readRecord("runs", record.execution.runId, RunRecordSchema);
-
-              const expectedDryRun = record.execution.arm !== "live-read";
-              if (run === undefined
-                || run.envelope.dryRun !== expectedDryRun
-                || run.envelope.workflow !== record.workflow
-                || run.envelope.traceId !== record.execution.traceId) {
-                throw new Error(
-                  `dry-run scenario result ${record.resultId} does not match its dry-run execution`,
-                );
-              }
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO dryrun_results
-                (id, scenario_id, workflow, subject_label, manifest_digest, verdict,
-                 execution_state, run_id, trace_id, wall_time_ms, payload_json, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-              record.resultId, record.scenarioId, record.workflow, record.subjectLabel,
-              record.manifestDigest, record.verdict, record.execution.state,
-              record.execution.state === "started" ? record.execution.runId : null,
-              record.execution.state === "started" ? record.execution.traceId : null,
-              record.wallTimeMs, json, record.recordedAt,
-            );
-            return {
-              result: Object.freeze({ state: "inserted" as const, record }),
-              changes: sqliteChanges(result.changes),
-            };
-          });
-        },
-        get: (resultId: string) => this.#readRecord(
-          "dryrun_results",
-          resultId,
-          DryRunScenarioResultSchema,
-        ),
-        list: () => Object.freeze(this.#database.prepare(`
-          SELECT * FROM dryrun_results ORDER BY created_at, id
-        `).all().map((row) =>
-          this.#parseNativeRow("dryrun_results",row,DryRunScenarioResultSchema))),
-      }),
       operatorXlsxExports: generated.exports,
-      confirmedTransactionSources: { countActivityConfirmations: (from, to) => this.withAuthorityReadSnapshot(() => {
-        this.#validateExternalQuerySources();
-        return countActivityConfirmations(this.#database, from, to);
-      }), select: input => this.withAuthorityReadSnapshot(() => {
-        this.#validateExternalQuerySources();
-        const selected = selectTransactions(this.#database,input);
-        const events = selected.map(record => {
-          const raw = this.#database.prepare("SELECT * FROM run_evidence WHERE id=?").get(record.eventId);
-          const publication = readConfirmationPublication(this.#database,record.operationId);
-          if (publication === undefined) throw new Error("transaction-history-publication-missing");
-          if (raw === undefined && (!authenticatedPublicationDeletion(this.#database,record.runId,publication)
-            || readTimelineRun(this.#database,record.runId) !== undefined)) throw new Error("transaction-history-selection-missing");
-          const event = raw === undefined ? publication.timeline : timelineEventFromRow(raw);
-          if (event.payload.kind !== "operation-confirmed" || event.payload.facts.runId !== record.runId
-            || event.payload.facts.confirmedAt !== record.confirmedAt || event.payload.facts.system !== record.system) throw new Error("transaction-history-selection-mismatch");
-          return event;
-        });
-        return { events,eventIds:selected.map(record => record.eventId) };
-      }) },
-      runResults: Object.freeze({
-        getInitialSettlement: (runId: string) => {
-          const row = this.#database.prepare("SELECT settlement_version FROM run_results WHERE run_id=? ORDER BY settlement_version LIMIT 1").get(RunIdSchema.parse(runId));
-          return row === undefined ? undefined : this.authority.runResults.getSettlement(runId,z.object({ settlement_version: PositiveIntSchema }).parse(row).settlement_version);
-        },
-        refreshedSettlementVersion: (runId: string) => {
-          const row = readRunSettlementRow(this.#database,RunIdSchema.parse(runId));
-          if (row === undefined) throw new Error("receipt-current-settlement-unavailable");
-          const run = runSettlementContext(row);
-          const prior = this.#database.prepare("SELECT 1 FROM run_results WHERE run_id=? AND settlement_version<? LIMIT 1").get(runId,run.version);
-          return prior === undefined ? undefined : run.version;
-        },
-        get: (runId: string) => {
-          const row = readRunSettlementRow(this.#database,RunIdSchema.parse(runId));
-          if (row === undefined) return undefined;
-          const record = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row));
-          assertTerminalEvidenceOwner(this.#database,record,CURRENT_READERS,runSettlementContext(row));
-          return record;
-        },
-        getSettlement: (runId: string, appliedVersion: number) => {
-          const id = RunIdSchema.parse(runId), version = PositiveIntSchema.parse(appliedVersion);
-          return this.#readProjectionRecord(this.#projectionRowReads?.settlements, `${id}:${String(version)}`, () => {
-            const row = readRunSettlementRow(this.#database,id,version);
-            if (row === undefined) return undefined;
-            const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row));
-            const run = runSettlementContext(row);
-            assertTerminalEvidenceOwner(this.#database,result,CURRENT_READERS,run);
-            return { run, result };
-          });
-        },
-      }),
       failureResolution: createFailureResolutionRepository({ database: this.#database, mutate: (work) => this.#authorityWrite("run_failures", work) }),
       startPlans: createStartPlanRepository(this.#repositoryConnection),
       duoCeremonyLeases: createDuoCeremonyLeaseRepository(this.#repositoryConnection),
@@ -4900,80 +4667,13 @@ export class AuthorityDatabase implements Disposable {
         },
         get: (manifestId: string) => this.#readRecord("run_delegations", manifestId, DelegationManifestSchema),
       }),
-      gateResults: Object.freeze({
-        insert: (input: unknown) => {
-          const record = GateResultRecordSchema.parse(input);
-          return this.#insertSimpleRecord("gate_results", `${record.runId}:${record.gateId}`, record, GateResultRecordSchema, record.resolvedAt);
-        },
-        get: (recordKey: string) => this.#readRecord("gate_results", recordKey, GateResultRecordSchema),
-        listByRun: (runId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM gate_results
-            WHERE run_id = ?
-            ORDER BY created_at, id
-          `).all(RunIdSchema.parse(runId));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("gate_results",row,GateResultRecordSchema)));
-        },
-      }),
-      runCheckpoints: Object.freeze({
-        insert: (input: unknown) => {
-          const record = RunCheckpointRecordSchema.parse(input);
-          const claimGeneration = record.claimGeneration;
-          const json = canonicalJsonStringify(record);
-          const recordKey = checkpointRecordKey(record);
-          return this.#authorityWrite("run_checkpoints", () => {
-            const existing = this.#readRecord("run_checkpoints", recordKey, RunCheckpointRecordSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new Error(`run checkpoint ${recordKey} already exists with different content`);
-              }
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO run_checkpoints
-                (id, workflow, item_id, node_id, attempt, claim_generation, run_id, output_digest, payload_json, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-              recordKey, record.workflowId, record.itemId, record.nodeId,
-              record.attempt, claimGeneration, record.runId, deriveCheckpointOutputDigest(record.output), json, record.writtenAt,
-            );
-            const now = this.#clock.now();
-            this.authority.timelineEvents.append({ schemaVersion: 1,
-              eventId: deriveStableUuid("timeline-checkpoint-recorded", recordKey),
-              workflow: record.workflowId, scope: { kind: "run", runId: record.runId },
-              occurredAt: record.writtenAt, recordedAt: now.toISOString(), retentionDate: localDatePart(now),
-              source: { kind: "native" }, payload: { kind: "checkpoint-recorded", runId: record.runId,
-                workflow: record.workflowId, attempt: record.attempt, claimGeneration,
-                checkpoint: timelineCheckpointReference(record) },
-            });
-            return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        ...createRunCheckpointReads(this.#database, row => this.#parseNativeRow("run_checkpoints", row, RunCheckpointRecordSchema)),
-      }),
       notifications: createNotificationRepository(this.#repositoryConnection),
       ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {
         if (this.#transactionDepth === 0 || this.#transactionMode !== "authority") throw new Error("notification-metadata-transaction-required");
         return this.#authorityWrite(table, work);
       } }),
-      configSnapshots: Object.freeze({
-        insert: (input: unknown) => {
-          const record = ConfigSnapshotWriteSchema.parse(input);
-          return this.#insertSimpleRecord("settings_snapshots", record.configSnapshotId, record, ConfigSnapshotRecordSchema, record.capturedAt);
-        },
-        get: (snapshotId: string) => this.#readRecord("settings_snapshots", snapshotId, ConfigSnapshotRecordSchema),
-      }),
       settingsCurrent: settings.settingsCurrent,
       runtimeConfig: settings.runtimeConfig,
-      deletedRuns: Object.freeze({
-        get: (runId: string) => this.#readRecord("deleted_runs", RunIdSchema.parse(runId), DeletedRunRecordSchema),
-        list: () => {
-          const rows = this.#database.prepare(
-            "SELECT * FROM deleted_runs ORDER BY deleted_at, run_id",
-          ).all();
-          return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
-        },
-      }),
       writeIntents: Object.freeze({
         getPublication:(id:string)=> { assertConfirmationPublication(this.#database,id); return readConfirmationPublication(this.#database,id); },
         authenticatedDeletion:(runId:string,publication:ConfirmationPublication)=>authenticatedPublicationDeletion(this.#database,runId,publication),
