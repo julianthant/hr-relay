@@ -63,7 +63,7 @@ import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { composeIntake } from "./intake.js";
-import { composeNotificationPublications,composeNotificationReads,composeNotificationRoutes,createHistoryNotificationTarget } from "./notification-wiring.js";
+import { composeNotificationPublications,composeNotificationReads,composeNotificationRoutes,createHistoryNotificationTarget,notificationDescriptors } from "./notification-wiring.js";
 import { composeQueueSummaries } from "./queue-summaries.js";
 import { createOperatorProjection } from "./queue.js";
 import { createCopySamples } from "./copy-samples.js";
@@ -302,8 +302,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
 
-  const notificationTarget = createHistoryNotificationTarget(history, reader, descriptors);
-  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
+  const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
+  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
   const nativeDataQueries = composeDataQueries(runDetailDeps);
@@ -430,7 +430,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       return `${person.firstName} ${person.lastName}`;
     },
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier,
-    notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors, notificationInbox, target: notifications.target }),
+    notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal),

@@ -43,7 +43,7 @@ function compatibleNodes(timeline: NonNullable<RunDetailDescriptorView["timeline
 }
 
 function assertStateNodes(run: RunRecord, authority: RunTimelineEvidenceSource["authority"], node: (id: string | undefined) => void) {
-  for (const checkpoint of authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId)) {
+  for (const checkpoint of authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId, run.envelope.runId)) {
     if (checkpoint.runId === run.envelope.runId) node(checkpoint.nodeId);
   }
   for (const gate of authority.listGateResults(run.envelope.runId)) {

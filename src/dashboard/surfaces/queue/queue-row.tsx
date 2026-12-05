@@ -149,7 +149,7 @@ export function QueueRow({
   /** Operation identity and visible member lists are distinct; unloaded members do not erase group chrome. */
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   const isOperation = memberSurface !== undefined;
-  const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members) : [];
+  const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members, membersOf) : [];
   const membersVisible = batch !== undefined || memberLines.length > 0;
   const view = rowPresentation(surface, { actions, batch, membersVisible });
   const { badge: { status }, chips, steps, subline } = view;
@@ -240,7 +240,7 @@ export function QueueRow({
                     {view.batchCount.text}
                   </span>
                 </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}
-                  rollup={surface.surfaceKind === "operation" ? queueMemberRollup(surface, members) : undefined} />}
+                  rollup={surface.surfaceKind === "operation" ? queueMemberRollup(surface, members, membersOf) : undefined} />}
               </div>
             </div>
 

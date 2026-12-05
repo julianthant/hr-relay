@@ -2,7 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { assertCopySigninFixture, assertCopySigninTarget, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens } from "../../../scripts/profiles/copy-signin.js";
+import type { Browser } from "playwright";
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens } from "../../../scripts/profiles/copy-signin.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
@@ -176,4 +177,17 @@ it.each([false, true])("keeps echoed credentials out of output and files (signup
     for (const value of Object.values(credentials)) expect(output).not.toContain(value);
     expect(readdirSync(directory)).toEqual(["operator-signin.env"]);
   } finally { stdout.mockRestore(); stderr.mockRestore(); }
+});
+
+it("refuses a context without a browser and unbinds a non-loopback endpoint before refusing", async () => {
+  const stdout = vi.spyOn(process.stdout, "write");
+  try {
+    await expect(bindCopySigninBrowser({ browser: () => null }, "development")).rejects.toThrow("copy-signin-bind-failed");
+    const bind = vi.fn<Browser["bind"]>(async () => ({ endpoint: "ws://0.0.0.0:9/guid" }));
+    const unbind = vi.fn<Browser["unbind"]>(async () => undefined);
+    await expect(bindCopySigninBrowser({ browser: () => ({ bind, unbind }) }, "staging")).rejects.toThrow("copy-signin-bind-failed");
+    expect(bind).toHaveBeenCalledWith("relay-staging", { host: "127.0.0.1", port: 0 });
+    expect(unbind).toHaveBeenCalledOnce();
+    expect(stdout).not.toHaveBeenCalled();
+  } finally { stdout.mockRestore(); }
 });

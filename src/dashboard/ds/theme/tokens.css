@@ -1053,12 +1053,17 @@ body[data-demo-theme="light"] {
   --ds-switch-knob-off: #ffffff;
   --ds-switch-ring: var(--ui-info);
 }
-/* The selected pill of a two- or three-way switch: a soft step above whatever surface it sits on. */
+/* A two- or three-way switch: a rounded track and a thumb that slides under the selected option. */
 .ds-segment {
-  --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 5%, transparent);
+  --ds-segment-track: color-mix(in srgb, var(--ds-fg) 5%, transparent);
+  --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 10%, transparent);
   --ds-segment-fg: color-mix(in srgb, var(--ds-fg) 50%, transparent);
+  background: var(--ds-segment-track);
 }
-[data-demo-theme="light"] .ds-segment { --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 7%, transparent); }
+[data-demo-theme="light"] .ds-segment { --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 12%, transparent); }
+.ds-segment-thumb { position: absolute; left: 0; top: 2px; bottom: 2px; width: calc(var(--indicator-w, 0) * 1px); transform: translateX(var(--indicator-x, 0)); border-radius: 8px; background: var(--ds-segment-thumb); pointer-events: none; }
+.ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: transform var(--ds-dur-move) var(--ds-ease-standard), width var(--ds-dur-move) var(--ds-ease-standard); }
+@media (prefers-reduced-motion: reduce) { .ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: none; } }
 /* Collapse the line box to the em. Compose AFTER a `ds-text-*` size class on a
    single-line label that shares a flex/grid row with an icon or a taller */
 .ds-leading-flush {
@@ -1157,7 +1162,7 @@ body[data-demo-theme="light"] {
 .ds-table-toolbar-controls { display: flex; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; align-items: end; justify-content: flex-end; gap: 8px; }
 .ds-table-toolbar-summary { font-size: var(--text-caption); line-height: var(--text-caption--line-height); color: var(--ui-muted); display: flex; min-height: 36px; align-items: center; margin-left: auto; white-space: nowrap; }
 .ds-table-toolbar-summary--near-search { margin-left: 0; }
-.ds-tab-indicator { position: absolute; left: 0; bottom: -1px; width: 1px; height: 2px; background: var(--ds-accent); transform-origin: left; pointer-events: none; }
+.ds-tab-indicator { position: absolute; left: 0; bottom: -1px; width: 1px; height: 2px; background: var(--ds-accent); transform-origin: left; transform: translateX(var(--indicator-x, 0)) scaleX(var(--indicator-w, 1)); pointer-events: none; }
 .ds-tab-list[data-indicator-ready="true"] > .ds-tab-indicator { transition: transform var(--ds-dur-move) var(--ds-ease-standard); }
 .ds-tab-list[data-indicator-motion="instant"] > .ds-tab-indicator { transition-duration: 0ms; }
 .ds-table-list-frame { border-radius: var(--ds-row-radius); border: 1px solid var(--ui-stroke); background: var(--ds-card-bg); min-width: 0; max-width: 100%; overflow: auto; }

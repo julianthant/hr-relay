@@ -127,7 +127,7 @@ function lookupReviewSeed(repositories: AuthorityRepositories, owner: RunRecord,
 
 function assertPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
   const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration)));
+    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration)), owner.envelope.runId);
   if (checkpoint.runId !== owner.envelope.runId || checkpoint.workflowId !== owner.envelope.workflow
     || checkpoint.itemId !== owner.envelope.itemId || checkpoint.nodeId !== nodeId || checkpoint.attempt !== owner.envelope.attempt
     || checkpoint.descriptorVersion !== owner.envelope.descriptorVersion || checkpoint.contractFingerprint !== owner.envelope.contractFingerprint
@@ -461,7 +461,8 @@ export function readQueueRecordMembers(repositories: AuthorityRepositories, read
         const approval = member.terminal?.state === "satisfied" && member.terminal.kind === "ordinary"
           ? OcrApprovalReferenceSchema.nullable().parse(retainedField(member.terminal.result.result.value, "approvedSnapshot")) : null;
         if (approval !== null && approval.sourceRunId !== member.child.envelope.runId) throw new OcrReviewRefusedError();
-        if (OcrCanonicalInputSchema.shape.approval.parse(retainedField(member.child.input.parsed.value, "approval")) === "release" && approval === null) {
+        if (OcrCanonicalInputSchema.shape.approval.parse(retainedField(member.child.input.parsed.value, "approval")) === "release" && approval === null
+          && (endedUnfinished(run) || offeredOcrReview(repositories, reader, member.child, resolve) === undefined)) {
           authenticateOcrOperator(repositories,reader,member.child);
           const groups = repositories.dependencies.groups(member.child.envelope.runId);
           const pages = groups.filter(({ group }) => group.invocation.nodeId === "read-pages");
@@ -472,8 +473,7 @@ export function readQueueRecordMembers(repositories: AuthorityRepositories, read
           const failures = pageFailureMembers(repositories, member.child, pages[0].group, page => runLink(repositories, page, workflowLabel, false));
           const failed = new Set(failures.flatMap(failure => failure.childRunIds));
           const reading = failures.length < pages[0].group.children.length
-            ? [readingMember(repositories,member.child,pages[0].group,runIds.filter(id => !failed.has(id)),runStatus(repositories, run),workflowLabel,
-              !endedUnfinished(run) && offeredOcrReview(repositories, reader, member.child, resolve) !== undefined)] : [];
+            ? [readingMember(repositories,member.child,pages[0].group,runIds.filter(id => !failed.has(id)),runStatus(repositories, run),workflowLabel,false)] : [];
           return [QueueRecordMembersSchema.parse({ runIds, members: [...reading, ...failures] })];
         }
         const hasMembers = repositories.dependencies.groups(run.envelope.runId)

@@ -48,6 +48,7 @@ export function logAppendError(result: LogAppendResult): Error | undefined {
 }
 
 export class WorkerLogChannelError extends Error {
+  readonly code = "WORKER_LOG_CHANNEL_FAILED";
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : "worker-log-channel-failed", { cause });
     this.name = "WorkerLogChannelError";

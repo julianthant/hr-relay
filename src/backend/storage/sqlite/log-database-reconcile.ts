@@ -1,5 +1,6 @@
 import { TimelineEventRecordSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_EVIDENCE_SQL, timelineEventFromRow } from "./timeline-repository.js";
@@ -60,7 +61,8 @@ export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar) => 
 /** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */
 export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, archive: boolean, archiveIdentity: string) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
   const previous = LogStateSchema.parse(timelineLog.position.get());
-  if (previous.history === archiveIdentity) return;
+  const history = archive ? `checkpoint-owner-v1:${archiveIdentity}` : archiveIdentity;
+  if (previous.history === history) return;
   const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
   const native = timelineLog.db.prepare("SELECT * FROM timeline_events WHERE cursor>? ORDER BY cursor").all(through).map(timelineEventFromRow);
   timelineLog.clear.run();
@@ -68,7 +70,10 @@ export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, arch
   if (archive) {
     for (const raw of state.prepare("SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor").iterate()) {
       const record = timelineEventFromRow(raw);
-      timelineLog.append(record, canonicalJsonStringify(record));
+      const mirrored = record.payload.kind === "checkpoint-recorded" ? {
+        ...record, eventId: deriveStableUuid("isolated-history-log-checkpoint", canonicalJsonStringify([record.payload.runId, record.eventId])),
+      } : record;
+      timelineLog.append(mirrored, canonicalJsonStringify(mirrored));
       archived = record.cursor;
     }
   }
@@ -81,7 +86,7 @@ export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, arch
     last = moved.cursor;
   }
   timelineLog.db.prepare("UPDATE log_position SET history=?,history_through=?,cursor=max(cursor+?,?) WHERE id=1")
-    .run(archiveIdentity, archived, shift, last);
+    .run(history, archived, shift, last);
 }));
 
 /** A run deleted before the writer handled its purge leaves a tombstone in state: its log rows go at the next reconcile. */

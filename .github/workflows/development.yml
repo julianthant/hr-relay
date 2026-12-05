@@ -21,6 +21,23 @@ jobs:
     with:
       kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
 
+  docs:
+    name: docs
+    if: startsWith(github.ref_name, 'task/')
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Lint README.md and docs, and check their links
+        run: npm run docs:check
+
   package-paths:
     if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
@@ -86,10 +103,14 @@ jobs:
 
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
-    needs: [checks, package-paths, mac-package]
+    needs: [checks, docs, package-paths, mac-package]
     if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
+      - name: Require the docs check
+        env:
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
           sparse-checkout: scripts/test

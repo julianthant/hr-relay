@@ -64,7 +64,9 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, toolbar
   const action = runHeaderAction(steps, timeline);
   const [searching, setSearching] = useState(false);
   const header = (jump?: (stepId: string, entryId?: string) => void, tools?: LogTools) => <LogHeader title={title} status={status} subtitle={subtitle} searching={searching} layoutKey={[title, status, subtitle, toolbar, headerActions, linkedRuns, action?.label, !!tools]}>
-    {action && jump && <LogActionButton label={action.label} variant={action.label === 'Review' ? 'primary' : undefined} icon={headerIcon(action.label)} onClick={() => action.label === 'Review' && onReview ? onReview() : jump(action.stepId, action.entryId)} />}{toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}{headerActions}
+    {action && jump && <LogActionButton label={action.label} variant={action.label === 'Review' ? 'primary' : undefined} icon={headerIcon(action.label)} onClick={() => action.label === 'Review' && onReview ? onReview() : jump(action.stepId, action.entryId)} />}
+    {/* A served review with no decision step in the log (an OCR approval gate) still opens from the header. */}
+    {action === undefined && onReview && <LogActionButton label="Review" variant="primary" icon={headerIcon('Review')} onClick={onReview} />}{toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}{headerActions}
     {tools && <><span role="status" className="text-caption text-ui-muted">{tools.copyState === "copied" ? "Copied" : tools.copyState === "failed" ? "Copy unavailable" : ""}</span><LogSearch tools={tools} onOpenChange={setSearching} /></>}
     <LogActionsMenu title={title} tools={tools} rerun={rerun} records={records} />
   </LogHeader>;

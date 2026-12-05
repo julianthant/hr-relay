@@ -1,6 +1,6 @@
-# Repository governance
+# Branches and checks
 
-The [pull request instructions](../AGENTS.md#pr-instructions) own branch naming and release policy.
+The [pull request instructions](../../AGENTS.md#pr-instructions) own branch naming and release policy.
 
 ## Branch protection
 
@@ -18,8 +18,8 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production` |
 
-The [release instructions](../AGENTS.md#pr-instructions) own production promotion and synchronization.
-Cursor Bugbot reviews pushes and only comments. The [PR flow](../AGENTS.md#pr-instructions)
+The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
+Cursor Bugbot reviews pushes and only comments. The [PR flow](../../AGENTS.md#pr-instructions)
 owns reviewer/coder responsibility, repairs and escalation. `needs-human` identifies work requiring
 the operator; red required checks prevent merging.
 
@@ -27,13 +27,13 @@ the operator; red required checks prevent merging.
 
 `Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
-fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan. `Staging`
+fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs on pull requests into `main` and operator manual starts, with `portable`
 for staging releases and `release` for hotfix and manual releases. Production also runs CodeQL
 on pushes to `main`. Pull request runs are titled with their pull request title.
 
-`Mac Release` ([`release.yml`](../.github/workflows/release.yml)) builds Mac packages on `v*` tag
+`Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
 release manifest and uploading the release assets. The environment requires the operator as its
 sole reviewer, allows self-review, and admits tags matching `v*` with no branch rules.
@@ -50,6 +50,10 @@ shards. Path filters may omit unit and architecture suites, including all suites
 changes. The `development` result verifies successful selected shards, exactly skipped omitted work
 and all mandatory checks.
 
+Task pushes and non-Task development pull requests also run the `docs` job: `npm run docs:check`
+lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
+requires it. The [docs style guide](../style-guide.md) lists what it rejects.
+
 On each development pull request, the independent `PR metadata` job checks the head name, title
 and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
 edit, synchronization, reopen, ready for review and label changes. Only the metadata job uses a
@@ -57,16 +61,13 @@ runner on Task PR events. Their `development` result comes from the push at the 
 Non-Task PRs get the `development` result from fast checks on open, synchronization, reopen and
 ready for review. Edits and label changes rerun metadata alone.
 
-The scheduled or dispatched Full workflow runs `decide` only on `development`. It reads GitHub
-through `scripts/ci/full-run.ts`. A passed or failed full run is final for that commit. A cancelled
-attempt remains eligible. For an eligible commit, full checks start when no other run is queued or
-in progress or when no full run started in the last six hours. A skipped decision succeeds and
-reports `Full run not started` in the run summary.
+The Full workflow runs on every push to `staging` and on an operator dispatch from `staging`.
+Development has no full run. The orchestrator files one fix ticket for each failure in a red full run.
 
-A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
+A full run uses the `full` plan (every unit, architecture and integration shard, lint, static,
 privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
 Its `full` job folds those results with the coverage result and writes the SHA and verdict to the run summary. A green full
-run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
+run is that job's success in a staging push or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
@@ -74,12 +75,12 @@ requests include perf and smoke even for Markdown-only changes. Both jobs instal
 build the dashboard and use tmpfs; smoke runs `npm run test:smoke`, perf runs `npm run test:perf`.
 Draft Staging and Production pull requests run lint, static, privacy and affected unit shards.
 Manual releases omit perf and smoke and select all routine and native suites.
-Development full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
+Full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
 
 For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
-`full-proof` passes only when the pull request's head commit has a green full run.
+`full-proof` passes without a full run because the push to `staging` runs it.
 
-Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A red development full run holds changes under `src/` until the failing task is reverted or fixed. Docs-only tickets and repairs for that run may land with green task CI and a PUSH verdict at the same SHA. A staging-to-main release passes `full-proof` only when the staging head, or one of its
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A full run never gates a ticket merge: a ticket lands with green task CI and any required PUSH verdict for its head. Each staging full-run failure gets a fix-forward ticket linked to the run. A staging-to-main release passes `full-proof` only when the staging head, or one of its
 parents, has a green full run and carries exactly the staging head's tree. The main-to-staging
 sync passes without a full run because main moves only through the production gate.
 
@@ -87,7 +88,7 @@ Production retains its five macOS native shards on hotfix and manual releases, s
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
 CI takes Node from `.node-version`, caches npm and preserves test timeouts, RAM and time-scale
-budgets. The [check rules](../AGENTS.md#testing-instructions) own placement and release authorization.
+budgets. The [check rules](../../AGENTS.md#testing-instructions) own placement and release authorization.
 CodeQL runs in the full run, on hotfix pull requests and on pushes to main; `npm audit
 --omit=dev --audit-level=high` runs in the full run and on main pull requests. CodeQL default
 setup must be off.
@@ -118,7 +119,7 @@ After proofs pass, the shared final job merges portable/native duration reports 
 timings and publishes `ci-timings`. Failed or cancelled proofs and empty plans never publish.
 Report names include OS and selection group; the slower measurement wins for a file seen on
 both platforms. Omitted suites retain their prior measurements. Unmeasured files use the positive
-measured median, or one second without measurements. The [test reference](reference/guards-and-tests.md#2-vitest-selection-and-commands)
+measured median, or one second without measurements. The [test reference](../reference/guards-and-tests.md#2-vitest-selection-and-commands)
 owns membership, timing seeds and selection details.
 
 Playwright caches are keyed by runner OS, architecture, browser set and lockfile digest, plus the
@@ -133,16 +134,16 @@ manual release step outside GitHub Actions and required status checks.
 
 Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
 `npm run profile:staging -- --source-person <production profile UUID>`. See the
-[staging copy setup](../scripts/profiles/README.md).
+[staging copy setup](../../scripts/profiles/README.md).
 
 Follow the run and evidence instructions in the
-[staging pass in the verify feature map](../.agents/skills/verify/features/README.md#staging-pass).
+[staging pass in the verify feature map](../../.agents/skills/verify/features/README.md#staging-pass).
 Repair failures through pull requests into `development`. Keep production data unchanged.
 
 ## Privacy check
 
 `npm run privacy:check` scans Git's index, including staged new files; unstaged edits and untracked
-files are outside its input. The [security rules](../AGENTS.md#security-considerations) own pre-publication validation.
+files are outside its input. The [security rules](../../AGENTS.md#security-considerations) own pre-publication validation.
 CI checks the checked-out commit through its index. Findings contain only paths and rule names.
 
 Private documents belong in ignored `.local-private/`. The scanner rejects roster formats, PDFs,
@@ -161,4 +162,4 @@ content checks. Two redaction-test credential canaries are pinned by exact token
 New values fail even in test text; changing an approved binary fixture also fails. Changes to this
 list require independent review of synthetic provenance; do not generate allowances from unreviewed findings.
 
-The [security rules](../AGENTS.md#security-considerations) also require inspecting staged prose and images.
+The [security rules](../../AGENTS.md#security-considerations) also require inspecting staged prose and images.

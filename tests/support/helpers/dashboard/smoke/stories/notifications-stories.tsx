@@ -67,14 +67,19 @@ const KIND = {
   storage: kind(NOTICE_BY_KIND.storage), chatgpt: kind(NOTICE_BY_KIND.chatgpt), run: kind(NOTICE_BY_KIND.run), command: kind(NOTICE_BY_KIND.command),
 } satisfies Record<NotificationKind, Story>;
 
-/** The All / Unread filter at rest: its selected option is a filled pill, the other has no fill, and neither is ringed. */
+/** The All / Unread filter at rest: a filled thumb sits under the first option and no option is ringed or filled itself. */
 const filterAtRest: NonNullable<Story["play"]> = async page => {
-  const drawn = await page.locator(".ds-segment label > span").evaluateAll(options => options.map(option => {
-    const style = getComputedStyle(option);
-    return { filled: style.backgroundColor !== "rgba(0, 0, 0, 0)", ringed: style.outlineStyle !== "none" };
-  }));
-  const expected = [{ filled: true, ringed: false }, { filled: false, ringed: false }];
-  if (JSON.stringify(drawn) !== JSON.stringify(expected)) throw new Error(`the filter is not at rest: ${JSON.stringify(drawn)}`);
+  const drawn = await page.locator(".ds-segment").evaluate(track => {
+    const thumb = track.querySelector(".ds-segment-thumb")!.getBoundingClientRect();
+    const first = track.querySelector("label")!.getBoundingClientRect();
+    const options = [...track.querySelectorAll("label > span")].map(option => getComputedStyle(option));
+    return {
+      thumbFilled: getComputedStyle(track.querySelector(".ds-segment-thumb")!).backgroundColor !== "rgba(0, 0, 0, 0)",
+      thumbUnderFirst: Math.abs(thumb.x - first.x) < 1 && Math.abs(thumb.width - first.width) < 1,
+      optionsPlain: options.every(style => style.backgroundColor === "rgba(0, 0, 0, 0)" && style.outlineStyle === "none"),
+    };
+  });
+  if (!drawn.thumbFilled || !drawn.thumbUnderFirst || !drawn.optionsPlain) throw new Error(`the filter is not at rest: ${JSON.stringify(drawn)}`);
 };
 
 /** Hovering a row shows its actions in the time's slot; every text line box stays where it was. */

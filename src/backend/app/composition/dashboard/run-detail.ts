@@ -46,9 +46,9 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
     authority: {
       delegationWait: runId => database.authority.dependencies.waitState(runId),
       getRun: (runId) => database.authority.runs.get(runId),
-      latestCheckpoint: (workflowId, itemId, nodeId) =>
-        database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
-      listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+      latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
+        database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
+      listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),
       // Ref write-safety: read straight off write-safety authority, per request.
       getWriteIntent: (writeIntentId) => database.authority.writeIntents.get(writeIntentId),
 
