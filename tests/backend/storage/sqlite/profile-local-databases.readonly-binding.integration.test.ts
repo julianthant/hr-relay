@@ -201,7 +201,8 @@ it("reads through the WAL without stopped custody, across an open write transact
       const observer = vi.spyOn(childProcesses, "spawnSync"); syncBuiltinESMExports();
       try {
         assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
-        assert.deepEqual(observer.mock.calls.map(call => Array.isArray(call[1]) ? call[1].at(-1) : undefined), ["live"]);
+        const args: unknown = observer.mock.calls[0]?.[1];
+        assert.equal(observer.mock.calls.length, 1); assert.ok(Array.isArray(args)); assert.equal(args.at(-1), "live");
       } finally { observer.mockRestore(); syncBuiltinESMExports(); }
       db.exec("COMMIT");
       assert.ok(lstatSync(`${f.path}-wal`).size > 0);
