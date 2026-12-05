@@ -11,10 +11,11 @@ import { onbaseLoginRecipe } from "../../../../src/backend/systems/onbase/login.
 import { ucpathLoginRecipe } from "../../../../src/backend/systems/ucpath/session.js";
 import { resolveSystemLoginUrl } from "../../../../src/models/config/instance.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
+import { LISTED_SSO } from "../../../support/fixtures/sign-in-refusal-probes.js";
 
 // An existing SSO session can send a second system straight to Duo; no credential may be read or posted.
 const { contextFor } = createSystemSessionTestWorld();
-const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
+const SSO = LISTED_SSO;
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
