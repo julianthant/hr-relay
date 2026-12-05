@@ -63,7 +63,7 @@ const used = (draft: LaunchDraft): LaunchDraft => ({ ...draft, text: "x", source
 
 describe("the launch request fingerprint", () => {
   const REST: LaunchRequestInputs = { draft: freshLaunchDraft(plain), rowIdentity: "row", customizeSteps: false, typedValues: {}, rerunSource: undefined,
-    pdf: { draft: null, picks: {}, loading: false, error: null }, workbookRows: { state: "ready", fresh: true }, library: { loading: false, refreshing: false, error: "", compatibility: undefined },
+    pdf: { draft: null, picks: {}, loading: false, error: null }, workbookRows: { state: "ready", rows: [] }, library: { loading: false, refreshing: false, error: "", compatibility: undefined },
     spreadsheets: [], worksheetSources: [], checks: { pending: false, selections: [] }, request: "request" };
   const sheet = { libraryId: "l", sheetIds: ["s"] };
   const source = { libraryId: "l", version: 1, sheetId: "s" };
@@ -79,7 +79,7 @@ describe("the launch request fingerprint", () => {
     draft: Object.entries(DRAFT).map(([key, value]) => ({ ...REST.draft, [key]: value })),
     rowIdentity: ["other"], customizeSteps: [true], typedValues: [{ mode: "match" }], rerunSource: [RerunValuesRequestSchema.parse({ runId: "10000000-0000-4000-8000-000000000001", expectedVersion: 3 })],
     pdf: [{ ...REST.pdf, draft: { files: [], asOf: AT, reviewer: "r" } }, { ...REST.pdf, picks: { form: "w4" } }, { ...REST.pdf, loading: true }, { ...REST.pdf, error: "refused" }],
-    workbookRows: [{ state: "loading", fresh: true }, { state: "ready", fresh: false }],
+    workbookRows: [{ state: "loading", rows: [] }, { state: "ready", rows: ["[\"first\",\"row\"]"] }],
     library: [{ ...REST.library, loading: true }, { ...REST.library, refreshing: true }, { ...REST.library, error: "failed" }, { ...REST.library, compatibility: { libraries: [] } }],
     spreadsheets: [[["l", 1, 1]], [["l", 2, 1]], [["l", 1, 2]]], worksheetSources: [[source]],
     checks: [{ pending: true, selections: [] }, { pending: false, selections: [source] }], request: ["other"],

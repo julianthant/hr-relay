@@ -127,7 +127,7 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   await h.settle(); await chooseCurrent();
   assert.equal(document.querySelector("textarea") === null, true);
   assert.equal(document.querySelectorAll('input[type="radio"]:checked').length, 1, "the first mode is preselected");
-  assert.equal(savedRows().length, 2); assert.equal(document.querySelector('table[aria-label="Saved spreadsheet rows"] [role="checkbox"]'), null, "rows are not individually selectable");
+  assert.equal(savedRows().length, 2); assert.equal(document.querySelector('table[aria-label="Saved spreadsheet rows"] [role="checkbox"]') === null, true, "rows are not individually selectable");
   assert.match(dialog.text(), /2 people from First/u); assert.equal(dialog.disabled("Next"), false, "the preselected first mode applies to every row");
   await mode("rehire"); await dialog.press("Next");
   assert.equal(dialog.text().includes("Reference spreadsheet"), false, "row-source reference controls are only in Input");

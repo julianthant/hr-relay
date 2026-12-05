@@ -6,13 +6,26 @@ import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well, dsIcon } from "../../ds/ui.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RunSpreadsheets, TypedInput } from "./run-start-kit.js";
 import type { RunInputPreview } from "./run-start-model.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
 import { newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
-import { WORKBOOK_ROW_UNAVAILABLE_TEXT } from "./run-workbook-rows-model.js";
+import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
+
+/** Every row of the picked worksheet, read-only: rows without a usable lookup key are listed as skipped. */
+function WorksheetRows({ rows, runCount, worksheetName }: { rows: readonly WorkbookRowChoice[]; runCount: number; worksheetName: string }) {
+  if (rows.length === 0) return null;
+  const skipped = rows.length - runCount;
+  return <>
+    <p role="status">{`${runCount} ${runCount === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}`}</p>
+    <Table label="Saved spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+      <TD>{choice.sourceLabel}</TD>
+      <TD className="break-all">{choice.key.state === "available" ? choice.key.value : `Skipped: ${WORKBOOK_ROW_UNAVAILABLE_TEXT[choice.key.reason]}`}</TD></TR>)}</TBody></Table>
+  </>;
+}
 
 export function RunStartInput({
   workflow, workflowId, inputRun, pdfSurface, pdfInput, draft: { text, referenceDrafts, referenceSelections },
@@ -31,6 +44,7 @@ export function RunStartInput({
   preview: RunInputPreview;
   busy: boolean;
   sending: boolean;
+  recovery: LaunchFinalCommand | null;
   update: (change: (current: launchDraft.LaunchDraft) => launchDraft.LaunchDraft) => void;
   spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
@@ -106,12 +120,7 @@ export function RunStartInput({
                         {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
                         {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`} action={{ label: "Refresh reference data", disabled: sending, onClick: () => void library.adapter.refreshCatalog() }} />}
                         {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This spreadsheet has only headers." />}
-                        {rowChoices.length > 0 && <>
-                          <p role="status">{`${rowsToRun.length} ${rowsToRun.length === 1 ? "person" : "people"} from ${worksheetName}${rowChoices.length > rowsToRun.length ? `, ${rowChoices.length - rowsToRun.length} skipped` : ""}`}</p>
-                          <Table label="Saved spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rowChoices.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
-                            <TD>{choice.sourceLabel}</TD>
-                            <TD className="break-all">{choice.key.state === "available" ? choice.key.value : `Skipped: ${WORKBOOK_ROW_UNAVAILABLE_TEXT[choice.key.reason]}`}</TD></TR>)}</TBody></Table>
-                        </>}
+                        <WorksheetRows rows={rowChoices} runCount={rowsToRun.length} worksheetName={worksheetName} />
                       </>}
                       onValue={(field, value) => { if (workflow !== undefined) update(current => launchDraft.changeTypedValue(current, workflow, field, value)); }}
                     />
