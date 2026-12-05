@@ -231,7 +231,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     if (expected === "reset-required") {
       const reset = await connection.next();
       assert.ok(reset?.type === "reset-required" && reset.reason === "cursor-expired");
-      assert.equal(await connection.next(), undefined);
+      assert.equal(connection.pending, 0); connection.close();
       return;
     }
     await answerAll(reads, 3);

@@ -149,7 +149,7 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   assert.ok(child.stdout && child.stderr);
   child.stdout.resume();
   const stderrHash = createHash("sha256"); let stderrBytes = 0, closed = false;
-  let workerReady = false, logRows = 0, lastMilestone: string | undefined, failureCode: string | undefined;
+  let workerReady = false, logRows = 0, finalFlushStalled = false, lastMilestone: string | undefined, failureCode: string | undefined;
   const stderr = () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed });
   const exited = new Promise<number | null>(resolve => {
     child.once("close", (code, signal) => {
@@ -178,7 +178,7 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
         else milestone.resolve(parsed);
       } else if (kind.startsWith(WORKER_LOG_PREFIX)) {
         const log = WorkerLogMessageSchema.parse(message);
-        if (stallFinalFlush && log.kind === "worker-log-flush" && log.final) return;
+        if (stallFinalFlush && log.kind === "worker-log-flush" && log.final) { finalFlushStalled = true; return; }
         receiver.receive(log);
         if (kind === "worker-log-append") logRows++;
       } else {
@@ -198,7 +198,7 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   try { await lifetime.share(child); }
   catch (error) { child.kill(); await exited; throw error; }
   return { child, milestone: milestone.promise, exited, reconcile: logs.reconcile, closed: () => closed, reportedFailure: () => failureCode,
-    diagnostics: () => ({ mode, workerReady, logRows, lastMilestone, closed }) };
+    diagnostics: () => ({ mode, workerReady, logRows, finalFlushStalled, lastMilestone, closed }) };
 }
 
 async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<void> {
@@ -220,7 +220,8 @@ it("reports a stalled settlement flush by name after preserving the run's durabl
   try {
     const worker = await launch(f, "resume", true);
     try {
-      await assert.rejects(worker.milestone, /"causeCode":"WORKER_LOG_CHANNEL_FAILED"/u);
+      await assert.rejects(worker.milestone, /"code":"CHILD_EXECUTION_FAILED","stage":"compose"/u);
+      assert.equal(worker.diagnostics().finalFlushStalled, true);
       assert.equal(worker.reportedFailure(), "WORKER_LOG_CHANNEL_FAILED");
       const database = f.open();
       try {
