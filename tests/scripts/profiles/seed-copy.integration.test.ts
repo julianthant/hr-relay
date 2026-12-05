@@ -109,7 +109,7 @@ it("refreshes and serves the standalone demo with privacy-safe data and read-onl
   await expectDemoDashboard(entry, env, first);
   using store = new DatabaseSync(join(profile, "state.db"), { readOnly: true });
   using history = new DatabaseSync(historyArchivePath(profile), { readOnly: true });
-  expect(store.prepare("SELECT count(*) AS total FROM workbook_library").get()?.total).toBe(2);
+  expect(store.prepare("SELECT count(*) AS total FROM workbook_library").get()?.total).toBe(4);
   expect(store.prepare("SELECT count(*) AS total FROM assistant_conversations").get()?.total).toBe(1);
   expect(store.prepare("SELECT count(*) AS total FROM settings_snapshots").get()?.total).toBeGreaterThan(0);
   expect(store.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBe(0);

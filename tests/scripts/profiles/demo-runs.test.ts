@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+import { demoPeople, demoPlan } from "../../../scripts/profiles/demo-runs.js";
+import { demoRunInput } from "../../../scripts/profiles/demo-store.js";
+import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
+import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
+import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { SpanEventWireSchema } from "../../../src/models/events/types.js";
+
+const seed = { now: new Date("2026-11-24T20:00:00.000Z"), existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+  profileId: "11111111-1111-4111-8111-111111111111", buildId: COPY_HISTORY_SEED_BUILD };
+
+it("names every demo run after a made-up person and records the values its finished steps read", () => {
+  const copy = planCopySeed(seed);
+  const before = JSON.stringify(copy);
+  const demo = demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput }));
+  const names = new Set<string>(demoPeople.map(([name]) => name));
+
+  expect(JSON.stringify(copy)).toBe(before);
+  expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+  expect(copy.runs.flatMap(row => row.events).some(event => event.t === "data.observed")).toBe(false);
+  expect(demo.runs.map(row => row.run.envelope.runId)).toEqual(copy.runs.map(row => row.run.envelope.runId));
+  for (const row of demo.runs) {
+    expect(names).toContain(row.run.displayName);
+    expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: row.run.displayName });
+    expect(row.events.map(event => SpanEventWireSchema.parse(event))).toEqual(row.events);
+  }
+  const lookup = demo.runs.find(row => "live" in row && row.workflow.id === "person-lookup" && row.state === "succeeded");
+  const read = lookup?.events.flatMap(event => event.t === "data.observed" ? event.points : []) ?? [];
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results.emplId",
+    values: [expect.objectContaining({ state: "allowed", value: "00000001" })] }));
+  expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
+});

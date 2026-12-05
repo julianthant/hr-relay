@@ -1,0 +1,81 @@
+import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
+import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
+import type { RunRecord } from "../../src/models/run/record.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import type { planCopySeed } from "./seed-copy.js";
+
+/** One made-up person per run state, so a queue never repeats a name. */
+export const demoPeople = [
+  ["Sample, Sam", "00000001", "sam.sample@example.test"],
+  ["Example, Casey", "00000002", "casey.example@example.test"],
+  ["Fixture, Alex", "00000003", "alex.fixture@example.test"],
+  ["Pretend, Penny", "00000004", "penny.pretend@example.test"],
+  ["Demo, Dana", "00000005", "dana.demo@example.test"],
+  ["Placeholder, Pat", "00000006", "pat.placeholder@example.test"],
+  ["Mockup, Morgan", "00000007", "morgan.mockup@example.test"],
+  ["Testcase, Terry", "00000008", "terry.testcase@example.test"],
+  ["Imaginary, Ivy", "00000009", "ivy.imaginary@example.test"],
+  ["Madeup, Max", "00000010", "max.madeup@example.test"],
+] as const;
+
+// The saved Assistant chat names the waiting run's person, so `waiting` keeps Casey.
+const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
+
+function demoPerson(state: string) {
+  const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
+  const [last = name, first = name] = name.split(", ");
+  return { name, eid, email, first, last };
+}
+
+/** The made-up person a run in this state belongs to. */
+export const demoPersonName = (state: string): string => demoPerson(state).name;
+
+/** What a step reads for a person, by the label the run log shows. A label not listed here stays out of the log. */
+function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPerson>): ReadonlyMap<string, string> {
+  const day = "09/01/2026";
+  return new Map([
+    ["Employee ID", eid], ["Searched Employee ID", eid], ["Name", name], ["Employee", name], ["UCPath name", name],
+    ["Document name", name], ["Kronos employee", name], ["First name", first], ["Last name", last], ["Work email", email],
+    ["Department", "Sample Department"], ["Job title", "Sample Assistant"], ["Payroll title", "Sample Assistant"],
+    ["HR status", "Active"], ["Start date", day], ["Employment date", day], ["Oath date", day], ["Effective date", day],
+    ["Last day worked", day], ["Separation date", day], ["Position", "40000001"], ["Current position pool", "A"],
+    ["Position pool", "F"], ["Position change reason", "JRL"], ["Comments", "Sample comment for the demo"],
+    ["Document number", "4510"], ["Termination type", "Voluntary"],
+  ]);
+}
+
+type TaskEnd = Extract<SpanEventWire, { t: "span.ended"; kind: "task" }>;
+
+/** The values one finished step read: one point per label, from the fields the workflow declares for that step. */
+function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: TaskEnd, values: ReadonlyMap<string, string>): SpanEventWire[] {
+  const node = descriptorRuntimeNodes(workflow).find(candidate =>
+    candidate.kind === "task" && taskSpanPath(run.envelope.traceId, candidate.id, 1, 1) === ended.spanPath);
+  if (node?.kind !== "task") return [];
+  const points = new Map<string, unknown>();
+  for (const field of workflow.timeline.flatMap(group => group.operatorFields ?? [])) {
+    const source = field.sources.find(candidate => candidate.kind === "output" && candidate.nodeId === node.id);
+    const value = field.display?.cases[0]?.value ?? values.get(field.label);
+    if (source === undefined || value === undefined || points.has(field.label)) continue;
+    points.set(field.label, { direction: "read", field: source.fieldPath, values: [{ key: source.fieldPath, value,
+      state: "allowed", classification: "safe-diagnostic", transform: "allow" }] });
+  }
+  if (points.size === 0) return [];
+  const { ts, workflow: workflowId, pid, runId, attempt, traceId, spanPath, parentSpanPath } = ended;
+  return [SpanEventWireSchema.parse({ t: "data.observed", ts, workflow: workflowId, pid, runId, attempt, traceId, spanPath, parentSpanPath,
+    nodeId: node.id, taskId: node.uses.id, observedAt: ts, points: [...points.values()] })];
+}
+
+/** The copy seed's plan with a person's name on each run and the values each finished step read. */
+export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
+  const runs = plan.runs.map(row => {
+    const person = demoPerson(row.state);
+    const values = demoValues(person);
+    const events = row.events.flatMap((event): SpanEventWire[] => {
+      if (event.t === "run.queued") return [{ ...event, title: person.name }];
+      if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
+      return [...observedBy(row.run, row.workflow, event, values), event];
+    });
+    return { ...row, run: { ...row.run, displayName: person.name }, events };
+  });
+  return { ...plan, runs };
+}

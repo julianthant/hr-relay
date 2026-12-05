@@ -25,6 +25,7 @@ import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { assertCopySigninFixture } from "./copy-signin.js";
+import { demoPeople, demoPersonName, demoPlan } from "./demo-runs.js";
 import { planCopySeed } from "./seed-copy.js";
 
 export const demoCopy = "development";
@@ -97,30 +98,24 @@ async function createDemoIdentity(machine: RuntimeAdmission, at: string): Promis
   }
 }
 
-const people = [
-  ["Sample, Sam", "00000001", "sam.sample@example.test"],
-  ["Example, Casey", "00000002", "casey.example@example.test"],
-  ["Fixture, Alex", "00000003", "alex.fixture@example.test"],
-] as const;
-
-function demoRunInput(workflowId: string, state: string): unknown {
-  if (workflowId === "person-lookup") {
-    const [person] = people[state === "cancelled" ? 2 : state === "waiting" ? 1 : 0];
-    return { name: person };
-  }
+export function demoRunInput(workflowId: string, state: string): unknown {
+  if (workflowId === "person-lookup") return { name: demoPersonName(state) };
   if (workflowId !== "onboarding") return undefined;
-  const email = people[1][2];
+  const email = demoPeople[1][2];
   const { row } = ONBOARDING_INPUT_EXAMPLE.roster;
   return { ...ONBOARDING_INPUT_EXAMPLE, email, roster: { state: "resolved", row: {
     binding: { ...row.binding, rowKey: { ...row.binding.rowKey, email } }, references: { ...row.references, legalName: "Casey Example" },
   } } };
 }
-const bookRows = [
-  { name: "Sample Work Study Roster.xlsx", values: [["Name", "EID", "Email", "Award status"],
-    [...people[0], "Verified"], [...people[1], "Pending review"], [...people[2], "Verified"]] },
-  { name: "Sample Onboarding Tracker.xlsx", values: [["Name", "EID", "Email", "Next step"],
-    [...people[0], "Review complete"], [...people[1], "Review hiring plan"], [...people[2], "Verify I-9"]] },
+
+const bookColumns = [
+  ["Sample Work Study Roster.xlsx", "Award status", ["Verified", "Pending review", "Verified", "Not awarded"]],
+  ["Sample Onboarding Tracker.xlsx", "Next step", ["Review complete", "Review hiring plan", "Verify I-9", "Send offer"]],
+  ["Sample Separations Log.xlsx", "Separation status", ["Filed", "Waiting on timecard", "Filed", "Needs review"]],
+  ["Sample Emergency Contacts.xlsx", "Form status", ["Updated", "Scan to review", "Updated", "Missing phone"]],
 ] as const;
+const bookRows = bookColumns.map(([name, column, states]) => ({ name, values: [["Name", "EID", "Email", column],
+  ...demoPeople.map((person, index) => [...person, states[index % states.length]])] }));
 
 function seedWorkbooks(repository: AuthorityDatabase["authority"]["workbooks"], at: string): void {
   for (const { name, values } of bookRows) {
@@ -183,8 +178,8 @@ export async function seedDemoProfile(): Promise<void> {
         withOperationProof(() => seedLocalStore(admission, at));
         await withOperationProof(() => seedIsolatedHistory(admission, demoCopy, {
           fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
-          build: existing => planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-            profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput }),
+          build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+            profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput })),
         }));
       } finally { admission.release(); }
     } finally { machine.release(); }
