@@ -58,7 +58,7 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
   const commandById = (id: string) => database.authority.commands.get(id);
   const display = createNotificationDisplayContext({
       presentation: {
-        listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+        listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),
         listGateResults: runId => database.authority.gateResults.listByRun(runId),
       },
       runStateFacts: database.authority.runStateFacts,

@@ -50,7 +50,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
       return ocr !== undefined && !endedUnfinished(current.run)
         && offeredOcrReview(database.authority, input.reader, ocr, id => descriptors.resolve(id)) !== undefined;
     }),
-    listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+    listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),
     listGateResults: runId => database.authority.gateResults.listByRun(runId),
     runStateFacts: database.authority.runStateFacts,
     listWorkerSlots: () => database.authority.workerSlots.list(),
@@ -81,8 +81,8 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     },
     // Ref dashboard-surfaces: the one stored node output a queue row reads — the
     // subject's name, at the leaf the descriptor declares.
-    latestCheckpoint: (workflowId, itemId, nodeId) =>
-      database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
+    latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
+      database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
   };
 }
 
