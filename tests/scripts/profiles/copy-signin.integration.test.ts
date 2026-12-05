@@ -203,7 +203,8 @@ it("shares the signed-in browser with playwright-cli on loopback only and prints
     const remote = await chromium.connect(endpoint);
     expect(await remote.contexts()[0]?.pages()[0]?.evaluate(key => localStorage.getItem(key), resumeKey)).toBe(proof);
     await remote.close();
-    const external = Object.values(networkInterfaces()).flat().find(address => address?.family === "IPv4" && !address.internal);
+    const external = Object.values(networkInterfaces()).flat().filter(nic => nic !== undefined)
+      .find(({ family, internal }) => family === "IPv4" && !internal);
     if (external !== undefined) {
       const reached = await new Promise<boolean>(resolve => {
         const socket = connect(Number(url.port), external.address, () => { socket.destroy(); resolve(true); });
