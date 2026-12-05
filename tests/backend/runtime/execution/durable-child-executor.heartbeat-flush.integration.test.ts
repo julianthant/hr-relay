@@ -23,7 +23,8 @@ it("joins settled children when a claim heartbeat renews the parent during the s
       for (const run of database.authority.runs.listByWorkflow(plan1Parent.descriptor.id)) {
         const claim = runClaim(run);
         if (claim === undefined) continue;
-        assert.equal(database.authority.runs.renewClaim({ runId: run.envelope.runId, claim, now: clock.now().toISOString() }).state, "renewed");
+        assert.equal(database.authority.runs.renewClaim({ runId: run.envelope.runId,
+          claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: clock.now().toISOString() }).state, "renewed");
         renewals += 1;
       }
     } catch (error) { flushFailures.push(error); throw error; }
