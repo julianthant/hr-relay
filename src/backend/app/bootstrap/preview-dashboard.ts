@@ -27,8 +27,8 @@ function previewApp(): DashboardApp {
   return app;
 }
 
-/** Serves one preview on its launch ports and returns its stop. One store serves one preview at a time. */
-export async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
+// Serves one preview on its launch ports and returns its stop. One store serves one preview at a time.
+async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
   const claim = join(storeDirectory, ".preview-running");
   try { mkdirSync(claim, { mode: 0o700 }); }
   catch (cause) { throw new PreviewRuntimeRefusedError("storeDirectory", "requires a store no other preview is serving", { cause }); }
