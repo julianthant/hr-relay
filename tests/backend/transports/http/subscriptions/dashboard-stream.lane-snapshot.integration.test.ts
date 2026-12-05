@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
+import { ProjectionDegradedError } from "../../../../../src/backend/runs/commands/refusals.js";
 import {
   createRunQueueProjection,
   decodeLaneDay,
@@ -42,17 +43,14 @@ import {
   taskEventsOf,
   type DashboardWorld,
 } from "../../../../support/helpers/backend/dashboard-harness.js";
-
 const worlds: DashboardWorld[] = [];
 const hubs: DashboardStreamHub[] = [];
 afterEach(async () => {
   for (const hub of hubs.splice(0)) hub.close();
   for (const world of worlds.splice(0)) await world.dispose();
 });
-
 const STORAGE_TARGET = { kind: "storage" } as const;
 const STORAGE_EVENT = { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: "a".repeat(64) };
-
 interface LaneRead {
   readonly day: string;
   readonly signal: AbortSignal | undefined;
@@ -61,7 +59,6 @@ interface LaneRead {
   capture(): Readonly<{ body: string; processRevision: number }>;
   answer(reply: Readonly<{ body: string; processRevision: number }>): void;
 }
-
 function projectionDeps(w: DashboardWorld) {
   return {
     assistantUsage: (from: string, to: string, generatedAt: string) => queryAssistantUsage(w.database, { from, to, generatedAt }),
@@ -70,7 +67,6 @@ function projectionDeps(w: DashboardWorld) {
     descriptors: { resolve: () => undefined },
   };
 }
-
 /** Main's projection served by a scripted navigation lane: each read waits until the test answers it with its replica's day. */
 async function laneHarness(options: Readonly<{ maxPending?: number; status?: true }> = {}) {
   const statusReads: PromiseWithResolvers<NotificationObservationStatus>[] = [];
@@ -142,19 +138,16 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
   };
   return { w, main, hub, reads, state, changes, fold, publish, status };
 }
-
 const READY_STATUS: NotificationObservationStatus = { state: "ready", pending: 0 };
 const sourcesOf = (envelopes: readonly DashboardStreamEnvelope[]): string[] =>
   envelopes.flatMap(envelope => envelope.type === "notification-publication" ? [envelope.publication.sourceId] : []);
 const statusStateOf = (envelope: DashboardStreamEnvelope): string | undefined =>
   envelope.type === "snapshot" || envelope.type === "change" ? envelope.rows.find(row => row.model === "notification-status")?.value.state : undefined;
-
 function lastRead(reads: readonly LaneRead[]): LaneRead {
   const read = reads.at(-1);
   if (read === undefined) assert.fail("the hub asked the lane for no day");
   return read;
 }
-
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 /** Answers each read the hub has asked from `from` on, and each it asks in answer, with the replica's day at that moment. */
@@ -203,7 +196,7 @@ function assertConverges(main: RunQueueProjection, envelopes: readonly Dashboard
 }
 
 describe("a stream snapshot read on the navigation lane", () => {
-  it("sends a status patch from the lane's proved day and snapshots a superseding change", async () => {
+  it.each(["snapshot", "reset-required"])("sends a status patch, then delivers %s when a newer change overtakes the lane", async expected => {
     const { w, main, hub, reads, fold } = await laneHarness();
     const first = queuedEventOf(w, { seed: 1 });
     const second = queuedEventOf(w, { seed: 2 });
@@ -232,8 +225,15 @@ describe("a stream snapshot read on the navigation lane", () => {
     const held = lastRead(reads);
     const overtaken = held.capture();
     terminalize(3, third.runId);
+    if (expected === "reset-required") vi.spyOn(main, "requestDashboardDay").mockImplementationOnce(() => { throw new ProjectionDegradedError("synthetic projection degraded"); });
     held.answer(overtaken);
     await tick();
+    if (expected === "reset-required") {
+      const reset = await connection.next();
+      assert.ok(reset?.type === "reset-required" && reset.reason === "cursor-expired");
+      assert.equal(await connection.next(), undefined);
+      return;
+    }
     await answerAll(reads, 3);
     const superseding = await drain(connection);
     assert.deepEqual(superseding.map(envelope => envelope.type), ["snapshot"]);
