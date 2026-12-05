@@ -1,6 +1,6 @@
 # Documentation
 
-Every page in `docs/` and the one job it has. Start with the [repository README](../README.md) for
+Every page in `docs/` and the one job each has. Start with the [repository README](../README.md) for
 the short version. To write or edit a page, follow the [style guide](style-guide.md).
 
 ## Product
