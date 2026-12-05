@@ -20,7 +20,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 
 const actualSpawn = childProcesses.spawnSync;
 
-it.each(["absent", "empty", "empty with -shm"] as const)("keeps a closed store unchanged during a guarded live binding read with an %s WAL", async wal => {
+it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store unchanged during a guarded live binding read with an %s WAL", async wal => {
   const f = await createBoundProfileFixture();
   const walPath = `${f.path}-wal`, shmPath = `${f.path}-shm`;
   try {
@@ -31,7 +31,7 @@ it.each(["absent", "empty", "empty with -shm"] as const)("keeps a closed store u
     if (shmBytes !== undefined) writeFileSync(shmPath, shmBytes, { flag: "wx", mode: 0o600 });
     const shm = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
     readonlySnapshots.withReadonlyAuthoritySnapshot(f.path, () => {
-      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding, true);
     });
     assert.equal(existsSync(walPath), wal !== "absent");
     const after = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
@@ -180,6 +180,24 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
     `, f.path], { encoding: "utf8" });
     assert.equal(peer.status, 0, peer.stderr); assert.equal(peer.stdout, "busy");
   } finally { db.exec("ROLLBACK"); db.close(); await f.close(); }
+});
+
+it("reads through the WAL without stopped custody, across an open write transaction over an empty WAL", async () => {
+  const f = await createBoundProfileFixture();
+  try {
+    // The WAL-aware open is the only one that creates companions, so their appearance proves which read ran.
+    assert.equal(existsSync(`${f.path}-shm`), false);
+    assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+    assert.equal(existsSync(`${f.path}-shm`), true);
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1 WHERE id=1");
+      assert.equal(lstatSync(`${f.path}-wal`).size, 0);
+      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+      db.exec("COMMIT");
+      assert.ok(lstatSync(`${f.path}-wal`).size > 0);
+    } finally { db.close(); }
+  } finally { await f.close(); }
 });
 
 it("reads a live peer's committed schema change before it reaches the main database", async () => {

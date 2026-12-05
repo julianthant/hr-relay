@@ -182,7 +182,7 @@ const liveBindingScript = `
 const { DatabaseSync } = require("node:sqlite");
 const { constants, openSync, closeSync, lstatSync, fstatSync, readSync } = require("node:fs");
 const { dirname } = require("node:path"); const { pathToFileURL } = require("node:url");
-const [path, expected, schema, application] = process.argv.slice(1);
+const [path, expected, schema, application, custody] = process.argv.slice(1);
 ${process.platform === "win32" ? "" : `const privatePathRejects = ${posixPrivatePathRejects.toString()};`}
 const identity = stats => [stats.dev, stats.ino, stats.mode, stats.uid, stats.nlink].join(":");
 const inspect = file => {
@@ -233,8 +233,8 @@ const check = descriptor => {
 const readBinding = source => {
   const database = new DatabaseSync(source, { readOnly: true, allowExtension: false, defensive: true, timeout: 250 });
   try { database.exec("PRAGMA query_only=ON; BEGIN");
-    const read = { version: database.prepare("PRAGMA user_version").get().user_version, app: database.prepare("PRAGMA application_id").get().application_id,
-      binding: database.prepare("SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1").get() };
+    if (database.prepare("PRAGMA user_version").get().user_version !== Number(schema) || database.prepare("PRAGMA application_id").get().application_id !== Number(application)) throw new Error("profile-database-schema-mismatch");
+    const read = { binding: database.prepare("SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1").get() };
     database.exec("COMMIT"); return read;
   } finally { database.close(); }
 };
@@ -244,10 +244,10 @@ let descriptor, result;
 try {
   try {
     check(); descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); check(descriptor);
-    const before = settled(); let read; // A changed main file or WAL means a peer wrote during the immutable read, so read normally.
+    // A writer can hold a transaction over an empty WAL, so only the caller's stopped custody reads immutable; a main file or WAL that changed during that read is read normally.
+    const before = custody === "stopped" ? settled() : undefined; let read;
     if (before !== undefined) { try { read = readBinding(new URL("?immutable=1", pathToFileURL(path))); } catch (error) { if (settled() === before) throw error; } }
     if (read === undefined || settled() !== before) read = readBinding(path);
-    if (read.version !== Number(schema) || read.app !== Number(application)) throw new Error("profile-database-schema-mismatch");
     check(descriptor); result = { state: "bound", binding: read.binding };
   } finally { if (descriptor !== undefined) closeSync(descriptor); }
   process.stdout.write(JSON.stringify(result));
@@ -256,7 +256,7 @@ try {
 }
 `;
 
-export function assertLiveProfileDatabaseBinding(path: string, expected: ProfileDatabaseBinding): void {
+export function assertLiveProfileDatabaseBinding(path: string, expected: ProfileDatabaseBinding, stopped = false): void {
   requireDatabaseSourcePath(path);
   const before = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (before === undefined) throw new Error("profile-database-binding-required");
@@ -268,7 +268,7 @@ export function assertLiveProfileDatabaseBinding(path: string, expected: Profile
   const proofWitness = `${witness}:${before.size}:${before.mtimeNs}`;
   if (proof?.slots.get(proofKey) === proofWitness) return;
   const observed = spawnSync(process.execPath, ["--input-type=commonjs", "-e", process.platform === "win32" ? windowsObserverPolicyPrelude("binding") + liveBindingScript : liveBindingScript, path, witness,
-    String(CURRENT_AUTHORITY_SCHEMA_VERSION), String(AUTHORITY_APPLICATION_ID)],
+    String(CURRENT_AUTHORITY_SCHEMA_VERSION), String(AUTHORITY_APPLICATION_ID), stopped ? "stopped" : "live"],
   { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment() });
   if (observed.error !== undefined || observed.signal !== null) throw new Error("profile-database-observation-failed", {
     cause: observed.error ?? { status: observed.status, signal: observed.signal },
