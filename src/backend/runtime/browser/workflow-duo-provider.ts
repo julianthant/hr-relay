@@ -19,6 +19,8 @@ async function workflowWorker(context: BrowserContext, config: Config) {
 /** Names a fresh tab by a one-time title so the extension reports its native tab id; Duo ceremonies bind to that id. */
 export async function workflowExtensionTabId(context: BrowserContext, page: Page, config: Config): Promise<number> {
   const worker = await workflowWorker(context, config);
+  // A new tab's initial about:blank can leave page.evaluate waiting forever for its main-world context; a committed navigation provides one.
+  await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
   const marker = `relay-tab-${randomUUID()}`;
   await page.evaluate(title => { document.title = title; }, marker);
   try {

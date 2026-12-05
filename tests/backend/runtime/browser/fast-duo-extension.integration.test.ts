@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { it } from "vitest";
 import { z } from "zod";
 import { stageFastDuoExtension } from "../../../../src/backend/runtime/browser/fast-duo-extension.js";
-import { DEFAULT_BROWSER_LAUNCHER } from "../../../../src/backend/runtime/browser/native-browser.js";
+import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
 
 it("loads the staged workflow extension in full Chromium and answers a synthetic Duo page", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-fast-duo-browser-")));
@@ -105,3 +105,28 @@ it("binds a shared-browser ceremony to the leased tab the host identified and re
     assert.equal(count, 101);
   } finally { try { await owner?.stop(); } finally { await context.close(); } }
 });
+
+it("identifies each fresh shared tab before its first navigation", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-fast-duo-fresh-")));
+  const extension = join(root, "extension");
+  stageFastDuoExtension(realpathSync("fast-duo"), extension, "workflow");
+  let owned: OwnedBrowserProcess | undefined;
+  // The pipe-owned launch the shared host uses; Playwright's own launch did not show the stall.
+  const context = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: join(root, "profile"), headless: true,
+    extensionDirectory: extension, downloadsPath: root, acceptDownloads: false, viewport: null, timeoutMs: 30_000,
+    ownedProcess: process => { owned = process; } });
+  const config = resolveConfigWithProvenance({}, hostConfigFacts({}), systemClock).config;
+  try {
+    const ids = new Set<number>();
+    // A fresh tab's initial blank document left about half of these probes waiting forever.
+    for (let index = 0; index < 8; index += 1) {
+      const page = await context.newPage();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stalled = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error(`tab ${String(index)} probe stalled`)); }, 10_000); });
+      try { ids.add(await Promise.race([workflowExtensionTabId(context, page, config), stalled])); }
+      finally { clearTimeout(timer); }
+      assert.equal(await page.title(), "");
+    }
+    assert.equal(ids.size, 8);
+  } finally { await owned?.stop(10_000, true); }
+}, 120_000);
