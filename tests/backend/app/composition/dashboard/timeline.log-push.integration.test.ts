@@ -22,7 +22,7 @@ import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboa
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
-it.each(["queued", "terminal"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
+it.each(["queued", "terminal", ...Array<"queued">(15).fill("queued")] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
@@ -54,7 +54,14 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     const trace: string[] = [];
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: {
-        read(id, signal) { panelReads++; trace.push(`read ${panelReads}: ${new Error().stack?.split("\n").slice(2, 12).join(" | ")}`); return readRunPanel(detail, id, signal); },
+        read(id, signal) {
+          panelReads++;
+          const n = panelReads, at = systemClock.monotonicMs();
+          trace.push(`read ${n}: ${new Error().stack?.split("\n").slice(2, 12).join(" | ")}`);
+          return readRunPanel(detail, id, signal).then(
+            panel => { trace.push(`read ${n} ok after ${Math.round(systemClock.monotonicMs() - at)} ms`); return panel; },
+            (error: unknown) => { trace.push(`read ${n} rejected after ${Math.round(systemClock.monotonicMs() - at)} ms: ${String(error)}`); throw error; });
+        },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {
             if (drop) { dropped += notes.length; return; }
