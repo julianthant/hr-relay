@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import type { z } from "zod";
 import type { LogoutOperationSchema } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { isPreviewStateRoot } from "../../../app/config/runtime-isolation.js";
 import { fileIdentityObservation, readPrivateFile, sameDirectory } from "../../configuration/credential-safe-file.js";
 import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
@@ -89,8 +88,7 @@ function profileEvidencePaths(control: string, locator: InstallationLocator): re
   const machine = join(locator.stateRoot, "machine");
   return [join(control, "installation.json"), join(control, "locator.json"), join(control, "profile-registry.json"),
     markerPath(locator.stateRoot), markerPath(locator.artifactRoot), join(machine, "profiles.json"),
-    join(machine, "profile-registry-version.json"),
-    ...(isPreviewStateRoot(locator.stateRoot) ? [] : [join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")])];
+    join(machine, "profile-registry-version.json"), join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")];
 }
 
 /** Observe the inputs of the runtime registry, storage roots and lane source checks. */

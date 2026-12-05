@@ -55,6 +55,22 @@ it.each(Object.values(runtimeProfiles).map(({ namespace }) => namespace))(
   },
 );
 
+it.skipIf(process.platform === "win32")("refuses a preview store that overlaps an installed workspace under the temporary directory", () => {
+  const homeDirectory = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-home-"));
+  try {
+    const host = { platform: "linux", homeDirectory } as const;
+    const inside = join(applicationDataWorkspace(host, "staging"), "preview"), beside = join(homeDirectory, "preview");
+    mkdirSync(inside, { recursive: true });
+    mkdirSync(beside);
+    const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: inside }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: homeDirectory }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    assert.equal(validatePreviewRuntime({ ...launch, storeDirectory: beside }, host).storeDirectory, beside);
+  } finally {
+    rmSync(homeDirectory, { recursive: true, force: true });
+  }
+});
+
 describe("disposable profile startup", () => {
   it("resolves development backend paths inside the marked copy and forwards it to child bootstraps", async () => {
     const workspace = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-upgrade-test-"));

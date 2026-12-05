@@ -65,15 +65,11 @@ const RuntimeIsolationSchema = z.strictObject({
   browserSessionNamespace: z.literal("hrauto-rebuild"),
 });
 
-export type RuntimeIsolation = ReturnType<typeof defineRuntimeIsolation | typeof definePreviewIsolation>;
+export type RuntimeIsolation = ReturnType<typeof defineRuntimeIsolation>;
 
 export function defineRuntimeIsolation(input: unknown, profile: RuntimeProfile) {
   const base = RuntimeIsolationSchema.parse(input);
   if (profile === "production") return Object.freeze(base);
   const { backendPort, frontendPort, lockPort } = runtimeProfiles[profile];
   return Object.freeze({ ...base, backendPort, frontendPort, lockPort });
-}
-
-export function definePreviewIsolation(base: Omit<z.infer<typeof RuntimeIsolationSchema>, "backendPort" | "lockPort" | "frontendPort">, { backendPort, lockPort, frontendPort }: PreviewRuntime) {
-  return Object.freeze({ ...base, backendPort, lockPort, frontendPort });
 }

@@ -15,7 +15,6 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
-import { previewRuntime } from "../../app/config/runtime-isolation.js";
 
 const MAX_PRIVATE_REQUEST_BYTES = 64_000;
 const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
@@ -239,20 +238,20 @@ export function assertCredentialStoreOwner(store: CredentialStore, admissionInpu
   const admission = requireRuntimeAdmission(admissionInput);
   if (storeOwners.get(store) !== admission) throw new Error("credential-store-owner-mismatch");
 }
+
 export function observeCredentialPresence(store: CredentialStore, admission: RuntimeAdmission): readonly { readonly name: z.infer<typeof ProtectedSettingsNameSchema>; readonly present: boolean }[] {
   assertCredentialStoreOwner(store, admission);
   const record = store.read();
   return Object.freeze(ProtectedSettingsNameSchema.options.map(name => Object.freeze({ name, present: record.entries[name] !== undefined })));
 }
+
 export function createCredentialStore(options: CredentialStoreOptions): CredentialStore {
   const admission = requireRuntimeAdmission(options.admission);
   if (options.stateRoot.split(/[/\\]+/u).includes("..")) throw new Error("directory-integrity: raw credential path contains a '..' component");
   if (!isAbsolute(options.stateRoot) || resolve(options.stateRoot) !== options.stateRoot) throw new Error("directory-integrity: raw credential path must be canonical and absolute");
   admission.assertStateRoot(options.stateRoot);
   const ids = options.ids ?? { randomUUID }, hooks = options.hooks ?? {};
-  const owner = previewRuntime === undefined
-    ? createCanonicalCredentials(admission, { afterReplace(kind) { if (kind === "protected") hooks.afterRename?.(); } })
-    : undefined;
+  const owner = createCanonicalCredentials(admission, { afterReplace(kind) { if (kind === "protected") hooks.afterRename?.(); } });
   function translate(error: unknown): never {
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
     if (error instanceof CanonicalCredentialError && error.code === "CREDENTIAL_UNCERTAIN") throw new CredentialStoreCommitUncertainError(
@@ -267,7 +266,6 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
     return document;
   }
   function readCurrent(): CredentialDocument {
-    if (owner === undefined) return initialDocument();
     try { return parseCurrent(owner.readRecord("protected")); }
     catch (error) { translate(error); }
   }
@@ -277,6 +275,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       "credential command or write identity differs from its persisted request",
     );
   }
+
   function exactLastReplay(
     document: CredentialDocument,
     request: ProtectedSettingsApplyInput,
@@ -286,6 +285,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
     if (latest.receipt.commandId !== request.commandId) return "none";
     return document.latestRequest?.kind === "apply" && privateEqual(document.latestRequest.request, request) ? "exact" : "divergent";
   }
+
   function historyReusesIdentity(
     document: CredentialDocument,
     request: ProtectedSettingsApplyInput,
@@ -294,6 +294,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       receipt.commandId === request.commandId || receipt.writeId === request.writeId
     ));
   }
+
   function buildNext(
     document: CredentialDocument,
     request: ProtectedSettingsApplyInput,
@@ -387,7 +388,6 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       return latest?.commandId === id ? latest.updatedAt : undefined;
     },
     apply(input: ProtectedSettingsApplyInput): CredentialStoreApplyOutcome {
-      if (owner === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       admission.assertWritable();
       const request = admit(input);
       if (!("commandId" in request)) return request;

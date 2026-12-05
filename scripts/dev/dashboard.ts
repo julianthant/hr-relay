@@ -17,6 +17,7 @@ import {
 } from "../../src/backend/transports/http/frontend-owner.js";
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
+import { PREVIEW_DASHBOARD_ENTRY } from "../../src/backend/app/bootstrap/preview-dashboard.js";
 import { validatePreviewRuntime } from "../../src/backend/app/config/runtime-isolation.js";
 import { definePreviewRuntime, PreviewRuntimeRefusedError, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
@@ -57,6 +58,11 @@ function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proc
   return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+}
+
+// A port left out stays missing, so the refusal names its field.
+function launchPort(value: string | undefined): number | undefined {
+  return value === undefined ? undefined : Number(value);
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
@@ -165,9 +171,9 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     launch("web", webArgs);
     return done;
   }
-  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]),
+  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined ? [fileURLToPath(PREVIEW_DASHBOARD_ENTRY)] : [
     copySignin?.backendEntry ?? fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))),
-    ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])], true);
+    ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])])], true);
   progress = setInterval(() => {
     if (stopping || ready) return;
     writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -212,8 +218,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   } });
   process.exitCode = await runDevDashboard({
     ...(values.profile === "preview" ? { preview: definePreviewRuntime({
-      backendPort: Number(values["backend-port"]), lockPort: Number(values["lock-port"]),
-      frontendPort: Number(values["frontend-port"]), storeDirectory: values["store-directory"],
+      backendPort: launchPort(values["backend-port"]), lockPort: launchPort(values["lock-port"]),
+      frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
     }) } : { profile: RuntimeProfileSchema.optional().parse(values.profile) }),
     mode: values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard",
   });

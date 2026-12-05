@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 
 const profileState = "/api/v1/profile/state";
 
@@ -26,7 +25,7 @@ function startPreview(storeDirectory: string, [backendPort, lockPort, frontendPo
   const signals = new EventEmitter(), errors: string[] = [];
   const done = runDevDashboard({ preview: { storeDirectory, backendPort, lockPort, frontendPort },
     signals, writeError: error => { errors.push(error); } });
-  return { backend: `http://127.0.0.1:${backendPort}`, origin: `http://127.0.0.1:${frontendPort}`, lockPort,
+  return { backend: `http://127.0.0.1:${backendPort}`, origin: `http://127.0.0.1:${frontendPort}`, lockPort, done,
     stop: () => { signals.emit("SIGTERM"); return done; },
     async ready() {
       return await Promise.race([
@@ -41,59 +40,44 @@ function startPreview(storeDirectory: string, [backendPort, lockPort, frontendPo
   };
 }
 
-function post(origin: string, path: string, session?: string) {
+function post(origin: string, path: string) {
   return fetch(origin + path, { method: "POST", headers: {
-    origin, "content-type": "application/json", ...(session === undefined ? {} : { "x-relay-session": session }),
+    origin, "content-type": "application/json",
   }, body: "{}" });
 }
 
-it("serves two previews on their own ports and stores without opening seeded credentials or starting a run", async () => {
-  const seeded = await createBoundProfileFixture();
-  const empty = mkdtempSync(join(realpathSync(tmpdir()), "relay-empty-preview-"));
+it("serves two previews on their own ports and stores without credentials, browsers or runs", async () => {
+  const stores = [0, 1].map(() => mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-")));
   const running: ReturnType<typeof startPreview>[] = [];
   try {
-    await seeded.closeController();
-    const protectedRecord = join(seeded.stateRoot, "credentials", "protected.json");
-    writeFileSync(protectedRecord, "unreadable fixture credential");
-    const pepper = join(seeded.workspace, ".tracker", "data", "machine", "profile-pepper");
-    writeFileSync(pepper, "unreadable fixture verifier");
-    const ports = await availablePorts(6);
-    const withProfile = startPreview(seeded.workspace, ports.slice(0, 3));
-    running.push(withProfile);
-    const withoutProfile = startPreview(empty, ports.slice(3));
-    running.push(withoutProfile);
+    const ports = await availablePorts(9);
+    for (const [index, store] of stores.entries()) running.push(startPreview(store, ports.slice(index * 3, index * 3 + 3)));
+    const [first, second] = running;
+    assert.ok(first && second && stores[0]);
 
-    const [saved, fresh] = await Promise.all([withProfile.ready(), withoutProfile.ready()]);
-    assert.deepEqual(saved, { state: "signed-out", signUpRequired: false, resumable: true });
-    assert.deepEqual(fresh, { state: "signed-out", signUpRequired: true });
-    const direct = await fetch(withoutProfile.backend + profileState);
-    assert.deepEqual(await direct.json(), fresh);
-    await assert.rejects(RuntimeLifetimeLock.acquire(withProfile.lockPort), { name: "RuntimeAlreadyRunningError" });
-    await assert.rejects(RuntimeLifetimeLock.acquire(withoutProfile.lockPort), { name: "RuntimeAlreadyRunningError" });
+    const signedOut = { state: "signed-out", signUpRequired: true };
+    assert.deepEqual(await Promise.all(running.map(preview => preview.ready())), [signedOut, signedOut]);
+    assert.deepEqual(await (await fetch(second.backend + profileState)).json(), signedOut);
+    for (const preview of running) {
+      await assert.rejects(RuntimeLifetimeLock.acquire(preview.lockPort), { name: "RuntimeAlreadyRunningError" });
+    }
+    // A store serves one preview at a time, whatever ports the second launch brings.
+    assert.notEqual(await startPreview(stores[0], ports.slice(6)).done, 0);
 
-    const resumed = await post(withProfile.origin, "/api/v1/profile/resume");
-    assert.equal(resumed.status, 200);
-    const session = resumed.headers.get("x-relay-session");
-    assert.ok(session);
-    assert.equal(z.object({ state: z.string() }).parse(await resumed.json()).state, "active");
-    const start = await post(withProfile.origin, "/api/v1/start-plans", session);
+    const start = await post(first.origin, "/api/v1/start-plans");
     assert.equal(start.status, 409);
     assert.equal(z.object({ code: z.string() }).parse(await start.json()).code, "PREFLIGHT_BLOCKED");
-    const browser = await post(withoutProfile.origin, "/api/v1/profile/onboarding/duo/browser");
-    assert.equal(browser.status, 403);
-    const credentialRead = await fetch(withProfile.origin + "/api/v1/profile/account/duo-keys", {
-      headers: { "x-relay-session": session },
-    });
-    assert.equal(credentialRead.status, 403);
-    const emptyMachine = join(empty, ".tracker", "data", "machine");
-    assert.equal(existsSync(join(emptyMachine, "profile-pepper")), false);
-    assert.equal(existsSync(join(emptyMachine, "profile-verifiers.json")), false);
-    assert.equal(readFileSync(protectedRecord, "utf8"), "unreadable fixture credential");
-    assert.equal(readFileSync(pepper, "utf8"), "unreadable fixture verifier");
+    assert.equal((await post(first.origin, "/api/v1/profile/resume")).status, 404);
+    assert.equal((await post(second.origin, "/api/v1/profile/onboarding/duo/browser")).status, 404);
+    assert.equal((await fetch(first.origin + "/api/v1/profile/account/duo-keys")).status, 404);
+
     assert.deepEqual(await Promise.all(running.map(preview => preview.stop())), [0, 0]);
+    for (const store of stores) {
+      assert.equal(existsSync(join(store, ".preview-running")), false);
+      assert.equal(existsSync(join(store, ".tracker")), false, "a preview creates no credential or profile state");
+    }
   } finally {
     await Promise.all(running.map(preview => preview.stop()));
-    await seeded.close();
-    rmSync(empty, { recursive: true, force: true });
+    for (const store of stores) rmSync(store, { recursive: true, force: true });
   }
 });

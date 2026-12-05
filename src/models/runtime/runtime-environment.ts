@@ -197,8 +197,9 @@ export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecS
   },
   { key: RUNTIME_PROFILE_ENV, classification: "non-secret-config", disposition: "active", channel: "host-storage",
     owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
-  ...[DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV].map(key => ({ key, classification: "direct-identifier",
-    disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: key === PREVIEW_RUNTIME_ENV })),
+  { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage",
+    owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: false },
+  { key: PREVIEW_RUNTIME_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
   {
     key: DEVELOPMENT_DEBUG_MIRROR_ENV,
     classification: "non-secret-config",
@@ -269,7 +270,6 @@ export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecS
     documented: DOCUMENTED_ENVIRONMENT_KEYS.has(key),
   })),
 ]));
-
 export const RUNTIME_ENVIRONMENT_FAMILIES = deepFreeze(RuntimeEnvironmentFamilySpecSchema.array().parse([]));
 export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReaderOwnerSchema.array().parse([
   { key: "ProgramFiles", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },

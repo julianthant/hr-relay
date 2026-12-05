@@ -3,12 +3,12 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { readDisposableProfileWorkspace, readPreviewRuntime, readRuntimeProfile, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { definePreviewRuntime, defineRuntimeIsolation, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+import { definePreviewRuntime, defineRuntimeIsolation, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
-export const rebuildRuntimeIsolation: RuntimeIsolation = defineRuntimeIsolation({
+export const rebuildRuntimeIsolation = defineRuntimeIsolation({
   stateRoot: ".tracker/data",
   artifactRoot: ".tracker/data/artifacts",
   backendPort: 3938,
@@ -49,10 +49,9 @@ export function useCopySigninFixtureWorkspace(workspace: string): void {
   fixtureWorkspace = workspace;
 }
 
-export function applicationDataWorkspace(host?: ApplicationDataHostFacts, requested?: RuntimeProfile): string {
-  const profile = requested ?? runtimeProfile;
+export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profile: RuntimeProfile = runtimeProfile): string {
   if (host === undefined && profile === runtimeProfile) {
-    const workspace = (requested === undefined ? previewRuntime?.storeDirectory : undefined) ?? fixtureWorkspace ?? disposableProfileWorkspace;
+    const workspace = fixtureWorkspace ?? disposableProfileWorkspace;
     if (workspace !== undefined) return workspace;
   }
   return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
@@ -81,8 +80,7 @@ function within(parent: string, path: string): boolean {
   return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
 }
 
-function overlapsInstalledProfile(workspace: string): boolean {
-  const host = currentApplicationDataHostFacts();
+function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFacts): boolean {
   const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
   return RuntimeProfileSchema.options.some(profile => {
     const installed = installedApplicationDataWorkspace(host, profile);
@@ -90,7 +88,7 @@ function overlapsInstalledProfile(workspace: string): boolean {
   });
 }
 
-export function validatePreviewRuntime(launch: PreviewRuntime): PreviewRuntime {
+export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
   const workspace = launch.storeDirectory;
   try {
     const temporary = realpathSync(tmpdir());
@@ -98,26 +96,21 @@ export function validatePreviewRuntime(launch: PreviewRuntime): PreviewRuntime {
       || realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) {
       throw new Error("preview-store-must-be-a-canonical-temporary-directory");
     }
-    if (overlapsInstalledProfile(workspace)) throw new Error("preview-store-overlaps-installed-profile");
+    if (overlapsInstalledProfile(workspace, host)) throw new Error("preview-store-overlaps-installed-profile");
   } catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }
   return launch;
 }
 
-function previewFromEnvironment(): PreviewRuntime | undefined {
+/** The launch values a preview's own processes were started with; installed runtimes never call this. */
+export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
   const raw = readPreviewRuntime();
   if (raw === undefined) return undefined;
   let input: unknown;
   try { input = JSON.parse(raw); }
   catch { throw new PreviewRuntimeRefusedError("launch", "invalid launch JSON"); }
   return validatePreviewRuntime(definePreviewRuntime(input));
-}
-
-export const previewRuntime = previewFromEnvironment();
-
-export function isPreviewStateRoot(stateRoot: string): boolean {
-  return previewRuntime !== undefined && stateRoot === join(previewRuntime.storeDirectory, rebuildRuntimeIsolation.stateRoot);
 }
 
 function validateDisposableProfileWorkspace(workspace: string): string {

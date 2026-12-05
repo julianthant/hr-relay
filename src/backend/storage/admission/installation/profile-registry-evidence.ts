@@ -3,7 +3,6 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { FileIdentitySchema } from "../../../../models/storage/file-identity.js";
-import { isPreviewStateRoot } from "../../../app/config/runtime-isolation.js";
 import {
   ProfileOperationSchema, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument,
 } from "../../../../models/profiles/profile.js";
@@ -70,12 +69,10 @@ export function readProfilePublicationSource(control: string, locator: Installat
   assertNoSymlinkComponents(path);
   readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.literal(10) }));
   const document = readProfileEvidence(path, ProfileRegistryDocumentSchema);
-  if (!isPreviewStateRoot(locator.stateRoot)) {
-    readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
-    const pepperPath = join(locator.stateRoot, "machine", "profile-pepper");
-    const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
-    if (pepper === undefined || pepper.bytes.byteLength !== 32) fail("profile-verifier-evidence-invalid");
-  }
+  readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
+  const pepperPath = join(locator.stateRoot, "machine", "profile-pepper");
+  const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
+  if (pepper === undefined || pepper.bytes.byteLength !== 32) fail("profile-verifier-evidence-invalid");
   const witnessPath = join(control, "profile-registry.json");
   const witness = readProfileEvidence(witnessPath, ProfileContinuitySchema);
   return { path, document, witnessPath, witness };

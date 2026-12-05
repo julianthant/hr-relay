@@ -11,7 +11,6 @@ import { createNativeBrowserProbe,NativeBrowserClosureUnprovedError } from "../r
 import { z } from "zod";
 import { PROTECTED_SETTINGS_SCHEMA_HASH,ProtectedSettingsApplyInputSchema,ProtectedValueSchemas } from "../../models/config/protected-settings.js";
 import { resolveConfigWithProvenance } from "../app/config/resolve.js";
-import { previewRuntime } from "../app/config/runtime-isolation.js";
 import { ProfileOnboardingDuoProviderError } from "../runtime/browser/onboarding-duo-provider.js";
 import { createTimeoutDeadlineScheduler } from "../runtime/scheduling/timeout-deadline-scheduler.js";
 import { requireRuntimeAdmission } from "../storage/admission/admission-identity.js";
@@ -183,9 +182,9 @@ export function createProfileSession(input: {
   }
 
   function accountOf(row: ProfileRegistryRow): ProfileAccount {
-    if (previewRuntime !== undefined) return profileAccount(row, () => "unknown");
     return profileAccount(row, verifiers.identify, storeFor(row.profileId).read().entries.ucpathUserId?.value);
   }
+
   function releaseOrdinary(profileId: string): void {
     const entry = storageAdmissions.get(profileId), capability = entry?.ordinary;
     if (entry === undefined || capability === undefined) return;
@@ -194,6 +193,7 @@ export function createProfileSession(input: {
     delete entry.ordinary;
     if (entry.settlement === undefined) storageAdmissions.delete(profileId);
   }
+
   function releaseSettlement(profileId: string): void {
     const entry = storageAdmissions.get(profileId), capability = entry?.settlement;
     if (entry === undefined || capability === undefined) return;

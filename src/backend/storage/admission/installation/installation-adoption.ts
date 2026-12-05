@@ -3,7 +3,6 @@ import { existsSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { ProfileRegistryDocumentSchema } from "../../../../models/profiles/profile.js";
-import { isPreviewStateRoot } from "../../../app/config/runtime-isolation.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { noSymlinkAncestry, readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { hash as backupHash } from "../../maintenance/existing-data-backup-files.js";
@@ -68,15 +67,8 @@ export function initializeMachineRegistry(control: string, locator: Installation
   publish(join(directory, "browser-roots.json"), BrowserRootsSchema.parse({ schemaVersion: 3, installationId: locator.installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] }));
   publish(join(directory, "profile-registry-version.json"), { schemaVersion: 10 });
   publish(join(directory, "profiles.json"), document);
-  if (!isPreviewStateRoot(locator.stateRoot)) {
-    publish(join(directory, "profile-verifiers.json"), { schemaVersion: 1, profiles: [] });
-    initializeMachinePepper(control, locator, flat);
-  }
-  publish(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(directory, "profiles.json"), document));
-}
-
-function initializeMachinePepper(control: string, locator: InstallationLocator, flat?: FlatStartCleanIntent): void {
-  const directory = join(locator.stateRoot, "machine"), pepperPath = join(directory, "profile-pepper");
+  publish(join(directory, "profile-verifiers.json"), { schemaVersion: 1, profiles: [] });
+  const pepperPath = join(directory, "profile-pepper");
   if (flat !== undefined) {
     const { stage, target } = flatStartCleanPepper(control, locator, flat);
     if (!lstatMaybe(target)) { renameSync(stage, target); fsyncPath(control); fsyncPath(directory); }
@@ -84,6 +76,7 @@ function initializeMachinePepper(control: string, locator: InstallationLocator, 
   const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
   if (pepper?.bytes.length !== 32) fail("profile-machine-pepper-invalid");
   fsyncPath(pepperPath); fsyncPath(directory);
+  publish(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(directory, "profiles.json"), document));
 }
 
 export function adoptInstallation(control: string, workspace: string, { defaultPair, verifyExisting: verifier,

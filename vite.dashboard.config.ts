@@ -3,7 +3,6 @@ import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-p
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { mkdtempSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeDashboardBuildIdentity, DASHBOARD_BUILD_COMMAND, type DashboardBuildCommand } from "./src/backend/app/composition/dashboard/build-identity.js";
 import {
@@ -15,8 +14,9 @@ import {
 
 prepareWindowsObserverPolicy(import.meta.dirname);
 
-import { previewRuntime, rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
+import { previewRuntimeFromEnvironment, rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
 
+const previewRuntime = previewRuntimeFromEnvironment();
 const { backendPort, frontendPort } = previewRuntime ?? rebuildRuntimeIsolation;
 const BACKEND = `http://127.0.0.1:${backendPort}`;
 const ownerNonceInput = process.env[DASHBOARD_LAUNCH_NONCE_ENV];
@@ -27,7 +27,7 @@ const ownerNonce = ownerNonceInput === undefined
 export function dashboardConfig(distDir = resolve(import.meta.dirname, "dist/dashboard"), buildScript: DashboardBuildCommand = DASHBOARD_BUILD_COMMAND) {
 return defineConfig({
   root: "src/dashboard",
-  ...(previewRuntime === undefined ? {} : { envDir: false, cacheDir: mkdtempSync(resolve(previewRuntime.storeDirectory, "vite-")) }),
+  ...(previewRuntime === undefined ? {} : { envDir: false, cacheDir: resolve(previewRuntime.storeDirectory, "vite-cache") }),
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
     configureServer(server) {

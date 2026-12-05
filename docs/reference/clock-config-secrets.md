@@ -485,10 +485,12 @@ The launcher passes the validated binding to the backend and Vite through the pr
 backend, lifetime lock, and frontend. The store must be a canonical absolute path and cannot
 overlap an installed profile's application data. Installed profile ports are reserved.
 
-Previews serve synthetic dashboard data on loopback. A seeded profile can resume for viewing, and
-an empty store shows the initial profile screen. Credential reads and browser actions are disabled.
-Starting a run returns a readiness refusal asking the operator to sign in. Stop the preview before
-removing its temporary directory.
+A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
+It holds the lifetime lock, serves the signed-out profile state on loopback and answers a run start
+with the readiness refusal that asks the operator to sign in. It mounts no other route. It loads no
+credential, browser, worker, profile or store module, and
+`tests/architecture/app/preview-root-isolation.test.ts` enforces that. A store serves one preview
+at a time. Stop the preview before removing its temporary directory.
 
 ### Environment and private test inputs
 

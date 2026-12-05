@@ -1,62 +1,68 @@
-import { fileURLToPath } from "node:url";
-import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
+import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { definePreviewIsolation, PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
-import { acquireRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
-import { acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
-import { hasUnprovedSourceClosure } from "../../storage/source-closure.js";
-import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
-import { composeDashboardApplication } from "../composition/dashboard/compose.js";
-import { parseDashboardCommandOptions, startRebuildRuntime } from "../composition/runtime-composition.js";
-import { rebuildRuntimeIsolation } from "../config/runtime-isolation.js";
+import { pathToFileURL } from "node:url";
+import { Hono } from "hono";
+import { PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
+import { WireErrorSchema } from "../../../models/dashboard/primitives.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { PublicProfileStateSchema } from "../../../models/profiles/public-profile.js";
+import { acquireRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
+import { startDashboardHttpServer } from "../../transports/http/http-server.js";
+import type { DashboardApp } from "../../transports/http/routes/api.js";
+import { previewRuntimeFromEnvironment } from "../config/runtime-isolation.js";
 
-function claimPreviewStore(storeDirectory: string): () => void {
-  const tracker = join(storeDirectory, ".tracker");
-  const control = join(tracker, "control");
-  const paths = [tracker, control, join(storeDirectory, rebuildRuntimeIsolation.stateRoot)];
-  const pending = ["profile-publication.json", "account-deletion.json", "journal.json", "profile-control-upgrade.json", "restore-control-upgrade.json"];
-  const lease = join(storeDirectory, ".preview-running");
-  try {
-    if (paths.some(path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false)
-      || pending.some(name => lstatSync(join(control, name), { throwIfNoEntry: false }) !== undefined)) {
-      throw new Error("preview-store-has-unadmitted-layout-or-pending-maintenance");
-    }
-    mkdirSync(lease, { mode: 0o700 });
-  } catch (cause) {
-    throw new PreviewRuntimeRefusedError("storeDirectory", "requires an available store without pending maintenance", { cause });
-  }
-  return () => { rmdirSync(lease); };
+/** The module a preview launcher starts as the backend process. */
+export const PREVIEW_DASHBOARD_ENTRY = import.meta.url;
+
+function wireError(code: string, message: string) {
+  return WireErrorSchema.parse({ state: "error", code, message, retryable: false });
 }
 
-export async function runPreviewDashboard(args: readonly string[], preview: PreviewRuntime): Promise<void> {
-  const [selector, command, ...options] = args;
-  if (selector !== "cli" || command !== "dashboard") {
-    throw new PreviewRuntimeRefusedError("launch", "only the dashboard can use preview authority");
-  }
-  parseDashboardCommandOptions(options);
-  const { lockPort, storeDirectory } = preview;
-  const isolation = definePreviewIsolation(rebuildRuntimeIsolation, preview);
-  const releaseStore = claimPreviewStore(storeDirectory);
-  let lifetimeLock: RuntimeLifetimeLock | undefined;
-  let retain = false;
+// The preview's whole backend. It mounts no route that reaches a credential, a browser or a worker.
+function previewApp(): DashboardApp {
+  const app: DashboardApp = new Hono();
+  app.get("/api/v1/profile/state", c => c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: true })));
+  app.post("/api/v1/start-plans", c => c.json(wireError("PREFLIGHT_BLOCKED", ERROR_CATALOG.PREFLIGHT_BLOCKED.text), 409));
+  app.notFound(c => c.json(wireError("ROUTE_NOT_FOUND", `no route serves ${c.req.method} ${c.req.path}`), 404));
+  return app;
+}
+
+/** Serves one preview on its launch ports and returns its stop. One store serves one preview at a time. */
+export async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
+  const claim = join(storeDirectory, ".preview-running");
+  try { mkdirSync(claim, { mode: 0o700 }); }
+  catch (cause) { throw new PreviewRuntimeRefusedError("storeDirectory", "requires a store no other preview is serving", { cause }); }
   try {
     const lock = await acquireRuntimeLifetimeLock(lockPort);
-    lifetimeLock = lock;
-    await startRebuildRuntime({ args: [command, ...options], isolation, async dashboard(isolation, { frontend }) {
-      const admission = acquireEntrypointAdmission(storeDirectory, "shared", lock);
-      try {
-        return await composeDashboardApplication({ admission, isolation, lifetimeLock: lock, frontend,
-          repoRoot: fileURLToPath(new URL("../../../..", import.meta.url)), shutdownBackup: async () => {},
-          workerProcess: { spawn() { throw new PreviewRuntimeRefusedError("launch", "preview cannot start a browser worker"); } } });
-      } catch (error) {
-        if (!(error instanceof RuntimeCustodyUncertainError) && !hasUnprovedSourceClosure(error)) admission.release();
-        throw error;
-      }
-    } });
+    try {
+      const server = await startDashboardHttpServer({ app: previewApp(), port: backendPort });
+      return async () => {
+        try { await server.close(); }
+        finally {
+          try { await lock.close(); }
+          finally { rmdirSync(claim); }
+        }
+      };
+    } catch (error) {
+      await lock.close();
+      throw error;
+    }
   } catch (error) {
-    retain = error instanceof RuntimeCustodyUncertainError || hasUnprovedSourceClosure(error);
+    rmdirSync(claim);
     throw error;
-  } finally {
-    if (!retain) { await lifetimeLock?.close(); releaseStore(); }
   }
+}
+
+const entryPath = process.argv[1];
+if (entryPath !== undefined && pathToFileURL(entryPath).href === PREVIEW_DASHBOARD_ENTRY) {
+  const preview = previewRuntimeFromEnvironment();
+  if (preview === undefined) throw new PreviewRuntimeRefusedError("launch", "requires launch values");
+  const stop = await servePreviewDashboard(preview);
+  const onSignal = (): void => {
+    // The launcher's channel keeps a stopped preview alive, so exit once closure is proved; a failed closure exits non-zero.
+    void stop().then(() => process.exit(0));
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  process.send?.({ type: "hrauto-dashboard-ready" });
 }

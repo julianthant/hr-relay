@@ -1,11 +1,9 @@
 import { type ApplicationUpdateHost } from "../../../runs/lifecycle/application-lifecycle.js";
-import { createHmac, randomBytes } from "node:crypto";
 import type { ProfileOnboardingDuoProvider } from "../../../profiles/onboarding-duo.js";
 import type { OnboardingDuoProviderOptions } from "../../../runtime/browser/onboarding-duo-provider.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import type { RuntimePreflightRunnerFactory } from "../../preflight/runtime-runners.js";
 import type { probeOwnedViteServer } from "../../host/local-vite-probe.js";
-import type { DashboardBuildCommand } from "./build-identity.js";
 import { createTrustNotifications } from "./notifications.js";
 import type { createProfileSettingsProcesses } from "./profile-settings-processes.js";
 import { z } from "zod";
@@ -16,44 +14,12 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
 import { type WorkerCliLaunchSpec,type WorkerProcessSpawner,type WorkerSpawnRequest } from "./worker-process.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
-import { createProfileVerifiers } from "../../../storage/configuration/verifier-store.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
 import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
-import { copySigninFixtureWorkspace, previewRuntime, runtimeProfile } from "../../config/runtime-isolation.js";
+import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
-import { wireError } from "../../../transports/http/routes/failure-status.js";
-
-type ResumeProof = ReturnType<typeof createProfileVerifiers>["issueResumeProof"];
-
-export function dashboardResumeProofs(stateRoot: string) {
-  if (previewRuntime === undefined) return createProfileVerifiers(stateRoot);
-  const key = randomBytes(32);
-  const issueResumeProof: ResumeProof = binding => createHmac("sha256", key).update(JSON.stringify(binding)).digest("base64url");
-  // The temporary profile is synthetic. Origin admission still precedes issuing its session.
-  return { verifyResumeProof: () => true, issueResumeProof };
-}
-
-export function unlessPreview<T>(make: () => T): T | undefined {
-  return previewRuntime === undefined ? make() : undefined;
-}
-
-export function dashboardEffectRefusal(request: Request, demo: boolean) {
-  if ((previewRuntime === undefined && !demo) || !docsDemoRefuses(request)) return undefined;
-  if (previewRuntime !== undefined && request.method === "POST" && new URL(request.url).pathname === "/api/v1/start-plans") {
-    return { status: 409 as const, body: wireError("PREFLIGHT_BLOCKED", "Sign in to your work systems to start a run.", false) };
-  }
-  return { status: 403 as const, body: wireError("PROFILE_TRANSITION_BLOCKED",
-    previewRuntime === undefined ? "This demo profile is read-only." : "This preview cannot perform this action.", false) };
-}
-
-export function dashboardProfileRouteRefused(request: Request, demo: boolean): boolean {
-  if (previewRuntime === undefined) return demo && docsDemoRefuses(request, true);
-  const path = new URL(request.url).pathname;
-  return !((request.method === "GET" || request.method === "HEAD") && path === "/api/v1/profile/state")
-    && !(request.method === "POST" && path === "/api/v1/profile/resume");
-}
 
 export function docsDemoRegistryBinding(machine: RuntimeAdmission) {
   const workspace = machine.readInstallationContext()?.workspace;
@@ -66,7 +32,7 @@ export function docsDemoRegistryBinding(machine: RuntimeAdmission) {
   return { installationId: registry.installationId, profileId: person.profileId, epoch: registry.sessionGeneration };
 }
 
-function docsDemoRefuses(request: Request, profileRoute = false): boolean {
+export function docsDemoRefuses(request: Request, profileRoute = false): boolean {
   if (request.method === "GET" || request.method === "HEAD") return false;
   return !profileRoute || request.method !== "POST" || new URL(request.url).pathname !== "/api/v1/profile/resume";
 }
@@ -112,7 +78,6 @@ export interface DashboardComposeInput {
   readonly repoRoot?: string;
   // `vite-dev` delegates frontend bytes to Vite; `built-bundle` serves the validated local bundle.
   readonly frontend?: DashboardFrontendMode;
-  readonly frontendBuildScript?: DashboardBuildCommand;
   readonly startPlanTtlMs?: number;
   // Port 0 requests an ephemeral test port.
   readonly backendPortOverride?: number;

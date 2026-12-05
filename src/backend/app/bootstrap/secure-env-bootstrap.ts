@@ -18,7 +18,7 @@ import type { DashboardComposeInput } from "../composition/dashboard/runtime-con
 import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
 import { FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,removePendingShutdownBackup,writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
-import { applicationDataWorkspace,previewRuntime,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
+import { applicationDataWorkspace,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { installProcessCrashHandlers } from "./process-crash.js";
@@ -121,7 +121,6 @@ export async function runSecureEnvironmentBootstrap(
   args: readonly string[] = process.argv.slice(2),
   dependencies: SecureEnvironmentBootstrapDependencies = {},
 ): Promise<void> {
-  if (previewRuntime !== undefined) return (await import("./preview-dashboard.js")).runPreviewDashboard(args, previewRuntime);
   const [selector, ...entrypointArgs] = args;
   secureEnvironmentEntrypoint(selector);
   if (dependencies.copySignin !== undefined && (runtimeProfile === "production" || dependencies.copySignin.profile !== runtimeProfile
