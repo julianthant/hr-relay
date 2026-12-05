@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { buildReceiptFailureSection } from "../../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -20,14 +21,16 @@ const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
 afterAll(world.releaseTemplates);
 const signal = () => new AbortController().signal;
-type World = Awaited<ReturnType<typeof world.startWithSteps>> | Awaited<ReturnType<typeof world.fixture>>;
+type World = Awaited<ReturnType<typeof world.startWithSteps>>;
 
 function served(f: World) {
   const deps = { database: f.database, reader: f.canonical.lifecycle, stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } };
   const projection = createOperatorProjection(deps);
   projection.rebuildFromTimeline();
-  const detailDeps = createOperatorRunDetail({ database: f.database, projection, runReader: f.canonical.lifecycle, stateRoot: f.admission.stateRoot,
+  const descriptors = ["emergency-contact", "emergency-contact-member", "onbase"].flatMap(id => f.resolve(id) ?? []);
+  const trust = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors });
+  const detailDeps = createOperatorRunDetail({ database: f.database, projection, runReader: f.canonical.lifecycle, stateRoot: f.admission.stateRoot, trust,
     canonical: { database: f.database, reader: f.canonical.lifecycle, descriptors: { resolve: f.resolve } } });
   const root = () => f.current();
   const rootDay = () => searchPartitionDay(new Date(root().envelope.enqueuedAt));
@@ -43,7 +46,8 @@ function served(f: World) {
   };
   const failure = (runId: string) => {
     const section = buildReceiptFailureSection(detailDeps, runId, "failure");
-    return section.section === "failure" ? section.failure : undefined;
+    assert.ok(section.section === "failure" && section.payload.state === "available", JSON.stringify(section));
+    return section.payload.value;
   };
   return { projection, row, member, detail: (runId: string) => buildRunDetail(detailDeps, runId), failure,
     fresh: () => served(f).projection, rootDay };
@@ -100,7 +104,7 @@ describe("Emergency Contact filing presentation", () => {
     assert.equal(member.filing.current.runId, filing.envelope.runId);
     assert.ok(member.childRunIds.includes(filing.envelope.runId));
     assert.equal(view.detail(filing.envelope.runId).childRetry, undefined);
-    assert.equal(view.failure(filing.envelope.runId)?.retry, undefined);
+    assert.equal(view.failure(filing.envelope.runId).retry, undefined);
   });
 
   it("serves the queued retry after a reload and an authority ingest on its own day, then the filed settlement", async () => {
@@ -173,7 +177,7 @@ describe("Emergency Contact filing presentation", () => {
     assert.equal(member.filing?.saveLabel, "Save previewed");
     assert.equal(member.filing.state, "failed");
     assert.equal(view.detail(filing.envelope.runId).childRetry, undefined);
-    assert.equal(view.failure(filing.envelope.runId)?.retry, undefined);
+    assert.equal(view.failure(filing.envelope.runId).retry, undefined);
   });
 
   it("withholds post-finish Retry from an already-present contact while its saved sibling keeps it", async () => {
@@ -200,7 +204,7 @@ describe("Emergency Contact filing presentation", () => {
       [["Already present", "failed"], ["Saved", "failed"]]);
     for (const { member, filing } of filings) {
       assert.equal(view.detail(filing.envelope.runId).childRetry !== undefined, member.filing?.saveLabel === "Saved");
-      assert.equal(view.failure(filing.envelope.runId)?.retry, undefined);
+      assert.equal(view.failure(filing.envelope.runId).retry, undefined);
     }
   });
 });

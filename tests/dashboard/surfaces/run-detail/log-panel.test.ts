@@ -10,6 +10,7 @@ import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as descr
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
+import type { DashboardActionHandler } from '../../../../src/dashboard/surfaces/shared/actions/actions.js';
 import { QueueSurfaceWireSchema } from '../../../../src/models/dashboard/projection.js';
 import { createDashboardModelFixtures } from '../../../support/helpers/dashboard-model-fixtures.js';
 import { queueParentFixture } from '../../../support/helpers/dashboard/queue-parent-fixture.js';
@@ -119,7 +120,7 @@ afterEach_m0(_afterEachFixture1);
     const earlier = { runId: RunIdSchema.parse(RUN_2), partitionDay: LocalDateSchema.parse('2026-12-03'), attempt: PositiveIntSchema.parse(1), version: RowRevisionSchema.parse(4) };
     const history = { currentRunId: row.runId, stopAllowed: true, attempts: [earlier, current] };
     const host = document.createElement('div'); document.body.append(host);
-    const root = createRoot_m0(host); const onAction = vi.fn();
+    const root = createRoot_m0(host); const onAction = vi.fn<DashboardActionHandler>();
     const render = (selected: typeof row, filingAttempts?: typeof history, controlsReady = true) => act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null,
       createElement_m0(MemberRunControls, { selection: { row: selected, workflowLabel: 'OnBase' }, onAction, filingAttempts, controlsReady }))));
     const labels = () => [...host.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
@@ -127,7 +128,7 @@ afterEach_m0(_afterEachFixture1);
       await render(row, history);
       assert_m0.deepEqual(labels(), ['Stop OnBase filing']);
       await act_m0(async () => host.querySelector('button')?.click());
-      assert_m0.deepEqual(onAction.mock.calls.map(([action, target]) => [action.command, target]), [['cancel', { runId: row.runId, expectedVersion: row.rowRevision }]]);
+      assert_m0.deepEqual(onAction.mock.calls.map(([action, target]) => [action.kind === 'command' ? action.command : action.kind, target]), [['cancel', { runId: row.runId, expectedVersion: row.rowRevision }]]);
       await render(row, history, false);
       assert_m0.equal(host.querySelector('button')?.disabled, true);
       for (const stale of [{ ...history, stopAllowed: false }, { ...history, currentRunId: earlier.runId, attempts: [current, { ...earlier, attempt: PositiveIntSchema.parse(3) }] },
