@@ -6,6 +6,8 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 ![A file or a synced SharePoint link becomes a spreadsheet in the library. A workflow run captures the content it starts with, writes result cells back with a receipt and can produce a results workbook or a ZIP. The intake service maps a roster's columns, validates every row and puts one run per valid row on the run queue.](../images/spreadsheets.svg)
 
+![The Spreadsheets page in Settings lists two sample workbooks, Sample Work Study Roster and Sample Onboarding Tracker, each marked Imported, with a tag button, a pin and a menu.](../images/screen-spreadsheets.png)
+
 ## The library
 
 - An XLSX or CSV file, or a synced SharePoint workbook link, becomes one spreadsheet in the library.

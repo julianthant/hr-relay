@@ -6,6 +6,8 @@ The Assistant answers questions about runs, people, notifications and spreadshee
 work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
 through the same query owners the dashboard uses.
 
+![The Assistant panel open over the dashboard on the demo profile. A saved chat answers what needs attention in today's sample queue and points to the Work Study roster in Spreadsheets. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
+
 ## How a turn flows
 
 ![My message goes from the assistant panel through the local API to the assistant service. Its read tools call the existing read services. Its proposal tools write a plan into the reply; when I type yes, the command service claims one command per row and sends each to the start planner. The assistant service can also start a read-only session that I can stop.](../images/assistant-turn.svg)
