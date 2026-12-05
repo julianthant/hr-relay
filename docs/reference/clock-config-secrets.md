@@ -486,11 +486,12 @@ backend, lifetime lock, and frontend. The store must be a canonical absolute pat
 overlap an installed profile's application data. Installed profile ports are reserved.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
-It holds the lifetime lock, serves the signed-out profile state on loopback and answers a run start
-with the readiness refusal that asks the operator to sign in. It mounts no other route. It loads no
-credential, browser, worker, profile or store module, and
-`tests/architecture/app/preview-root-isolation.test.ts` enforces that. A store serves one preview
-at a time. Stop the preview before removing its temporary directory.
+It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
+route, so it cannot read a credential, start a browser or start a run. It constructs no credential
+store, browser or worker, and `tests/architecture/app/preview-root-isolation.test.ts` keeps those
+owners out of the modules it loads. A store serves one preview at a time: a running preview holds
+a `.preview-running` folder in its store, and a preview that was killed leaves that folder behind
+for the next launch to name. Stop the preview before removing its temporary directory.
 
 ### Environment and private test inputs
 

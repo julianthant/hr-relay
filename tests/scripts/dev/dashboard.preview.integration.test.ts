@@ -65,8 +65,8 @@ it("serves two previews on their own ports and stores without credentials, brows
     assert.notEqual(await startPreview(stores[0], ports.slice(6)).done, 0);
 
     const start = await post(first.origin, "/api/v1/start-plans");
-    assert.equal(start.status, 409);
-    assert.equal(z.object({ code: z.string() }).parse(await start.json()).code, "PREFLIGHT_BLOCKED");
+    assert.equal(start.status, 404);
+    assert.equal(z.object({ code: z.string() }).parse(await start.json()).code, "ROUTE_NOT_FOUND");
     assert.equal((await post(first.origin, "/api/v1/profile/resume")).status, 404);
     assert.equal((await post(second.origin, "/api/v1/profile/onboarding/duo/browser")).status, 404);
     assert.equal((await fetch(first.origin + "/api/v1/profile/account/duo-keys")).status, 404);
