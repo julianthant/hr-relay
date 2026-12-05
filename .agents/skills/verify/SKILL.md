@@ -54,6 +54,17 @@ Wait until the sign-in page shows the sign-in form, not a named refusal. If `GET
 2. When the password is required, tell the operator: "Sign in and approve Duo in the open window; say done." Take no snapshot, screenshot or `eval` until they do.
 3. After the dashboard is open: snapshot, confirm the signed-in dashboard, screenshot to `$EVID/00-signed-in.png`.
 
+On a `development` or `staging` copy, `copy-signin` signs in from `~/.config/relay/operator-signin.env` and shares its signed-in window with `playwright-cli` on 127.0.0.1 for as long as it runs. Nobody types credentials. From the copy checkout:
+
+```bash
+nohup npx tsx scripts/profiles/copy-signin.ts development > "$EVID/copy-signin.log" 2>&1 & echo $! > "$EVID/copy-signin.pid"
+until grep -q "^attach: playwright-cli attach relay-development$" "$EVID/copy-signin.log"; do sleep 2; done   # a non-zero exit prints a copy-signin-* code instead
+playwright-cli attach relay-development
+playwright-cli -s=relay-development snapshot
+```
+
+Drive the copy with `-s=relay-development`. When done, run `playwright-cli -s=relay-development detach` (never `close`) and `kill -TERM "$(cat "$EVID/copy-signin.pid")"`, which closes the window and stops the copy. Use `staging` in place of `development` for the staging copy.
+
 ## Drive a dry run
 
 Per the feature file: Run → workflow → input → Confirm (read the exact input, options and step plan; screenshot) → Start with `dryRun` checked → watch Queue and Logs by snapshot until the run is terminal or parked. A parked gate waits for the operator; never approve it for them. Locate elements by snapshot refs, never coordinates. Do not call backend HTTP endpoints.
