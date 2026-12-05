@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
@@ -17,7 +18,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 
 const raw = { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST", searchTimeoutMs: 30_000 };
 const separationInput: RunRecord["input"] = { raw, ingressSchemaHash: deriveSchemaHash(separationsDescriptor.canonicalInput, "input"),
-  parsed: { schemaHash: deriveSchemaHash(separationsDescriptor.canonicalInput, "output"), protectedBindings: [],
+  parsed: { schemaHash: deriveSchemaHash(separationsDescriptor.canonicalInput, "output"), protectedBindings: [{ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId: randomUUID() }],
     value: separationsDescriptor.canonicalInput.parse(raw) } };
 
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
