@@ -85,7 +85,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   }
   const repoRoot = input.repoRoot ?? process.cwd();
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
-  const bundle = frontend === "built-bundle" ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot, input.frontendBuildScript) : undefined;
+  const bundle = frontend === "built-bundle" ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot) : undefined;
   const profileRuntime = await (async () => {
     const facts = hostConfigFacts(env);
     let onboardingDuo = input.onboardingDuo;

@@ -6,7 +6,6 @@ import { afterEach, describe, it } from "vitest";
 import { applyNotificationReads } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { sampleInbox } from "../../../support/fixtures/dashboard/notifications-preview.js";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
-import { MOCK_SURFACES_FLAG } from "../../../../src/dashboard/app/mock-surfaces.js";
 import { useNotificationRailModel } from "../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import type { NotificationDestination, NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
@@ -19,7 +18,6 @@ afterEach(async () => {
   host?.remove();
   host = undefined;
   window.history.replaceState(null, "", "/");
-  Reflect.deleteProperty(window, MOCK_SURFACES_FLAG);
 });
 
 function Harness({ notifications, onOpenNotification }: {

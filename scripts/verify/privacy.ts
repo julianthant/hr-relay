@@ -177,6 +177,10 @@ export function scanTrackedFiles(cwd: string): PrivacyFinding[] {
     const separator = entry.indexOf("\t");
     const metadata = entry.slice(0, separator);
     const path = entry.slice(separator + 1);
+    if (/^tests\/data(?:\/|$)/iu.test(path)) {
+      findings.push({ path: "tests/data/", rule: "private-test-data-path" });
+      continue;
+    }
     const [, object, stage] = metadata.split(" ");
     if (stage !== "0") throw new Error("Privacy scan requires a resolved Git index");
     const content = execFileSync("git", ["cat-file", "blob", object], { cwd, maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
