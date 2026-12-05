@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 998 266" width="998" height="266" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How a run moves from Start to result</title>
+<desc id="d">I press Start in the dashboard. Relay checks the request and queues the run. A worker claims it, signs in to the university systems and works each step, saving evidence as it goes. A step that writes saves its intent, submits once and looks for proof. Proof ends the run with a result. A review or an unclear write makes the run wait for me, and my answer puts it back in the queue.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="997" height="265" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M186 60 L226 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M384 60 L424 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M582 60 L622 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M780 60 L820 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M929 92 L929 156" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M820 188 L780 188" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<path d="M869 92 L869 116 Q869 124 861 124 L541 124 Q533 124 533 132 L533 156" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M899 220 L899 238 Q899 246 891 246 L511 246 Q503 246 503 238 L503 220" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<path d="M473 156 L473 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="800" y="181" font-size="11.5" fill="#16764a" text-anchor="middle">proof</text>
+<text x="701" y="117" font-size="11.5" fill="#555555" text-anchor="middle">needs a review</text>
+<text x="701" y="239" font-size="11.5" fill="#ab3232" text-anchor="middle">result unclear</text>
+<text x="480" y="128" font-size="11.5" fill="#555555" text-anchor="start">I answer</text>
+<rect x="28" y="28" width="158" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="107" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Press Start</text>
+<text x="107" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the Run dialog,</text>
+<text x="107" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">in the dashboard</text>
+<rect x="226" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="305" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Check and queue</text>
+<text x="305" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">validated, recorded,</text>
+<text x="305" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">queued in SQLite</text>
+<rect x="424" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="503" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">A worker claims it</text>
+<text x="503" y="74" font-size="11.5" fill="#666666" text-anchor="middle">a separate process</text>
+<rect x="622" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="701" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Sign in</text>
+<text x="701" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">SSO and Duo, in a</text>
+<text x="701" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">browser Relay owns</text>
+<rect x="820" y="28" width="158" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="899" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Work each step</text>
+<text x="899" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">read and fill pages,</text>
+<text x="899" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">save evidence</text>
+<rect x="820" y="156" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="899" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Write once</text>
+<text x="899" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">save the intent,</text>
+<text x="899" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">submit, find proof</text>
+<rect x="622" y="156" width="158" height="64" rx="8" fill="#edf7f1" stroke="#16764a" stroke-width="1.2"/>
+<text x="701" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Result</text>
+<text x="701" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">receipt, logs,</text>
+<text x="701" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">screenshots</text>
+<rect x="424" y="156" width="158" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="503" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Waits for me</text>
+<text x="503" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">a review, or an</text>
+<text x="503" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">unclear write</text>
+</svg>

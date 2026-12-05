@@ -17,7 +17,7 @@ same rules, and `npm run docs:check` enforces the ones a tool can check.
 
 | Folder | Holds | Voice |
 | --- | --- | --- |
-| `README.md` (root) | The pitch, two diagrams and links. Keep it near 130 lines. | First person |
+| `README.md` (root) | The pitch, two diagrams and links. Keep it near 150 lines. | First person |
 | `docs/product/` | What Relay does and how a feature works. | First person |
 | `docs/architecture.md` | Why it is designed this way. | Third person |
 | `docs/engineering/` | How code is written, checked and merged. | First person |

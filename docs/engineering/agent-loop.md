@@ -6,14 +6,14 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![The operator writes a ticket. A coder agent implements it in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. A reviewer agent on a different model judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. A scheduled full run covers development, the operator previews staging, and a release tags main.](../images/agent-loop.svg)
+![The operator writes a ticket. The sweep, a script, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](../images/agent-loop.svg)
 
 ## The roles
 
 | Role | What it does |
 | --- | --- |
 | Operator (me) | Decides what gets built, approves designs and live dry runs, and starts every production release. |
-| Orchestrator | Works the questions, stuck tickets and rulings that need judgment, and brings me the decisions that are mine. It writes no code. |
+| Orchestrator | An agent that works the questions, stuck tickets and rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It writes no code. |
 | Sweep | A script that runs every few minutes. It reads the project board, starts a coder on each ready ticket, starts a reviewer when a coder asks for one, relays the verdict and cleans up after a merge. |
 | Coder | Owns one ticket in one worktree, stays inside the paths the ticket names and pushes only its own `task/**` branch. |
 | Reviewer | Always a different model from the coder. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
@@ -46,14 +46,12 @@ changes with the work; the pairing rule does not.
 
 ## After the merge
 
-- **Full run.** On a schedule, a decision job checks whether the head of `development` still needs
-  a full run. One starts when no other run is queued or in progress, or when no full run started
-  in the last six hours. It covers every unit, architecture and integration shard, perf, smoke,
-  native macOS proofs, CodeQL and `npm audit`.
-- **Fix forward.** A red full run blocks no ticket. Each failure gets its own ticket, linked to the
-  run.
-- **Staging.** A pull request from `development` into `staging` passes only with a green full run
-  of the same content. I preview staging myself.
+- **Full run.** When `development` is pushed to staging, a full run covers every unit,
+  architecture and integration shard, perf, smoke, native macOS proofs, CodeQL and `npm audit`.
+  The pull request into `staging` passes only with a green full run of the same content.
+- **Fix tickets.** If the full run is red, the orchestrator files a ticket for each failure, linked
+  to the run. Each fix goes through the same loop.
+- **Staging.** I preview staging myself.
 - **Release.** On my go, the [release command](../../scripts/release/README.md) merges, tags `main`
   and restarts production.
 

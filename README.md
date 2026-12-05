@@ -6,14 +6,16 @@ several university systems.
 
 I'm a student worker in Human Resources at UC San Diego. Much of our work is reading information in
 one system and typing it into another: UCPath, Kuali, our onboarding CRM, Kronos, OnBase, I-9
-Complete. I built Relay to take that work off my team's plate, and to learn how to build this kind
-of software properly. It is the rebuild of my first version,
+Complete. I started Relay for our department, to take that work off my team's plate and to learn
+how to build this kind of software properly. It is the rebuild of my first version,
 [`hr-automation`](https://github.com/julianthant/hr-automation).
 
 > Relay is a personal project. It is not affiliated with or endorsed by UC San Diego, and this
 > repository contains no real employee data.
 
-![The Relay dashboard with fictional data](docs/images/relay-dashboard.png)
+![The Relay dashboard showing a Person Lookup queue and one finished run. Every name and ID is made up.](docs/images/relay-dashboard.png)
+
+*Demo data: every name and ID in the screenshot is made up.*
 
 ## What it does
 
@@ -35,18 +37,19 @@ has the details.
 
 ## How it works
 
-Relay is one TypeScript codebase that runs on one machine. There is no server and no outside API.
+Relay is one TypeScript codebase that runs on one machine. There is no Relay server.
 
-![The dashboard calls the backend through typed HTTP and a live stream. Inside the backend, transports hand commands to runs, runs queue work for the runtime, and the runtime drives one driver per website, which reach the university systems. Runs and the runtime write to storage. Models, rules, workflow-kit and workflows are shared, browser-safe code that both sides import.](docs/images/codebase.svg)
+![I press Start in the dashboard. Relay checks the request and queues the run. A worker claims it, signs in to the university systems and works each step, saving evidence as it goes. A step that writes saves its intent, submits once and looks for proof. Proof ends the run with a result. A review or an unclear write makes the run wait for me, and my answer puts it back in the queue.](docs/images/run-flow.svg)
 
-- **Dashboard.** A React app, in a browser tab or the Electron desktop app. It talks to the backend
-  only through a typed client and one live event stream.
-- **Backend.** A local Hono server bound to loopback. Commands are validated, journaled and queued
-  in SQLite in one transaction.
-- **Runtime.** Workers are separate processes. Each claims a queued run, drives Playwright browser
-  sessions through one driver per website, and checkpoints every step with evidence.
-- **Shared code.** Schemas and pure decisions are browser-safe and imported by both sides. Anything
-  with an effect lives in the backend. Architecture tests enforce the boundary.
+- **Start.** I fill in the Run dialog. The local backend checks the request and queues the run in
+  SQLite, in one transaction.
+- **Work.** A worker, a separate process, claims the run. It signs in through SSO and Duo in a
+  browser Relay owns and works each step through one driver per website. Every step saves its
+  evidence and shows up live in the dashboard.
+- **Write.** A step that changes a record saves its intent first, submits once and looks for proof
+  of the result.
+- **Wait.** Anything uncertain stops and waits for me: an identity to confirm, scanned text to
+  check, or a write whose result is unclear. My answer puts the run back in the queue.
 
 Each person who signs in on a machine gets their own database, and credentials never leave the
 machine or appear in logs. [How a run works](docs/product/how-a-run-works.md) follows one run from
@@ -66,13 +69,24 @@ These workflows change real employment records, so being correct matters more th
 
 The [write safety reference](docs/reference/write-safety.md) has the full contract.
 
+## Why it is safe to be open source
+
+- **It runs locally.** Records, evidence and credentials stay on the machine Relay runs on. The one
+  outside service is the user's own ChatGPT account, which reads scanned forms and answers the
+  Assistant.
+- **It is useless without a valid staff UCPath account.** Relay signs in as the person using it,
+  through the university's own single sign-on and Duo, and can only do what that account already
+  can.
+- **Nothing here is private.** Everything used to build Relay is publicly available, and the
+  repository holds no employee data and no credentials. A privacy scan checks every change.
+
 ## How it gets built
 
 I build Relay with a team of coding agents. I decide what gets built and I sign off on anything
 that touches a real record. The agents write, review and merge the code: more than 1,100 pull
 requests between late October and early December 2026.
 
-![The operator writes a ticket. A coder agent implements it in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. A reviewer agent on a different model judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. A scheduled full run covers development, the operator previews staging, and a release tags main.](docs/images/agent-loop.svg)
+![The operator writes a ticket. The sweep, a script, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](docs/images/agent-loop.svg)
 
 - **One ticket, one coder, one worktree.** A ticket names the paths its coder owns, so many tickets
   run in parallel.
@@ -81,6 +95,10 @@ requests between late October and early December 2026.
 - **A reviewer on a different model.** It judges one exact commit and answers PUSH or FIX. A new
   commit needs a new verdict.
 - **Nobody merges by hand.** A pull request merges itself when its required checks pass.
+- **A sweep keeps it moving.** A script picks up each ready ticket, starts its coder and starts a
+  reviewer when the coder asks for one. An orchestrator agent handles the rulings.
+- **A full run before staging.** Every suite runs when `development` is pushed to staging. If it
+  is red, the orchestrator files a fix ticket for each failure.
 - **The rules are tests.** About 100 architecture guards cap file size, function shape, duplication
   and dead code, and keep the layers apart.
 

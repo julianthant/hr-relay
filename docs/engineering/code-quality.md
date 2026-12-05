@@ -17,7 +17,7 @@ registered architecture guards.
 | Architecture guards | The structure rules below. |
 | Docs | Markdown lint and a link check over `README.md` and `docs/`. |
 | Review | A reviewer on a different model judges the exact commit. See [the agent loop](agent-loop.md). |
-| Full run | Every suite on `development`, plus perf, smoke, native macOS proofs, CodeQL and `npm audit`. |
+| Full run | Every suite when `development` is pushed to staging, plus perf, smoke, native macOS proofs, CodeQL and `npm audit`. |
 
 ## Ceilings that only go down
 

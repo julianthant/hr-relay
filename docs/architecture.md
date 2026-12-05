@@ -8,8 +8,6 @@ Implementation, integration, verification, and operator acceptance are separate.
 
 The React dashboard uses a typed client to call a local Hono app over HTTP and receive server-sent events. The HTTP server restricts its bind address to loopback. SQLite repositories hold runs, commands, settings, and write records. Workers use Playwright browser sessions to interact with external systems. [Client](../src/dashboard/client/index.ts), [SSE subscription](../src/backend/transports/http/subscriptions/dashboard-stream.ts), [Hono routes](../src/backend/transports/http/routes/api.ts), [HTTP server](../src/backend/transports/http/http-server.ts), [SQLite authority](../src/backend/storage/sqlite/authority-database.ts), [worker resources](../src/backend/app/composition/worker/run-resources.ts).
 
-![The dashboard calls the backend through typed HTTP and a live stream. Inside the backend, transports hand commands to runs, runs queue work for the runtime, and the runtime drives one driver per website. Runs and the runtime write to storage. Models, rules, workflow-kit and workflows are shared, browser-safe code.](images/codebase.svg)
-
 One operator and one machine make local persistence and process coordination a better fit than a hosted service. That choice still needs request admission: browser mutations pass Host and Origin guards before their bodies or effects are processed. Browser-safe schemas live in `src/models/`, pure decisions in `src/rules/`, and effectful work in `src/backend/`. [Constraints](../src/backend/AGENTS.md#product-boundaries), [mutation ingress](../src/backend/transports/http/routes/operator-mutation-ingress.ts), [source boundaries](reference/codebase-structure.md#workflow-ownership-and-imports).
 
 ## Events and change detection

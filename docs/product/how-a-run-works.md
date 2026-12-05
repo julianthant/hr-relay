@@ -2,6 +2,8 @@
 
 What happens between pressing Start and seeing the result, and which file owns each step.
 
+![I press Start in the dashboard. Relay checks the request and queues the run. A worker claims it, signs in to the university systems and works each step, saving evidence as it goes. A step that writes saves its intent, submits once and looks for proof. Proof ends the run with a result. A review or an unclear write makes the run wait for me, and my answer puts it back in the queue.](../images/run-flow.svg)
+
 ## From Start to result
 
 1. I fill in the Run dialog and press Start. The dashboard sends a start command through its typed
