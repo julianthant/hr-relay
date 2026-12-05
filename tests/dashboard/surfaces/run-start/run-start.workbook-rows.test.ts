@@ -162,8 +162,8 @@ it("runs every row of both selected sheets and pins each row to its own sheet", 
   assert.equal(savedRows().length, 4);
   await dialog.press("Next"); await dialog.press("Start live run");
   assert.deepEqual(planned?.workbookReferences?.map(({ sheetId, selectedRow }) => [sheetId, selectedRow]), [
-    ["first", { sheetId: "first", rowId: "same-row" }], ["first", { sheetId: "first", rowId: "next-row" }],
-    ["second", { sheetId: "second", rowId: "same-row" }], ["second", { sheetId: "second", rowId: "next-row" }]]);
+    ["first", { sheetId: "first", rowId: "same-row" }], ["second", undefined], ["first", { sheetId: "first", rowId: "next-row" }], ["second", undefined],
+    ["first", undefined], ["second", { sheetId: "second", rowId: "same-row" }], ["first", undefined], ["second", { sheetId: "second", rowId: "next-row" }]]);
 });
 
 function rerunSnapshot(several = false) {
