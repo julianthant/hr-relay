@@ -440,7 +440,7 @@
     "src/backend/accounts/chatgpt-account-service.ts#createChatGptAccountService.responseStream.<anonymous>": 214,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup": 498,
     "src/backend/app/composition/dashboard/profile-session-routes.ts#composeDashboardApplication": 603,
-    "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime": 513,
+    "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime": 512,
     "src/backend/assistant/chains.ts#createAssistantChains": 371,
     "src/backend/assistant/chains.ts#createAssistantChains.advance": 235,
     "src/backend/assistant/service.ts#createAssistantM1Service": 560,
