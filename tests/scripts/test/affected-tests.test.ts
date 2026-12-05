@@ -1,14 +1,47 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
+const nothingOmitted = { pastCap: [], excluded: [] };
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("affected integration job summary", () => {
+  it.each([
+    {
+      draft: false, pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
+      excluded: ["tests/native.integration.test.ts"],
+      summary: [
+        "## Affected tests not run", "", "### Past the cap", "",
+        "    tests/cap-a.integration.test.ts", "    tests/cap-b.integration.test.ts", "",
+        "### Excluded (native or serial)", "", "    tests/native.integration.test.ts", "",
+      ].join("\n"),
+    },
+    { draft: false, ...nothingOmitted, summary: "## Every affected test ran\n" },
+    { draft: true, ...nothingOmitted, summary: null },
+  ])("writes the summary for draft=$draft and omitted cap files $pastCap", ({ draft, pastCap, excluded, summary }) => {
+    const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
+    const script = workflow.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
+    if (!script) throw new Error("Missing affected integration plan adapter");
+    const root = mkdtempSync(join(tmpdir(), "affected-summary-"));
+    roots.push(root);
+    const output = join(root, "output");
+    const jobSummary = join(root, "summary");
+    const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
+    execFileSync(process.execPath, ["-e", script], {
+      input: JSON.stringify({ ...scheduled, pastCap, excluded }),
+      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
+    });
+
+    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
+    expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
+  });
 });
 
 function fixture(durations: Record<string, number> = {}) {
@@ -53,6 +86,7 @@ describe("affected integration tests", () => {
       core: false,
       shardCount: 1,
       shards: [["tests/z-direct.integration.test.ts", "tests/a-transitive.integration.test.ts"]],
+      ...nothingOmitted,
     });
   });
 
@@ -74,11 +108,30 @@ describe("affected integration tests", () => {
       core: true,
       shardCount: 10,
       shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no"].map(group => [...group].map(name)),
+      pastCap: ["p", "q", "r"].map(name),
+      excluded: [],
     });
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
       core: false,
       shardCount: 10,
       shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name)),
+      ...nothingOmitted,
+    });
+  });
+
+  it("reports reached native and serial integration tests even when no shard is scheduled", () => {
+    const native = "tests/backend/app/composition/storage-compose.integration.test.ts";
+    const serial = "tests/backend/storage/browser-roots.native.integration.test.ts";
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    for (const file of [native, serial]) write(file, `import "${relative(dirname(file), "src/source.js")}";`);
+    write("tests/electron/main.integration.test.ts", "");
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false, shardCount: 0, shards: [], pastCap: [], excluded: [native, serial],
     });
   });
 
@@ -96,8 +149,12 @@ describe("affected integration tests", () => {
     write("src/other.ts", "export const value = 2;");
     const other = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({ core: true, shardCount: 2, shards: [[explorer]] });
-    expect(createAffectedTestsPlanner(root)(workflow, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+    expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({
+      core: true, shardCount: 2, shards: [[explorer]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
+    });
+    expect(createAffectedTestsPlanner(root)(workflow, other, 1)).toEqual({
+      core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]], ...nothingOmitted,
+    });
   });
 
   it("ranks the committed workflow facts test first for a workflow source change and selects it when the facts file changes", () => {
@@ -114,8 +171,12 @@ describe("affected integration tests", () => {
     write("src/backend/assistant/plugins/workflows/facts.json", "2");
     const regenerated = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({ core: true, shardCount: 2, shards: [[facts]] });
-    expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({ core: false, shardCount: 1, shards: [[facts]] });
+    expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({
+      core: true, shardCount: 2, shards: [[facts]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
+    });
+    expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({
+      core: false, shardCount: 1, shards: [[facts]], ...nothingOmitted,
+    });
   });
 
   it("ranks the predecessor-schema tests first when the actor-source or run-search schema changes", () => {
@@ -131,8 +192,12 @@ describe("affected integration tests", () => {
     write("src/other.ts", "export const value = 2;");
     const other = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, schema, 1)).toEqual({ core: true, shardCount: 2, shards: [[predecessor]] });
-    expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+    expect(createAffectedTestsPlanner(root)(base, schema, 1)).toEqual({
+      core: true, shardCount: 2, shards: [[predecessor]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
+    });
+    expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({
+      core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]], ...nothingOmitted,
+    });
   });
 
   it("gives a test over the 300s target its own shard in task and full selection", () => {
@@ -150,7 +215,9 @@ describe("affected integration tests", () => {
 
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
     expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual(expected);
-    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 3, shards: expected });
+    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
+      core: false, shardCount: 3, shards: expected, ...nothingOmitted,
+    });
   });
 
   it.each(["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json",
@@ -160,6 +227,7 @@ describe("affected integration tests", () => {
     write("tests/perf/bench.integration.test.ts", "");
     write("tests/backend/app/composition/storage-compose.integration.test.ts", "");
     write("tests/backend/storage/browser-roots.native.integration.test.ts", "");
+    write("tests/scripts/profiles/seed-copy.integration.test.ts", "");
     write("tests/support/private-temp-setup.ts", 'import "./setup-helper.js";');
     write("tests/support/setup-helper.ts", "export const setup = 1;");
     const base = commit();
@@ -170,6 +238,12 @@ describe("affected integration tests", () => {
       core: true,
       shardCount: 1,
       shards: [["tests/portable.integration.test.ts"]],
+      pastCap: [],
+      excluded: [
+        "tests/backend/app/composition/storage-compose.integration.test.ts",
+        "tests/backend/storage/browser-roots.native.integration.test.ts",
+        "tests/scripts/profiles/seed-copy.integration.test.ts",
+      ],
     });
   });
 
@@ -186,6 +260,7 @@ describe("affected integration tests", () => {
       core: false,
       shardCount: 1,
       shards: [["tests/surviving.integration.test.ts"]],
+      ...nothingOmitted,
     });
   });
 
@@ -205,8 +280,12 @@ describe("affected integration tests", () => {
     write("src/other.ts", "export const value = 2;");
     const other = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, facts, 1)).toEqual({ core: true, shardCount: 2, shards: [[projection]] });
-    expect(createAffectedTestsPlanner(root)(facts, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+    expect(createAffectedTestsPlanner(root)(base, facts, 1)).toEqual({
+      core: true, shardCount: 2, shards: [[projection]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
+    });
+    expect(createAffectedTestsPlanner(root)(facts, other, 1)).toEqual({
+      core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]], ...nothingOmitted,
+    });
   });
 
   it("selects a changed integration test with no imports", () => {
@@ -216,7 +295,7 @@ describe("affected integration tests", () => {
     write("tests/changed.integration.test.ts", "export const fixture = 1;");
     const head = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, base)).toEqual({ core: false, shardCount: 0, shards: [] });
+    expect(createAffectedTestsPlanner(root)(base, base)).toEqual({ core: false, shardCount: 0, shards: [], ...nothingOmitted });
     expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual([["tests/changed.integration.test.ts"]]);
   });
 });
