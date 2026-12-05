@@ -190,7 +190,7 @@ type WorkbookLibraryRepositoryDeps = Readonly<{
   mutate<T>(work: () => Readonly<{ result: T; changes: number }>): T;
   read<T>(work: () => T): T;
   changeKey?(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> | undefined;
-  /** Stored JSON characters each decode cache keeps across change keys; 32 MiB by default. */
+  /** Stored JSON characters retained in the decode cache; 32 Mi characters by default. */
   decodedCacheCharacters?: number;
 }>;
 
@@ -202,32 +202,28 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
   const { database } = deps;
   const readSaved: SavedWorkbookReader = json => decodeSavedWorkbook(withWorkbook(database, json));
   const decodedCacheCharacters = deps.decodedCacheCharacters ?? workbookCacheCharacters;
-  const decodedRecords = storedSizeCache<{ row: ReturnType<typeof parseWorkbookRow>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
+  const decodedRecords = storedSizeCache<{ row: ReturnType<typeof parseWorkbookRow>; record: SavedWorkbook; characters: number; changeKey: string }>(decodedCacheCharacters);
   let cache: {
     key: string;
-    records: Map<string, SavedWorkbook>;
-    list?: readonly SavedWorkbook[];
     catalog?: readonly z.infer<typeof WorkbookLibraryEntrySchema>[];
   } | undefined;
   const readCache = () => {
     const change = deps.changeKey?.();
     if (change === undefined) return undefined;
     const key = `${change.authorityGeneration}:${change.dataVersion}:${change.totalChanges}`;
-    if (cache?.key !== key) cache = { key, records: new Map() };
+    if (cache?.key !== key) cache = { key };
     return cache;
   };
   const cachedFromRow = (value: unknown) => stored(() => {
     const entry = readCache(), row = parseWorkbookRow(value);
-    const cached = entry?.records.get(row.id);
-    if (cached !== undefined) return cached;
+    if (entry === undefined) return fromRow(readSaved, row);
     const previous = decodedRecords.get(row.id);
-    if (entry !== undefined && previous !== undefined && row.id === previous.row.id && row.version === previous.row.version
+    if (previous !== undefined && row.version === previous.row.version
       && row.created_at === previous.row.created_at && row.saved_at === previous.row.saved_at && row.payload_json === previous.row.payload_json) {
-      entry.records.set(row.id, previous.record);
+      previous.changeKey = entry.key;
       return previous.record;
     }
     const record = fromRow(readSaved, row);
-    if (entry === undefined) return record;
     // Frozen Dates still have setters; each cell read gets its own Date.
     const frozen = deepFreeze({ ...record, workbook: { ...record.workbook,
       sheets: record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
@@ -239,8 +235,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
         }),
       })) })),
     } });
-    entry.records.set(row.id, frozen);
-    decodedRecords.set(row.id, { row, record: frozen, characters: storedCharacters(database, row.payload_json) });
+    decodedRecords.set(row.id, { row, record: frozen, characters: storedCharacters(database, row.payload_json), changeKey: entry.key });
     return frozen;
   });
   const lastUsed = (workflowId: string) => stored(() => {
@@ -249,8 +244,9 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
     return row === undefined ? undefined : selectionFromRow(row);
   });
   const current = (id: string) => {
-    const cached = readCache()?.records.get(id);
-    if (cached !== undefined) return cached;
+    const changeKey = readCache()?.key;
+    const cached = changeKey === undefined ? undefined : decodedRecords.get(id);
+    if (cached !== undefined && cached.changeKey === changeKey) return cached.record;
     const row = database.prepare('SELECT * FROM workbook_library WHERE id=?').get(id);
     return row === undefined ? undefined : cachedFromRow(row);
   };
@@ -262,12 +258,9 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
   const metadata = (id: string) => stored(() => WorkbookMetadataSchema.parse(JSON.parse(z.object({ metadata_json: z.string() }).parse(database.prepare('SELECT metadata_json FROM workbook_library WHERE id=?').get(id)).metadata_json)));
   const libraryState = (id: string) => stored(() => readLibraryState(database, id, WorkbookLibraryStateSchema));
   const listCurrent = () => {
-    const cached = readCache();
-    if (cached?.list !== undefined) return cached.list;
+    const cacheable = readCache() !== undefined;
     const records = database.prepare('SELECT * FROM workbook_library ORDER BY saved_at DESC,id').all().map(cachedFromRow).filter(record => !libraryState(record.libraryId).removed);
-    if (cached === undefined) return records;
-    cached.list = Object.freeze(records);
-    return cached.list;
+    return cacheable ? Object.freeze(records) : records;
   };
   const lastSync = (id: string): WorkbookLibrarySyncRecord | undefined => stored(() => {
     const row = z.strictObject({ sync_json: z.string().nullable() }).parse(database.prepare('SELECT sync_json FROM workbook_library_state WHERE id=?').get(id));
