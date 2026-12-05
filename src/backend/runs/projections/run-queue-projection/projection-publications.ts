@@ -61,7 +61,7 @@ function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRe
 }
 
 function hasFiling(surface: QueueSurfaceWire): boolean {
-  return surface.parent?.filing === true || (surface.surfaceKind === "operation"
+  return surface.parent?.filing !== undefined || (surface.surfaceKind === "operation"
     && surface.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined) === true);
 }
 

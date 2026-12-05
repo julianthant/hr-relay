@@ -13,7 +13,7 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
 }) {
   const { row } = selection;
   if (row.parent === null) return null;
-  const filing = row.parent.filing === true;
+  const filing = row.parent.filing !== undefined;
   if (!filing && row.status !== "running") return null;
   const title = queueRowTitle(row);
   const target = { runId: row.runId, expectedVersion: row.rowRevision };

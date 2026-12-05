@@ -130,8 +130,9 @@ function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["paren
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
+  const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
   return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
-    ...(run.envelope.parent?.edgeId === "onbase-filing" ? { filing: true as const } : {}) };
+    ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 
 function memberPreview(read: QueueRowRead, members: readonly RunRecord[]): { state: "present"; value: string } | { state: "absent"; reason: string } {
