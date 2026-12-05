@@ -58,7 +58,7 @@ On a `development` or `staging` copy, `copy-signin` signs in from `~/.config/rel
 
 ```bash
 nohup npx tsx scripts/profiles/copy-signin.ts development > "$EVID/copy-signin.log" 2>&1 & echo $! > "$EVID/copy-signin.pid"
-until grep -q "^attach: playwright-cli attach relay-development$" "$EVID/copy-signin.log"; do sleep 2; done   # a non-zero exit prints a copy-signin-* code instead
+until grep -q "^attach: playwright-cli attach relay-development$" "$EVID/copy-signin.log"; do kill -0 "$(cat "$EVID/copy-signin.pid")" || break; sleep 2; done   # stopped early: the log ends with a copy-signin-* code
 playwright-cli attach relay-development
 playwright-cli -s=relay-development snapshot
 ```
