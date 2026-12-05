@@ -295,7 +295,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
               childRunId: child.envelope.runId, childItemId: child.envelope.itemId, canonicalInputFingerprint: planned.canonicalInputFingerprint, reuse: retained };
           }
           const activeChildren = repositories.runs.listByItem({ workflow: target.id, itemId: planned.childItemId }).filter(run => run.lifecycle.state !== "terminal");
-          if (activeChildren.length > 0 && target.enqueue !== "allow-parallel") throw new DelegationTargetActiveError(`delegation-target-item-active: open ${target.id} run ${activeChildren.map(run => run.envelope.runId).join(", ")} blocks this item`);
+          if (activeChildren.length > 0 && target.enqueue !== "allow-parallel") throw new DelegationTargetActiveError(`delegation-target-item-active: open ${target.id} run ${activeChildren[0]?.envelope.runId ?? "unknown"} blocks this item`);
           const child = lifecycle.create({ commandId: lifecycleCommandId("delegation-child-create", { invocationCommandId, index }),
             code: target.code, workflow: target.id, matchKey, descriptorVersion: target.version, contractFingerprint: target.contractFingerprint,
             configSnapshotId: parent.envelope.configSnapshotId, configFingerprint: parent.envelope.configFingerprint, resolvedInstance,
