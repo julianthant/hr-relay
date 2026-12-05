@@ -33,6 +33,8 @@ and a Duo signer in Relay's backend.
 4. The backend saves the new credential in its encrypted credential store. Enrollment finishes
    only after the backend confirms the save.
 
+![The Duo setup page after enrollment. The Security key method shows Added, with a button to go back to Relay.](../images/screen-duo-setup.png)
+
 **Every sign-in after that needs no phone.**
 
 1. A worker opens a system and submits my credentials, only to the proved SSO form.
