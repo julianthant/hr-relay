@@ -52,7 +52,7 @@ export function useRunStartSpreadsheets(
 
 export function useRunStartWorkbookRows(
   { library, workbookReference, worksheetSources }: ReturnType<typeof useRunStartSpreadsheets>,
-  { referenceSelections, selectedWorkbookRows }: launchDraft.LaunchDraft,
+  { referenceSelections }: launchDraft.LaunchDraft,
   client: DashboardClient, commandBinding: DashboardCommandBinding | undefined,
   open: boolean, isRerun: boolean, actorId: string, workflowId: string,
   workflow: RunStartWorkflow | undefined, inputRun: RunStartWorkflow["inputRun"],
@@ -66,11 +66,9 @@ export function useRunStartWorkbookRows(
   const rowIdentity = canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
   const workbookRows = useWorkbookRows(client, rowIdentity, commandBinding?.authority.epoch ?? client, open && rowCapability !== undefined,
     rowReadReady, rowReference?.libraryId ?? "", rowLibrary?.version, workbookReference?.keyFieldId, rowReference?.sheetIds);
-  const rowSource = canonicalJsonStringify([rowReference?.libraryId ?? null, rowLibrary?.version ?? null]);
-  const rowSelectionFresh = selectedWorkbookRows === undefined || selectedWorkbookRows.source === rowSource
-    && selectedWorkbookRows.choices.every(row => rowReference?.sheetIds.includes(row.sheetId));
-  const rowChoices = rowSelectionFresh ? workbookRows.choices : selectedWorkbookRows?.choices ?? [];
-  return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowSource, rowSelectionFresh, rowChoices };
+  /** Picking the worksheet runs every row whose lookup key is available; the rest are listed as skipped. */
+  const rowsToRun = workbookRows.choices.filter(choice => choice.key.state === "available");
+  return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowsToRun };
 }
 
 export function runStartSpreadsheetReadiness(
