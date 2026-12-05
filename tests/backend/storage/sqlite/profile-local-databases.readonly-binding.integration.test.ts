@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import childProcesses, { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -18,6 +19,21 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 
 
 const actualSpawn = childProcesses.spawnSync;
+
+it.each(["absent", "empty"] as const)("keeps a closed store unchanged during a guarded live binding read with an %s WAL", async wal => {
+  const f = await createBoundProfileFixture();
+  const walPath = `${f.path}-wal`, shmPath = `${f.path}-shm`;
+  try {
+    assert.equal(existsSync(walPath), false);
+    assert.equal(existsSync(shmPath), false);
+    if (wal === "empty") writeFileSync(walPath, "", { flag: "wx", mode: 0o600 });
+    readonlySnapshots.withReadonlyAuthoritySnapshot(f.path, () => {
+      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+    });
+    assert.equal(existsSync(walPath), wal === "empty");
+    assert.equal(existsSync(shmPath), false);
+  } finally { await f.close(); }
+});
 
 it("preserves the exact stopped-backup source witness after pending profile initialization", async () => {
   const f = await createBoundProfileFixture({ pending: "storage" }), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
@@ -151,6 +167,37 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
     `, f.path], { encoding: "utf8" });
     assert.equal(peer.status, 0, peer.stderr); assert.equal(peer.stdout, "busy");
   } finally { db.exec("ROLLBACK"); db.close(); await f.close(); }
+});
+
+it("reads a live peer's committed schema change before it reaches the main database", async () => {
+  const f = await createBoundProfileFixture();
+  const main = readFileSync(f.path);
+  const writer = spawn(process.execPath, ["--input-type=commonjs", "-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const [path, version] = process.argv.slice(1);
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA wal_autocheckpoint=0; PRAGMA user_version=" + version);
+    process.stdin.on("end", () => db.close()).resume();
+    process.stdout.write("committed");
+  `, f.path, String(CURRENT_AUTHORITY_SCHEMA_VERSION + 1)], { stdio: ["pipe", "pipe", "pipe"] });
+  const exited = once(writer, "close");
+  let stderr = "";
+  writer.stderr.on("data", chunk => { stderr += String(chunk); });
+  try {
+    const status = await Promise.race([
+      once(writer.stdout, "data", { signal: AbortSignal.timeout(10_000) }).then(([chunk]) => String(chunk)),
+      exited.then(([code]) => `peer exited ${String(code)}: ${stderr}`),
+    ]);
+    assert.equal(status, "committed");
+    assert.equal(writer.exitCode, null);
+    assert.ok(lstatSync(`${f.path}-wal`).size > 0);
+    assert.ok(readFileSync(f.path).equals(main));
+    assert.throws(() => assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding), /profile-database-schema-mismatch/u);
+  } finally {
+    writer.stdin.end();
+    try { assert.deepEqual(await exited, [0, null], stderr); }
+    finally { await f.close(); }
+  }
 });
 
 it("refuses foreign binding and a noncurrent schema at the live boundary", async () => {
