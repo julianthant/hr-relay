@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { ConfigSnapshotRecordSchema, ConfigSnapshotWriteSchema } from "../../../../models/config/snapshot.js";
 import { DeletedRunRecordSchema } from "../../../../models/run/deleted-run.js";
 import { RunRecordSchema, runClaim } from "../../../../models/run/record.js";
@@ -16,7 +15,7 @@ import { CURRENT_READERS, assertTerminalEvidenceOwner, authenticatedPublicationD
 import { deletedRunFromRow } from "../deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
-import { readRunSettlementRow, runSettlementContext } from "../run-settlement-row.js";
+import { readInitialSettlementVersion, readRunSettlementRow, runSettlementContext } from "../run-settlement-row.js";
 import { appendRunStateFact, createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "../run-state-facts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
 import { countActivityConfirmations, selectTransactions } from "../transaction-selection.js";
@@ -196,8 +195,8 @@ function getSettlement(connection: OutcomeConnection, runId: string, appliedVers
 function createRunResultRepository(connection: OutcomeConnection): AuthorityRepositories["runResults"] {
   return Object.freeze({
     getInitialSettlement: (runId: string) => {
-      const row = connection.native().prepare("SELECT settlement_version FROM run_results WHERE run_id=? ORDER BY settlement_version LIMIT 1").get(RunIdSchema.parse(runId));
-      return row === undefined ? undefined : getSettlement(connection,runId,z.object({ settlement_version: PositiveIntSchema }).parse(row).settlement_version);
+      const version = readInitialSettlementVersion(connection.native(),RunIdSchema.parse(runId));
+      return version === undefined ? undefined : getSettlement(connection,runId,version);
     },
     refreshedSettlementVersion: (runId: string) => {
       const row = readRunSettlementRow(connection.native(),RunIdSchema.parse(runId));

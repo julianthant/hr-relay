@@ -21,6 +21,11 @@ export function readRunSettlementRow(database: DatabaseSync, runId: string, appl
   return rows[0];
 }
 
+export function readInitialSettlementVersion(database: DatabaseSync, runId: string): number | undefined {
+  const row = database.prepare("SELECT settlement_version FROM run_results WHERE run_id=? ORDER BY settlement_version LIMIT 1").get(runId);
+  return row === undefined ? undefined : z.object({ settlement_version: z.number().int().positive() }).parse(row).settlement_version;
+}
+
 export function runSettlementContext(raw: unknown): RunRecord;
 export function runSettlementContext(raw: unknown, schema: z.ZodType<PredecessorRunRecord>): PredecessorRunRecord;
 export function runSettlementContext(raw: unknown, schema: z.ZodType<PredecessorRunRecord> = RunRecordSchema): PredecessorRunRecord {
