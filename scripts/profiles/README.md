@@ -99,7 +99,7 @@ Run `npm run profile:demo` to create or refresh the demo, then run
 The demo uses the development ports in the table, so stop the development dashboard before launching
 or refreshing it. Close the demo window to stop the dashboard.
 
-The demo starts from an isolated store with fictitious people, runs, logs, notifications, four
+The demo starts from an isolated store with fictitious people, runs, logs, notifications, seven
 workbooks, and a saved Assistant chat. Refresh reseeds the run day and restores the chat after it
 expires. The demo uses offline Settings defaults and a local fixture identity. The dashboard serves
 the same views and refuses run starts, sign-in actions, and other edits.

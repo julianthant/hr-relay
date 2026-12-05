@@ -109,8 +109,8 @@ it("refreshes and serves the standalone demo with privacy-safe data and read-onl
   await expectDemoDashboard(entry, env, first);
   using store = new DatabaseSync(join(profile, "state.db"), { readOnly: true });
   using history = new DatabaseSync(historyArchivePath(profile), { readOnly: true });
-  expect(store.prepare("SELECT count(*) AS total FROM workbook_library").get()?.total).toBe(4);
-  expect(store.prepare("SELECT count(*) AS total FROM assistant_conversations").get()?.total).toBe(1);
+  expect(store.prepare("SELECT count(*) AS total FROM workbook_library").get()?.total).toBe(7);
+  expect(store.prepare("SELECT count(*) AS total FROM assistant_proposals WHERE state='open'").get()?.total).toBe(1);
   expect(store.prepare("SELECT count(*) AS total FROM settings_snapshots").get()?.total).toBeGreaterThan(0);
   expect(store.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBe(0);
   expect(history.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBeGreaterThan(30);
@@ -167,11 +167,11 @@ async function expectDemoDashboard(entry: string, env: NodeJS.ProcessEnv,
     expect(projectRunLogs(runPanelSnapshot(done, panel), client).steps.length, descriptor.id).toBeGreaterThan(0);
   }
   expect((await client.notificationSnapshot()).length).toBeGreaterThan(0);
-  expect((await client.workbookCatalog()).map(book => book.name)).toEqual(expect.arrayContaining(["Sample Work Study Roster.xlsx", "Sample Onboarding Tracker.xlsx"]));
+  expect((await client.workbookCatalog()).map(book => [book.name, book.state.pinned, book.state.origin.kind, book.state.tags.length])).toEqual(expect.arrayContaining([["Sample Work Study Roster.xlsx", true, "local", 2], ["Sample Person Lookup Results.xlsx", false, "workflow", 0]]));
   assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantConversation === "function");
-  const { selectedId } = await client.assistantHistory();
-  assert.ok(selectedId);
-  expect((await client.assistantConversation(selectedId)).messages).toHaveLength(4);
+  const { selectedId, needsYou } = await client.assistantHistory();
+  assert.ok(selectedId && needsYou === 1);
+  expect((await client.assistantConversation(selectedId)).messages.map(row => row.kind)).toEqual(["turn", "answer", "turn", "proposal"]);
   for (const path of ["/api/v1/start-plans", "/api/v1/commands", "/api/v1/profile/sign-in", "/api/v1/settings/chatgpt-account/sign-in"]) {
     const response = await fetch(new URL(path, origin), { method: "POST", body: "{}",
       headers: { origin, "content-type": "application/json", "x-relay-session": session } });

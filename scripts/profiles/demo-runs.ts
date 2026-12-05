@@ -4,18 +4,18 @@ import type { RunRecord } from "../../src/models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "./seed-copy.js";
 
-/** One made-up person per run state, so a queue never repeats a name. */
+/** One made-up person per run state, so a queue never repeats a name. The history archive admits a seeded run only under a "Synthetic " title, so every name starts with it. */
 export const demoPeople = [
-  ["Sample, Sam", "00000001", "sam.sample@example.test"],
-  ["Example, Casey", "00000002", "casey.example@example.test"],
-  ["Fixture, Alex", "00000003", "alex.fixture@example.test"],
-  ["Pretend, Penny", "00000004", "penny.pretend@example.test"],
-  ["Demo, Dana", "00000005", "dana.demo@example.test"],
-  ["Placeholder, Pat", "00000006", "pat.placeholder@example.test"],
-  ["Mockup, Morgan", "00000007", "morgan.mockup@example.test"],
-  ["Testcase, Terry", "00000008", "terry.testcase@example.test"],
-  ["Imaginary, Ivy", "00000009", "ivy.imaginary@example.test"],
-  ["Madeup, Max", "00000010", "max.madeup@example.test"],
+  ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
+  ["Synthetic Casey", "00000002", "casey.synthetic@example.test"],
+  ["Synthetic Alex", "00000003", "alex.synthetic@example.test"],
+  ["Synthetic Penny", "00000004", "penny.synthetic@example.test"],
+  ["Synthetic Dana", "00000005", "dana.synthetic@example.test"],
+  ["Synthetic Pat", "00000006", "pat.synthetic@example.test"],
+  ["Synthetic Morgan", "00000007", "morgan.synthetic@example.test"],
+  ["Synthetic Terry", "00000008", "terry.synthetic@example.test"],
+  ["Synthetic Ivy", "00000009", "ivy.synthetic@example.test"],
+  ["Synthetic Max", "00000010", "max.synthetic@example.test"],
 ] as const;
 
 // The saved Assistant chat names the waiting run's person, so `waiting` keeps Casey.
@@ -23,7 +23,7 @@ const personByState = ["succeeded", "waiting", "cancelled", "queued", "running",
 
 function demoPerson(state: string) {
   const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
-  const [last = name, first = name] = name.split(", ");
+  const [last = name, first = name] = name.split(" ");
   return { name, eid, email, first, last };
 }
 
@@ -70,8 +70,7 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
   const runs = plan.runs.map(row => {
     const person = demoPerson(row.state);
     const values = demoValues(person);
-    // The history archive admits a seeded run only under a "Synthetic " title.
-    const title = `Synthetic ${person.name}`;
+    const title = person.name;
     const events = row.events.flatMap((event): SpanEventWire[] => {
       if (event.t === "run.queued") return [{ ...event, title }];
       if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
