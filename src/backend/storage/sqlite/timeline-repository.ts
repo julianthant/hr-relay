@@ -3,6 +3,7 @@ import { SpanEventWireSchema } from "../../../models/events/types.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { changeLogTriggers } from "./authority-change-log.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, TimelinePageRequestSchema,
   timelineAppendContent, type TimelineAppend, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
@@ -244,7 +245,7 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
   };
   return Object.freeze({
     withReadSnapshot: <T>(read: () => T): T => ports.read(read),
-    get: (eventId: string, runId?: string) => ports.read(() => evidenceRow(EventIdSchema.parse(eventId), EventIdSchema.optional().parse(runId))),
+    get: (eventId: string, runId?: string) => ports.read(() => evidenceRow(EventIdSchema.parse(eventId), RunIdSchema.optional().parse(runId))),
     append(input: unknown) {
       const parsed = TimelineAppendSchema.safeParse(input);
       if (!parsed.success) throw new Error("timeline-event-invalid");

@@ -39,7 +39,7 @@ export function readCrossCheckResult(repositories: Pick<AuthorityRepositories, "
   const result = parsed.data;
   if (result.state !== "found") return result;
   const { envelope, claimGeneration } = run;
-  const search = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, "search-person", envelope.attempt, claimGeneration);
+  const search = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, "search-person", envelope.attempt, claimGeneration, envelope.runId);
   if (search?.runId !== envelope.runId || search.descriptorVersion !== envelope.descriptorVersion || search.contractFingerprint !== envelope.contractFingerprint)
     throw unavailable();
   const evidence = searchProof.safeParse(search.output);
