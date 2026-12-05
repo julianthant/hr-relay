@@ -511,6 +511,7 @@
   {"code":"WORKER_EXIT_UNOBSERVED","text":"A worker did not exit when stopped. Quit Relay and wait.","parameterKeys":[]},
   {"code":"WORKER_IDENTITY_MISMATCH","text":"A worker reported a different person or sign-in and was stopped.","parameterKeys":[]},
   {"code":"WORKER_IPC_PROTOCOL_INVALID","text":"A worker sent a bad message and was stopped.","parameterKeys":[]},
+  {"code":"WORKER_LOG_CHANNEL_FAILED","text":"The worker could not deliver its logs. Check the run's recorded result before retrying.","parameterKeys":[]},
   {"code":"WORKER_PAUSE_SETTLING","text":"This worker is still pausing its run. Check Logs for unknown writes.","parameterKeys":[]},
   {"code":"WORKER_REMOVAL_CHILD_CLOSE_UNPROVED","text":"The worker may not have closed, so it and its profiles stay.","parameterKeys":[]},
   {"code":"WORKER_REQUEST_EXPIRED","text":"The worker request expired before it started. Nothing was done.","parameterKeys":[]},
