@@ -73,6 +73,20 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
   });
 
+  it_m0('opens a served review from the header when no log step holds the decision', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host); const review = vi.fn();
+    const plain: readonly LogStep_m0[] = [{ id: 'read', title: 'Read pages', time: '09:10:00', entries: [{ id: 'read-note', kind: 'note', time: '09:10:00', message: 'Pages read.' }] }];
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: plain, timeline: [], onReview: review }))));
+      const button = [...host.querySelectorAll('button')].find(candidate => candidate.textContent === 'Review'); assert_m0(button);
+      await act_m0(async () => button.click());
+      assert_m0.equal(review.mock.calls.length, 1);
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: plain, timeline: [] }))));
+      assert_m0.equal([...host.querySelectorAll('button')].filter(candidate => candidate.textContent === 'Review').length, 0);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
   it_m0('finds the historical screenshot placeholder after the indexed capture command misses', async () => {
     const host = document.createElement('div');
     document.body.append(host);

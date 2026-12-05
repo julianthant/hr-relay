@@ -240,11 +240,10 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   assert.equal(isQueueTopLevel(childRow), false);
   assert.deepEqual(parentRow.linkedRuns, []);
   assert.equal(parentRow.panelKind, "review");
-  assert.deepEqual(parentRow.recordMembers?.members.map(member => ({ kind: member.kind, title: member.title,
-    statusLabel: member.statusLabel, runId: member.target.runId })), [
-    { kind: "reading", title: "2 pages", statusLabel: "Reading", runId: childRow.runId },
-  ]);
-  assert.equal(parentRow.recordMembers?.members[0]?.status,"running");
+  // The waiting OCR child's records open its review from the host row.
+  assert.ok(parentRow.recordMembers?.members.every(member => member.kind === "record" && member.record.runId === childRow.runId
+    && member.target.runId === childRow.runId && member.target.section === "review"));
+  const hostRecords = parentRow.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind);
   const refs = childRow.recordMembers?.members.map(member => {
     assert.equal(member.kind, "record");
     if (member.kind !== "record") assert.fail("Expected a person record");
@@ -252,6 +251,7 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
     return member.record;
   });
   assert.equal(refs?.length, 2);
+  assert.deepEqual(hostRecords, refs?.map(ref => ref.recordId));
   assert.ok(wire.workflowCounts.every(count => count.workflowId !== "ocr"));
   const deps = createOperatorRunDetail({ database, stateRoot: f.harness.authority.stateRoot, projection, runReader: f.canonical.lifecycle,
     canonical: { database, reader: f.canonical.lifecycle, descriptors } });

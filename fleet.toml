@@ -1,0 +1,15 @@
+repository = "julianthant/hr-relay"
+board = 5
+base_branch = "development"
+task_ci_workflow = "development.yml"
+release_workflow = "release.yml"
+staging_branch = "staging"
+production_branch = "main"
+size_ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json"
+
+# A relative checkout is relative to that host's home directory.
+[hosts.mac]
+checkout = "Projects/hr-relay"
+
+[hosts.wsl]
+checkout = "Projects/hr-relay"

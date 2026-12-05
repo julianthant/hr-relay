@@ -13,13 +13,13 @@ import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
-import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";
+import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
 
-type NotificationWiringInput = Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "clock" | "lifecycle" | "descriptors">;
+type NotificationWiringInput = Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "clock" | "lifecycle"> & { descriptors: typeof notificationDescriptors };
 const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "run_state_facts"] as const;
 const SHARED_ROW_EVIDENCE = ["notification_states", "commands", "command_audits"] as const;
 const LIST_SOURCES = ["notifications", ...SHARED_ROW_EVIDENCE, ...RUN_EVIDENCE] as const;
@@ -182,7 +182,7 @@ const NotificationLaneRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("target"), id: NotificationIdSchema, actor: ActorIdSchema }),
 ]);
 
-const laneDescriptors = { resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor };
+export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
 const laneProjectors = new WeakMap<AuthorityDatabase, ReturnType<typeof createNotificationListProjector>>();
 
 /** The notification GETs, built and validated in the lane: the list, the collection target and a row's destination. */
@@ -191,11 +191,11 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
   run({ native, history, nowMs }, request) {
     if (request.kind === "collection") return NotificationCollectionTargetSchema.parse(native.authority.notifications.collection(request.actor, request.operation));
     const reader = createRunReadLaneReader(history);
-    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader, laneDescriptors)(request.id, request.actor));
+    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader, notificationDescriptors)(request.id, request.actor));
     let projector = laneProjectors.get(history);
     if (projector === undefined) {
       projector = createNotificationListProjector({ database: history, lifecycle: reader,
-        descriptors: laneDescriptors }, composeNotificationReads(native, history).list);
+        descriptors: notificationDescriptors }, composeNotificationReads(native, history).list);
       laneProjectors.set(history, projector);
     }
     return z.array(NotificationWireSchema).parse(projector.project(request.actor, nowMs));

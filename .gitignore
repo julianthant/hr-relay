@@ -60,3 +60,6 @@ OnboardingRoster-*.xlsx
 
 # Private rosters, PDFs and local evidence; never publish.
 .local-private/
+
+# Fleet tracking folder
+/roadmap/

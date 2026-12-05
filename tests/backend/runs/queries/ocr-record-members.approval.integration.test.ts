@@ -239,9 +239,10 @@ for (const dryRun of [true, false]) {
     assert.equal(before.parentDetail.gate.state, "absent");
     assert.equal(before.ocrDetail.gate.state, "open");
     assert.equal(before.review.ocr?.approval?.runId, f.run.envelope.runId);
-    assert.deepEqual(before.parent.recordMembers?.members.map(member => ({ kind: member.kind, title: member.title,
-      label: member.statusLabel, runId: member.target.runId })),
-    [{ kind: "reading", title: "3 pages", label: "Reading", runId: f.run.envelope.runId }]);
+    // The parent's row opens the review OCR offers through its record lines.
+    assert.deepEqual(before.parent.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
+    assert.deepEqual(new Set(before.parent.recordMembers?.members.filter(member => member.status !== "failed" && member.status !== "blocked")
+      .map(member => `${member.target.runId}:${member.target.section}:${member.target.panelKind}`)), new Set([`${f.run.envelope.runId}:review:review`]));
     assert.deepEqual(before.ocr.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
     assert.equal(before.ocr.recordMembers?.members.some(member => member.kind === "page-failure"), false);
     assert.equal(repositories.runs.listChildren(f.parentRun.envelope.runId).length, 1);
@@ -367,11 +368,13 @@ for (const dryRun of [true, false]) {
 it("keeps failed OCR pages on their own Logs, on the host row too, while hiding successful reads under the hosted review", async () => {
   const f = await world.fixture({ coordinator: true, record: true, pageCount: 3, failManualPageOnce: 2 });
   const view = served(f, f.database, f.canonical.lifecycle, true);
-  assert.deepEqual(view.logsChecked, [2, 1], "the host row serves its reading log and the failed page's own log; the OCR row serves the failed page's log");
+  assert.deepEqual(view.logsChecked, [1, 1], "the host row and the OCR row each serve the failed page's own log");
   assert.equal(view.parent.status, "running");
   assert.equal(view.parentDetail.gate.state, "absent");
   assert.equal(view.ocrDetail.gate.state, "open");
-  assert.deepEqual(view.parent.recordMembers?.members.map(member => member.statusLabel), ["Reading", "Failed"]);
+  const hostMembers = view.parent.recordMembers?.members ?? [];
+  assert.equal(hostMembers.some(member => member.kind === "reading"), false);
+  assert.deepEqual(hostMembers.filter(member => member.kind === "record").map(member => member.target.section), ["review", "review"]);
   const pages = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "ocr-page");
   assert.equal(pages.length, 3);
   const failed = pages.find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed"); assert.ok(failed);
