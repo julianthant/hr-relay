@@ -1,8 +1,9 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import { dsIcon, dsText } from "../theme/tokens.js";
 import { Button } from "./primitives-core.js";
+import { useTabIndicator } from "./tab-indicator-model.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./dropdown-menu.js";
 
 /** Shared value picker with library-owned keyboard and focus behavior. */
@@ -36,16 +37,20 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   </div>;
 }
 
-/** Two- or three-way switch: no track; the unselected options are plain muted text and the selected one a filled 28px pill with an 8px corner. Arrow keys follow the selected radio. `hideLabel` keeps the legend for screen readers when a Field names it. */
+/** Two- or three-way switch: a rounded track whose thumb slides under the selected option. Arrow keys follow the selected radio. `hideLabel` keeps the legend for screen readers when a Field names it. */
 export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false }: {
   label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean;
 }) {
   const name = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
+  useTabIndicator(list, thumb, "[data-segment]");
   return <fieldset disabled={disabled} className="min-w-0"><legend className={cn(dsText.meta, "mb-[var(--ds-space-tight)] font-medium text-[color:var(--ds-fg-secondary)]", hideLabel && "sr-only")}>{label}</legend>
-    <div className="ds-segment inline-flex h-7 items-center gap-[2px]">
-      {options.map(option => <label key={option.value} className="relative h-full cursor-pointer">
+    <div ref={list} className="ds-segment relative inline-flex h-8 items-center gap-[2px] rounded-[10px] p-[2px]">
+      <span ref={thumb} aria-hidden="true" className="ds-segment-thumb" />
+      {options.map(option => <label key={option.value} data-segment data-state={option.value === value ? "active" : "inactive"} className="relative z-[1] h-full cursor-pointer">
         <input type="radio" name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
-        <span className="flex h-full items-center whitespace-nowrap rounded-[8px] px-[10px] text-[13px] leading-none text-[color:var(--ds-segment-fg)] transition-colors duration-[140ms] ease-out hover:text-[color:var(--ds-fg)] peer-checked:bg-[var(--ds-segment-thumb)] peer-checked:text-[color:var(--ds-fg)] peer-focus-visible:outline-2 peer-focus-visible:outline-[color:var(--ds-accent)] motion-reduce:transition-none">{option.label}</span>
+        <span className="flex h-full items-center whitespace-nowrap rounded-[8px] px-[10px] text-[13px] leading-none text-[color:var(--ds-segment-fg)] transition-colors duration-[140ms] ease-out hover:text-[color:var(--ds-fg)] peer-checked:text-[color:var(--ds-fg)] peer-focus-visible:outline-2 peer-focus-visible:outline-[color:var(--ds-accent)] motion-reduce:transition-none">{option.label}</span>
       </label>)}
     </div>
   </fieldset>;
