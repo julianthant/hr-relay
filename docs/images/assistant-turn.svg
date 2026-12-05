@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 1122 288" width="1122" height="288" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How an Assistant turn travels</title>
+<desc id="d">My message goes from the assistant panel through the local API to the assistant service. Its read tools call the existing read services. Its proposal tools write a plan into the reply; when I type yes, the command service claims one command per row and sends each to the start planner. The assistant service can also start a read-only session that I can stop.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="1121" height="287" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M190 148 L256 148" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M418 148 L484 148" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M418 130 L443 130 Q451 130 451 122 L451 68 Q451 60 459 60 L484 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M418 166 L443 166 Q451 166 451 174 L451 228 Q451 236 459 236 L484 236" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M646 148 L712 148" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M874 148 L940 148" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="223" y="141" font-size="11.5" fill="#555555" text-anchor="middle">message</text>
+<text x="451" y="141" font-size="11.5" fill="#555555" text-anchor="middle">proposal</text>
+<text x="679" y="141" font-size="11.5" fill="#555555" text-anchor="middle">I type yes</text>
+<rect x="484" y="28" width="162" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="565" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Read services</text>
+<text x="565" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the same ones the</text>
+<text x="565" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">dashboard uses</text>
+<rect x="28" y="116" width="162" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="109" y="145" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Assistant panel</text>
+<text x="109" y="162" font-size="11.5" fill="#666666" text-anchor="middle">in the dashboard</text>
+<rect x="256" y="116" width="162" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="337" y="137.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Assistant service</text>
+<text x="337" y="154.5" font-size="11.5" fill="#666666" text-anchor="middle">a tool loop over my</text>
+<text x="337" y="169.5" font-size="11.5" fill="#666666" text-anchor="middle">ChatGPT account</text>
+<rect x="484" y="116" width="162" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="565" y="145" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Reply with a plan</text>
+<text x="565" y="162" font-size="11.5" fill="#666666" text-anchor="middle">nothing runs yet</text>
+<rect x="712" y="116" width="162" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="793" y="137.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Command service</text>
+<text x="793" y="154.5" font-size="11.5" fill="#666666" text-anchor="middle">claims one command</text>
+<text x="793" y="169.5" font-size="11.5" fill="#666666" text-anchor="middle">per row</text>
+<rect x="940" y="116" width="162" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="1021" y="137.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Start planner</text>
+<text x="1021" y="154.5" font-size="11.5" fill="#666666" text-anchor="middle">the same one the</text>
+<text x="1021" y="169.5" font-size="11.5" fill="#666666" text-anchor="middle">Run dialog uses</text>
+<rect x="484" y="204" width="162" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="565" y="225.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Session service</text>
+<text x="565" y="242.5" font-size="11.5" fill="#666666" text-anchor="middle">read-only,</text>
+<text x="565" y="257.5" font-size="11.5" fill="#666666" text-anchor="middle">with Stop</text>
+</svg>

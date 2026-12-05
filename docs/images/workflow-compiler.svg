@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 938 300" width="938" height="300" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">One declaration drives execution and explanation</title>
+<desc id="d">The workflow compiler turns a workflow definition into a descriptor. The run executor walks the descriptor and calls the task services, which reach each website through a system driver and its UI registry. The same descriptor feeds the Explorer screen and the labels in the Run dialog, Queue and Logs.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="937" height="299" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M204 154 L266 154" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M442 60 L504 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M680 60 L742 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M830 122 L830 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M442 154 L504 154" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M442 136 L465 136 Q473 136 473 128 L473 82 Q473 74 481 74 L504 74" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M442 172 L460 172 Q468 172 468 180 L468 240 Q468 248 476 248 L494 248" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="473" y="53" font-size="11.5" fill="#555555" text-anchor="middle">tasks</text>
+<text x="473" y="147" font-size="11.5" fill="#555555" text-anchor="middle">descriptor</text>
+<rect x="266" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="354" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Task services</text>
+<text x="354" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">system, processing,</text>
+<text x="354" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">workflow</text>
+<rect x="504" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="592" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run executor</text>
+<text x="592" y="74" font-size="11.5" fill="#666666" text-anchor="middle">walks the steps</text>
+<rect x="742" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="830" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">System driver</text>
+<text x="830" y="74" font-size="11.5" fill="#666666" text-anchor="middle">one per website</text>
+<rect x="28" y="122" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="116" y="143.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Workflow definition</text>
+<text x="116" y="160.5" font-size="11.5" fill="#666666" text-anchor="middle">inputs, steps,</text>
+<text x="116" y="175.5" font-size="11.5" fill="#666666" text-anchor="middle">tasks, outcomes</text>
+<rect x="266" y="122" width="176" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="354" y="151" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Workflow compiler</text>
+<text x="354" y="168" font-size="11.5" fill="#666666" text-anchor="middle">produces one descriptor</text>
+<rect x="504" y="122" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="592" y="151" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Explorer</text>
+<text x="592" y="168" font-size="11.5" fill="#666666" text-anchor="middle">steps and sources</text>
+<rect x="742" y="122" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="830" y="143.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">UI registry</text>
+<text x="830" y="160.5" font-size="11.5" fill="#666666" text-anchor="middle">labels each</text>
+<text x="830" y="175.5" font-size="11.5" fill="#666666" text-anchor="middle">page element</text>
+<rect x="494" y="216" width="196" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="592" y="245" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run dialog, Queue, Logs</text>
+<text x="592" y="262" font-size="11.5" fill="#666666" text-anchor="middle">their labels</text>
+</svg>

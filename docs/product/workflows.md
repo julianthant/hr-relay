@@ -1,0 +1,60 @@
+# Workflows
+
+What a workflow is, which ones exist and how bigger workflows hand work to smaller ones.
+
+## The workflows
+
+| Workflow | What it does | Systems | Status |
+| --- | --- | --- | --- |
+| Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
+| Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
+| Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
+| Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
+| I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
+| Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
+| CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
+
+"Running" means I use it for real work today. "In review" means the workflow is built and on the
+dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
+touches real records. "Built" means the code is there and the dashboard does not offer it yet.
+
+[`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
+which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
+Assistant.
+
+## A workflow is a declaration
+
+A workflow names its inputs, the graph of steps, the task each step calls and the outcomes it can
+end in. Compiling it produces a descriptor, and that one descriptor drives both execution and
+explanation:
+
+![The workflow compiler turns a workflow definition into a descriptor. The run executor walks the descriptor and calls the task services, which reach each website through a system driver and its UI registry. The same descriptor feeds the Explorer screen and the labels in the Run dialog, Queue and Logs.](../images/workflow-compiler.svg)
+
+- The run executor walks the descriptor and calls the registered task implementations.
+- The Explorer screen shows the descriptor's steps and sources.
+- The Run dialog, Queue and Logs take their labels from it.
+
+So the Logs and Explorer screens can never describe a different workflow from the one that ran.
+
+Tasks come in three kinds. System tasks own browser work on one website, processing tasks own
+documents and data, and workflow tasks own the decisions specific to one workflow. Each task has a
+contract in `src/models` and an implementation in the backend. A system task reaches the page
+through that system's driver and its semantic UI registry, which labels each element as an
+observation, navigation, preparation or an external commit.
+
+## Parents and children
+
+Bigger workflows hand work to smaller ones. A parent delegates to child runs, which show in the
+Queue as rows under it. A child never starts on its own. A parent must declare the edge.
+
+| Parent | Delegates to |
+| --- | --- |
+| Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
+| `emergency-contact-member` | `onbase`, which files the page |
+| I-9 Check | `ocr`, then one `i9-check` per approved person |
+| `ocr` | one `ocr-page` per PDF page, Person Lookup and `i9-lookup` |
+| Onboarding | `i9-lookup` |
+
+The [authoring guide](../guides/workflow-authoring.md) covers how to write a workflow. The
+[workflow model](../reference/workflow-model.md) and [task contract](../reference/task-contract.md)
+are the full references.
