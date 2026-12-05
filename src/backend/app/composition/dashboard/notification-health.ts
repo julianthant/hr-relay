@@ -58,7 +58,9 @@ function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | 
     return advanced;
   }
 }
-type VerifiedBackup = Readonly<{ manifest: string; backupPath: string; backup: string; logs: string }>;
+type VerifiedBackup = Readonly<{ manifest: string; backupPath: string; backup: string; logs: string; failed: boolean }>;
+/** A thread that never judged the backup is no verdict about it. */
+const unjudged = (error: unknown) => error instanceof Error && /^backup-inspection-(worker|scratch|reply)-/u.test(error.message);
 const verifiedBackups = new WeakMap<AuthorityDatabase, ReadonlyMap<string, VerifiedBackup>>();
 function fileIdentity(path: string, followLinks = true): string {
   const fileStat = followLinks ? statSync : lstatSync;
@@ -102,23 +104,27 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
   if (existsSync(backupRoot)) {
     for (const file of readdirSync(backupRoot).filter(name => name.endsWith(".manifest.json"))) {
       const manifestPath = join(backupRoot, file), manifest = fileIdentity(manifestPath), prior = remembered?.get(manifestPath);
-      // The full verifier runs again only for a new or changed backup, on a worker thread; a failure is never remembered.
+      // The full verifier runs again only for a new or changed backup, on a worker thread; a failed verdict holds for the same files too.
       if (prior !== undefined && prior.manifest === manifest
         && prior.backup === backupFileSetIdentity(prior.backupPath, true) && prior.logs === backupLogIdentity(prior.backupPath)) {
-        current.set(manifestPath, prior); continue;
+        current.set(manifestPath, prior); backupFailed ||= prior.failed; continue;
       }
+      let judged: Omit<VerifiedBackup, "failed"> | undefined;
       try {
         // The verdict belongs to the files as they were before verification began; a backup that changed since is not the one inspected.
         const backupPath = join(backupRoot, parseBackupManifestFile(manifestPath).backupFileName);
         const file = fileIdentity(backupPath), backup = backupFileSetIdentity(backupPath, true), logs = backupLogIdentity(backupPath);
+        judged = { manifest, backupPath, backup, logs };
         const verified = await verifyBackupManifestOffThread(input.admission, manifestPath, { signal: input.signal });
         if (verified.backupPath !== backupPath || fileIdentity(backupPath) !== file || backupLogIdentity(backupPath) !== logs) {
           throw new Error("backup-changed-during-inspection");
         }
-        if (fileIdentity(manifestPath) === manifest && backupFileSetIdentity(backupPath, true) === backup) current.set(manifestPath, { manifest, backupPath, backup, logs });
+        if (fileIdentity(manifestPath) === manifest && backupFileSetIdentity(backupPath, true) === backup) current.set(manifestPath, { ...judged, failed: false });
       } catch (error) {
         if (input.signal?.aborted === true) throw error;
         backupFailed = true;
+        if (judged !== undefined && !unjudged(error) && fileIdentity(manifestPath) === manifest
+          && backupFileSetIdentity(judged.backupPath, true) === judged.backup && backupLogIdentity(judged.backupPath) === judged.logs) current.set(manifestPath, { ...judged, failed: true });
       }
     }
   }

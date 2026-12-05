@@ -366,6 +366,27 @@ describe("backup inspection off the main thread", () => {
     } finally { inspections.restore(); await f.close(); }
   });
 
+  it("verifies an unchanged backup that failed its inspection once, and again when its files change", async () => {
+    const f = await fixture();
+    const inspections = holdBackupInspections();
+    try {
+      await withOneBackup(f);
+      const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+      const first = read();
+      await vi.waitFor(() => expect(inspections.held).toHaveLength(1));
+      inspections.held[0].settle(new Error("backup contents refused"));
+      expect((await first).backupFailed).toBe(true);
+      expect((await read()).backupFailed).toBe(true);
+      expect(inspections.held).toHaveLength(1);
+      const manifest = `${inspections.held[0].path}.manifest.json`;
+      writeFileSync(manifest, readFileSync(manifest));
+      const changed = read();
+      await vi.waitFor(() => expect(inspections.held).toHaveLength(2));
+      inspections.held[1].settle("inspect");
+      expect((await changed).backupFailed).toBe(false);
+    } finally { inspections.restore(); await f.close(); }
+  });
+
   it("a stop during a pending inspection ends it, writes nothing and is not a failed observation", async () => {
     const f = await fixture();
     const inspections = holdBackupInspections();
