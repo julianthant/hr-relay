@@ -112,7 +112,7 @@ describe("run evidence records reached through authority and withAuthorityTransa
     const workerId = claimedWorkerId(run);
     const facts = database.authority.runStateFacts.list(RUN_ID);
     assert.ok(facts.length > 0);
-    assert.deepEqual(database.authority.runStateFacts.admission(RUN_ID), facts.find(fact => fact.kind === "admitted"));
+    assert.deepEqual(database.authority.runStateFacts.admission(RUN_ID), facts.find(entry => entry.fact.kind === "admitted")?.fact);
     assert.ok(database.authority.runStateFacts.lastClaim(workerId));
     assert.equal(database.authority.runStateFacts.lastClaim("worker-never-claimed"), undefined);
     const changed = database.authority.runStateFacts.changes(unknown.position);

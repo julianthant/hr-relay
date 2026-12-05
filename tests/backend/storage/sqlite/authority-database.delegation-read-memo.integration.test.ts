@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
+import { z } from "zod";
 import { childSettledObservationModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -21,7 +22,7 @@ it("delegation invocation reads inside a transaction follow its writes and forge
   const first = committed[0];
   assert.ok(first);
   const commandId = randomUUID();
-  const request = { ...first.request, commandId };
+  const request = { ...z.record(z.string(), z.unknown()).parse(first.request), commandId };
   const extra = { ...first, commandId, request,
     requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0${first.operation}\0${canonicalJsonStringify(request)}`) };
 
