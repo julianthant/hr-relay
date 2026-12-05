@@ -24,8 +24,7 @@ it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store 
   const f = await createBoundProfileFixture();
   const walPath = `${f.path}-wal`, shmPath = `${f.path}-shm`;
   try {
-    assert.equal(existsSync(walPath), false);
-    assert.equal(existsSync(shmPath), false);
+    dropSettledCompanions(f.path);
     const shmBytes = wal === "empty with -shm" ? closedShm(f.path) : undefined;
     if (wal !== "absent") writeFileSync(walPath, "", { flag: "wx", mode: 0o600 });
     if (shmBytes !== undefined) writeFileSync(shmPath, shmBytes, { flag: "wx", mode: 0o600 });
@@ -38,6 +37,12 @@ it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store 
     assert.deepEqual(after && [after.size, after.mtimeNs, after.ctimeNs], shm && [shm.size, shm.mtimeNs, shm.ctimeNs]);
   } finally { await f.close(); }
 });
+
+/** The fixture's runtime admission reads through the WAL and leaves an empty -wal and a -shm; a closed store has neither. */
+function dropSettledCompanions(path: string): void {
+  assert.equal(lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
+  rmSync(`${path}-wal`, { force: true }); rmSync(`${path}-shm`, { force: true });
+}
 
 /** The -shm a connection leaves after a truncating checkpoint: the preserved refused store's companion state. */
 function closedShm(path: string): Buffer {
@@ -107,7 +112,7 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
     committed = join(f.workspace, "committed"), finish = join(f.workspace, "finish");
   let crossed = false;
   const observer = vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
-    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application]")) {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application, custody]")) {
       writeFileSync(commit, "commit");
       const deadline = performance.now() + 5_000;
       while (!existsSync(committed)) {
@@ -186,14 +191,18 @@ it("reads through the WAL without stopped custody, across an open write transact
   const f = await createBoundProfileFixture();
   try {
     // The WAL-aware open is the only one that creates companions, so their appearance proves which read ran.
-    assert.equal(existsSync(`${f.path}-shm`), false);
+    dropSettledCompanions(f.path);
     assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
     assert.equal(existsSync(`${f.path}-shm`), true);
     const db = new DatabaseSync(f.path);
     try {
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1 WHERE id=1");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
       assert.equal(lstatSync(`${f.path}-wal`).size, 0);
-      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+      const observer = vi.spyOn(childProcesses, "spawnSync"); syncBuiltinESMExports();
+      try {
+        assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+        assert.deepEqual(observer.mock.calls.map(call => Array.isArray(call[1]) ? call[1].at(-1) : undefined), ["live"]);
+      } finally { observer.mockRestore(); syncBuiltinESMExports(); }
       db.exec("COMMIT");
       assert.ok(lstatSync(`${f.path}-wal`).size > 0);
     } finally { db.close(); }
@@ -251,7 +260,7 @@ it("refuses a replaced main inode even when its copied binding matches", async (
   copyFileSync(f.path, replacement);
   let replaced = false;
   const observer = vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
-    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application]") && args[3] === f.path) {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application, custody]") && args[3] === f.path) {
       renameSync(replacement, f.path); replaced = true;
     }
     return actualSpawn(command, args, options);
