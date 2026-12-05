@@ -15,6 +15,7 @@ it("names every demo run after a made-up person and records the values its finis
   const demo = demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput }));
   const names = new Set<string>(demoPeople.map(([name]) => name));
 
+  demoPlan(copy);
   expect(JSON.stringify(copy)).toBe(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
   expect(copy.runs.flatMap(row => row.events).some(event => event.t === "data.observed")).toBe(false);
