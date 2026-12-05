@@ -50,19 +50,19 @@
   "fixtureFiles": [
     {
       "path": "docs/images/relay-dashboard.png",
-      "sha256": "1d38a3caf4d521c672aaa5611b39d6d3939cf829169ad93119f54a3479594b96"
+      "sha256": "97b9648d385c29b4a9983352d7a25dd2cd134487279b536c0c47b2d9316a9ee8"
     },
     {
       "path": "docs/images/screen-assistant.png",
-      "sha256": "b82e252f7a6ede6aae5f725af7805983cb68f1e8c5e64b203b4432985151dbd9"
+      "sha256": "d1352dfd6e07fca99520acf987f6d026e01ac71790c56964637fceb07e93d5fa"
     },
     {
       "path": "docs/images/screen-explorer.png",
-      "sha256": "a0d50de4b7a9804e628800b229cca5fc47ea59707cb6690d93677b6dbe8bda96"
+      "sha256": "6db259fc9320ce01db1493324732f1c7d1b7f20d8f56f4abf24247fbb97037ba"
     },
     {
       "path": "docs/images/screen-spreadsheets.png",
-      "sha256": "cffd64478c6892bd957cb0de1e330ebbc6734e205d50b426e61ca9227a2f106c"
+      "sha256": "275a5f3f8b14c102b91a081db083c35df4a0661b5b231a15e31d421f6a70d3cc"
     },
     {
       "path": "src/dashboard/assets/ocr/detect-test-1.webp",
