@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-policy.js";
 /** Development proxies keep the typed client on the BFF's same origin. */
 import { defineConfig } from "vite";
@@ -22,9 +23,8 @@ const ownerNonce = ownerNonceInput === undefined
   ? undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
 
-const distDir = resolve(import.meta.dirname, "dist/dashboard");
-
-export default defineConfig({
+export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
+return defineConfig({
   root: "src/dashboard",
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
@@ -51,7 +51,7 @@ export default defineConfig({
     closeBundle() {
       writeDashboardBuildIdentity({
         repoRoot: import.meta.dirname,
-        distDir,
+        distDir: outDir,
       });
     },
   }, react(), tailwindcss()],
@@ -87,3 +87,6 @@ export default defineConfig({
     strictPort: true,
   },
 });
+}
+
+export default dashboardConfig();
