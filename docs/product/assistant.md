@@ -19,12 +19,6 @@ through the same query owners the dashboard uses.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
-A proposal looks like this. The plan is text until I reply yes.
-
-![The Assistant panel. I asked it to save three emergency contacts. It proposes a dry run for three people, says the run stops before the commit and asks me to reply yes to save all three.](../images/screen-assistant.png)
-
-*Demo data: every name and ID is made up.*
-
 ## The limits
 
 - Tools come from plugins under

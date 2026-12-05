@@ -53,30 +53,6 @@
       "sha256": "255ae73a19b7b259a3a74bd03551f6a6712b8dc31112bc4b2212adab99b9dafa"
     },
     {
-      "path": "docs/images/screen-assistant.png",
-      "sha256": "cb87d930ce2caf0612594fc667f025869a0cbc4a9574842333991c2a08dcc4e0"
-    },
-    {
-      "path": "docs/images/screen-duo-setup.png",
-      "sha256": "8ae80233fc7215321d5b93e6c67dfd698d036aa70cc81824c989ef63603ddbb8"
-    },
-    {
-      "path": "docs/images/screen-explorer.png",
-      "sha256": "40eb342834194129da4c6179c0e31941c349861de91815bd3a4742ba9da1f46b"
-    },
-    {
-      "path": "docs/images/screen-parked-write.png",
-      "sha256": "c1e858ff9f1963580b12d31d92122272630075829502d2a3dab85e50332d7069"
-    },
-    {
-      "path": "docs/images/screen-review.png",
-      "sha256": "a0d10a3e1ef84793b8e8d10544693d9662362ad935511dd2a2ac35e84db77097"
-    },
-    {
-      "path": "docs/images/screen-spreadsheets.png",
-      "sha256": "b48be7cd2a29480e5af258476d83229e4cb8e71b539039a89286c2755afd78ef"
-    },
-    {
       "path": "src/dashboard/assets/ocr/detect-test-1.webp",
       "sha256": "e0ac417da13e0ed535317408fae168f044bbdbbe20feb402a9c54afc9c6fa891"
     },

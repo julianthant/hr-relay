@@ -73,13 +73,6 @@ sequence, owned by [`write-sequencer.ts`](../../src/backend/runtime/writes/write
 6. An unknown or unclear result parks the write and waits for me. I resolve it with evidence; it is
    never retried blind.
 
-This is what a parked write looks like in the run panel. The run stops at the write step and asks
-whether the save reached UCPath.
-
-![The run panel for a Separations run. The first three steps are done and the File termination step is waiting. A card asks whether the termination saved in UCPath and takes a transaction number before the run continues.](../images/screen-parked-write.png)
-
-*Demo data: every name and ID is made up.*
-
 The [write safety reference](../reference/write-safety.md) has the full contract.
 
 ## How the dashboard stays live

@@ -36,10 +36,6 @@ explanation:
 
 So the Logs and Explorer screens can never describe a different workflow from the one that ran.
 
-![The Explorer screen for the Onboarding workflow. It lists the run options and every step, then shows each step in order with the systems it uses and what it reads.](../images/screen-explorer.png)
-
-*Demo data: every name and ID is made up.*
-
 Tasks come in three kinds. System tasks own browser work on one website, processing tasks own
 documents and data, and workflow tasks own the decisions specific to one workflow. Each task has a
 contract in `src/models` and an implementation in the backend. A system task reaches the page

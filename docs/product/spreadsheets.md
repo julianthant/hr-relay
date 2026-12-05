@@ -8,8 +8,6 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 ## The library
 
-![The Spreadsheets screen. Pinned and unpinned spreadsheets are listed with their tags and where each came from: SharePoint, an import or a run's output. One shows that its sync failed.](../images/screen-spreadsheets.png)
-
 - An XLSX or CSV file, or a synced SharePoint workbook link, becomes one spreadsheet in the library.
 - A run captures the sheet content it started with and checks its values against that capture, so
   editing a sheet during a run cannot change what the run compares.

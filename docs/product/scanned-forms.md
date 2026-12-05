@@ -16,13 +16,6 @@ time:
 6. The run parks for review. I compare each record with its page, correct it and approve.
 7. Approval produces a snapshot, and one child run starts per approved person.
 
-This is the review step. A record with a field that needs attention blocks approval until I fix
-it.
-
-![The Review records screen for an Emergency Contact scan. One record is selected, its Relationship field needs review, and the Approve records button waits until the record is resolved.](../images/screen-review.png)
-
-*Demo data: every name and ID is made up.*
-
 - The form registry in [`src/models/ocr/`](../../src/models/ocr) declares three forms (oath,
   emergency contact, I-9) and the fields each one must have. The reading prompt is generated from
   it.
