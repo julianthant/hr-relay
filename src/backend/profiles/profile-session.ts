@@ -244,7 +244,7 @@ export function createProfileSession(input: {
   type SignIn = { at: ReturnType<typeof IsoInstantSchema.parse>; login?: RelayLogin };
   function upgradeEmail(row: ProfileRegistryRow, signIn?: SignIn): string {
     const store = storeFor(row.profileId);
-    if (row.relayEmail === undefined && signIn?.login !== undefined) restoreInterruptedLogin(verifiers, store, row.profileId, signIn.login, signIn.at);
+    if (row.relayEmail === undefined && signIn?.login !== undefined) restoreInterruptedLogin(verifiers, store, { profileId: row.profileId, proved: signIn.login, at: signIn.at });
     // A credential format awaiting conversion holds admission even after the Relay login is upgraded.
     const record = store.read();
     if (row.relayEmail !== undefined) return signIn?.login?.email ?? row.relayEmail;

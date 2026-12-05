@@ -94,7 +94,8 @@ export function changeRelayLogin(verifiers: Verifiers, profileId: string, relayE
  * After `proved` passed the verifier: if a login change stopped before its verifier swap, write the proved login back.
  * A saved email that still keys this profile is kept as saved; otherwise the proved email is written as sign-up would save it.
  */
-export function restoreInterruptedLogin(verifiers: Verifiers, store: CredentialStore, profileId: string, proved: RelayLogin, at: string): void {
+export function restoreInterruptedLogin(verifiers: Verifiers, store: CredentialStore, fields: { readonly profileId: string; readonly proved: RelayLogin; readonly at: string }): void {
+  const { profileId, proved, at } = fields;
   const entries = store.read().entries, email = entries.ucpathUserId?.value, password = entries.ucpathPassword?.value;
   if (email === proved.email && password === proved.password || !loginWritten(store) || proves(verifiers, profileId, { email, password })) return;
   const owner = email === undefined ? "unknown" : verifiers.identify(email);
