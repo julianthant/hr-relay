@@ -6,17 +6,9 @@ Implementation, integration, verification, and operator acceptance are separate.
 
 ## One machine, explicit boundaries
 
-The React dashboard uses a typed client to call a local Hono app over HTTP and receive server-sent events. The HTTP server restricts its bind address to loopback. SQLite repositories hold runs, commands, settings, and write records. Workers use Playwright browser sessions to interact with external systems. [Client](../src/dashboard/client/index.ts), [SSE subscription](../src/backend/transports/http/subscriptions/dashboard-stream.ts), [Hono routes](../src/backend/transports/http/routes/api.ts), [HTTP server](../src/backend/transports/http/http-server.ts), [SQLite authority](../src/backend/storage/sqlite/authority-database.ts), [worker resources](../src/backend/app/composition/worker/run-resources.ts).
+![The dashboard calls the local API. The API hands commands to the run service and questions to the assistant service, which proposes work through the run service. The run service queues runs for the worker runtime. The runtime drives one system driver per website to reach the university systems, calls the processing service for OCR and spreadsheets, and, like the run service, writes to the storage service. Models, rules, the workflow kit and the workflow definitions are shared, browser-safe code that the dashboard and the backend both import.](images/services.svg)
 
-```mermaid
-flowchart LR
-  UI[React dashboard] -->|Typed HTTP requests| API[Local Hono app]
-  API -->|SSE updates| UI
-  API --> DB[(SQLite)]
-  Worker[Worker processes] --> DB
-  Worker --> Browser[Playwright sessions]
-  Browser --> HR[External HR systems]
-```
+The React dashboard uses a typed client to call a local Hono app over HTTP and receive server-sent events. The HTTP server restricts its bind address to loopback. SQLite repositories hold runs, commands, settings, and write records. Workers use Playwright browser sessions to interact with external systems. [Client](../src/dashboard/client/index.ts), [SSE subscription](../src/backend/transports/http/subscriptions/dashboard-stream.ts), [Hono routes](../src/backend/transports/http/routes/api.ts), [HTTP server](../src/backend/transports/http/http-server.ts), [SQLite authority](../src/backend/storage/sqlite/authority-database.ts), [worker resources](../src/backend/app/composition/worker/run-resources.ts).
 
 One operator and one machine make local persistence and process coordination a better fit than a hosted service. That choice still needs request admission: browser mutations pass Host and Origin guards before their bodies or effects are processed. Browser-safe schemas live in `src/models/`, pure decisions in `src/rules/`, and effectful work in `src/backend/`. [Constraints](../src/backend/AGENTS.md#product-boundaries), [mutation ingress](../src/backend/transports/http/routes/operator-mutation-ingress.ts), [source boundaries](reference/codebase-structure.md#workflow-ownership-and-imports).
 
@@ -37,17 +29,6 @@ Read snapshots and background readers leave durable authority unchanged. A destr
 
 A workflow definition declares inputs, graph nodes, task contracts, presentation metadata, and outcomes. Compilation produces a descriptor. Backend registration combines that descriptor with executable task stores. Steps organize the workflow; tasks provide the operations they use. System tasks own browser work, processing tasks own document and data work, and workflow tasks own workflow-specific decisions. [Person Lookup definition](../src/workflows/person-lookup/workflow.ts), [compiler](../src/workflow-kit/workflow-definition.ts), [workflow registry](../src/backend/app/registries/workflow-registry.ts), [task registry](../src/backend/app/registries/task-registry.ts).
 
-```mermaid
-flowchart TD
-  Definition[Workflow definition] --> Descriptor[Compiled descriptor]
-  Descriptor --> Executor[Run executor]
-  Tasks[Registered task implementations] --> Executor
-  Descriptor --> Explorer[Explorer projection]
-  Descriptor --> Views[Run and Logs metadata]
-  Executor --> Driver[System driver]
-  Registry[Semantic UI registry] --> Driver
-```
-
 Explorer derives its ordered timeline from the registered definition and checks it against the compiled graph. Run-detail queries also use descriptor metadata. The driver layer translates semantic operations into browser interactions. UI registries classify elements as observations, navigation, preparation, or external commits. Keeping these declarations separate makes workflow intent inspectable without loading browser implementations into the dashboard. [Explorer query](../src/backend/runs/queries/explorer.ts), [run detail](../src/backend/runs/queries/run-detail.ts), [UI effect vocabulary](../src/models/ui/contracts.ts), [UCPath registry](../src/backend/systems/ucpath/driver/ui-registry.ts).
 
 The static source policy serves the public Person Lookup, Separations, Onboarding, Work-Study, Emergency Contact, and I-9 Check PDF entry points. Check in UCPath is Assistant-only. OCR, I-9 Lookup, OnBase, and CRM Document Download are hidden. The I-9 Check person child has no source entry. The dashboard reports unlisted workflows as unavailable. A served failure stays visible as a failure. [Source policy](../config/dashboard-workflow-sources.json), [source selection](../src/dashboard/app/workflow-sources.ts), [dashboard contract](../src/dashboard/AGENTS.md#rules).
@@ -62,14 +43,9 @@ The transaction sequencer separates preparation from commitment. Its dry-run pat
 
 Before a real commit, the sequencer persists an `attempting` intent and attempt under the run claim. Only a successful fence permits it to mint the mutation capability passed to the commit task. The intent binds the business key, run, attempt, generation, and subject evidence. This is the journal-before-write boundary. [Fence and capability](../src/backend/runtime/writes/write-sequencer.ts), [write contracts](../src/rules/write-safety/write-safety.ts).
 
-```mermaid
-flowchart LR
-  Prepare[Prepare and probe] --> Fence[Persist intent and attempt]
-  Fence --> Commit[External commit]
-  Commit --> Proof{Outcome evidence}
-  Proof -->|Valid proof| Receipt[Complete with receipt]
-  Proof -->|Unknown or ambiguous| Park[Park write and retain fence]
-```
+![The write sequencer prepares the page and probes for an earlier save. A dry run stops there with a preview: no intent is saved and nothing is clicked. Otherwise it saves the write intent and the attempt in the run store, then submits once. A saved and verified result ends with a receipt. An unknown or unclear result parks the write until I resolve it with evidence.](images/write-sequence.svg)
+
+The sequence is: prepare and probe, persist the intent and attempt, commit externally once, then read the outcome evidence. Valid proof completes the write with a receipt. An unknown or ambiguous outcome parks the write and retains its fence.
 
 SQLite cannot atomically commit an action in another website. If a click's result is UNKNOWN, the system parks the write rather than assume failure and click again. Generic retry refuses parked intents. Recovery can accept valid positive proof or, where the contract permits it, stabilized negative evidence before granting a fresh generation. Operator resolution also requires typed evidence. A receipt records the supported outcome; it is not a claim that the remote action and SQLite shared a transaction. [Intent policy](../src/backend/runtime/policies/durable-intent.ts), [recovery](../src/backend/runtime/writes/write-recovery.ts), [saved verification](../src/backend/runtime/writes/mandatory-saved-verification.ts), [receipt derivation](../src/backend/runs/provenance/evidence-receipt.ts).
 
@@ -95,17 +71,6 @@ The assistant panel uses a controller and the dashboard-owned typed client to PO
 
 Proposal tools put the plan in the reply as sentences and bullets; Relay runs it only on a short explicit operator yes, never on a model call. Workflow starts and reruns go through the existing start planner with one fresh plan per row (dry run when supported, a live read when the workflow has no transaction node); pause, resume and cancel use the run commands. Each row is claimed once and must still match the reviewed plan; an unproved outcome is UNKNOWN and never retried. A read-only session can start under a session claim without a separate confirmation. A session that prepares transaction previews requires Full access and a workflow that supports dry run. [Composition](../src/backend/app/composition/dashboard/assistant.ts), [typed proposals](../src/backend/assistant/typed-proposals.ts), [sessions](../src/backend/assistant/authorization.ts).
 
-```mermaid
-flowchart LR
-  Panel[Assistant panel] --> Client[Typed dashboard client]
-  Client --> Route[Guarded Hono route]
-  Route --> Loop[Tool loop: masked text, references]
-  Loop -->|Read tools| Owners[Existing read owners]
-  Loop -->|Proposal tools| Reply[Proposal in the reply]
-  Reply -->|Operator types yes| Effect[One claimed command per row]
-  Loop -->|start_session| Session[Read-only session with Stop]
-```
-
 Worker composition creates the ChatGPT OCR adapter and binds it under `ocr.extract`. It also supplies the durable child-run executor to run execution. [Worker composition](../src/backend/app/composition/worker-compose.ts), [worker resources](../src/backend/app/composition/worker/run-resources.ts), [child executor](../src/backend/runtime/execution/durable-child-executor.ts).
 
 ## Verification and release are separate from implementation
@@ -114,16 +79,10 @@ Vitest declares unit, integration, architecture, and performance projects. Archi
 
 The declared commands are `npm run typecheck`, `npm run lint`, `npm run test:unit`, `npm run test:integration`, `npm run test:architecture`, `npm run test:coverage`, and `npm run test:perf`. Coverage selects the unit, integration, and architecture projects. CI runs unit, integration and architecture on Ubuntu, with macOS runners for the files that need macOS. Ready Staging and Production pull requests build the web bundle for performance and smoke checks. Development full CI merges coverage across its routine and native shards. [Package scripts](../package.json), [Development workflow](../.github/workflows/development.yml), [Staging workflow](../.github/workflows/staging.yml), [Production workflow](../.github/workflows/production.yml), [shared CI](../.github/workflows/checks.yml).
 
-The [Git instructions](../AGENTS.md#pr-instructions) own branch, review and release procedures. [Repository governance](repository-governance.md) describes the `development`, `staging` and `production` required gates. Task, fix and chore branches start from `origin/development` and open one pull request into `development`; the fast check runs on Task pushes and on fix and chore pull requests. Staging runs the portable plan on `development` pull requests and also checks the `main` sync pull request. Production accepts `staging` or `hotfix/*`.
+The [Git instructions](../AGENTS.md#pr-instructions) own branch, review and release procedures. [Branches and checks](engineering/branches-and-checks.md) describes the `development`, `staging` and `production` required gates. Task, fix and chore branches start from `origin/development` and open one pull request into `development`; the fast check runs on Task pushes and on fix and chore pull requests. Staging runs the portable plan on `development` pull requests and also checks the `main` sync pull request. Production accepts `staging` or `hotfix/*`.
 
-## What the rebuild changes
+## Where it came from
 
-The repository describes `hr-automation` as the first version and Relay as its replacement. The current code makes that evolution concrete: Person Lookup preserves multiple-match and failed-check states; workflow declarations drive execution metadata; the write sequencer records authority before external effects. The tradeoff is more explicit contracts and recovery work in exchange for fewer silent guesses. This is a comparison grounded in Relay's current source and its stated provenance, not an audit of the earlier repository. [Project provenance](../README.md#where-it-came-from), [identity rules](../src/rules/matching/person-lookup.ts), [workflow definition](../src/workflows/person-lookup/workflow.ts), [write sequencer](../src/backend/runtime/writes/write-sequencer.ts).
+[`hr-automation`](https://github.com/julianthant/hr-automation) was the first version, started in March 2026. It worked, and it showed what the job needs. It also showed the problems of growing fast: parts that depended on each other in surprising ways, and failures that did not look like failures. Relay is the rebuild, started in July 2026. It keeps what the first version learned about each workflow and redesigns the rest. The first version still runs the team's workflows while Relay takes them over one at a time.
 
-## Interview questions
-
-**Why SQLite?** One local operator needs durable transactions and inspection without a hosted database. The difficult boundary is the external website, where the intent and recovery protocol matter. [Constraints](../src/backend/AGENTS.md#product-boundaries), [authority](../src/backend/storage/sqlite/authority-database.ts), [sequencer](../src/backend/runtime/writes/write-sequencer.ts).
-
-**How do you prevent duplicate submissions?** Persist the intent before the click, bind authority to a generation, retain uncertain outcomes, and refuse generic retry until the exact write is resolved. [Sequencer](../src/backend/runtime/writes/write-sequencer.ts), [intent policy](../src/backend/runtime/policies/durable-intent.ts).
-
-**What is complete?** Separate implemented code, integrated composition, verified behavior, and operator acceptance. Person Lookup being served does not certify other workflows or the current availability of external systems. [Source policy](../config/dashboard-workflow-sources.json), [activation requirements](https://github.com/users/julianthant/projects/5).
+The current code makes that change concrete: Person Lookup preserves multiple-match and failed-check states; workflow declarations drive execution metadata; the write sequencer records authority before external effects. The tradeoff is more explicit contracts and recovery work in exchange for fewer silent guesses. This is a comparison grounded in Relay's current source and its stated provenance, not an audit of the earlier repository. [Identity rules](../src/rules/matching/person-lookup.ts), [workflow definition](../src/workflows/person-lookup/workflow.ts), [write sequencer](../src/backend/runtime/writes/write-sequencer.ts).

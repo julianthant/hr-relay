@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-94 24 1018 500" width="1018" height="500" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How a run travels through Relay</title>
+<desc id="d">Top rows, starting a run: I start a run in the dashboard, or I ask the Assistant. A direct start goes from the local API to the command service. A message goes to the assistant service, which uses my ChatGPT subscription. The example follows a proposed run. When I reply yes, Relay sends the confirmed proposal to the command service. The command service validates and records the command, and the run waits on the run queue. Middle row, doing the work: a worker claims the run. Reads go straight to the system driver; writes go through the write sequencer first, which allows one submit. Only the system driver touches the university systems. Bottom row, recording it: the worker saves a checkpoint and evidence for every step in the run store, the write sequencer saves its intent and receipt there, and the live stream sends each change back to the dashboard.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="-93.5" y="24.5" width="1017" height="499" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M28 462 L-60 462 Q-68 462 -68 454 L-68 202 Q-68 194 -60 194 L26 194" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="-60" y="358" font-size="11.5" fill="#555555" text-anchor="start">live updates</text>
+<path d="M196 194 L262 194" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M316 162 L316 90 Q316 82 324 82 L368 82" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M558 82 L602 82 Q610 82 610 90 L610 162" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M430 194 L496 194" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M664 194 L730 194" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M814 226 L814 253 Q814 261 806 261 L120 261 Q112 261 112 269 L112 296" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M196 328 L262 328" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M430 328 L496 328" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M664 328 L730 328" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M156 296 L156 286 Q156 278 164 278 L572 278 Q580 278 580 286 L580 296" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M380 360 L380 426" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M152 360 L152 385 Q152 393 160 393 L304 393 Q312 393 312 401 L312 426" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M262 462 L196 462" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="229" y="173" font-size="11.5" fill="#555555" text-anchor="middle">command</text>
+<text x="229" y="187" font-size="11.5" fill="#555555" text-anchor="middle">or message</text>
+<text x="309" y="126" font-size="11.5" fill="#555555" text-anchor="end">my message</text>
+<text x="617" y="119" font-size="11.5" fill="#555555" text-anchor="start">confirmed</text>
+<text x="617" y="133" font-size="11.5" fill="#555555" text-anchor="start">proposal</text>
+<text x="463" y="173" font-size="11.5" fill="#555555" text-anchor="middle">checked</text>
+<text x="463" y="187" font-size="11.5" fill="#555555" text-anchor="middle">request</text>
+<text x="697" y="173" font-size="11.5" fill="#555555" text-anchor="middle">queued</text>
+<text x="697" y="187" font-size="11.5" fill="#555555" text-anchor="middle">run</text>
+<text x="463" y="254" font-size="11.5" fill="#555555" text-anchor="middle">a worker claims the run</text>
+<text x="229" y="321" font-size="11.5" fill="#555555" text-anchor="middle">writes</text>
+<text x="463" y="307" font-size="11.5" fill="#555555" text-anchor="middle">one</text>
+<text x="463" y="321" font-size="11.5" fill="#555555" text-anchor="middle">submit</text>
+<text x="697" y="321" font-size="11.5" fill="#555555" text-anchor="middle">pages</text>
+<text x="368" y="271" font-size="11.5" fill="#555555" text-anchor="middle">reads</text>
+<text x="387" y="390" font-size="11.5" fill="#555555" text-anchor="start">intent,</text>
+<text x="387" y="404" font-size="11.5" fill="#555555" text-anchor="start">receipt</text>
+<text x="236" y="402" font-size="11.5" fill="#555555" text-anchor="middle">checkpoint,</text>
+<text x="236" y="416" font-size="11.5" fill="#555555" text-anchor="middle">evidence</text>
+<text x="229" y="455" font-size="11.5" fill="#555555" text-anchor="middle">changes</text>
+<rect x="28" y="162" width="168" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="112" y="183.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Dashboard</text>
+<text x="112" y="200.5" font-size="11.5" fill="#666666" text-anchor="middle">I start runs here, or</text>
+<text x="112" y="215.5" font-size="11.5" fill="#666666" text-anchor="middle">ask the Assistant</text>
+<rect x="368" y="50" width="190" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="463" y="71.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Assistant service</text>
+<text x="463" y="88.5" font-size="11.5" fill="#666666" text-anchor="middle">uses my ChatGPT subscription</text>
+<text x="463" y="103.5" font-size="11.5" fill="#666666" text-anchor="middle">to propose a run</text>
+<rect x="262" y="162" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="346" y="191" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Local API</text>
+<text x="346" y="208" font-size="11.5" fill="#666666" text-anchor="middle">on this machine only</text>
+<rect x="496" y="162" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="580" y="183.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Command service</text>
+<text x="580" y="200.5" font-size="11.5" fill="#666666" text-anchor="middle">validates and records</text>
+<text x="580" y="215.5" font-size="11.5" fill="#666666" text-anchor="middle">the command</text>
+<rect x="730" y="162" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="814" y="183.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run queue</text>
+<text x="814" y="200.5" font-size="11.5" fill="#666666" text-anchor="middle">runs waiting</text>
+<text x="814" y="215.5" font-size="11.5" fill="#666666" text-anchor="middle">for a worker</text>
+<rect x="28" y="296" width="168" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="112" y="317.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Worker</text>
+<text x="112" y="334.5" font-size="11.5" fill="#666666" text-anchor="middle">claims a run,</text>
+<text x="112" y="349.5" font-size="11.5" fill="#666666" text-anchor="middle">works its steps</text>
+<rect x="262" y="296" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="346" y="317.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Write sequencer</text>
+<text x="346" y="334.5" font-size="11.5" fill="#666666" text-anchor="middle">saves the intent,</text>
+<text x="346" y="349.5" font-size="11.5" fill="#666666" text-anchor="middle">allows one submit</text>
+<rect x="496" y="296" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="580" y="317.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">System driver</text>
+<text x="580" y="334.5" font-size="11.5" fill="#666666" text-anchor="middle">signs in, reads</text>
+<text x="580" y="349.5" font-size="11.5" fill="#666666" text-anchor="middle">and fills pages</text>
+<rect x="730" y="296" width="168" height="64" rx="8" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="814" y="317.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">University systems</text>
+<text x="814" y="334.5" font-size="11.5" fill="#666666" text-anchor="middle">UCPath · Kuali · CRM</text>
+<text x="814" y="349.5" font-size="11.5" fill="#666666" text-anchor="middle">Kronos · OnBase · I-9</text>
+<rect x="28" y="430" width="168" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="112" y="459" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Live stream</text>
+<text x="112" y="476" font-size="11.5" fill="#666666" text-anchor="middle">server-sent events</text>
+<path d="M262 433 v58 a84 7 0 0 0 168 0 v-58" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="346" cy="433" rx="84" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="346" y="454.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run store</text>
+<text x="346" y="471.5" font-size="11.5" fill="#666666" text-anchor="middle">checkpoints, evidence,</text>
+<text x="346" y="486.5" font-size="11.5" fill="#666666" text-anchor="middle">receipts</text>
+</svg>

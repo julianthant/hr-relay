@@ -597,7 +597,7 @@ including when a source disappears during opening. Only `initializeProfile`, aft
 admission check, creates the absent canonical profile database and its current baseline.
 Schema 56 admits durable Assistant turn queues and stored reply navigation. The stopped upgrade
 preserves existing chats and messages. A chat with no queue history starts with an empty queue.
-Schema 59 promotes each spreadsheet's selected content, preserves its Sync key witnesses and retires the named snapshot and revision history tables. The stopped upgrade refuses unsettled workbook operations and active runs with historical spreadsheet references. Terminal run references and settled workbook operation receipts keep their original bytes.
+Schema 59 promotes each spreadsheet's selected content, preserves its Sync key witnesses and retires the named snapshot and revision history tables. The stopped upgrade refuses unsettled workbook operations and lists the ID and state of each active run with a historical spreadsheet reference. Settle the listed runs in the existing dashboard before upgrading. Terminal run references and settled workbook operation receipts keep their original bytes.
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.

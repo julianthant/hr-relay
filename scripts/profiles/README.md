@@ -86,5 +86,8 @@ Create `~/.config/relay/operator-signin.env` with mode `600` and the four entrie
 `RELAY_EMAIL`, `RELAY_PASSWORD`, `UCPATH_USERNAME`, and `UCPATH_PASSWORD`.
 The copy uses the normal encrypted Relay settings for its own sign-up and keeps the
 UCPath values in memory for Duo setup. If Duo requires confirmation on an existing
-device, the launcher prints `approve the Duo request on your phone`. The final line
+device, the launcher prints `approve the Duo request on your phone`. A result line
 reports whether the copy signed in or resumed and how many phone approvals it needed.
+It then prints `attach: playwright-cli attach relay-<profile>`: the signed-in window is bound on
+127.0.0.1 for `playwright-cli attach relay-<profile>` until the window closes. The endpoint
+and the resume proof never appear in the output.
