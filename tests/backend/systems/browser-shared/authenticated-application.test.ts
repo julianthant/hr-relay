@@ -141,7 +141,7 @@ describe("verified login recipe after navigation", () => {
   const evidence = { system: "crm", url: "https://act-crm.my.site.com/hr/ONB_SearchOnboardings", positive: "fixture ready", negative: "fixture no sign-in" } as const;
   function world(input: Readonly<{ settle: () => Promise<void>; authenticated: () => boolean; ceremony: () => Promise<void> }>) {
     const seen = { leases: 0, recorded: 0, settleTimeouts: [] as number[] };
-    const page = { url: () => "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO",
+    const page = { url: () => "https://sso.fixture.invalid/redirect",
       waitForLoadState: async (_state: string, options: { timeout: number }) => { seen.settleTimeouts.push(options.timeout); await input.settle(); } };
     const context = { assertCurrent: () => undefined, page, config: CONFIG, recordEvidence: () => { seen.recorded++; },
       duoCeremony: { withCeremony: async (run: (token: DuoCeremonyLeaseToken) => Promise<unknown>) => { seen.leases++; return run({} as DuoCeremonyLeaseToken); } },
