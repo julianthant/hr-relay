@@ -58,12 +58,14 @@ On a `development` or `staging` copy, `copy-signin` signs in from `~/.config/rel
 
 ```bash
 nohup npx tsx scripts/profiles/copy-signin.ts development > "$EVID/copy-signin.log" 2>&1 & echo $! > "$EVID/copy-signin.pid"
-until grep -q "^attach: playwright-cli attach relay-development$" "$EVID/copy-signin.log"; do kill -0 "$(cat "$EVID/copy-signin.pid")" || break; sleep 2; done   # stopped early: the log ends with a copy-signin-* code
+ATTACH="^attach: playwright-cli attach relay-development$"
+until grep -q "$ATTACH" "$EVID/copy-signin.log" || ! kill -0 "$(cat "$EVID/copy-signin.pid")" 2>/dev/null; do sleep 2; done
+grep -q "$ATTACH" "$EVID/copy-signin.log" || tail -n 3 "$EVID/copy-signin.log"   # no attach line: it stopped with a copy-signin-* code; report it and stop
 playwright-cli attach relay-development
 playwright-cli -s=relay-development snapshot
 ```
 
-Drive the copy with `-s=relay-development`. When done, run `playwright-cli -s=relay-development detach` (never `close`) and `kill -TERM "$(cat "$EVID/copy-signin.pid")"`, which closes the window and stops the copy. Use `staging` in place of `development` for the staging copy.
+While waiting, if the log shows `approve the Duo request on your phone`, tell the operator to approve it. Run the `attach` only after the attach line appears. Drive the copy with `-s=relay-development`. When done, run `playwright-cli -s=relay-development detach` (never `close`) and `kill -TERM "$(cat "$EVID/copy-signin.pid")"`, which closes the window and stops the copy. Use `staging` in place of `development` for the staging copy.
 
 ## Drive a dry run
 
