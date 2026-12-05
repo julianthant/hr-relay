@@ -112,7 +112,7 @@ export function demoRunInput(workflowId: string, state: string): unknown {
 }
 
 type Authority = AuthorityDatabase["authority"];
-type Seed = Readonly<{ now: Date; profileId: string }>;
+type Seed = Readonly<{ now: Date; profileId: string; epoch: number }>;
 const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo", parts.join("/"));
 
 // Name, last column, its values by row, the operator's tags, pinned, and hours since the last save.
@@ -163,7 +163,8 @@ const usage = { state: "measured" as const, inputTokens: 0, outputTokens: 0, tot
 function seedChat({ assistantHistory: history, assistantProposals: proposals }: Authority, { now, profileId }: Seed): void {
   const at = now.toISOString(), conversationId = demoId("assistant-proposal"), id = (part: string) => deriveStableUuid(conversationId, part);
   history.reclaimExpired(at);
-  if (history.list(at).chats.some(chat => chat.id === conversationId)) return;
+  // The proposal is the last write, so a chat that has it is complete.
+  if (history.list(at).chats.some(chat => chat.id === conversationId) && proposals.read(id("proposal")) !== undefined) return;
   const created = history.apply({ operation: "create", conversationId, title: "Review today’s sample queue" }, at);
   if (created.state !== "saved") throw new Error("docs-demo-chat-not-saved");
   let revision = created.revision;
@@ -214,6 +215,7 @@ function seedLocalStore(admission: RuntimeAdmission, seed: Seed): void {
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"),
     busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, systemClock, undefined, undefined, undefined, credentials);
   try {
+    database.bindAssistantEpoch(() => seed.epoch);
     seedWorkbooks(database.authority.workbooks, seed);
     seedChat(database.authority, seed);
   } finally { database.close(); }
@@ -232,7 +234,7 @@ export async function seedDemoProfile(): Promise<void> {
       const profileId = await createDemoIdentity(machine, at);
       const admission = machine.admitProfile(profileId);
       try {
-        withOperationProof(() => seedLocalStore(admission, { now, profileId }));
+        withOperationProof(() => seedLocalStore(admission, { now, profileId, epoch: machine.readProfileRegistry().sessionGeneration }));
         await withOperationProof(() => seedIsolatedHistory(admission, demoCopy, {
           fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
           build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
