@@ -185,8 +185,7 @@ const seedInputs = new Map<string, unknown>([
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
 ]);
 
-function seedInput(workflow: AnyWorkflowDescriptor): RunRecord["input"] {
-  const raw = seedInputs.get(workflow.id);
+function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {
   if (raw === undefined) throw new SeedCopyError(`seed-copy-input-missing: ${workflow.id}`);
   const protectedBindings = workflow.protectedInputs?.map(declaration => ({
     ...declaration, kind: "protected-store" as const,
@@ -408,14 +407,15 @@ type SeedModule = Readonly<{ descriptor: AnyWorkflowDescriptor }>;
 
 /** The whole generated set for one copy: history, today's live runs and groups, notifications and Sessions cards. */
 export function planCopySeed(input: Readonly<{ now: Date; existing: readonly RunRecord[]; modules: readonly SeedModule[];
-  capabilities: QueueCapabilities; profileId: string; buildId: string }>) {
+  capabilities: QueueCapabilities; profileId: string; buildId: string; inputFor?: (workflowId: string, state: LiveState) => unknown }>) {
   const { now, profileId } = input;
   const descriptors = input.modules.map(({ descriptor }) => descriptor);
   const live = planLiveRuns(now, descriptors.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id])), input.capabilities, profileId);
   const todayStart = pacificDayStart(now);
   const seedInputsByWorkflow = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
   const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => {
-    let canonical = seedInputsByWorkflow.get(slot.workflow);
+    const sample = input.inputFor?.(slot.workflow.id, slot.state);
+    let canonical = sample === undefined ? seedInputsByWorkflow.get(slot.workflow) : seedInput(slot.workflow, sample);
     if (canonical === undefined) {
       canonical = seedInput(slot.workflow);
       seedInputsByWorkflow.set(slot.workflow, canonical);

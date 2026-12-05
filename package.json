@@ -14,6 +14,8 @@
     "dashboard:development": "tsx scripts/dev/dashboard.ts --profile=development",
     "profile:staging": "tsx scripts/profiles/profile-copy.ts staging",
     "profile:development": "tsx scripts/profiles/profile-copy.ts development",
+    "profile:demo": "tsx scripts/profiles/demo-profile.ts seed",
+    "dashboard:demo": "tsx scripts/profiles/demo-profile.ts launch",
     "dashboard": "tsx scripts/dev/dashboard.ts",
     "backend": "tsx scripts/dev/dashboard.ts --backend-only",
     "dashboard:prod": "node scripts/dev/relay-start.ts serve",

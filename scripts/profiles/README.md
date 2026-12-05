@@ -85,3 +85,15 @@ The copy uses the normal encrypted Relay settings for its own sign-up and keeps 
 UCPath values in memory for Duo setup. If Duo requires confirmation on an existing
 device, the launcher prints `approve the Duo request on your phone`. The final line
 reports whether the copy signed in or resumed and how many phone approvals it needed.
+
+## Demo profile for documentation
+
+Run `npm run profile:demo` to create or refresh the demo, then run
+`npm run dashboard:demo` to open it in the normal dashboard. The launcher uses Playwright Chromium.
+The demo uses the development ports in the table, so stop the development dashboard before launching
+or refreshing it. Close the demo window to stop the dashboard.
+
+The demo starts from an isolated store with fictitious people, runs, logs, notifications, two
+workbooks, and a saved Assistant chat. Refresh reseeds the run day and restores the chat after it
+expires. The demo uses offline Settings defaults and a local fixture identity. The dashboard serves
+the same views and refuses run starts, sign-in actions, and other edits.
