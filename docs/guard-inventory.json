@@ -53,7 +53,7 @@
     {"name": "artifact-effect-boundary", "file": "tests/architecture/runs/artifact-effect-boundary.test.ts", "owner": "docs/reference/task-contract.md; docs/reference/guards-and-tests.md", "invariant": "To keep artifact paths private and writes complete, expose immutable artifact references and publish through verified isolated storage."},
     {"name": "atomic-write-outbox", "file": "tests/architecture/runs/atomic-write-outbox.test.ts", "owner": "docs/reference/write-safety.md; docs/reference/dashboard-surfaces.md", "invariant": "To prevent partial write settlement, commit the operation, attempt, checkpoint, and confirmation event in one authority transaction."},
     {"name": "bounded-task-deadline", "file": "tests/architecture/runtime/bounded-task-deadline.test.ts", "owner": "docs/reference/execution-and-sessions.md", "invariant": "To prevent stalled tasks from holding workers indefinitely, arm every task invocation with a mandatory abortable deadline."},
-    {"name": "store-reading-timers", "file": "tests/architecture/runtime/store-reading-timers.test.ts", "owner": "docs/ARCHITECTURE.md", "invariant": "To keep repeating store reads off idle request paths, require review of backend timers that repeatedly read stores."},
+    {"name": "store-reading-timers", "file": "tests/architecture/runtime/store-reading-timers.test.ts", "owner": "docs/architecture.md", "invariant": "To keep repeating store reads off idle request paths, require review of backend timers that repeatedly read stores."},
     {"name": "failure-code-catalog", "file": "tests/architecture/runtime/failure-code-catalog.test.ts", "owner": "docs/reference/task-contract.md", "invariant": "To keep operator failure messages descriptive, register every failure code declared by a task contract."},
     {"name": "canonical-input-snapshot", "file": "tests/architecture/runs/canonical-input-snapshot.test.ts", "owner": "docs/reference/workflow-model.md", "invariant": "To preserve admitted inputs across replay, require transform-free canonical schemas and reject corrupted snapshots or incompatible schema hashes."},
     {"name": "ocr-proof-boundaries", "file": "tests/architecture/runs/ocr-proof-boundaries.test.ts", "owner": "docs/reference/data-intake-and-edit-data.md; docs/reference/guards-and-tests.md", "invariant": "To prevent OCR writes or retries from escaping their scope, bind each command, review edit, and retry to its native owner and proof."},
@@ -149,7 +149,7 @@
     {
       "name": "public-repository-privacy",
       "command": "npm run privacy:check",
-      "owner": "docs/repository-governance.md",
+      "owner": "docs/engineering/branches-and-checks.md",
       "invariant": "Private HR inputs and credentials must not enter the public tree. Inspect staged paths and textual blobs; allow only named synthetic documents and known synthetic tokens in reviewed example locations. Report paths and rules without values."
     }
   ]

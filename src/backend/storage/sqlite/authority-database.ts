@@ -80,6 +80,7 @@ import { fixedLayoutOutputPaths,fixedLayoutSettingsUpdate,readFixedLayoutIntent,
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import { historyArchivePath, attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
+import { createRunCheckpointReads } from "./run-checkpoint-reads.js";
 import { privatePathRejects } from "../private-path.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
@@ -4948,51 +4949,7 @@ export class AuthorityDatabase implements Disposable {
             return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
           });
         },
-        get: (
-          workflowId: string,
-          itemId: string,
-          nodeId: string,
-          attempt: number,
-          claimGeneration: number,
-        ) => this.#readRecord(
-          "run_checkpoints",
-          checkpointLookupKey(workflowId, itemId, nodeId, attempt, claimGeneration),
-          RunCheckpointRecordSchema,
-        ),
-        latest: (workflowId: string, itemId: string, nodeId: string) => {
-          const row = this.#database.prepare(`
-            SELECT * FROM run_checkpoints
-            WHERE workflow = ? AND item_id = ? AND node_id = ?
-            ORDER BY attempt DESC, claim_generation DESC LIMIT 1
-          `).get(workflowId, itemId, nodeId);
-          if (row === undefined) return undefined;
-          return this.#parseNativeRow("run_checkpoints",row,RunCheckpointRecordSchema);
-        },
-        /** Every execution of `(item, node, attempt)`, in the order they ran. */
-        listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM run_checkpoints
-            WHERE workflow = ? AND item_id = ? AND node_id = ? AND attempt = ?
-            ORDER BY claim_generation
-          `).all(WorkflowIdSchema.parse(workflowId), ItemIdSchema.parse(itemId), nodeId, attempt);
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("run_checkpoints",row,RunCheckpointRecordSchema)));
-        },
-        listByRunAttempt: (workflowId: string, itemId: string, runId: string, attempt: number) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM run_checkpoints
-            WHERE workflow = ? AND item_id = ? AND run_id = ? AND attempt = ?
-            ORDER BY claim_generation, node_id
-          `).all(WorkflowIdSchema.parse(workflowId), ItemIdSchema.parse(itemId), RunIdSchema.parse(runId), PositiveIntSchema.parse(attempt));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("run_checkpoints",row,RunCheckpointRecordSchema)));
-        },
-        listByItem: (workflowId: string, itemId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM run_checkpoints
-            WHERE workflow = ? AND item_id = ?
-            ORDER BY attempt, claim_generation, node_id
-          `).all(WorkflowIdSchema.parse(workflowId), ItemIdSchema.parse(itemId));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("run_checkpoints",row,RunCheckpointRecordSchema)));
-        },
+        ...createRunCheckpointReads(this.#database, row => this.#parseNativeRow("run_checkpoints", row, RunCheckpointRecordSchema)),
       }),
       notifications: createNotificationRepository(this.#repositoryConnection),
       ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {

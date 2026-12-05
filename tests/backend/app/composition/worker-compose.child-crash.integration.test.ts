@@ -42,7 +42,7 @@ import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
-import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerChildMessageSchema, type WorkerLogAck } from "../../../../src/backend/runtime/workers/worker-messages.js";
+import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerChildMessageSchema, WorkerLogMessageSchema, type WorkerLogAck } from "../../../../src/backend/runtime/workers/worker-messages.js";
 
 const Message = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("preview-prepare"), workerId: WorkerIdSchema, runId: RunIdSchema,
@@ -135,7 +135,7 @@ function workerMessageKind(message: unknown): string | undefined {
   return typeof kind === "string" && kind.startsWith(WORKER_MESSAGE_PREFIX) ? kind : undefined;
 }
 
-async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "checkpoint" | "resume" | "attempting" | "preview-prepare" | "preview-resume") {
+async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "checkpoint" | "resume" | "attempting" | "preview-prepare" | "preview-resume", stallFinalFlush = false) {
   const { profile, slot, profileId, logs } = fixture;
   const { lifetime } = profile;
   const { sessionGeneration } = profile.machine.readProfileRegistry();
@@ -149,7 +149,7 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   assert.ok(child.stdout && child.stderr);
   child.stdout.resume();
   const stderrHash = createHash("sha256"); let stderrBytes = 0, closed = false;
-  let workerReady = false, logRows = 0, lastMilestone: string | undefined;
+  let workerReady = false, logRows = 0, finalFlushStalled = false, lastMilestone: string | undefined, failureCode: string | undefined;
   const stderr = () => ({ bytes: stderrBytes, sha256: stderrHash.copy().digest("hex"), complete: closed });
   const exited = new Promise<number | null>(resolve => {
     child.once("close", (code, signal) => {
@@ -177,10 +177,13 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
         if (parsed.kind === "failure") milestone.reject(new Error(JSON.stringify({ ...parsed, stderr: stderr() })));
         else milestone.resolve(parsed);
       } else if (kind.startsWith(WORKER_LOG_PREFIX)) {
-        receiver.receive(message);
+        const log = WorkerLogMessageSchema.parse(message);
+        if (stallFinalFlush && log.kind === "worker-log-flush" && log.final) { finalFlushStalled = true; return; }
+        receiver.receive(log);
         if (kind === "worker-log-append") logRows++;
       } else {
         const report = WorkerChildMessageSchema.parse(message);
+        if (report.kind === "worker-failed") failureCode = report.code;
         if (report.kind === "worker-ready") {
           assert.equal(report.workerId, slot.workerId);
           assert.equal(report.profileId, profileId);
@@ -194,8 +197,8 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   });
   try { await lifetime.share(child); }
   catch (error) { child.kill(); await exited; throw error; }
-  return { child, milestone: milestone.promise, exited, reconcile: logs.reconcile, closed: () => closed,
-    diagnostics: () => ({ mode, workerReady, logRows, lastMilestone, closed }) };
+  return { child, milestone: milestone.promise, exited, reconcile: logs.reconcile, closed: () => closed, reportedFailure: () => failureCode,
+    diagnostics: () => ({ mode, workerReady, logRows, finalFlushStalled, lastMilestone, closed }) };
 }
 
 async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<void> {
@@ -211,6 +214,27 @@ async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<voi
   assert.equal(signal, "SIGKILL");
   await owned.reconcile();
 }
+
+it("reports a stalled settlement flush by name after preserving the run's durable result", async () => {
+  const f = await prepare();
+  try {
+    const worker = await launch(f, "resume", true);
+    try {
+      await assert.rejects(worker.milestone, /"code":"CHILD_EXECUTION_FAILED","stage":"compose"/u);
+      assert.equal(worker.diagnostics().finalFlushStalled, true);
+      assert.equal(worker.reportedFailure(), "WORKER_LOG_CHANNEL_FAILED");
+      const database = f.open();
+      try {
+        const run = database.authority.runs.get(f.rootRunId);
+        assert.ok(run?.lifecycle.state === "terminal");
+        assert.equal(run.lifecycle.outcome, "done");
+        assert.ok(database.authority.runResults.get(f.rootRunId));
+      } finally { database.close(); }
+    } finally { await killOwned(worker); }
+  } finally {
+    try { await f.closeLogs(); } finally { await f.profile.close(); }
+  }
+});
 
 it("recovers an actual process killed during delegated preview preparation without a write or Saved result", async ({ onTestFailed }) => {
   const children: Awaited<ReturnType<typeof launch>>[] = [];

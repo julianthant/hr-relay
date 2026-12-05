@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 1084 222" width="1084" height="222" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Inside the write sequencer</title>
+<desc id="d">The write sequencer prepares the page and probes for an earlier save. A dry run stops there with a preview: no intent is saved and nothing is clicked. Otherwise it saves the write intent and the attempt in the run store, then submits once. A saved and verified result ends with a receipt. An unknown or unclear result parks the write until I resolve it with evidence.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="1083" height="221" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M192 60 L246 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M410 60 L464 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M628 60 L682 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M846 60 L900 60" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<path d="M328 92 L328 138" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M764 92 L764 138" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<text x="437" y="53" font-size="11.5" fill="#555555" text-anchor="middle">no</text>
+<text x="873" y="53" font-size="11.5" fill="#16764a" text-anchor="middle">proof</text>
+<text x="335" y="119" font-size="11.5" fill="#555555" text-anchor="start">yes</text>
+<text x="771" y="119" font-size="11.5" fill="#ab3232" text-anchor="start">unknown or unclear</text>
+<rect x="28" y="28" width="164" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="110" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Prepare the page</text>
+<text x="110" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">probe for an</text>
+<text x="110" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">earlier save</text>
+<rect x="246" y="28" width="164" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="328" y="64.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Dry run?</text>
+<rect x="464" y="28" width="164" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="546" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Save the intent</text>
+<text x="546" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">and the attempt,</text>
+<text x="546" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">in the run store</text>
+<rect x="682" y="28" width="164" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="764" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Submit once</text>
+<text x="764" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">one click on</text>
+<text x="764" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">the website</text>
+<rect x="900" y="28" width="164" height="64" rx="8" fill="#edf7f1" stroke="#16764a" stroke-width="1.2"/>
+<text x="982" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Receipt</text>
+<text x="982" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the result is saved</text>
+<text x="982" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">and verified</text>
+<rect x="246" y="138" width="164" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="328" y="159.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Preview only</text>
+<text x="328" y="176.5" font-size="11.5" fill="#666666" text-anchor="middle">no intent saved,</text>
+<text x="328" y="191.5" font-size="11.5" fill="#666666" text-anchor="middle">nothing clicked</text>
+<rect x="666" y="138" width="196" height="64" rx="8" fill="#fbeeee" stroke="#ab3232" stroke-width="1.2"/>
+<text x="764" y="159.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Parked write</text>
+<text x="764" y="176.5" font-size="11.5" fill="#666666" text-anchor="middle">I resolve it with evidence,</text>
+<text x="764" y="191.5" font-size="11.5" fill="#666666" text-anchor="middle">never a blind retry</text>
+</svg>

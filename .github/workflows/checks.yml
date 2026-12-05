@@ -104,12 +104,33 @@ jobs:
       - name: Select affected integration tests
         id: affected
         if: inputs.kind == 'fast'
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           base=HEAD^1
           if [ "$GITHUB_EVENT_NAME" = push ]; then base=$(git merge-base origin/development HEAD); fi
           plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD)
-          node -e 'const p = JSON.parse(process.argv[1]); console.log(`core=${p.core} shards=${p.shards.length}/${p.shardCount}`); p.shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`))' "$plan"
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          printf '%s' "$plan" | node -e '
+            const { readFileSync, appendFileSync } = require("node:fs");
+            const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
+            const { core, shards, shardCount } = scheduled;
+            console.log(`core=${core} shards=${shards.length}/${shardCount}`);
+            shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
+            if (process.env.DRAFT !== "true") {
+              const hasOmissions = pastCap.length > 0 || excluded.length > 0;
+              const lines = [hasOmissions ? "## Affected tests not run" : "## Every affected test ran"];
+              if (hasOmissions) {
+                for (const [label, files] of [["Past the cap", pastCap], ["Excluded (native or serial)", excluded]]) {
+                  lines.push("", `### ${label}`, "", ...(files.length
+                    ? files.map(file => `    ${JSON.stringify(file).slice(1, -1)}`) : ["None."]));
+                }
+              }
+              const summary = lines.join("\n") + "\n";
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+              console.log(summary);
+            }
+            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
+          '
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name != 'workflow_dispatch' && inputs.kind != 'full' && inputs.kind != 'feasibility'

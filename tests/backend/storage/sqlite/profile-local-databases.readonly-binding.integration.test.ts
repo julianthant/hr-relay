@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import childProcesses, { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -18,6 +19,39 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 
 
 const actualSpawn = childProcesses.spawnSync;
+
+it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store unchanged during a guarded live binding read with an %s WAL", async wal => {
+  const f = await createBoundProfileFixture();
+  const walPath = `${f.path}-wal`, shmPath = `${f.path}-shm`;
+  try {
+    dropSettledCompanions(f.path);
+    const shmBytes = wal === "empty with -shm" ? closedShm(f.path) : undefined;
+    if (wal !== "absent") writeFileSync(walPath, "", { flag: "wx", mode: 0o600 });
+    if (shmBytes !== undefined) writeFileSync(shmPath, shmBytes, { flag: "wx", mode: 0o600 });
+    const shm = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
+    readonlySnapshots.withReadonlyAuthoritySnapshot(f.path, () => {
+      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding, true);
+    });
+    assert.equal(existsSync(walPath), wal !== "absent");
+    const after = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
+    assert.deepEqual(after && [after.size, after.mtimeNs, after.ctimeNs], shm && [shm.size, shm.mtimeNs, shm.ctimeNs]);
+  } finally { await f.close(); }
+});
+
+/** The fixture's runtime admission reads through the WAL and leaves an empty -wal and a -shm; a closed store has neither. */
+function dropSettledCompanions(path: string): void {
+  assert.equal(lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
+  rmSync(`${path}-wal`, { force: true }); rmSync(`${path}-shm`, { force: true });
+}
+
+/** The -shm a connection leaves after a truncating checkpoint: the preserved refused store's companion state. */
+function closedShm(path: string): Buffer {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return readFileSync(`${path}-shm`);
+  } finally { database.close(); }
+}
 
 it("preserves the exact stopped-backup source witness after pending profile initialization", async () => {
   const f = await createBoundProfileFixture({ pending: "storage" }), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
@@ -78,7 +112,7 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
     committed = join(f.workspace, "committed"), finish = join(f.workspace, "finish");
   let crossed = false;
   const observer = vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
-    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application]")) {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application, custody]")) {
       writeFileSync(commit, "commit");
       const deadline = performance.now() + 5_000;
       while (!existsSync(committed)) {
@@ -153,6 +187,60 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
   } finally { db.exec("ROLLBACK"); db.close(); await f.close(); }
 });
 
+it("reads through the WAL without stopped custody, across an open write transaction over an empty WAL", async () => {
+  const f = await createBoundProfileFixture();
+  try {
+    // The WAL-aware open is the only one that creates companions, so their appearance proves which read ran.
+    dropSettledCompanions(f.path);
+    assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+    assert.equal(existsSync(`${f.path}-shm`), true);
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+      assert.equal(lstatSync(`${f.path}-wal`).size, 0);
+      const observer = vi.spyOn(childProcesses, "spawnSync"); syncBuiltinESMExports();
+      try {
+        assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+        const args: unknown = observer.mock.calls[0]?.[1];
+        assert.equal(observer.mock.calls.length, 1); assert.ok(Array.isArray(args)); assert.equal(args.at(-1), "live");
+      } finally { observer.mockRestore(); syncBuiltinESMExports(); }
+      db.exec("COMMIT");
+      assert.ok(lstatSync(`${f.path}-wal`).size > 0);
+    } finally { db.close(); }
+  } finally { await f.close(); }
+});
+
+it("reads a live peer's committed schema change before it reaches the main database", async () => {
+  const f = await createBoundProfileFixture();
+  const main = readFileSync(f.path);
+  const writer = spawn(process.execPath, ["--input-type=commonjs", "-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const [path, version] = process.argv.slice(1);
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA wal_autocheckpoint=0; PRAGMA user_version=" + version);
+    process.stdin.on("end", () => db.close()).resume();
+    process.stdout.write("committed");
+  `, f.path, String(CURRENT_AUTHORITY_SCHEMA_VERSION + 1)], { stdio: ["pipe", "pipe", "pipe"] });
+  const exited = once(writer, "close");
+  let stderr = "";
+  writer.stderr.on("data", chunk => { stderr += String(chunk); });
+  try {
+    const status = await Promise.race([
+      once(writer.stdout, "data", { signal: AbortSignal.timeout(10_000) }).then(([chunk]) => String(chunk)),
+      exited.then(([code]) => `peer exited ${String(code)}: ${stderr}`),
+    ]);
+    assert.equal(status, "committed");
+    assert.equal(writer.exitCode, null);
+    assert.ok(lstatSync(`${f.path}-wal`).size > 0);
+    assert.ok(readFileSync(f.path).equals(main));
+    assert.throws(() => assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding), /profile-database-schema-mismatch/u);
+  } finally {
+    writer.stdin.end();
+    try { assert.deepEqual(await exited, [0, null], stderr); }
+    finally { await f.close(); }
+  }
+});
+
 it("refuses foreign binding and a noncurrent schema at the live boundary", async () => {
   const f = await createBoundProfileFixture(), foreign = await createBoundProfileFixture();
   try {
@@ -173,7 +261,7 @@ it("refuses a replaced main inode even when its copied binding matches", async (
   copyFileSync(f.path, replacement);
   let replaced = false;
   const observer = vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
-    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application]") && args[3] === f.path) {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("const [path, expected, schema, application, custody]") && args[3] === f.path) {
       renameSync(replacement, f.path); replaced = true;
     }
     return actualSpawn(command, args, options);

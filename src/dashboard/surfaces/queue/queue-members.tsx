@@ -8,7 +8,7 @@ import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import {
-  canViewAllMembers, NO_MEMBERS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
+  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
   queueRowTitle, type OperationSurfaceWire, type QueueBatch, type QueueMemberLine, type QueueSurfaceWire,
 } from "./queue-model.js";
 import { linkedRunPresentation } from "./queue-row-model.js";
@@ -138,8 +138,8 @@ export function GroupMemberList({
   state: QueueViewState;
   handlers: QueueHandlers;
 }) {
-  const ordered = queueMemberLines(surface, members);
-  const rollup = queueMemberRollup(surface, members);
+  const ordered = queueMemberLines(surface, members, membersOf);
+  const rollup = queueMemberRollup(surface, members, membersOf);
   const wellOpen = state.openWells.has(itemKey);
   const canExpand = ordered.length > MEMBER_WELL_LINES;
   /** Offer roster navigation only when its destination handler exists. */
@@ -233,14 +233,9 @@ export function GroupMemberList({
               <MemberLine line={line} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
                 onSelect={() => handlers.onSelect(String(visible.runId))}
                 onSelectRun={handlers.onSelect} />
-              {(visible.linkedRuns.length > 0 || visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0)) && <tr><td colSpan={2}>
-                {visible.linkedRuns.length > 0 && <div className="flex flex-wrap gap-2 px-3 py-2">
-                  {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-                </div>}
-                {visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0) && <GroupMemberList
-                  surface={visible} itemKey={item.key} members={membersOf?.get(visible.runId) ?? NO_MEMBERS}
-                  membersOf={membersOf} state={state} handlers={handlers} workflowLabelOf={workflowLabelOf} />}
-              </td></tr>}
+              {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
+                {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
+              </div></td></tr>}
             </Fragment>;
           })}
         </tbody>

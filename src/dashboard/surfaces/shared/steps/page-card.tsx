@@ -4,8 +4,8 @@ import { Panel } from "../../../ds/ui.js";
 import { cn } from "../../../lib/utils.js";
 
 /** The page card: icon, title and an optional mode word on the right. Rows go inside as children. */
-export function PageCard({ title, mode, bare = false, children }: { title?: string; mode?: string; bare?: boolean; children: ReactNode }) {
-  return <Panel variant="card" className={cn("overflow-hidden", bare && "px-3")}>
+export function PageCard({ title, mode, bare = false, className, children }: { title?: string; mode?: string; bare?: boolean; className?: string; children: ReactNode }) {
+  return <Panel variant="card" className={cn("overflow-hidden", bare && "px-3", className)}>
     {title && <div className="flex min-h-11 items-center gap-2.5 border-b border-ui-stroke px-3 py-2.5"><PanelsTopLeft aria-hidden className="size-4 shrink-0 text-ui-muted" /><h4 className="m-0 text-control font-medium">{title}</h4>{mode !== undefined && <span className="ml-auto text-caption text-ui-muted">{mode}</span>}</div>}
     {children}
   </Panel>;

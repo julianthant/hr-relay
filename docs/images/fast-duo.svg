@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -28 998 286" width="998" height="286" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How Fast Duo works</title>
+<desc id="d">Once, at sign-up, I add a security key on my Duo device page and the Fast Duo extension answers the registration; the Duo signer in Relay&#x27;s backend stores the new key in the encrypted credential store. At every sign-in after that, the Duo prompt asks for the security key, the extension catches the request in the page and forwards the public challenge to the Duo signer, and the signer returns a signed answer that the extension hands back to Duo.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="-9.5" y="-27.5" width="997" height="285" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<rect x="14" y="-4" width="450" height="110" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
+<text x="28" y="16" font-size="11.5" font-weight="600" fill="#555555">Once, at sign-up</text>
+<rect x="14" y="124" width="450" height="110" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
+<text x="28" y="144" font-size="11.5" font-weight="600" fill="#555555">At every sign-in after that</text>
+<path d="M200 60 L278 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M450 60 L481 60 Q489 60 489 68 L489 100 Q489 108 497 108 L528 108" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M200 188 L278 188" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-start="url(#a-gray)" marker-end="url(#a-gray)"/>
+<path d="M450 188 L481 188 Q489 188 489 180 L489 148 Q489 140 497 140 L528 140" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-start="url(#a-gray)" marker-end="url(#a-gray)"/>
+<path d="M700 124 L778 124" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-start="url(#a-gray)" marker-end="url(#a-gray)"/>
+<text x="239" y="39" font-size="11.5" fill="#555555" text-anchor="middle">new key</text>
+<text x="239" y="53" font-size="11.5" fill="#555555" text-anchor="middle">request</text>
+<text x="496" y="88" font-size="11.5" fill="#555555" text-anchor="start">new key</text>
+<text x="239" y="167" font-size="11.5" fill="#555555" text-anchor="middle">request,</text>
+<text x="239" y="181" font-size="11.5" fill="#555555" text-anchor="middle">answer</text>
+<text x="739" y="103" font-size="11.5" fill="#555555" text-anchor="middle">key,</text>
+<text x="739" y="117" font-size="11.5" fill="#555555" text-anchor="middle">counter</text>
+<rect x="28" y="28" width="172" height="64" rx="8" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="114" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Duo device page</text>
+<text x="114" y="74" font-size="11.5" fill="#666666" text-anchor="middle">I add a security key</text>
+<rect x="278" y="28" width="172" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="364" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Fast Duo extension</text>
+<text x="364" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">answers the</text>
+<text x="364" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">registration</text>
+<rect x="28" y="156" width="172" height="64" rx="8" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="114" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Duo prompt</text>
+<text x="114" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">asks for the</text>
+<text x="114" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">security key</text>
+<rect x="278" y="156" width="172" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="364" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Fast Duo extension</text>
+<text x="364" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">catches the request</text>
+<text x="364" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">in the page</text>
+<rect x="528" y="92" width="172" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="614" y="113.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Duo signer</text>
+<text x="614" y="130.5" font-size="11.5" fill="#666666" text-anchor="middle">takes a lease, signs,</text>
+<text x="614" y="145.5" font-size="11.5" fill="#666666" text-anchor="middle">advances the counter</text>
+<path d="M778 95 v58 a93 7 0 0 0 186 0 v-58" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="871" cy="95" rx="93" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="871" y="116.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Credential store</text>
+<text x="871" y="133.5" font-size="11.5" fill="#666666" text-anchor="middle">private key and counter,</text>
+<text x="871" y="148.5" font-size="11.5" fill="#666666" text-anchor="middle">encrypted on disk</text>
+<text x="614" y="178" font-size="11.5" fill="#666666" text-anchor="middle">public challenge in, signed answer out</text>
+</svg>

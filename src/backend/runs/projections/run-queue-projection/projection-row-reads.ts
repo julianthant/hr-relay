@@ -133,7 +133,7 @@ class QueueRowRead {
     const descriptor = this.#deps.descriptors.resolve(workflowId);
     const title = serveRunProjection(RunSubjectTitleSchema, readStoredRunTitle(storedWorkflowView(() => descriptor, workflowId), run, () =>
       (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? resolveSubjectTitle(this.#deps.descriptors.resolve(workflowId)?.subjectProjection, { workflowId, itemId }, this.#deps.authority)
+      ?? resolveSubjectTitle(this.#deps.descriptors.resolve(workflowId)?.subjectProjection, { workflowId, itemId, runId: run.envelope.runId }, this.#deps.authority)
       ?? this.presentation(run).admission?.title ?? run.envelope.runId),
       run, id => this.findRun(id));
     this.#titles.set(run.envelope.runId, title);

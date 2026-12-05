@@ -618,8 +618,18 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
+      "private": [
+        "src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}",
+        "src/backend/storage/sqlite/run-checkpoint-reads.ts"
+      ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/isolated-history-store.ts"],
+      "private": ["src/backend/storage/sqlite/isolated-history-identities.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/isolated-history-store.ts"],
       "frozenImports": []
     },
     {

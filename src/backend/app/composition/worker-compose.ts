@@ -2,7 +2,7 @@ import { composeWorkerArtifactProjector } from "./worker/artifact-output.js";
 import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../../storage/configuration/duo-credential-store.js";
 import { DuoSetupRefusal } from "../../storage/configuration/duo-signing.js";
-import type { WorkerSetupRefusalCode } from "../../../models/run/worker-control.js";
+import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { createNominatimWorkerAdapter } from "../../processing/providers/nominatim-owner.js";
 import { createNominatimGeocodeAdapter } from "../../processing/providers/geocode-adapters.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
@@ -20,7 +20,8 @@ import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../logs/em
 import { importBootDiagnostics } from "./worker-boot-log-import.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
-import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WorkerIdSchema, WorkflowIdSchema,
+  type PositiveInt, type RunId, type WorkerId, type WorkflowId } from "../../../rules/identity/ids.js";
 import { composeRuntimePreflight } from "../preflight/runtime-admission.js";
 import type { RuntimePreflightRunnerFactory } from "../preflight/runtime-runners.js";
 import { claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
@@ -45,6 +46,7 @@ import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
+
 import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
@@ -54,9 +56,6 @@ import { createGateSourceRuntime, type GateSourcePort } from "../../runtime/gate
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { resolveConfigWithProvenance } from "../config/resolve.js";
 import { systemIdFactory, type IdFactory } from "../../../rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import type { PositiveInt } from "../../../rules/identity/ids.js";
-import type { RunId, WorkerId, WorkflowId } from "../../../rules/identity/ids.js";
 import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { createContentAddressedArtifactWriter } from "../../storage/artifacts/content-addressed-artifact-writer.js";
@@ -394,7 +393,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const resolved = resolveConfigWithProvenance(persistedSettings.settings, hostFacts, clock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     assertBrowserRoot(resolved.config.paths.browserProfileRoot);
-
     const settingsExpectation = Object.freeze({
       revision: persistedSettings.revision,
       settingsFingerprint: persistedSettings.settingsFingerprint,
@@ -418,10 +416,8 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       if (error instanceof PreflightAdmissionRefusal && workerPreflightRefusal(error) !== undefined) bootRefusal = error;
       throw error;
     }
-
   const scheduler = createTimeoutDeadlineScheduler(clock);
   const emitter = createTimelineEmitter({ repository: loggingRepository, clock });
-
   const artifacts = createContentAddressedArtifactWriter({
     admission,
   });
@@ -436,7 +432,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const diagnostics = createRunDiagnosticCapture({ service: diagnosticService });
   const browserScreenshotCapture = createRunBrowserScreenshotCapture({ service: diagnosticService });
-
   let readMode: ReturnType<typeof createWorkerOcrModeReader> | undefined;
   const { adapter: ocr, close } = composeWorkerOcr({ profile: runtimeProfile, artifacts, clock, assertCurrent,
     readMode: async signal => readMode?.(signal),
@@ -471,7 +466,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       throw error;
     }
   })();
-
   const forwardStop = (reason: string) => (): void => {
     receivedProcessSignal = true;
     stopController.abort(new Error(reason));
@@ -572,7 +566,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         } catch (error) { fail(error); }
       });
     }
-
     let report: WorkerLoopReport;
     let stopGateSources: () => Promise<void> = async () => undefined;
     try {
@@ -691,7 +684,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       });
       runtimeReport = report;
     } catch (error) {
-      channel?.failed(error);
+      if (!(error instanceof WorkerLogChannelError)) channel?.failed(error);
       throw error;
     } finally {
       try { await stopGateSources(); } catch (error) { cleanupErrors.push(error); }
@@ -727,7 +720,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   // The parent reconciles from state on exit when startup has not announced readiness or a process signal may have reached the parent too.
   if (announcedWorkerReady && !receivedProcessSignal) {
-    try { await logChannel?.drain(); } catch (error) { cleanupErrors.push(error); }
+    try { await logChannel?.drain(); } catch (error) {
+      if (error instanceof WorkerLogChannelError) runtimeError ??= error;
+      else cleanupErrors.push(error);
+    }
   }
   removeLogPublisher?.();
   router?.close();
@@ -740,7 +736,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     cleanupErrors.push(error);
   }
   const launchUncertain = [runtimeError, ...cleanupErrors].some(hasUncertainBrowserLaunch);
-  const browserClosureUnproved = launchUncertain || runtimeReport?.closure === "unproved" || runtimeError instanceof WorkerSessionClosureUnprovedError;
+  const browserClosureUnproved = launchUncertain || closureFailure !== undefined || runtimeReport?.closure === "unproved" || runtimeError instanceof WorkerSessionClosureUnprovedError;
   if (databaseClosureProven && !browserClosureUnproved && cleanupErrors.length === 0) {
     try {
       admission.release();
@@ -754,7 +750,9 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     throw new RuntimeCustodyUncertainError(errors);
   }
   if (runtimeError !== undefined) {
-    if (setupRefusal !== undefined && launch !== undefined) await sendSetupRefusal(setupRefusal.code);
+    if (setupRefusal !== undefined && launch !== undefined) await sendWorkerExitMessage({ kind: "worker-setup-refused", code: setupRefusal.code });
+    else if (runtimeError instanceof WorkerLogChannelError && process.connected)
+      await sendWorkerExitMessage({ kind: "worker-failed", code: runtimeError.code }, runtimeError);
     if (runtimeError instanceof Error) throw runtimeError;
     throw new Error(`worker ${workerId} failed with a non-Error value`, { cause: runtimeError });
   }
@@ -762,13 +760,15 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   return runtimeReport;
 }
 
-async function sendSetupRefusal(code: WorkerSetupRefusalCode): Promise<void> {
+async function sendWorkerExitMessage(message: WorkerChildMessage, logFailure?: WorkerLogChannelError): Promise<void> {
   const send = process.send?.bind(process);
-  if (send === undefined || !process.connected) throw new Error("runtime-parent-channel-required");
-  const message = { kind: "worker-setup-refused", code } satisfies WorkerChildMessage;
-  await new Promise<void>((resolve, reject) => {
-    send(message, undefined, undefined, error => { if (error === null) resolve(); else reject(error); });
-  });
+  try {
+    if (send === undefined || !process.connected) throw new Error("runtime-parent-channel-required");
+    await new Promise<void>((resolve, reject) => {
+      send(message, undefined, undefined, error => { if (error === null) resolve(); else reject(error); });
+    });
+  } catch (error) {
+    if (logFailure === undefined) throw error;
+    throw new WorkerLogChannelError(new AggregateError([logFailure, error], "worker-failure-report-undelivered"));
+  }
 }
-
-

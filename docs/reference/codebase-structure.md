@@ -10,9 +10,13 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `AGENTS.md` | Repository instructions. Nearer instructions own backend, registry, system, and dashboard constraints. |
 | `.agents/` | Project agent data: skill entrypoints in `skills/`, with each skill's references in its own `references/`. |
 | `config/` | Runtime isolation and test-data configuration. |
+| `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
+| `docs/product/` | What Relay does, one page per feature. |
+| `docs/architecture.md` | Design reasoning. |
+| `docs/engineering/` | The agent loop, code quality, and branches and checks. |
+| `docs/guides/` | Running locally, the Windows launcher and workflow authoring. |
 | `docs/reference/` | Current contracts and this map. |
-| `docs/guides/` | Workflow authoring guide. |
-| `docs/guides/windows.md` | Windows launcher steps. |
+| `docs/images/` | The dashboard screenshot and SVG diagrams. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
 | `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. |
@@ -22,7 +26,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns leased PC execution and receipts, and dependency-free `pc-source.ts` owns filtered Git deltas and source identity. |
-| `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the scheduled or dispatched full plan on development. `staging.yml` and staging releases through `production.yml` run the portable plan and require a green full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
+| `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the full plan on each push to `staging` or operator dispatch. `staging.yml` and `production.yml` run the portable plan; staging releases require a green staging full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification. |
 | `src/` | Application source enters through `cli.ts` and `dashboard/app/main.tsx`. |
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
@@ -62,7 +66,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 `src/models/dashboard/workbook-library.ts` owns spreadsheet catalogue and action wire shapes.
 `src/backend/storage/sqlite/workbook-library.ts` names the `WorkbookLibrary` repository interface used by the authority.
 `src/models/dashboard/run-outputs.ts` owns intended workbook and worksheet ZIP output facts shared by retained plans and Confirm.
-`src/backend/storage/sqlite/workbook-library-repository.ts` owns catalogue and content revision checks, action receipts, Sync key witnesses and per-workflow last-used source selections. `src/backend/storage/sqlite/workbook-migrations.ts` defines the library's schema migrations and forward conversions, including migration 38's `workbook_payloads`: each distinct workbook is stored once as canonical JSON addressed by its sha256, and the library, creation, named-version and snapshot rows name it by `workbookDigest`. `src/backend/storage/sqlite/workbook-storage-shared.ts` holds the storage helpers used by the repository and migrations. `src/models/config/authority-schema-versions.ts` owns the authority application id and schema-version lists; SQLite migrations re-export those bindings. `src/models/config/authority.ts` owns the authority table registry and upgrade-record schemas. `src/backend/storage/sqlite/migrations.ts` owns the build-envelope schema version and the migration statements.
+`src/backend/storage/sqlite/workbook-library-repository.ts` owns catalogue and content revision checks, action receipts, Sync key witnesses and per-workflow last-used source selections. `src/backend/storage/sqlite/workbook-library-upgrade.ts` identifies active runs that block retirement of workbook revisions. `src/backend/storage/sqlite/workbook-migrations.ts` defines the library's schema migrations and forward conversions, including migration 38's `workbook_payloads`: each distinct workbook is stored once as canonical JSON addressed by its sha256, and the library, creation, named-version and snapshot rows name it by `workbookDigest`. `src/backend/storage/sqlite/workbook-storage-shared.ts` holds the storage helpers used by the repository and migrations. `src/models/config/authority-schema-versions.ts` owns the authority application id and schema-version lists; SQLite migrations re-export those bindings. `src/models/config/authority.ts` owns the authority table registry and upgrade-record schemas. `src/backend/storage/sqlite/migrations.ts` owns the build-envelope schema version and the migration statements.
 
 `src/models/profiles/profile-identity.ts` owns the derived name/initials runtime shape.
 `src/backend/storage/configuration/protected-settings-upgrade.ts` owns stopped source authentication and
@@ -378,7 +382,9 @@ tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 `tests/support/helpers/dashboard/controls/` owns the UI control preview fixtures, loaded by
 fixture name from `tests/support/helpers/dashboard/mock-world/app-entry.tsx`.
+
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
+
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,
@@ -456,6 +462,8 @@ Workflow execution uses the signed-in dashboard Run and its canonical start-plan
 Task contract modules follow each task ID suffix: Emergency Contact uses `models/workflows/emergency-contact/read-result.ts`; its member uses `read-approved-contact.ts` and `read-contact-plan.ts`, with shared plan data in `contact-plan.ts`. OCR snapshot and record tasks use separate `models/processing/ocr/read-approved-snapshot.ts` and `read-approved-record.ts` modules; `approved-snapshot.ts` owns their shared transport protocol. UCPath contact tasks each use their task suffix module, while `models/systems/ucpath/contact-contract.ts` owns shared contact schemas, policy and idempotency.
 
 `src/backend/storage/sqlite/run-settlement-row.ts` owns the physical result settlement columns, retained terminal context and current settlement selection shared by native reads, summaries and search. Results and receipts retain immutable applied-version identities; active runs expose no earlier settlement as their current output.
+
+`src/backend/storage/sqlite/run-checkpoint-reads.ts` owns checkpoint lookup queries and selects the owning store for item history reads. `isolated-history-identities.ts` admits a shared checkpoint key only across distinct run owners in an attached archive and native store. Staged refresh requires disjoint keys. `log-database-reconcile.ts` gives imported checkpoint publications a separate identity in the copy's mirrored Logs.
 
 `src/backend/storage/sqlite/run-state-facts.ts` owns confirmed admission, claim and step records.
 `src/backend/runs/projections/run-state-presentation.ts` joins those records for Queue, worker cards and notifications.

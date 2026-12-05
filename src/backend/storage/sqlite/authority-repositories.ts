@@ -223,15 +223,9 @@ export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs:
 
 type RunCheckpointRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
-  get(
-    workflowId: string,
-    itemId: string,
-    nodeId: string,
-    attempt: number,
-    claimGeneration: number,
-  ): RunCheckpointRecord | undefined;
+  get(...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string]): RunCheckpointRecord | undefined;
   /** The LATEST EXECUTION — highest attempt, then highest claim generation. */
-  latest(workflowId: string, itemId: string, nodeId: string): RunCheckpointRecord | undefined;
+  latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
   /** Every execution of one node inside one attempt, in the order they ran. */
   listByAttempt(
     workflowId: string,
@@ -241,7 +235,7 @@ type RunCheckpointRepository = Readonly<{
   ): readonly RunCheckpointRecord[];
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
   /** Ref operator-trust §2.3: a receipt explains one logical item across every attempt. */
-  listByItem(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
+  listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
 

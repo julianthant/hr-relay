@@ -50,7 +50,19 @@
   "fixtureFiles": [
     {
       "path": "docs/images/relay-dashboard.png",
-      "sha256": "b3d875aaa203d3845deba41657f3979c54c55e6419ff69172b31013461602f00"
+      "sha256": "97b9648d385c29b4a9983352d7a25dd2cd134487279b536c0c47b2d9316a9ee8"
+    },
+    {
+      "path": "docs/images/screen-assistant.png",
+      "sha256": "d1352dfd6e07fca99520acf987f6d026e01ac71790c56964637fceb07e93d5fa"
+    },
+    {
+      "path": "docs/images/screen-explorer.png",
+      "sha256": "6db259fc9320ce01db1493324732f1c7d1b7f20d8f56f4abf24247fbb97037ba"
+    },
+    {
+      "path": "docs/images/screen-spreadsheets.png",
+      "sha256": "275a5f3f8b14c102b91a081db083c35df4a0661b5b231a15e31d421f6a70d3cc"
     },
     {
       "path": "src/dashboard/assets/ocr/detect-test-1.webp",
@@ -337,6 +349,14 @@
     "8161a4690248b729b704f25f0cc5d9f471fcee0a2841554765ad3893f2b02184"
   ],
   "scopedExamples": [
+    {
+      "rule": "subject-name",
+      "sha256": "f748fd620e80414def5f9ce4ac3686727b3697e4930c48203425414824735b6c",
+      "paths": [
+        "scripts/profiles/demo-store.ts",
+        "tests/scripts/profiles/generated-demo-history.txt"
+      ]
+    },
     {
       "rule": "subject-name",
       "sha256": "d898acefb39fa72931e2d1ac1314433a6d6aaf975af3f41b123a4cd65330f702",

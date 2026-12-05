@@ -64,13 +64,34 @@ jobs:
     with:
       kind: fast
 
+  docs:
+    name: docs
+    if: ${{ !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Lint README.md and docs, and check their links
+        run: npm run docs:check
+
   non-task-result:
     # A skipped job named development could mask an earlier test result.
     name: ${{ !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && 'development' || 'Non-task result' }}
-    needs: non-task-checks
+    needs: [non-task-checks, docs]
     if: ${{ !cancelled() && !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) }}
     runs-on: ubuntu-slim
     steps:
+      - name: Require the docs check
+        env:
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
           sparse-checkout: scripts/test

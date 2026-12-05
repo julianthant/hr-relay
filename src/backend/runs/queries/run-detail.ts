@@ -138,7 +138,7 @@ function replaySourceOf(
   const stored = checkpoints.latestCheckpoint(
     authority.envelope.workflow,
     authority.envelope.itemId,
-    nodeId,
+    nodeId, authority.envelope.runId,
   );
   if (stored === undefined) return undefined;
   if (stored.runId === authority.envelope.runId) return undefined;
@@ -284,7 +284,7 @@ export function buildRunDetail(
   const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
   const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
-    ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId) : [];
+    ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId, runId) : [];
   let latestByNode: Map<string, RunCheckpointRecord> | undefined;
   const checkpoints: SubjectCheckpointSource = {
     latestCheckpoint: (_workflowId, _itemId, nodeId) => {
@@ -488,7 +488,7 @@ export function buildRunDetail(
         ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
         ?? resolveSubjectTitle(
           descriptorView?.subjectProjection,
-          { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId },
+          { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId, runId },
           checkpoints,
         )
         ?? admission?.title ?? authority.envelope.runId),

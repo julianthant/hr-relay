@@ -62,7 +62,7 @@ jobs:
           node-version-file: .node-version
       - run: npm audit --omit=dev --audit-level=high
 
-  # Passes only on a green scheduled full run of the exact content (scripts/ci/full-run.ts).
+  # Passes only on a green staging push full run of the exact content (scripts/ci/full-run.ts).
   full-proof:
     name: full-proof
     if: ${{ github.event_name == 'pull_request' && github.head_ref == 'staging' }}
