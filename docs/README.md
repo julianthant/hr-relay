@@ -1,6 +1,6 @@
 # Documentation
 
-Every page in `docs/` and the one job it has. Start with the [repository README](../README.md) for
+Every page in `docs/` and the one job each has. Start with the [repository README](../README.md) for
 the short version. To write or edit a page, follow the [style guide](style-guide.md).
 
 ## Product
@@ -40,7 +40,7 @@ Steps for one task.
 
 | Page | Its job |
 | --- | --- |
-| [Running Relay locally](guides/running-locally.md) | Start the dashboard; the command list. |
+| [Running Relay locally](guides/running-locally.md) | How to start the dashboard, with the command list. |
 | [Running Relay on Windows](guides/windows.md) | The Windows launcher. |
 | [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow. |
 

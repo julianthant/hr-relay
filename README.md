@@ -15,7 +15,7 @@ the rebuild.
 > Relay is a personal project. It is not affiliated with or endorsed by UC San Diego, and this
 > repository contains no real employee data.
 
-![The Relay dashboard on the demo profile: the Person Lookup queue grouped by what needs me, with one finished run open. The run's log lists each step and when it finished. Every name and ID is made up.](docs/images/relay-dashboard.png)
+![The Relay dashboard on the demo profile: the Separations queue grouped by what needs me, with one finished dry run open. The run's log lists each step, when it finished and the values it read, such as the document number, the employee and the separation date. Every name and ID is made up.](docs/images/relay-dashboard.png)
 
 *Demo data from the test seed: every name and ID is made up.*
 
@@ -96,14 +96,17 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 they merged more than 1,100 pull requests.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent. The coder owns the ticket to the end. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet, which is still being built, has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder owns the ticket from start to merge and renews a 15-minute lease. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
 
 - **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
   planner writes the tickets.
-- **A sweep starts the work.** A script picks up each ready ticket and starts a coder agent in its
-  own worktree. A ticket names the paths its coder owns, so many tickets run in parallel.
+- **One reader of GitHub.** Tracking polls GitHub about every three seconds. The loop, the agents
+  and the roadmap page all read from it.
+- **A loop starts the work.** About once a minute it starts a coder agent on each ready ticket, in
+  its own worktree, and restarts one whose lease has died. A ticket names the paths its coder
+  owns, so many tickets run in parallel.
 - **The coder owns the ticket to the end.** It stays with the ticket from the first read until
-  the merge. It pushes, watches CI and starts its own reviewer.
+  the merge. It renews a 15-minute lease, pushes, watches CI and starts its own reviewer.
 - **CI on every push.** The fast plan runs lint, typecheck, the privacy scan, unit and architecture
   tests, and only the integration tests the change affects.
 - **A reviewer on a different model.** The coder starts it on a green commit and waits for the
@@ -122,7 +125,13 @@ development documentation. It checks that the pages under `docs/` still describe
 request changes.
 
 [The agent loop](docs/engineering/agent-loop.md) walks through one ticket, and
-[code quality](docs/engineering/code-quality.md) lists the guards.
+[code quality](docs/engineering/code-quality.md) lists the guards. The skills and instructions the
+agents load live in [`dot-agents`](https://github.com/julianthant/dot-agents).
+
+The loop, the ticket store and tracking are a framework named `fleet`, in
+[`agentic-loop`](https://github.com/julianthant/agentic-loop). It is the design I am building:
+13 of its 20 tickets are merged and it has not run against live GitHub yet. Until it takes over,
+an older script, the sweep, starts the coders.
 
 ## Tech stack
 

@@ -8,6 +8,7 @@ import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-
 import {
 groupQueueAttempts,
 partition,
+queueMemberLines,
 queueRowAccessibleName,
 queueRowTitle,
 rowInfoFacts,
@@ -161,12 +162,31 @@ describe("Queue consumes the served day boundary", () => {
     const served = [parent, nested, failed];
     assert.equal(queueScopeWorkflow(failed, served), parent.workflowId);
     assert.equal(queueScopeWorkflow(nested, served), parent.workflowId);
-    assert.deepEqual(visibleQueueKeys(served), [parent.runId, nested.runId, failed.runId]);
+    assert.deepEqual(visibleQueueKeys(served), [parent.runId, failed.runId]);
     const markup = panelMarkup(served);
-    for (const row of served) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
-    assert.match(markup, /I-9 lookup/u);
-    assert.match(markup, /Members of Inner group/u);
+    for (const row of [parent, failed]) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
+    assert.doesNotMatch(markup, /Members of Inner group|Inner group/u);
     assert.match(markup, /Page 9/u);
+  });
+
+  it.each([
+    ["no records yet", { kind: "reading", title: "2 pages", status: "running", statusLabel: "Reading", target: "logs" }],
+    ["OCR failed before records", { kind: "page-failure", sourcePage: 1, title: "Page 1", status: "failed", statusLabel: "Failed", target: "logs" }],
+  ])("lists one people-only line for an OCR child with %s", (_story, served) => {
+    const base = rowWhere(row => row.surfaceKind === "operation");
+    const { target, ...fields } = served;
+    const ocrId = uuidOf(4311);
+    const owner = { runId: ocrId, workflowId: "ocr", partitionDay: FIXTURE_DAY, label: "OCR", status: "running", panelKind: "run", section: target };
+    const ocr = QueueSurfaceWireSchema.parse({ ...base, runId: ocrId, workflowId: "ocr", title: "scan.pdf", memberRunIds: [], memberRollup: { total: 0, terminal: 0, failed: 0 },
+      parent: queueParentFixture(uuidOf(4310), { workflowId: base.workflowId }),
+      recordMembers: { runIds: [ocrId], members: [{ ...fields, ownerRunId: ocrId, childRunIds: [ocrId], target: owner }] } });
+    const parent = QueueSurfaceWireSchema.parse({ ...base, runId: uuidOf(4310), parent: null, title: "Emergency Contact", memberRunIds: [ocrId],
+      memberRollup: { total: 1, terminal: 0, failed: 0 }, recordMembers: undefined });
+    assert.equal(parent.surfaceKind, "operation");
+    assert.equal(ocr.surfaceKind, "operation");
+    if (parent.surfaceKind !== "operation") return;
+    const lines = queueMemberLines(parent, [ocr], new Map([[ocrId, [] as QueueSurfaceWire[]]]));
+    assert.deepEqual(lines.map(line => line.kind === "record" ? line.member.title : "run"), [fields.title]);
   });
 
   it("selects the member from the whole line and retains its keyboard button", async () => {

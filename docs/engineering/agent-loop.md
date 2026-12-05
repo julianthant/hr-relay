@@ -6,17 +6,19 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent. The coder owns the ticket to the end. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](../images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet, which is still being built, has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder owns the ticket from start to merge and renews a 15-minute lease. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](../images/agent-loop.svg)
 
 ## The roles
 
 | Role | What it does |
 | --- | --- |
 | Operator (me) | Says what to build, approves designs and live dry runs, and starts every production release. |
-| Orchestrator | An agent I talk to. It opens a planner for new work, makes the rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It writes no code. |
+| Orchestrator | An agent I talk to. It opens a planner for new work, makes the rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It hears only decisions, not progress, and writes no code. |
 | Planner | An agent the orchestrator opens. It works out the design with me and writes the tickets. It writes no code. |
-| Sweep | A script that runs every few minutes. It reads the project board and starts a coder on each ready ticket. |
-| Coder | Owns one ticket in one worktree from the first read until the merge. It stays inside the paths the ticket names, pushes only its own `task/**` branch, watches CI, starts its own reviewer and waits for the verdict. |
+| Tracking | The only part that reads GitHub, about every three seconds. Everything else reads from it, and it streams every project to the roadmap page. |
+| Ticket store | Holds each ticket's stage and its lease. |
+| Loop | Checks about once a minute. It starts a coder on each ready ticket and restarts a coder whose lease has died. It does nothing else. |
+| Coder | Owns one ticket in one worktree from the first read until the merge. It stays inside the paths the ticket names, pushes only its own `task/**` branch, watches CI, starts and watches its own reviewer and waits for the verdict. It renews a 15-minute lease while it works and removes it when it is done. |
 | Reviewer | Started by the coder, and always a different model from it. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
 
 The coders and reviewers are Claude Code, Codex and Gemini sessions. Which tool takes which ticket
@@ -28,9 +30,10 @@ changes with the work; the pairing rule does not.
    the tickets. A ticket is a GitHub issue on the project board. It names the outcome, the paths
    the coder owns, the checks, the stop condition and the coder and reviewer for it. Any open
    ticket with no open blocker is ready.
-2. **Sweep, claim and worktree.** A ticket does not go straight to a coder. The sweep picks it up,
-   claims it so two coders can never hold it, and starts a coder in a fresh worktree on
-   `task/<feature>/<lane>`, branched from `development`.
+2. **Loop, claim and worktree.** A ticket does not go straight to a coder. The loop sees it is
+   ready, claims it so two coders can never hold it, and starts a coder in a fresh worktree on
+   `task/<feature>/<lane>`, branched from `development`. The coder renews its lease as it works.
+   If the lease runs out, the loop starts a fresh coder from the last one's notes.
 3. **Code.** The coder stays inside the owned paths and asks before it touches anything else. New
    behavior starts with a failing test.
 4. **Task CI.** Every push runs the fast plan on that commit: lint, typecheck and build, the
@@ -67,6 +70,24 @@ changes with the work; the pairing rule does not.
   result from the push at the same commit.
 - A verdict is bound to a commit hash, so "reviewed" and "green" always describe the same code.
 - An agent near its context limit writes a handoff, and a fresh session continues from it.
+
+## What runs today
+
+The loop, the ticket store and tracking are one framework named `fleet`, in
+[`agentic-loop`](https://github.com/julianthant/agentic-loop). It works for any codebase, and one
+roadmap page shows every project. This page describes that design, which I am still building:
+
+- 13 of its 20 tickets are merged.
+- It has not run against live GitHub or live agents yet.
+- Until it takes over, an older script called the sweep does the loop's job. It runs every few
+  minutes, reads the project board and starts a coder on each ready ticket.
+
+The leases, tracking as the only GitHub reader and the roadmap page for every project belong to
+the new design. The rest already runs as written: the coder owns its ticket, starts its own
+reviewer and merges through required checks, and the full run and the release work as described.
+
+[`dot-agents`](https://github.com/julianthant/dot-agents) holds what the agents read: the skills,
+hooks and instructions they load on every machine.
 
 ## What stays with me
 
