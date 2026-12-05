@@ -9,7 +9,10 @@ import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
-import { FilingAttemptLinks } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
+import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
+import { QueueSurfaceWireSchema } from '../../../../src/models/dashboard/projection.js';
+import { createDashboardModelFixtures } from '../../../support/helpers/dashboard-model-fixtures.js';
+import { queueParentFixture } from '../../../support/helpers/dashboard/queue-parent-fixture.js';
 import { RowRevisionSchema } from '../../../../src/models/dashboard/primitives.js';
 import { LocalDateSchema, PositiveIntSchema, RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
@@ -103,6 +106,37 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.match(currentLink?.getAttribute('href') ?? '', /day=2026-12-04.*section=logs/);
       assert_m0.equal(currentLink?.textContent, 'Current attempt 2');
       assert_m0.equal(earlierLink?.getAttribute('aria-current'), 'page');
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
+  it_m0('offers Stop OnBase filing only on the current served attempt revision and never Pause', async () => {
+    const { QUEUE, RUN_2 } = createDashboardModelFixtures();
+    const pause = { key: 'pause', label: 'Pause run', intent: 'neutral', icon: 'pause', placement: ['menu'], kind: 'command', command: 'pause', expectedVersion: 1 };
+    const row = QueueSurfaceWireSchema.parse({ ...QUEUE, actions: [...QUEUE.actions, pause], parent: queueParentFixture(RUN_2, {
+      visibility: 'hidden-unless-failed', workflowId: 'emergency-contact-member', label: 'Emergency Contact member', filing: { rootWorkflowId: 'emergency-contact' } }) });
+    const native = QueueSurfaceWireSchema.parse({ ...row, parent: queueParentFixture(RUN_2) });
+    const current = { runId: row.runId, partitionDay: LocalDateSchema.parse('2026-12-04'), attempt: PositiveIntSchema.parse(2), version: row.rowRevision };
+    const earlier = { runId: RunIdSchema.parse(RUN_2), partitionDay: LocalDateSchema.parse('2026-12-03'), attempt: PositiveIntSchema.parse(1), version: RowRevisionSchema.parse(4) };
+    const history = { currentRunId: row.runId, stopAllowed: true, attempts: [earlier, current] };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host); const onAction = vi.fn();
+    const render = (selected: typeof row, filingAttempts?: typeof history, controlsReady = true) => act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null,
+      createElement_m0(MemberRunControls, { selection: { row: selected, workflowLabel: 'OnBase' }, onAction, filingAttempts, controlsReady }))));
+    const labels = () => [...host.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+    try {
+      await render(row, history);
+      assert_m0.deepEqual(labels(), ['Stop OnBase filing']);
+      await act_m0(async () => host.querySelector('button')?.click());
+      assert_m0.deepEqual(onAction.mock.calls.map(([action, target]) => [action.command, target]), [['cancel', { runId: row.runId, expectedVersion: row.rowRevision }]]);
+      await render(row, history, false);
+      assert_m0.equal(host.querySelector('button')?.disabled, true);
+      for (const stale of [{ ...history, stopAllowed: false }, { ...history, currentRunId: earlier.runId, attempts: [current, { ...earlier, attempt: PositiveIntSchema.parse(3) }] },
+        { ...history, attempts: [earlier, { ...current, version: RowRevisionSchema.parse(row.rowRevision + 1) }] }, undefined]) {
+        await render(row, stale);
+        assert_m0.deepEqual(labels(), []);
+      }
+      await render(native);
+      assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 

@@ -374,7 +374,8 @@ The Records toggle opens the shared editor in the existing Logs body.
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
 exception** in Queue. Each affected person has the Save result and a link to their current filing
 attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
-current attempts, including attempts started on another day.
+current attempts, including attempts started on another day. An attempt opened on another day keeps
+its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
 pre-Import failure after the batch settles. Legacy held joins continue to offer their in-flight
