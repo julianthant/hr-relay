@@ -175,6 +175,16 @@ export function copySigninLaunchOptions(headless: boolean) {
   };
 }
 
+/** Shares the signed-in browser with playwright-cli for this session, on loopback only. Prints the attach command, never the endpoint. */
+export async function bindCopySigninBrowser(context: BrowserContext, profile: CopyProfile): Promise<string> {
+  const browser = context.browser(), name = `relay-${profile}`;
+  if (browser === null) throw new CopySigninError("copy-signin-bind-failed");
+  const { endpoint } = await browser.bind(name, { host: "127.0.0.1", port: 0 });
+  if (new URL(endpoint).hostname !== "127.0.0.1") throw new CopySigninError("copy-signin-bind-failed");
+  process.stdout.write(`attach: playwright-cli attach ${name}\n`);
+  return endpoint;
+}
+
 async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string | undefined): Promise<void> {
   if (fixtureWorkspace !== undefined) useCopySigninFixture(profile, fixtureWorkspace);
   const ports = runtimeProfiles[profile], workspace = applicationDataWorkspace(undefined, profile);
@@ -225,6 +235,7 @@ async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string 
     }, { origin, resumeKey, resumeProof });
     await page.goto(origin);
     process.stdout.write(`${profile}: ${result} (${String(approvals)} Duo phone approvals)\n`);
+    await bindCopySigninBrowser(context, profile);
     await Promise.race([closed, finished]);
   } finally {
     try { await context?.close(); }

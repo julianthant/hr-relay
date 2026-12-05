@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
+import { connect } from "node:net";
 import { basename, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -181,4 +182,34 @@ it("refuses a fixture workspace outside the temporary root before the owned back
     expect(output).toBe("copy-signin-target-refused\n");
     expect(readdirSync(workspace)).toEqual([]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+}, 60_000);
+
+it("shares the signed-in browser with playwright-cli on loopback only and prints neither the endpoint nor the resume proof", async () => {
+  const { bindCopySigninBrowser, resumeKey } = await import("../../../scripts/profiles/copy-signin.js");
+  const proof = "resume-proof-sentinel";
+  const context = await chromium.launchPersistentContext(temporaryRoot(), { headless: true });
+  const stdout = vi.spyOn(process.stdout, "write");
+  try {
+    await context.route("http://relay.test/**", route => route.fulfill({ body: "<p>signed in</p>", contentType: "text/html" }));
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto("http://relay.test/");
+    await page.evaluate(({ key, value }) => { localStorage.setItem(key, value); }, { key: resumeKey, value: proof });
+    const endpoint = await bindCopySigninBrowser(context, "development");
+    const output = stdout.mock.calls.map(([chunk]) => String(chunk)).join("");
+    expect(output).toBe("attach: playwright-cli attach relay-development\n");
+    expect(output).not.toContain(proof);
+    const url = new URL(endpoint);
+    expect(url.hostname).toBe("127.0.0.1");
+    const remote = await chromium.connect(endpoint);
+    expect(await remote.contexts()[0]?.pages()[0]?.evaluate(key => localStorage.getItem(key), resumeKey)).toBe(proof);
+    await remote.close();
+    const external = Object.values(networkInterfaces()).flat().find(address => address?.family === "IPv4" && !address.internal);
+    if (external !== undefined) {
+      const reached = await new Promise<boolean>(resolve => {
+        const socket = connect(Number(url.port), external.address, () => { socket.destroy(); resolve(true); });
+        socket.on("error", () => { resolve(false); });
+      });
+      expect(reached).toBe(false);
+    }
+  } finally { stdout.mockRestore(); await context.close(); }
 }, 60_000);
