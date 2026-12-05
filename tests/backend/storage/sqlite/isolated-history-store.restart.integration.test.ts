@@ -25,7 +25,7 @@ type World = Awaited<ReturnType<typeof openCurrentWorld>>;
 
 function reconcileLogs(world: World) {
   const logs = openLogDatabases(world.authorityPath, world.stateRoot);
-  try { logs.reconcile(); } finally { logs.close(); }
+  try { logs.reconcile(true); } finally { logs.close(); }
 }
 
 function recordedCheckpoint(timeline: Pick<TimelineRepository, "page">, checkpoint: ReturnType<typeof recordFirstCheckpoint>) {
