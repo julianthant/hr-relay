@@ -3,9 +3,12 @@
 How the Electron shell runs the same dashboard as a desktop app.
 
 The dashboard runs in a normal browser tab, and it also runs as a desktop app. The Electron shell
-in [`electron/main.ts`](../../electron/main.ts) is deliberately thin.
+in [`electron/main.ts`](../../electron/main.ts) does little. It starts the backend and opens one
+window.
 
 ## Start and stop
+
+![The backend build writes each build to its own folder, which never changes afterwards. The Electron shell starts that build as a backend sidecar on Node 26. The sidecar reports its local address and the shell opens one sandboxed window that loads the dashboard. On quit the shell sends a stop request and waits for the sidecar's stop receipt.](../images/desktop-app.svg)
 
 1. `npm run build:backend` writes the backend to its own folder under `dist/backend`. A build is
    never changed after it is written.
@@ -18,7 +21,7 @@ in [`electron/main.ts`](../../electron/main.ts) is deliberately thin.
   shell as a separate process.
 - The window is sandboxed, with context isolation on and Node integration off. It is the same
   dashboard, loaded from the local backend.
-- A second launch exits at once: the shell holds a single-instance lock.
+- The shell holds a single-instance lock, so a second launch exits immediately.
 - Quitting warns me when a run is in progress. If I go ahead, the shell asks the backend to stop
   and waits for its stop receipt; an active run stops after its current step.
 - A running Relay keeps using the build it started from.

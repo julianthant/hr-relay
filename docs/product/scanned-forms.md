@@ -5,6 +5,8 @@ How Relay reads scanned PDFs and why nothing it reads is used before I approve i
 Emergency-contact forms and I-9 packets arrive as scanned PDFs. Relay reads them one page at a
 time:
 
+![The Run dialog sends PDFs to the OCR service, which splits them and reads one page at a time with my ChatGPT account. The admission check admits a page only when every field has a reading or a stated absence; a refused page fails with its own code. Person Lookup identifies each admitted person, then the run waits in Review. I compare, correct and approve, and the approved snapshot starts one child run per person.](../images/scanned-forms.svg)
+
 1. I attach PDFs in the Run dialog.
 2. `ocr` splits each PDF into pages.
 3. `ocr-page` reads one page with my ChatGPT account.

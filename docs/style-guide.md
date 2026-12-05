@@ -50,10 +50,14 @@ guides and error messages point at those paths.
 ## Diagrams
 
 - No Mermaid. A diagram is an SVG file in `docs/images/`.
-- The operator approves a new diagram before it is added. Prefer a numbered list or a table.
+- The operator approves a new diagram before it merges. Use one only where it shows structure a
+  list cannot.
+- Name the boxes after services, not files or folders: Dashboard, Local API, Command service, Run
+  queue, Worker, Write sequencer, Run store, Live stream. Label an arrow with what travels along
+  it.
 - Every image has alt text that says what the diagram shows, in full sentences.
-- Match the two existing diagrams: a light panel, white boxes with dark text, one blue for the
-  agents or the main actor, a dark outline for the operator, grey arrows, and green and red only
+- Match the existing diagrams: a light panel, white boxes with dark text, blue for the service or
+  agent the diagram is about, a dark outline for the operator, grey arrows, and green and red only
   for pass and fail.
 
 ## Checks

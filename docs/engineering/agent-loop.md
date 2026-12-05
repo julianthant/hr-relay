@@ -6,7 +6,7 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![The operator writes a ticket. The sweep, a script, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](../images/agent-loop.svg)
+![The operator writes a ticket. The sweep, a script that runs every few minutes, starts a coder agent on it and later a reviewer agent. The coder works in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. If it is red, the orchestrator files a fix ticket for each failure. If it is green, the operator previews staging and releases to main.](../images/agent-loop.svg)
 
 ## The roles
 
@@ -57,7 +57,7 @@ changes with the work; the pairing rule does not.
 
 ## Why it is fast
 
-- Tickets run in parallel, each in its own worktree, and merge straight into `development`.
+- Tickets run in parallel, each in its own worktree, and merge directly into `development`.
 - A ticket declares its owned paths, so two coders rarely edit the same file.
 - Task CI runs only the integration shards a change affects, and the pull request reuses the
   result from the push at the same commit.
@@ -68,7 +68,7 @@ changes with the work; the pairing rule does not.
 
 - What gets built, and in what order.
 - Designs and wording, which I preview before they merge.
-- Any workflow that changes real records: it waits for a live dry run and my sign-off.
+- Any workflow that changes real records. It waits for a live dry run and my sign-off.
 - Every production release.
 
 The rules the agents follow are in [`AGENTS.md`](../../AGENTS.md). The checks behind each step are

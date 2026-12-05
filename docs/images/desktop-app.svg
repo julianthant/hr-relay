@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 716 254" width="716" height="254" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">The desktop shell and the backend sidecar</title>
+<desc id="d">The backend build writes each build to its own folder, which never changes afterwards. The Electron shell starts that build as a backend sidecar on Node 26. The sidecar reports its local address and the shell opens one sandboxed window that loads the dashboard. On quit the shell sends a stop request and waits for the sidecar&#x27;s stop receipt.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="715" height="253" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M204 60 L274 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M326 170 L326 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M398 92 L398 170" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M450 202 L520 202" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M608 170 L608 68 Q608 60 600 60 L450 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="239" y="53" font-size="11.5" fill="#555555" text-anchor="middle">build</text>
+<text x="319" y="128" font-size="11.5" fill="#555555" text-anchor="end">start; on quit,</text>
+<text x="319" y="142" font-size="11.5" fill="#555555" text-anchor="end">a stop request</text>
+<text x="405" y="128" font-size="11.5" fill="#555555" text-anchor="start">its local address;</text>
+<text x="405" y="142" font-size="11.5" fill="#555555" text-anchor="start">a stop receipt</text>
+<text x="485" y="195" font-size="11.5" fill="#555555" text-anchor="middle">opens</text>
+<text x="615" y="112" font-size="11.5" fill="#555555" text-anchor="start">loads the</text>
+<text x="615" y="126" font-size="11.5" fill="#555555" text-anchor="start">dashboard</text>
+<rect x="28" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="116" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Backend build</text>
+<text x="116" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">one folder per build,</text>
+<text x="116" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">never changed after</text>
+<rect x="274" y="28" width="176" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="362" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Backend sidecar</text>
+<text x="362" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the local API,</text>
+<text x="362" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">on Node 26</text>
+<rect x="274" y="170" width="176" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="362" y="199" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Electron shell</text>
+<text x="362" y="216" font-size="11.5" fill="#666666" text-anchor="middle">single instance</text>
+<rect x="520" y="170" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="608" y="199" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Dashboard window</text>
+<text x="608" y="216" font-size="11.5" fill="#666666" text-anchor="middle">one, sandboxed</text>
+</svg>

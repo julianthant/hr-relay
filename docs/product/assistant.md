@@ -8,6 +8,8 @@ through the same query owners the dashboard uses.
 
 ## How a turn flows
 
+![My message goes from the assistant panel through the local API to the assistant service. Its read tools call the existing read services. Its proposal tools write a plan into the reply; when I type yes, the command service claims one command per row and sends each to the start planner. The assistant service can also start a read-only session that I can stop.](../images/assistant-turn.svg)
+
 1. The assistant panel sends my message through the typed dashboard client to a guarded HTTP route.
 2. The tool loop in [`src/backend/assistant/service.ts`](../../src/backend/assistant/service.ts)
    runs the turn.

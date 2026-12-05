@@ -28,6 +28,8 @@ A workflow names its inputs, the graph of steps, the task each step calls and th
 end in. Compiling it produces a descriptor, and that one descriptor drives both execution and
 explanation:
 
+![The workflow compiler turns a workflow definition into a descriptor. The run executor walks the descriptor and calls the task services, which reach each website through a system driver and its UI registry. The same descriptor feeds the Explorer screen and the labels in the Run dialog, Queue and Logs.](../images/workflow-compiler.svg)
+
 - The run executor walks the descriptor and calls the registered task implementations.
 - The Explorer screen shows the descriptor's steps and sources.
 - The Run dialog, Queue and Logs take their labels from it.
@@ -43,7 +45,7 @@ observation, navigation, preparation or an external commit.
 ## Parents and children
 
 Bigger workflows hand work to smaller ones. A parent delegates to child runs, which show in the
-Queue as rows under it. Children are never started on their own: a parent must declare the edge.
+Queue as rows under it. A child never starts on its own. A parent must declare the edge.
 
 | Parent | Delegates to |
 | --- | --- |

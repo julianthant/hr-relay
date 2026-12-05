@@ -3,10 +3,12 @@
 Where Relay keeps its data, how two people share one machine and how backups and upgrades work.
 
 Relay keeps everything on the machine it runs on, in the operating system's per-user application
-data folder. Two people can share a machine: each person who signs up gets their own database,
+data folder. Two people can share a machine. Each person who signs up gets their own database,
 their own browser profiles and their own encrypted credentials, and signing in opens only theirs.
 
 ## What one machine holds
+
+![One machine has an installation registry and, for each person, their own database, files and encrypted credentials. The OS keychain holds the keys that unlock the credentials. The backup service copies each database every hour, on quit and before an upgrade, and verifies every copy. Startup restores the newest backup only if SQLite reports damage.](../images/storage.svg)
 
 | Scope | Contents |
 | --- | --- |
@@ -24,8 +26,8 @@ their own browser profiles and their own encrypted credentials, and signing in o
 
 - **SQLite, through Node's built-in driver.** Settings live in the same database as the runs they
   configure, and a run keeps the settings snapshot it started with.
-- **Backups are verified, not just copied:** bytes, checksum, the person they belong to and the
-  database contents are all checked.
+- **Every backup is verified.** Relay checks its bytes, its checksum, the person it belongs to and
+  the database contents.
 - **Upgrades never start from nothing.** An upgrade validates the old database, takes a verified
   backup, then migrates. Startup never replaces a database it cannot read with an empty one.
 - **Repair is narrow.** Startup restores the newest verified backup only when SQLite itself reports

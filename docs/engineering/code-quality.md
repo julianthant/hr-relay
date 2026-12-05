@@ -8,6 +8,8 @@ registered architecture guards.
 
 ## The gates a change passes
 
+![A coder pushes. Task CI runs lint, static checks, the privacy scan, tests, the architecture guards and the docs check on every push. A reviewer on a different model then judges that exact commit. The pull request merges itself on its required checks, and a full run covers every suite when development is pushed to staging.](../images/quality-gates.svg)
+
 | Gate | What it checks |
 | --- | --- |
 | Lint | Oxlint with type-aware rules and zero warnings allowed. |
@@ -74,7 +76,7 @@ cannot grow unnoticed.
 ## Review rules
 
 - The reviewer is never the coder's model, and its verdict names one commit.
-- Stale documentation is a finding: a change updates the pages that describe it in the same pull
+- Stale documentation is a finding. A change updates the pages that describe it in the same pull
   request.
 - After a merge from `development`, the verdict carries forward only when `git range-diff` shows
   the ticket's own diff unchanged.

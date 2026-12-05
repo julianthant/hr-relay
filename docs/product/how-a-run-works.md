@@ -2,7 +2,7 @@
 
 What happens between pressing Start and seeing the result, and which file owns each step.
 
-![I press Start in the dashboard. Relay checks the request and queues the run. A worker claims it, signs in to the university systems and works each step, saving evidence as it goes. A step that writes saves its intent, submits once and looks for proof. Proof ends the run with a result. A review or an unclear write makes the run wait for me, and my answer puts it back in the queue.](../images/run-flow.svg)
+![The dashboard sends a start command to the local API. The command service validates it, records it and puts a run on the run queue. A worker claims the run and works its steps: the system driver signs in and reads and fills pages on the university systems, and the write sequencer saves an intent, submits once and looks for proof. The worker saves a checkpoint and evidence for every step in the run store, and the live stream sends each change back to the dashboard.](../images/run-flow.svg)
 
 ## From Start to result
 
@@ -40,6 +40,8 @@ What happens between pressing Start and seeing the result, and which file owns e
 A run is always in exactly one state, and every legal move is a table in
 [`src/models/run/record.ts`](../../src/models/run/record.ts).
 
+![A run is queued, claimed by a worker, validated and then running. A running run ends as terminal, parks at a gate when it needs my decision, parks on a write whose result is unknown, or is requeued, for example after a restart. Answering a gate or resolving a write puts the run back in the queue.](../images/run-states.svg)
+
 | From | To | When |
 | --- | --- | --- |
 | `queued` | `claimed` | A worker takes it. |
@@ -61,8 +63,10 @@ again. A terminal run carries one outcome: `done`, `failed`, `cancelled`, `disca
 A website cannot share a transaction with my database, so every write goes through the same
 sequence, owned by [`write-sequencer.ts`](../../src/backend/runtime/writes/write-sequencer.ts):
 
+![The write sequencer prepares the page and probes for an earlier save. A dry run stops there with a preview: no intent is saved and nothing is clicked. Otherwise it saves the write intent and the attempt in the run store, then submits once. A saved and verified result ends with a receipt. An unknown or unclear result parks the write until I resolve it with evidence.](../images/write-sequence.svg)
+
 1. Prepare the page and probe for an earlier save.
-2. In a dry run, stop here with a preview: no intent is saved and nothing is clicked.
+2. In a dry run, stop here with a preview. No intent is saved and nothing is clicked.
 3. Otherwise save the write intent and the attempt to SQLite.
 4. Click submit once.
 5. Look for proof of the result. A saved and verified result finishes with a receipt.

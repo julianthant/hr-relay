@@ -3,7 +3,7 @@
 How to start the dashboard and which commands the repository offers.
 
 Relay is built around one HR team's systems and needs UC San Diego accounts to do anything real, so
-you will mostly read it. It needs Node.js 26 or later.
+most people read the code instead of running it. It needs Node.js 26 or later.
 
 ## Start the dashboard
 

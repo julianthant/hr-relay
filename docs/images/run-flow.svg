@@ -1,51 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 998 266" width="998" height="266" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<title id="t">How a run moves from Start to result</title>
-<desc id="d">I press Start in the dashboard. Relay checks the request and queues the run. A worker claims it, signs in to the university systems and works each step, saving evidence as it goes. A step that writes saves its intent, submits once and looks for proof. Proof ends the run with a result. A review or an unclear write makes the run wait for me, and my answer puts it back in the queue.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 1072 358" width="1072" height="358" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How a run travels through Relay</title>
+<desc id="d">The dashboard sends a start command to the local API. The command service validates it, records it and puts a run on the run queue. A worker claims the run and works its steps: the system driver signs in and reads and fills pages on the university systems, and the write sequencer saves an intent, submits once and looks for proof. The worker saves a checkpoint and evidence for every step in the run store, and the live stream sends each change back to the dashboard.</desc>
 <defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
-<rect x="4.5" y="4.5" width="997" height="265" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+<rect x="4.5" y="4.5" width="1071" height="357" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
 
-<path d="M186 60 L226 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M384 60 L424 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M582 60 L622 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M780 60 L820 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M929 92 L929 156" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M820 188 L780 188" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
-<path d="M869 92 L869 116 Q869 124 861 124 L541 124 Q533 124 533 132 L533 156" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M899 220 L899 238 Q899 246 891 246 L511 246 Q503 246 503 238 L503 220" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
-<path d="M473 156 L473 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<text x="800" y="181" font-size="11.5" fill="#16764a" text-anchor="middle">proof</text>
-<text x="701" y="117" font-size="11.5" fill="#555555" text-anchor="middle">needs a review</text>
-<text x="701" y="239" font-size="11.5" fill="#ab3232" text-anchor="middle">result unclear</text>
-<text x="480" y="128" font-size="11.5" fill="#555555" text-anchor="start">I answer</text>
-<rect x="28" y="28" width="158" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
-<text x="107" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Press Start</text>
-<text x="107" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the Run dialog,</text>
-<text x="107" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">in the dashboard</text>
-<rect x="226" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="305" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Check and queue</text>
-<text x="305" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">validated, recorded,</text>
-<text x="305" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">queued in SQLite</text>
-<rect x="424" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="503" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">A worker claims it</text>
-<text x="503" y="74" font-size="11.5" fill="#666666" text-anchor="middle">a separate process</text>
-<rect x="622" y="28" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="701" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Sign in</text>
-<text x="701" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">SSO and Duo, in a</text>
-<text x="701" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">browser Relay owns</text>
-<rect x="820" y="28" width="158" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
-<text x="899" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Work each step</text>
-<text x="899" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">read and fill pages,</text>
-<text x="899" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">save evidence</text>
-<rect x="820" y="156" width="158" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
-<text x="899" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Write once</text>
-<text x="899" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">save the intent,</text>
-<text x="899" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">submit, find proof</text>
-<rect x="622" y="156" width="158" height="64" rx="8" fill="#edf7f1" stroke="#16764a" stroke-width="1.2"/>
-<text x="701" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Result</text>
-<text x="701" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">receipt, logs,</text>
-<text x="701" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">screenshots</text>
-<rect x="424" y="156" width="158" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
-<text x="503" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Waits for me</text>
-<text x="503" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">a review, or an</text>
-<text x="503" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">unclear write</text>
+<path d="M188 60 L244 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M404 60 L460 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M620 60 L676 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M836 60 L892 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M1006 92 L1006 158" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M1006 222 L1006 274" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M962 92 L962 117 Q962 125 954 125 L794 125 Q786 125 786 133 L786 158" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M756 222 L756 298 Q756 306 764 306 L892 306" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M676 190 L620 190" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M928 92 L928 115 Q928 123 920 123 L548 123 Q540 123 540 131 L540 154" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M460 190 L404 190" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M244 190 L116 190 Q108 190 108 182 L108 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="216" y="39" font-size="11.5" fill="#555555" text-anchor="middle">start</text>
+<text x="216" y="53" font-size="11.5" fill="#555555" text-anchor="middle">command</text>
+<text x="432" y="39" font-size="11.5" fill="#555555" text-anchor="middle">checked</text>
+<text x="432" y="53" font-size="11.5" fill="#555555" text-anchor="middle">request</text>
+<text x="648" y="39" font-size="11.5" fill="#555555" text-anchor="middle">queued</text>
+<text x="648" y="53" font-size="11.5" fill="#555555" text-anchor="middle">run</text>
+<text x="864" y="53" font-size="11.5" fill="#555555" text-anchor="middle">claim</text>
+<text x="1013" y="129" font-size="11.5" fill="#555555" text-anchor="start">each step</text>
+<text x="1013" y="252" font-size="11.5" fill="#555555" text-anchor="start">pages</text>
+<text x="874" y="118" font-size="11.5" fill="#555555" text-anchor="middle">a write</text>
+<text x="824" y="321" font-size="11.5" fill="#555555" text-anchor="middle">one submit</text>
+<text x="648" y="169" font-size="11.5" fill="#555555" text-anchor="middle">intent,</text>
+<text x="648" y="183" font-size="11.5" fill="#555555" text-anchor="middle">receipt</text>
+<text x="734" y="116" font-size="11.5" fill="#555555" text-anchor="middle">checkpoint and evidence, every step</text>
+<text x="432" y="183" font-size="11.5" fill="#555555" text-anchor="middle">changes</text>
+<text x="176" y="169" font-size="11.5" fill="#555555" text-anchor="middle">snapshots</text>
+<text x="176" y="183" font-size="11.5" fill="#555555" text-anchor="middle">and patches</text>
+<rect x="28" y="28" width="160" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="108" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Dashboard</text>
+<text x="108" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">where I start runs</text>
+<text x="108" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">and watch them</text>
+<rect x="244" y="28" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="324" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Local API</text>
+<text x="324" y="74" font-size="11.5" fill="#666666" text-anchor="middle">on this machine only</text>
+<rect x="460" y="28" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="540" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Command service</text>
+<text x="540" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">validates, records,</text>
+<text x="540" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">plans the start</text>
+<rect x="676" y="28" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="756" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run queue</text>
+<text x="756" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">queued and</text>
+<text x="756" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">parked runs</text>
+<rect x="892" y="28" width="160" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="972" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Worker</text>
+<text x="972" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">claims a run,</text>
+<text x="972" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">works its steps</text>
+<rect x="244" y="158" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="324" y="187" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Live stream</text>
+<text x="324" y="204" font-size="11.5" fill="#666666" text-anchor="middle">server-sent events</text>
+<path d="M460 161 v58 a80 7 0 0 0 160 0 v-58" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="540" cy="161" rx="80" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="540" y="182.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run store</text>
+<text x="540" y="199.5" font-size="11.5" fill="#666666" text-anchor="middle">checkpoints, evidence,</text>
+<text x="540" y="214.5" font-size="11.5" fill="#666666" text-anchor="middle">receipts</text>
+<rect x="676" y="158" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="756" y="179.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Write sequencer</text>
+<text x="756" y="196.5" font-size="11.5" fill="#666666" text-anchor="middle">intent first, submit</text>
+<text x="756" y="211.5" font-size="11.5" fill="#666666" text-anchor="middle">once, then proof</text>
+<rect x="892" y="158" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="972" y="179.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">System driver</text>
+<text x="972" y="196.5" font-size="11.5" fill="#666666" text-anchor="middle">signs in, reads</text>
+<text x="972" y="211.5" font-size="11.5" fill="#666666" text-anchor="middle">and fills pages</text>
+<rect x="892" y="274" width="160" height="64" rx="8" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="972" y="295.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">University systems</text>
+<text x="972" y="312.5" font-size="11.5" fill="#666666" text-anchor="middle">UCPath · Kuali · CRM</text>
+<text x="972" y="327.5" font-size="11.5" fill="#666666" text-anchor="middle">Kronos · OnBase · I-9</text>
 </svg>

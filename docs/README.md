@@ -15,7 +15,7 @@ What Relay does, in the operator's words.
 | [The Assistant](product/assistant.md) | What the assistant panel can do and what it needs from the operator before it acts. |
 | [Spreadsheets and intake](product/spreadsheets.md) | The spreadsheet library and how a roster becomes runs. |
 | [Storage and backups](product/storage.md) | Where data lives, per-person stores, backups and upgrades. |
-| [Sign-in and Duo](product/sign-in-and-duo.md) | The two sign-ins and how Relay answers Duo. |
+| [Sign-in and Duo](product/sign-in-and-duo.md) | The two sign-ins and how Fast Duo answers Duo prompts without a phone. |
 | [The desktop app](product/desktop-app.md) | The Electron shell and Mac updates. |
 
 ## Design
@@ -56,6 +56,7 @@ owner of its rules.
 | [Workflow model](reference/workflow-model.md) | How workflows are declared and compiled. |
 | [Task contract](reference/task-contract.md) | What a task declares and returns. |
 | [Execution and sessions](reference/execution-and-sessions.md) | Workers, browser sessions and Duo. |
+| [Fast Duo](reference/fast-duo.md) | The Duo extension's entry points, credentials and enrollment contract. |
 | [Write safety](reference/write-safety.md) | The contract for every external write. |
 | [Operator trust](reference/operator-trust.md) | Receipts and the evidence behind them. |
 | [Clock, configuration and secrets](reference/clock-config-secrets.md) | Time, settings, environment and credentials. |
@@ -70,4 +71,4 @@ owner of its rules.
 | Path | Contents |
 | --- | --- |
 | [`guard-inventory.json`](guard-inventory.json) | Every registered guard with its owner and reason. A test reads it. |
-| `images/` | The dashboard screenshot and the two diagrams, as SVG. |
+| `images/` | The dashboard screenshot and the diagrams, as SVG. |

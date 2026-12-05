@@ -2,15 +2,15 @@
 
 ## Project overview
 
-Relay runs HR workflows for internal staff from one local dashboard. Read the [README](README.md),
-[architecture](docs/architecture.md), [codebase map](docs/reference/codebase-structure.md) and
-[terminology reference](docs/reference/terminology.md).
+Relay runs HR workflows for internal staff from one local dashboard. Follow the [architecture](docs/architecture.md),
+the [codebase map](docs/reference/codebase-structure.md) and every rule in this file and the nearest folder `AGENTS.md`.
+Read the [README](README.md) and the [terminology reference](docs/reference/terminology.md) for the product and its words.
 
 - Work only on the "HR Relay Roadmap" issue named in your spec. Report progress, commits, check results,
   unrun obligations and open decisions to the coordinator for the project item.
 - Keep per-task evidence in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit
   scratch files. Delete evidence at merge. Read `.work/operations.md` for machine roles, slots and ports.
-- Keep instructions in `AGENTS.md` only. Do not create `CLAUDE.md`.
+- Keep instructions in `AGENTS.md` only. The root `CLAUDE.md` only imports this file; add no rules there.
 
 ## Setup commands
 
@@ -181,7 +181,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   unavailable subjects before secret reads or browser launch; never substitute canaries or use
   settings/credentials as test-input fallbacks.
 - Read-only selectors, login checks, collectors and live dry runs are pre-authorized. Default to headless and snapshot before
-  choosing locators. Use full Chromium for Fast Duo and read `fast-duo/README.md`. Close only owned sessions and skip unavailable systems.
+  choosing locators. Use full Chromium for Fast Duo and read `ref fast-duo`. Close only owned sessions and skip unavailable systems.
 
 ## Read by task
 
