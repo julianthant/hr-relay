@@ -51,9 +51,10 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     await Promise.all([logs.ready, lanes.ready]);
 
     let drop = false, dropped = 0, panelReads = 0;
+    const trace: string[] = [];
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: {
-        read(id, signal) { panelReads++; return readRunPanel(detail, id, signal); },
+        read(id, signal) { panelReads++; trace.push(`read ${panelReads}: ${new Error().stack?.split("\n").slice(2, 12).join(" | ")}`); return readRunPanel(detail, id, signal); },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {
             if (drop) { dropped += notes.length; return; }
@@ -105,7 +106,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     });
     try {
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes, []), { timeout: 5_000 });
-      assert.equal(panelReads, 1);
+      assert.equal(panelReads, 1, trace.join("\n"));
       began = systemClock.monotonicMs();
       emit("A committed step note");
       await vi.waitFor(() => assert.deepEqual(panelLogs().notes.map(note => note.message), ["A committed step note"]), { timeout: 500 });
