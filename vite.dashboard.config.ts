@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { writeDashboardBuildIdentity, DASHBOARD_BUILD_COMMAND, type DashboardBuildCommand } from "./src/backend/app/composition/dashboard/build-identity.js";
+import { writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
 import {
   DASHBOARD_FRONTEND_HOST,
   DASHBOARD_FRONTEND_OWNER_PATH,
@@ -22,8 +22,9 @@ const ownerNonce = ownerNonceInput === undefined
   ? undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
 
-export function dashboardConfig(distDir = resolve(import.meta.dirname, "dist/dashboard"), buildScript: DashboardBuildCommand = DASHBOARD_BUILD_COMMAND) {
-return defineConfig({
+const distDir = resolve(import.meta.dirname, "dist/dashboard");
+
+export default defineConfig({
   root: "src/dashboard",
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
@@ -51,7 +52,6 @@ return defineConfig({
       writeDashboardBuildIdentity({
         repoRoot: import.meta.dirname,
         distDir,
-        buildScript,
       });
     },
   }, react(), tailwindcss()],
@@ -87,7 +87,3 @@ return defineConfig({
     strictPort: true,
   },
 });
-
-}
-
-export default dashboardConfig();

@@ -1521,8 +1521,7 @@
     "tests/smoke/dashboard-skeletons.smoke.ts": 25,
     "tests/smoke/toast-placement.gallery.ts": 2,
     "tests/support/fixtures/dashboard/fixture-intake-authority.ts": 1,
-    "tests/support/fixtures/dashboard/log-preview/log-selected-fixture.ts": 1,
-    "tests/support/helpers/dashboard/mock-world/status-mock/status-mock.tsx": 2
+    "tests/support/fixtures/dashboard/log-preview/log-selected-fixture.ts": 1
   },
   "eslint/max-params": {
     "scripts/bench/footprint-bench.ts": 1,

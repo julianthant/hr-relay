@@ -4,7 +4,6 @@ import type { OnboardingDuoProviderOptions } from "../../../runtime/browser/onbo
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import type { RuntimePreflightRunnerFactory } from "../../preflight/runtime-runners.js";
 import type { probeOwnedViteServer } from "../../host/local-vite-probe.js";
-import type { DashboardBuildCommand } from "./build-identity.js";
 import { createTrustNotifications } from "./notifications.js";
 import type { createProfileSettingsProcesses } from "./profile-settings-processes.js";
 import { z } from "zod";
@@ -79,7 +78,6 @@ export interface DashboardComposeInput {
   readonly repoRoot?: string;
   // `vite-dev` delegates frontend bytes to Vite; `built-bundle` serves the validated local bundle.
   readonly frontend?: DashboardFrontendMode;
-  readonly frontendBuildScript?: DashboardBuildCommand;
   readonly startPlanTtlMs?: number;
   // Port 0 requests an ephemeral test port.
   readonly backendPortOverride?: number;

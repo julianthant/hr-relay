@@ -1,5 +1,5 @@
 import { join,resolve } from "node:path";
-import { DASHBOARD_BUILD_COMMAND, computeDashboardBuildInputDigest } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
+import { computeDashboardBuildInputDigest } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { createBundleSetup } from "../profiles/bundle-setup.js";
 
 export type { MockBundleStamp, MockBundleState, MockBundleInput, MockBundleProof } from "../profiles/bundle-setup.js";
@@ -26,7 +26,4 @@ export const {
 } = createBundleSetup( {
   MOCK_REPO_ROOT: MOCK_REPO_ROOT,
   MOCK_DIST_DIR: MOCK_DIST_DIR,
-  bundleBuildInput: () => ({}),
-  buildArguments: () => ["run", DASHBOARD_BUILD_COMMAND.slice("npm run ".length)],
-  buildCommandLabel: () => DASHBOARD_BUILD_COMMAND
 });
