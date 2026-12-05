@@ -101,7 +101,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
 - Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md).
   Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI.
-- Land on green task CI and any required PUSH verdict valid for the head even if the Development full run is red.
+- Land on green task CI and any required PUSH verdict valid for the head. The full run happens only on the push to `staging`.
   File and link a fix-forward ticket for each full-run failure.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
@@ -151,7 +151,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Add a folder guide if a guard requires it. Restate existing rules only.
   - Close the ticket as not planned if the move needs a weaker guard, a higher source-size ceiling or exceeds the brief's interface cap.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
-- Open the milestone's `development` to `staging` PR once its Features merge and the exact `development` head has a green full run. Recheck after a head change.
+- Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full run.
 - Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`,
   publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, update isolated copies with `npm run profile:staging` and `npm run profile:development`.

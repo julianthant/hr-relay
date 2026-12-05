@@ -9,7 +9,6 @@ import { ciPlanSchema, createCiPlan, hasTimingArtifact, registeredTimingWorkflow
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import type { CiPlan } from "../../../scripts/test/ci-plan.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
-import { START_STEP } from "../../../scripts/ci/full-run.js";
 
 const load = (name: string) => readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 const development = load("development");
@@ -267,48 +266,40 @@ describe("development pull requests", () => {
   });
 });
 
-describe("development full run", () => {
-  it("decides only for scheduled and dispatched runs on development and starts full jobs only on the decision", () => {
-    expect(full.split("\npermissions:\n")[0]).toContain("on:\n  workflow_dispatch:\n  schedule:\n    - cron: '7,27,47 * * * *'");
-    expect(full).not.toMatch(/^ {2}(?:push|pull_request):/mu);
-    expect(jobNames(full)).toEqual(["decide", "full-checks", "codeql", "dependencies", "full"]);
-    const decide = job(full, "decide");
-    const condition = decide.match(/^ {4}if: (.+)$/mu)?.[1];
-    assert.ok(condition);
-    expect(expression(condition, {}, { ref: "refs/heads/development" })).toBe(true);
-    for (const ref of ["refs/heads/main", "refs/heads/staging", "refs/tags/development", "refs/heads/task/ci/demo"]) {
-      expect(expression(condition, {}, { ref })).toBe(false);
-    }
-    expect(decide).toContain("checks: read");
-    expect(decide).toContain("sparse-checkout: scripts/ci");
-    expect(decide).toContain("decideFullRun({ github, context, now: Date.now() })");
-    expect(decide).toContain(`- name: ${START_STEP}\n        if: steps.decide.outputs.start == 'true'`);
+describe("staging push full run", () => {
+  it("runs every full job on the staging push or dispatch, with no schedule or decision", () => {
+    const trigger = full.split("\npermissions:\n")[0];
+    expect(trigger).toContain("on:\n  push:\n    branches: [staging]\n  workflow_dispatch:\n");
+    expect(trigger).not.toMatch(/schedule:|cron:|pull_request:/u);
+    expect(full).not.toMatch(/decide/u);
+    expect(jobNames(full)).toEqual(["full-checks", "codeql", "dependencies", "full"]);
     for (const name of ["full-checks", "codeql", "dependencies"]) {
-      expect(job(full, name)).toContain("needs: decide");
-      expect(job(full, name)).toContain("if: ${{ needs.decide.outputs.start == 'true' }}");
+      expect(job(full, name)).not.toMatch(/^ {4}(?:needs|if):/mu);
     }
     expect(job(full, "full-checks")).toContain("kind: full");
-    expect(job(full, "full")).toContain("needs: [decide, full-checks, codeql, dependencies]");
+    expect(job(full, "full")).toContain("needs: [full-checks, codeql, dependencies]");
   });
 
   it("passes the full gate only when every full job passed", () => {
-    const schedule = { event_name: "schedule" };
-    const ok = { decide: { result: "success", outputs: { start: "true" } },
-      "full-checks": { result: "success", outputs: { "coverage-result": "success" } },
+    const push = { event_name: "push", ref: "refs/heads/staging" };
+    const ok = { "full-checks": { result: "success", outputs: { "coverage-result": "success" } },
       codeql: { result: "success" }, dependencies: { result: "success" } };
-    const plan = selectUsingAdapter("full", "schedule", "", "development", {});
-    expect(summary(full, "full", plan, ok, schedule)).toBe("success");
-    expect(summary(full, "full", plan, { ...ok, decide: { result: "success", outputs: { start: "false" } } }, schedule)).toBe("skipped");
+    const plan = selectUsingAdapter("full", "push", "", "staging", {});
+    expect(summary(full, "full", plan, ok, push)).toBe("success");
     for (const name of ["full-checks", "codeql", "dependencies"] as const) {
       for (const result of ["failure", "cancelled", "skipped"]) {
-        expect(summary(full, "full", plan, { ...ok, [name]: { ...ok[name], result } }, schedule)).toBe("failure");
+        expect(summary(full, "full", plan, { ...ok, [name]: { ...ok[name], result } }, push)).toBe("failure");
       }
     }
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const checks = { result: "success", outputs: { "coverage-result": result } };
-      expect(summary(full, "full", plan, { ...ok, "full-checks": checks }, schedule)).toBe("failure");
+      expect(summary(full, "full", plan, { ...ok, "full-checks": checks }, push)).toBe("failure");
     }
-    expect(summary(full, "full", plan, { ...ok, "full-checks": { result: "success", outputs: {} } }, schedule)).toBe("failure");
+    expect(summary(full, "full", plan, { ...ok, "full-checks": { result: "success", outputs: {} } }, push)).toBe("failure");
+    expect(selectUsingAdapter("full", "workflow_dispatch", "", "staging", {})).toEqual(plan);
+    for (const head of ["development", "main", "task/ci/demo"]) {
+      expect(() => selectUsingAdapter("full", "push", "", head, {})).toThrow("staging push or dispatch");
+    }
   });
 });
 
@@ -475,7 +466,7 @@ describe("separate event and admitted proof workflows", () => {
 
   it("uses small runners for selection, metadata, and workflow results", () => {
     for (const [workflow, name] of [
-      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"], [full, "decide"], [full, "full"],
+      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"], [full, "full"],
       [staging, "staging"], [production, "production"],
     ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
   });
@@ -564,8 +555,8 @@ describe("separate event and admitted proof workflows", () => {
     expect(selectUsingAdapter("portable", "pull_request", "main", "staging", filters)).toEqual(planFor("portable"));
     expect(selectUsingAdapter("release", "pull_request", "main", "staging", filters).fullRelease).toBe(false);
     expect(selectUsingAdapter("release", "pull_request", "main", "fix/other", filters).fullRelease).toBe(false);
-    expect(selectUsingAdapter("full", "schedule", "", "development", {})).toMatchObject({ workflow: "full", fullRelease: true, perf: true, smoke: true, testJobs: 40 });
-    expect(selectUsingAdapter("full", "workflow_dispatch", "", "development", {})).toMatchObject({ workflow: "full", fullRelease: true, testJobs: 40 });
+    expect(selectUsingAdapter("full", "push", "", "staging", {})).toMatchObject({ workflow: "full", fullRelease: true, perf: true, smoke: true, testJobs: 40 });
+    expect(selectUsingAdapter("full", "workflow_dispatch", "", "staging", {})).toMatchObject({ workflow: "full", fullRelease: true, testJobs: 40 });
     expect(selectUsingAdapter("release", "pull_request", "main", "hotfix/x", filters)).toEqual(planFor("release", { head: "hotfix/x" }));
     expect(planFor("release", { head: "hotfix/x" }).fullRelease).toBe(true);
     expect(selectUsingAdapter("release", "workflow_dispatch", "", "", {})).toMatchObject({ perf: false, smoke: false });
