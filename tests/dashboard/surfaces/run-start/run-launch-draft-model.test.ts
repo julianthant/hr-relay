@@ -3,9 +3,9 @@ import { describe, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import {
-  changeDryRun, changeFact, changeText, changeTypedValue, changeWorkflow, clearWorkbookRows, copyOmittedValue,
+  changeDryRun, changeFact, changeText, changeTypedValue, changeWorkflow, copyOmittedValue,
   enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickWorksheet, removeReference,
-  restoreRerunDraft, selectWorkbookRows, selectedStepKeys, setLaunchField, toggleManual, toggleRow, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
+  restoreRerunDraft, selectedStepKeys, setLaunchField, toggleManual, toggleRow, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
 } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { initialRunDialogState, visibleRunDialog, type RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { sourceBadge, startRowsOf, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
@@ -58,7 +58,7 @@ const row = (key: string): StepRow => {
 const used = (draft: LaunchDraft): LaunchDraft => ({ ...draft, text: "x", sourceInputUnchanged: true, priority: "bulk", dryRunRequested: true, browserMode: "headless",
   stepDrafts: { read: { reason: "r" } }, manualRows: ["kid"],
   referenceSelections: { ref: { libraryId: "l", sheetIds: ["s"] } }, referenceDrafts: { ref: { libraryId: "l" } },
-  selectedWorkbookRows: { source: "s", choices: [] }, launchFields: { fileToOnBase: "yes" },
+  launchFields: { fileToOnBase: "yes" },
   valueDrafts: { 0: { text: "t", copied: false } }, copiedOmissions: { 0: true } });
 
 describe("the launch request fingerprint", () => {
@@ -73,7 +73,7 @@ describe("the launch request fingerprint", () => {
     stepSelection: { workflowId: "plain", keys: ["read"] },
     stepDrafts: { read: { reason: "r" } }, manualRows: ["kid"], priority: "bulk", dryRunRequested: true, browserMode: "headless",
     referenceSelections: { ref: sheet }, referenceDrafts: { ref: { libraryId: "l" } }, checkPicks: { l: { sheetIds: ["s"] } },
-    selectedWorkbookRows: { source: "s", choices: [] }, launchFields: { fileToOnBase: "yes" }, valueDrafts: { 0: { text: "t", copied: false } }, copiedOmissions: { 0: true },
+    launchFields: { fileToOnBase: "yes" }, valueDrafts: { 0: { text: "t", copied: false } }, copiedOmissions: { 0: true },
   } satisfies Required<LaunchDraft>;
   const INPUTS = {
     draft: Object.entries(DRAFT).map(([key, value]) => ({ ...REST.draft, [key]: value })),
@@ -113,7 +113,7 @@ describe("the fresh draft", () => {
     assert.deepEqual(freshLaunchDraft(plain), {
       text: "", typed: { workflowId: "plain", draft: {} }, sourceInputUnchanged: false, interruptedRerun: undefined, stepSelection: undefined,
       stepDrafts: {}, manualRows: [], priority: undefined, dryRunRequested: false, browserMode: "headed",
-      referenceSelections: {}, referenceDrafts: {}, checkPicks: {}, selectedWorkbookRows: undefined, launchFields: {}, valueDrafts: {}, copiedOmissions: {},
+      referenceSelections: {}, referenceDrafts: {}, checkPicks: {}, launchFields: {}, valueDrafts: {}, copiedOmissions: {},
     });
   });
   it("seeds a typed workflow's declared defaults and none without a workflow", () => {
@@ -131,8 +131,8 @@ describe("workflow change", () => {
     assert.equal(next.text, "");
     assert.equal(next.sourceInputUnchanged, false);
     assert.deepEqual([next.priority, next.dryRunRequested, next.browserMode], [undefined, false, "headed"]);
-    assert.deepEqual([next.stepDrafts, next.manualRows, next.referenceSelections, next.selectedWorkbookRows, next.launchFields, next.stepSelection],
-      [{}, [], {}, undefined, {}, undefined]);
+    assert.deepEqual([next.stepDrafts, next.manualRows, next.referenceSelections, next.launchFields, next.stepSelection],
+      [{}, [], {}, {}, undefined]);
     assert.deepEqual(next.referenceDrafts, { ref: { libraryId: "l" } });
     assert.deepEqual([next.valueDrafts, next.copiedOmissions], [{ 0: { text: "t", copied: false } }, { 0: true }]);
     assert.equal(next.typed.workflowId, "other");
@@ -275,11 +275,6 @@ describe("reference spreadsheet", () => {
     const start = { ...freshLaunchDraft(plain), referenceDrafts: { ref: { libraryId: "l" }, keep: { libraryId: "k" } }, referenceSelections: { ref: sheet, keep: sheet } };
     const next = removeReference(start, "ref");
     assert.deepEqual([next.referenceDrafts, next.referenceSelections], [{ keep: { libraryId: "k" } }, { keep: sheet }]);
-  });
-  it("selects and clears saved rows for a source", () => {
-    const next = selectWorkbookRows(freshLaunchDraft(plain), "source-1", []);
-    assert.deepEqual(next.selectedWorkbookRows, { source: "source-1", choices: [] });
-    assert.equal(clearWorkbookRows(next).selectedWorkbookRows, undefined);
   });
 });
 

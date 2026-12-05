@@ -159,7 +159,7 @@ export function RunStartDialog({
 
   const dialogView = runDialogView(view, gates, fingerprint, {
     input: { workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, typedInputRef, preview, busy, sending,
-      recovery, spreadsheets, savedRows },
+      spreadsheets, savedRows },
     stepsView: { snapshot, rows, selectedStepKeys, manualRows, forcedByStep, handOffByStep, openRows, multiSubject,
       inputDriven, stepsFailure, copiedOmissions },
     isRerun, workflows, steps, customizeSteps, defaultStepKeys, priority, typedOcr, browserMode, supportsDryRun,
