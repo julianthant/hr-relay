@@ -736,7 +736,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     cleanupErrors.push(error);
   }
   const launchUncertain = [runtimeError, ...cleanupErrors].some(hasUncertainBrowserLaunch);
-  const browserClosureUnproved = launchUncertain || runtimeReport?.closure === "unproved" || runtimeError instanceof WorkerSessionClosureUnprovedError;
+  const browserClosureUnproved = launchUncertain || closureFailure !== undefined || runtimeReport?.closure === "unproved" || runtimeError instanceof WorkerSessionClosureUnprovedError;
   if (databaseClosureProven && !browserClosureUnproved && cleanupErrors.length === 0) {
     try {
       admission.release();
