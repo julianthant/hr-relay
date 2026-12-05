@@ -35,6 +35,10 @@ export function dashboardResumeProofs(stateRoot: string) {
   return { verifyResumeProof: () => true, issueResumeProof };
 }
 
+export function unlessPreview<T>(make: () => T): T | undefined {
+  return previewRuntime === undefined ? make() : undefined;
+}
+
 export function dashboardEffectRefusal(request: Request, demo: boolean) {
   if ((previewRuntime === undefined && !demo) || !docsDemoRefuses(request)) return undefined;
   if (previewRuntime !== undefined && request.method === "POST" && new URL(request.url).pathname === "/api/v1/start-plans") {

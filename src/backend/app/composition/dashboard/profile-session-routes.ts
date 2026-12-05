@@ -318,8 +318,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         return c.json(PublicProfileStateSchema.parse({ state: "refused", code: error.code }), 401);
       }
       if (selectedApp === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
-      const refusal = dashboardEffectRefusal(request, demo);
-      if (refusal !== undefined) return c.json(refusal.body, refusal.status);
+      const refusal = dashboardEffectRefusal(request, demo); if (refusal !== undefined) return c.json(refusal.body, refusal.status);
       admitted.add(request);
       try { return dispatchMountedRequest(selectedApp, request); }
       finally { admitted.delete(request); }

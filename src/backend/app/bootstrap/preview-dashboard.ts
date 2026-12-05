@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
+import { definePreviewIsolation, PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
 import { acquireRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import { hasUnprovedSourceClosure } from "../../storage/source-closure.js";
@@ -34,8 +34,8 @@ export async function runPreviewDashboard(args: readonly string[], preview: Prev
     throw new PreviewRuntimeRefusedError("launch", "only the dashboard can use preview authority");
   }
   parseDashboardCommandOptions(options);
-  const { backendPort, lockPort, frontendPort, storeDirectory } = preview;
-  const isolation = Object.freeze({ ...rebuildRuntimeIsolation, backendPort, lockPort, frontendPort });
+  const { lockPort, storeDirectory } = preview;
+  const isolation = definePreviewIsolation(rebuildRuntimeIsolation, preview);
   const releaseStore = claimPreviewStore(storeDirectory);
   let lifetimeLock: RuntimeLifetimeLock | undefined;
   let retain = false;

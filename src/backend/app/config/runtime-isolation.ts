@@ -49,12 +49,13 @@ export function useCopySigninFixtureWorkspace(workspace: string): void {
   fixtureWorkspace = workspace;
 }
 
-export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profile?: RuntimeProfile): string {
-  if (host === undefined && (profile ?? runtimeProfile) === runtimeProfile) {
-    const workspace = (profile === undefined ? previewRuntime?.storeDirectory : undefined) ?? fixtureWorkspace ?? disposableProfileWorkspace;
+export function applicationDataWorkspace(host?: ApplicationDataHostFacts, requested?: RuntimeProfile): string {
+  const profile = requested ?? runtimeProfile;
+  if (host === undefined && profile === runtimeProfile) {
+    const workspace = (requested === undefined ? previewRuntime?.storeDirectory : undefined) ?? fixtureWorkspace ?? disposableProfileWorkspace;
     if (workspace !== undefined) return workspace;
   }
-  return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile ?? runtimeProfile);
+  return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
 }
 
 function installedApplicationDataWorkspace(host: ApplicationDataHostFacts, profile: RuntimeProfile): string {
@@ -80,6 +81,15 @@ function within(parent: string, path: string): boolean {
   return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
 }
 
+function overlapsInstalledProfile(workspace: string): boolean {
+  const host = currentApplicationDataHostFacts();
+  const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
+  return RuntimeProfileSchema.options.some(profile => {
+    const installed = installedApplicationDataWorkspace(host, profile);
+    return overlaps(installed) || (statSync(installed, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(installed)));
+  });
+}
+
 export function validatePreviewRuntime(launch: PreviewRuntime): PreviewRuntime {
   const workspace = launch.storeDirectory;
   try {
@@ -88,15 +98,7 @@ export function validatePreviewRuntime(launch: PreviewRuntime): PreviewRuntime {
       || realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) {
       throw new Error("preview-store-must-be-a-canonical-temporary-directory");
     }
-    const host = currentApplicationDataHostFacts();
-    for (const profile of RuntimeProfileSchema.options) {
-      const installed = installedApplicationDataWorkspace(host, profile);
-      if (within(installed, workspace) || within(workspace, installed)) throw new Error("preview-store-overlaps-installed-profile");
-      if (statSync(installed, { throwIfNoEntry: false }) !== undefined) {
-        const physical = realpathSync(installed);
-        if (within(physical, workspace) || within(workspace, physical)) throw new Error("preview-store-overlaps-installed-profile");
-      }
-    }
+    if (overlapsInstalledProfile(workspace)) throw new Error("preview-store-overlaps-installed-profile");
   } catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }

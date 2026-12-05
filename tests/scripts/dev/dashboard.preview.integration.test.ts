@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import { z } from "zod";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
@@ -74,10 +75,10 @@ it("serves two previews on their own ports and stores without opening seeded cre
     assert.equal(resumed.status, 200);
     const session = resumed.headers.get("x-relay-session");
     assert.ok(session);
-    assert.equal((await resumed.json()).state, "active");
+    assert.equal(z.object({ state: z.string() }).parse(await resumed.json()).state, "active");
     const start = await post(withProfile.origin, "/api/v1/start-plans", session);
     assert.equal(start.status, 409);
-    assert.equal((await start.json()).code, "PREFLIGHT_BLOCKED");
+    assert.equal(z.object({ code: z.string() }).parse(await start.json()).code, "PREFLIGHT_BLOCKED");
     const browser = await post(withoutProfile.origin, "/api/v1/profile/onboarding/duo/browser");
     assert.equal(browser.status, 403);
     const credentialRead = await fetch(withProfile.origin + "/api/v1/profile/account/duo-keys", {

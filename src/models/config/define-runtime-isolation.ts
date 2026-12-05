@@ -27,7 +27,7 @@ const installedPorts = new Set<number>(Object.values(runtimeProfiles).flatMap(
   ({ backendPort, lockPort, launcherLockPort, frontendPort }) => [backendPort, lockPort, launcherLockPort, frontendPort],
 ));
 
-export type PreviewRuntime = Readonly<z.infer<typeof PreviewRuntimeSchema>>;
+export type PreviewRuntime = z.infer<typeof PreviewRuntimeSchema>;
 
 export class PreviewRuntimeRefusedError extends Error {
   constructor(readonly field: keyof PreviewRuntime | "launch", reason: string, options?: ErrorOptions) {
@@ -65,11 +65,15 @@ const RuntimeIsolationSchema = z.strictObject({
   browserSessionNamespace: z.literal("hrauto-rebuild"),
 });
 
-export type RuntimeIsolation = ReturnType<typeof defineRuntimeIsolation>;
+export type RuntimeIsolation = ReturnType<typeof defineRuntimeIsolation | typeof definePreviewIsolation>;
 
 export function defineRuntimeIsolation(input: unknown, profile: RuntimeProfile) {
   const base = RuntimeIsolationSchema.parse(input);
   if (profile === "production") return Object.freeze(base);
   const { backendPort, frontendPort, lockPort } = runtimeProfiles[profile];
   return Object.freeze({ ...base, backendPort, frontendPort, lockPort });
+}
+
+export function definePreviewIsolation(base: ReturnType<typeof defineRuntimeIsolation>, { backendPort, lockPort, frontendPort }: PreviewRuntime) {
+  return Object.freeze({ ...base, backendPort, lockPort, frontendPort });
 }
