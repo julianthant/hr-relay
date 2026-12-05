@@ -177,9 +177,9 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   `config/runtime-isolation.json`. Preserve database/settings coupling, terminal tombstones,
   verified backups and boot/upgrade authority. Never discard one authority half to hide a mismatch.
 - Before configuration or live work, read [Environment and private test inputs](docs/reference/clock-config-secrets.md#environment-and-private-test-inputs).
-  Preserve existing `.env` files. Never print credentials or log secret or canary values. Reject
-  unavailable subjects before secret reads or browser launch; never substitute canaries or use
-  settings/credentials as test-input fallbacks.
+  Preserve existing `.env` files. Never print credentials or log secret or canary values; reject unavailable subjects before secret reads or
+  browser launch; never substitute canaries or use settings/credentials as test-input fallbacks. Before asking the operator what to run,
+  read the main checkout's `tests/data/<workflow-id>/` by absolute path and keep its filenames and contents out of public output.
 - Read-only selectors, login checks, collectors and live dry runs are pre-authorized. Default to headless and snapshot before
   choosing locators. Use full Chromium for Fast Duo and read `ref fast-duo`. Close only owned sessions and skip unavailable systems.
 
