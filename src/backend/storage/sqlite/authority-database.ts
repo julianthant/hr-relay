@@ -3751,7 +3751,7 @@ export class AuthorityDatabase implements Disposable {
             const before = inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint;
             if (settlement === undefined || (before !== settlement.before && !(settlement.phase === "commit-intent" && before === settlement.after))) throw new Error("profile-logout-settlement-source-changed");
           }
-          result = work();
+          result = withNativeRecordReadScope(work);
           if (this.#authorityDirty) {
             const update = this.#database.prepare("UPDATE database_states SET authority_generation=authority_generation+1,updated_at=?,search_state='invalid',search_generation=NULL WHERE id=1").run(this.#now());
             if (sqliteChanges(update.changes) !== 1) throw new Error("authority generation singleton is missing");
