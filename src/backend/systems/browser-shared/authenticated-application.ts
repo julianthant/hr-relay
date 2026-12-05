@@ -136,10 +136,14 @@ export async function assertAuthenticatedApplication(
 // A settle timeout proves nothing; the caller probes again either way.
 async function settleNavigation(page: Page, timeout: number): Promise<void> {
   // Duo's prompt polls and never goes idle; reaching it already settles the redirect.
-  await Promise.race([
-    Promise.resolve().then(() => page.waitForLoadState("networkidle", { timeout })).catch(() => undefined),
-    waitForDuoTopFrame(page, timeout),
-  ]);
+  const idle = async (): Promise<void> => {
+    try {
+      await page.waitForLoadState("networkidle", { timeout });
+    } catch {
+      // The next probe decides.
+    }
+  };
+  await Promise.race([idle(), waitForDuoTopFrame(page, timeout)]);
 }
 
 export function defineVerifiedLoginRecipe(input: Readonly<{

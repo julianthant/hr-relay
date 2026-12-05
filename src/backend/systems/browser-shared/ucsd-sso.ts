@@ -19,7 +19,6 @@ import { systemClock } from "../../../rules/time/clock.js";
 
 
 
-
 const SSO_SUBMIT_SELECTOR = 'button[name="_eventId_proceed"]';
 const TRAINING_REMINDER_SELECTOR = 'input[type="submit"][value*="Continue Log In"], button:has-text("Continue Log In")';
 
