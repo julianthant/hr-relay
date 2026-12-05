@@ -6,7 +6,7 @@ import { describe, it } from "vitest";
 
 interface Request { id: string; request: Record<string, unknown> }
 interface WorkflowWorker {
-  install(): void;
+  install(tabId?: number): void;
   receive(message: unknown, sender: unknown): Promise<Record<string, unknown>>;
   next(): Promise<Request | null>;
   assertContext(id: string): Promise<void>;
@@ -28,7 +28,7 @@ function world() {
   let afterObservation: (() => void) | undefined;
   const worker = createWorkflowWorker({ runtime: { id: "owned" },
     get storage() { throw new Error("Workflow must never touch storage"); },
-    tabs: { get: async () => ({ id: 7, url: topUrl }), sendMessage: async () => { const value = structuredClone(observation); afterObservation?.(); return value; } },
+    tabs: { get: async (id: number) => ({ id, url: topUrl }), sendMessage: async () => { const value = structuredClone(observation); afterObservation?.(); return value; } },
     webNavigation: { getFrame: async () => ({ ...nativeFrame }) },
   });
   return { worker, observation, nativeFrame, top: (url: string) => { topUrl = url; },
@@ -97,6 +97,48 @@ describe("credential-free workflow broker", () => {
     await assert.rejects(w.worker.reply(request.id, { ok: true, value: { signature: "late" } }));
     const next = w.worker.next(); w.worker.stop(); assert.equal(await next, null);
     await assert.rejects(w.worker.receive(sign(), sender));
+  });
+
+  it("admits settings and signature requests only from the leased tab", async () => {
+    const w = world(), otherTab = { ...sender, tab: { id: 8 } };
+    w.worker.install(sender.tab.id);
+    await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, otherTab), /DUO_REQUEST_REFUSED/u);
+    await assert.rejects(w.worker.receive(sign(), otherTab), /DUO_REQUEST_REFUSED/u);
+    assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
+    w.worker.stop();
+  });
+
+  it("cannot resume a revoked request when another tab opens a new ceremony", async () => {
+    const w = world(), otherTab = { ...sender, tab: { id: 8 } };
+    w.worker.install(sender.tab.id);
+    const previous = sign(), revoked = assert.rejects(w.worker.receive(previous, sender), /DUO_REQUEST_REVOKED/u);
+    const first = await w.worker.next(); assert.ok(first);
+    w.worker.stop();
+    await revoked;
+
+    w.worker.install(otherTab.tab.id);
+    await assert.rejects(w.worker.reply(first.id, { ok: true, value: { signature: "late" } }), /DUO_REQUEST_REVOKED/u);
+    await assert.rejects(w.worker.receive(previous, sender), /DUO_REQUEST_REFUSED/u);
+    const next = sign(), result = w.worker.receive(next, otherTab);
+    const second = await w.worker.next(); assert.ok(second);
+    assert.notEqual(first.id, second.id);
+    assert.equal(second.request.requestId, next.request.requestId);
+    await w.worker.reply(second.id, { ok: true, value: { ok: true, signature: "new" } });
+    assert.deepEqual(await result, { ok: true, signature: "new" });
+    w.worker.stop();
+  });
+
+  it("refuses an observation started before revocation even when the same tab reopens", async () => {
+    const w = world();
+    w.worker.install(sender.tab.id);
+    w.onObservation(() => {
+      w.onObservation(() => {});
+      w.worker.stop();
+      w.worker.install(sender.tab.id);
+    });
+    await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, sender), /DUO_SESSION_UNAVAILABLE/u);
+    assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
+    w.worker.stop();
   });
 
   it("supports a legitimate Duo child frame without treating the parent URL as its origin", async () => {

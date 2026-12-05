@@ -20,6 +20,23 @@ export interface ObservedFact {
   readonly detail: string;
 }
 
+const DUO_HOST = "duosecurity.com";
+
+export function isDuoOrigin(url: URL | null): boolean {
+  return url?.protocol === "https:" && url.port === "" && url.username === "" && url.password === ""
+    && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
+}
+
+// Observe, without driving, a top-frame arrival on Duo. Race it beside a primary wait: it can only win,
+// so it never settles otherwise and never delays or replaces the primary wait's own failure.
+export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
+  if (isDuoOrigin(URL.parse(page.url()))) return Promise.resolve();
+  return Promise.resolve().then(() => page.waitForEvent("framenavigated", {
+    predicate: frame => frame === page.mainFrame() && isDuoOrigin(URL.parse(frame.url())),
+    timeout,
+  })).then(() => undefined, async () => await new Promise<never>(() => undefined));
+}
+
 function describeCause(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -116,6 +133,19 @@ export async function assertAuthenticatedApplication(
 }
 
 
+// A settle timeout proves nothing; the caller probes again either way.
+async function settleNavigation(page: Page, timeout: number): Promise<void> {
+  // Duo's prompt polls and never goes idle; reaching it already settles the redirect.
+  const idle = async (): Promise<void> => {
+    try {
+      await page.waitForLoadState("networkidle", { timeout });
+    } catch {
+      // The next probe decides.
+    }
+  };
+  await Promise.race([idle(), waitForDuoTopFrame(page, timeout)]);
+}
+
 export function defineVerifiedLoginRecipe(input: Readonly<{
   system: BrowserSystemId;
   verify: AuthenticatedApplicationVerifier;
@@ -137,7 +167,13 @@ export function defineVerifiedLoginRecipe(input: Readonly<{
     context.assertCurrent();
     await input.navigate(context);
     context.assertCurrent();
-    if ((await probe()).authenticated) {
+    let landed = await probe();
+    if (!landed.authenticated) {
+      // A shared SSO session can still be redirecting into the app; only a positive probe skips the ceremony.
+      await settleNavigation(context.page, context.config.timeouts.navigationMs);
+      landed = await probe();
+    }
+    if (landed.authenticated) {
       await assertAuthenticatedApplication(input.system, context, input.verify);
       return LoginResultSchema.parse("already-authenticated");
     }

@@ -16,6 +16,7 @@ import type { WorkerMemberState, WorkerPoolRuntimeSeam } from "../../../runs/com
 import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { createNativeBrowserProbe } from "../../../runtime/browser/native-browser.js";
+import { connectWorkflowBrowserChild, type createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
 import { createIpcRouter, createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../runtime/workers/worker-ipc-router.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, type WorkerLogAck } from "../../../runtime/workers/worker-messages.js";
@@ -28,7 +29,6 @@ import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/b
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 import { createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
-
 /** Refresh, reopen, parked-write checks and close-for-removal each get this long to reply. */
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
@@ -46,7 +46,6 @@ export interface WorkerSpawnRequest {
 }
 /** `nativeProcess` lets browser-profile removal prove the child's closure through the lifetime lock. */
 export type WorkerProcessSpawner = (request: WorkerSpawnRequest) => WorkerProcessPort & { readonly nativeProcess?: ChildProcess };
-
 // Launch through the secure environment bootstrap, never a parallel CLI path.
 export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
   return Object.freeze({
@@ -80,7 +79,6 @@ export interface WorkerPoolCompositionInput {
   readonly assertAssistantEffect?: (commandId: string) => void;
   readonly platform?: NodeJS.Platform;
 }
-
 function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
@@ -276,7 +274,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
 // Spawn absolute argv without a shell; inherited stderr keeps bootstrap failures visible.
 export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
   logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
-  readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]): WorkerProcessSpawner {
+  services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
     const child = spawnChildProcess(request.command, [...request.args], {
@@ -317,7 +315,9 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
         workerMessage(message);
       });
       nominatim.attach(child, router);
-      if (readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, readOcrMode);
+      if (services?.readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, services.readOcrMode);
+      if (services?.browser !== undefined) connectWorkflowBrowserChild(services.browser, child,
+        request.args[request.args.indexOf("--worker-id") + 1], { router, fail: failLog });
       if (logWriter !== undefined) reconcileExit = async ({ code, signal }) => {
         if (logReceiver?.drained && code === 0 && signal === null) return;
         try { await logWriter.reconcile(); }
