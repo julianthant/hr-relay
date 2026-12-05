@@ -86,7 +86,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const environment = prepareDashboardEnvironment(input, custody);
   const { repoRoot, frontend } = environment;
   const staticBundle = frontend === "built-bundle"
-    ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot, input.frontendBuildScript)
+    ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot)
     : undefined;
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));

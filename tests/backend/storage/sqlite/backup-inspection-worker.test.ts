@@ -102,6 +102,17 @@ describe("backup inspection worker", () => {
     }
   });
 
+  it.each(["debug_events", "timeline_events"])("rejects %s in a schema-57 inspection reply", async name => {
+    reset();
+    const result = outcome(inspectBackupFileOffThread("/backups/a.sqlite", 57));
+    const worker = await started(1);
+    worker.emit("message", { kind: "inspected", inspection: { ...verdict, schemaVersion: 57,
+      tables: [{ name: "runs", classification: "authority" }, { name, classification: "authority" }] } });
+    worker.emit("exit", 1);
+    expect(await result).toEqual({ error: { name: "Error", message: "backup-inspection-reply-invalid" } });
+    expect(worker.terminated).toBe(true);
+  });
+
   it("the thread answers a malformed request with a failure, never an inspection, and ignores another module's start data", () => {
     const request = { protocol: "relay.backup-inspection.v1", path: "/backups/a.sqlite", busyTimeoutMs: 250 };
     const invalid = { kind: "failed", name: "Error", message: "backup-inspection-request-invalid" };

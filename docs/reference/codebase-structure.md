@@ -182,7 +182,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/dashboard/ds/primitives/` | Shared controls, tables, and overlays are exported to callers through `src/dashboard/ds/ui.tsx`. `primitives-panel.tsx` owns the Panel family, its card variants, and the Compare primitives. |
 | `src/dashboard/state/` and `src/dashboard/lib/` | Resource hooks, bootstrap, day and served clock state; framework-free utilities live in `lib/`. `state/queue-wiring-adapter.ts` owns the Queue producer and its typed handlers. `state/activity-wiring-adapter.ts` owns Analytics population projection, snapshot-bound browse/export and exact run-detail admission. `state/spreadsheet-wiring-adapter.ts` owns saved workbook reads, drafts and versioned Save. |
 | `src/dashboard/state/run-wiring-adapter.ts` | Run Logs panel state and command wiring. `run-log-adapter.ts` reads, validates, retains and projects log snapshots. `run-log-notes.ts` supplies operator-facing state labels, refusal text and run-level notes. |
-| `src/dashboard/surfaces/` | The [surface guide](../../src/dashboard/surfaces/AGENTS.md) names the component and model entries. `surfaces/shared/` holds cross-feature components. Run-detail Logs presentation lives under `run-detail/logs/`; the Logs sample and the spreadsheet mock library live under `tests/support/fixtures/dashboard/`. The notification rail reads one `InboxWiring` (`notifications/notification-rail-model.ts`). Sample Analytics, Sessions, notifications, search results and status frames live under `tests/support/fixtures/dashboard/` and `tests/support/helpers/dashboard/mock-world/status-mock/`; the mock harness hands them to the app through `WorkflowComposition.harness`, `sessionsHarness` and `useActivityReport` in `app/workflow-sources.ts`, which the product composition leaves unset. Intake session resources live in `state/intake-wiring-adapter.ts`; command verification lives in `intake/intake-command-model.ts`. |
+| `src/dashboard/surfaces/` | The [surface guide](../../src/dashboard/surfaces/AGENTS.md) names the component and model entries. `surfaces/shared/` holds cross-feature components. Run-detail Logs presentation lives under `run-detail/logs/`; the Logs sample and the spreadsheet mock library live under `tests/support/fixtures/dashboard/`. The notification rail reads one `InboxWiring` (`notifications/notification-rail-model.ts`). The test composition injects sample Logs, notifications, search, Sessions and Analytics through `WorkflowComposition.harness`, `sessionsHarness` and `useActivityReport` in `app/workflow-sources.ts`. Intake session resources live in `state/intake-wiring-adapter.ts`; command verification lives in `intake/intake-command-model.ts`. |
 | `src/dashboard/surfaces/intake/` | `intake.tsx` owns the roster review session shell. `source.tsx`, `mapping.tsx`, `validation.tsx`, `manifest.tsx`, `rerun.tsx`, and `outcome.tsx` render its stages. `intake-model.ts` owns presentation facts and text, and `intake-command-model.ts` owns command verification. |
 | `src/dashboard/surfaces/queue/` | `queue.tsx` renders the served day list. `queue-row.tsx` renders a row and its footer, with member lists in `queue-members.tsx` and chips and attempt selection in `queue-chips.tsx`. `queue-model.ts` owns Queue list and member presentation. `queue-row-model.ts` projects row presentation from the served surface. |
 | `src/dashboard/surfaces/run-detail/` | Import `log-panel.tsx` for Run Detail or `log-panel-model.ts` for its served states. |
@@ -380,8 +380,6 @@ Module behaviour tests mirror their source owners. For example, worker loop and 
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
-`tests/support/helpers/dashboard/controls/` owns the UI control preview fixtures, loaded by
-fixture name from `tests/support/helpers/dashboard/mock-world/app-entry.tsx`.
 
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
 
@@ -422,7 +420,10 @@ shared contact expansion. Its fixture-backed selectors are pending live read-onl
 `tests/support/processes/failure-resolution-peer.ts` runs the independent annotation writers;
 `tests/support/helpers/failure-resolution/fixtures.ts` owns their launch and closure.
 
-`tests/support/helpers/dashboard/mock-world/` holds the mock dashboard build entry and fixture servers, and `tests/support/fixtures/dashboard/workflow-mocks/` the mock workflow runs, queue, review and Records model that fixture tests build on. Nothing under `src/` imports them. The state gallery is under `tests/smoke/`.
+`tests/support/helpers/dashboard/mock-world/` holds fixture servers and the sample dashboard composition.
+`tests/support/fixtures/dashboard/workflow-mocks/` holds the sample workflow runs, Queue, review and Records models.
+Fixture servers that serve built frontend files validate the regular dashboard bundle.
+The state gallery is under `tests/smoke/`.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.

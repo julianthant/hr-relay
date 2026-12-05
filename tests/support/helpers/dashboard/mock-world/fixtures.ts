@@ -1,6 +1,6 @@
 import { test as base, type Browser } from "@playwright/test";
 import { startFixtureServer, type FixtureServer } from "../fixture-bff.js";
-import { MOCK_DIST_DIR } from "./bundle.js";
+import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 
 export const test = base.extend<object, {
   browserFor: (name: "chromium" | "webkit") => Promise<Browser>;

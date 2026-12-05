@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { mockParam } from "../../../../src/dashboard/app/mock-surfaces.js";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { formatErrorCatalogFailure, createErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import { routeWithoutTakeovers } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { resolveRunNavigation, type RunNavigation } from "../../../../src/dashboard/app/navigation/run-navigation.js";
 import type { InboxHarnessInput, RunNavigationContext } from "../../../../src/dashboard/app/workflow-sources.js";
 import type { InboxWiring } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
-import { useToasts } from "../../../../src/dashboard/ds/ui.js";
 import type { NotificationTarget } from "../../../../src/models/notifications/notification-target.js";
 import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
@@ -67,10 +65,6 @@ export function notificationDestinationRefusal(destination: NotificationDestinat
   return input.rows?.some(row => row.runId === destination.runId) ? undefined : "This run is no longer available. Refresh the run list and try again.";
 }
 
-/** Read once at load: the route rewrites the URL after first render. */
-let loadedScenario: string | undefined;
-const scenario = () => loadedScenario ??= mockParam("notificationsPreview") ?? "normal";
-
 /** An inbox over one notifications state: read marks kept by the caller, every open going through `navigate`. */
 export function sampleInbox(state: NotificationsState, base: NotificationsState, setReads: Dispatch<SetStateAction<Readonly<Record<string, boolean>>>>): InboxWiring {
   return {
@@ -91,19 +85,11 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
   };
 }
 
-/** The harness inbox: the sample notifications with read marks kept here, and a `ping` scene that raises one toast. */
+/** The fixture inbox keeps read marks for its sample notifications. */
 export function useNotificationsSampleInbox(input: InboxHarnessInput): InboxWiring {
-  const base = useWorkspaceNotifications(scenario(), input);
+  const base = useWorkspaceNotifications("normal", input);
   const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
   const state = useMemo(() => applyNotificationReads(base, reads), [base, reads]);
-  const { toast } = useToasts();
-  const pinged = useRef(false);
-  const pingItem = state.state === "ready" ? state.items.find(item => item.destination.kind === "run" && item.title === "Run completed") : undefined;
-  useEffect(() => {
-    if (scenario() !== "ping" || pingItem === undefined || pinged.current) return;
-    pinged.current = true;
-    toast({ tone: "success", title: pingItem.title, description: `${pingItem.subject} · ${pingItem.workflow}` });
-  }, [pingItem, toast]);
   return useMemo(() => sampleInbox(state, base, setReads), [state, base]);
 }
 
