@@ -180,6 +180,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   Preserve existing `.env` files. Never print credentials or log secret or canary values. Reject
   unavailable subjects before secret reads or browser launch; never substitute canaries or use
   settings/credentials as test-input fallbacks.
+- Before asking the operator what to run for a dry run or manual test, read the main checkout's
+  `tests/data/<workflow-id>/` by absolute path. Keep its filenames and contents out of public output.
 - Read-only selectors, login checks, collectors and live dry runs are pre-authorized. Default to headless and snapshot before
   choosing locators. Use full Chromium for Fast Duo and read `ref fast-duo`. Close only owned sessions and skip unavailable systems.
 
