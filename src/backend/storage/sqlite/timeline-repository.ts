@@ -101,7 +101,6 @@ const RUN_EVIDENCE_PAYLOAD_KINDS = [
 const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
 const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
-/** A row of run evidence, as SQL over a timeline row's columns: the evidence kinds, and the run's own span end (one per attempt). */
 /** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
 export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "timeline_events" {
   return database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='run_evidence'").get() === undefined
@@ -238,13 +237,14 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
     statements.set(sql, statement);
     return statement;
   };
-  const evidenceRow = (id: string) => {
-    const row = prepare("SELECT * FROM run_evidence WHERE id = ?").get(id);
+  const evidenceRow = (id: string, owner: string | null = null) => {
+    const [row, duplicate] = prepare("SELECT * FROM run_evidence WHERE id=? AND (? IS NULL OR run_id=?) LIMIT 2").all(id, owner, owner);
+    if (duplicate !== undefined) throw new Error("isolated-history-event-owner-required");
     return row === undefined ? undefined : timelineEventFromRow(row);
   };
   return Object.freeze({
     withReadSnapshot: <T>(read: () => T): T => ports.read(read),
-    get: (eventId: string): TimelineEventRecord | undefined => ports.read(() => evidenceRow(EventIdSchema.parse(eventId))),
+    get: (eventId: string, runId?: string) => ports.read(() => evidenceRow(EventIdSchema.parse(eventId), EventIdSchema.optional().parse(runId))),
     append(input: unknown) {
       const parsed = TimelineAppendSchema.safeParse(input);
       if (!parsed.success) throw new Error("timeline-event-invalid");

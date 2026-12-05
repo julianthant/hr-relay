@@ -66,7 +66,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
     },
     listCheckpointsByRun: (runId: string) => {
       const run = requireTrustRun(deps.runReader, runId);
-      return authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId);
+      return authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId, runId);
     },
     listWritesByRun: (runId: string): readonly ReceiptWriteEvidence[] => authority.writeIntents
       .listByRun(runId)

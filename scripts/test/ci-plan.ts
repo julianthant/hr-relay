@@ -4,7 +4,7 @@ import { isDirectExecution } from "./scope-files.js";
 const suiteNames = ["unit", "integration", "architecture"] as const;
 const workflowSchema = z.enum(["fast", "feasibility", "portable", "release", "full"]);
 const contextSchema = z.object({
-  workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch", "schedule"]),
+  workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
   affected: z.object({ core: z.boolean(), shardCount: z.number().int().nonnegative(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
@@ -41,10 +41,10 @@ export function createCiPlan(input: unknown): CiPlan {
   const manual = context.event === "workflow_dispatch";
   const fast = context.workflow === "fast";
   const full = context.workflow === "full";
-  if (full ? !(manual || context.event === "schedule") || context.head !== "development" : context.event === "schedule") {
-    throw new Error("Full CI runs only on the development schedule or dispatch.");
+  if (full && (!(manual || context.event === "push") || context.head !== "staging")) {
+    throw new Error("Full CI runs only on the staging push or dispatch.");
   }
-  if (context.event === "push" && !(fast && context.head.startsWith("task/"))) {
+  if (context.event === "push" && !full && !(fast && context.head.startsWith("task/"))) {
     throw new Error("Push CI runs only fast checks on task branches.");
   }
   if (fast && (manual || context.base !== "development")) {

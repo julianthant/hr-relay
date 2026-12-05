@@ -10,7 +10,7 @@ import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionRecord } from "../../../models/run/session.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { FailureRecordSchema, type FailureRecord } from "../../../models/trust/failure.js";
-import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteAttemptRecord, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { capturedInstantClock, localDatePart } from "../../../rules/time/clock.js";
 import { createTimelineEmitter } from "../events/timeline-emitter.js";
@@ -29,6 +29,7 @@ import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
+import { checkHistoryIdentities } from "./isolated-history-identities.js";
 
 export function historyArchivePath(stateRoot: string): string {
   const directory = join(stateRoot, "files");
@@ -76,6 +77,15 @@ function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): stri
 /** An index hint applies to a native table. The planner selects each side's index independently on the history union. */
 export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_workflow_day_idx" | "runs_parent_idx" | "runs_nonterminal_idx"): string {
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
+}
+
+export function checkpointHistoryTable(database: DatabaseSync, runId: string | undefined): string {
+  if (!historyValidation.has(database)) return "run_checkpoints";
+  if (runId === undefined) throw new Error("isolated-history-checkpoint-owner-required");
+  const owner = RunIdSchema.parse(runId);
+  if (database.prepare("SELECT 1 FROM main.runs WHERE id=?").get(owner) !== undefined) return "main.run_checkpoints";
+  if (database.prepare("SELECT 1 FROM history.runs WHERE id=?").get(owner) !== undefined) return "history.run_checkpoints";
+  throw new Error("isolated-history-checkpoint-owner-unavailable");
 }
 
 type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
@@ -320,24 +330,9 @@ export function readCopySeedSamples(path: string, binding: ProfileDatabaseBindin
   } finally { archive.close(); }
 }
 
-/** Refuse ambiguous identities before replacing the last usable archive, and after local commits while serving it. */
-function checkIdentities(database: DatabaseSync): void {
+function checkIdentities(database: DatabaseSync, allowSourceLocal: boolean): void {
   const evidence = runEvidenceTable(database);
-  for (const table of tables.map(([name]) => name === "run_evidence" ? evidence : name)) {
-    const hasId = database.prepare(`SELECT * FROM history.${table} LIMIT 0`).columns().some(column => column.name === "id");
-    if (hasId && database.prepare(`SELECT 1 FROM history.${table} JOIN main.${table} USING(id) LIMIT 1`).get()) {
-      throw new Error(`isolated-history-local-id-collision: ${table}`);
-    }
-  }
-  if (database.prepare(`SELECT run_id FROM history.deleted_runs INTERSECT SELECT run_id FROM main.deleted_runs`).get()
-    || database.prepare("SELECT 1 FROM history.deleted_runs h JOIN main.runs l ON l.id=h.run_id LIMIT 1").get()
-    || database.prepare("SELECT 1 FROM history.runs h JOIN main.deleted_runs l ON l.run_id=h.id LIMIT 1").get()) {
-    throw new Error("isolated-history-local-id-collision: deleted_runs");
-  }
-  if (database.prepare(`SELECT 1 FROM history.run_checkpoints JOIN main.run_checkpoints
-    USING(workflow,item_id,node_id,attempt,claim_generation) LIMIT 1`).get()) {
-    throw new Error("isolated-history-local-checkpoint-collision");
-  }
+  checkHistoryIdentities(database, tables.map(([name]) => name === "run_evidence" ? evidence : name), allowSourceLocal);
 }
 
 export function validateHistoryRead(database: DatabaseSync, version: number): void {
@@ -358,7 +353,7 @@ export function validateHistoryRead(database: DatabaseSync, version: number): vo
         throw new Error(`isolated-history-local-id-collision: ${table}`);
       }
     }
-  } else checkIdentities(database);
+  } else checkIdentities(database, true);
   historyValidation.set(database, { version, schemaCookie, through });
 }
 
@@ -366,7 +361,7 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
   const local = openReadOnlyDatabase(localPath, 5000);
   try {
     attach(local, archivePath, binding);
-    checkIdentities(local);
+    checkIdentities(local, false);
   } finally { local.close(); }
 }
 
@@ -512,7 +507,7 @@ export function attachHistoryArchive(database: DatabaseSync, path: string, bindi
   database.exec(`CREATE TEMP VIEW history_command_order AS
     SELECT id AS command_id, 0 AS source, rowid AS ordinal FROM history.commands
     UNION ALL SELECT id AS command_id, 1 AS source, rowid AS ordinal FROM main.commands`);
-  checkIdentities(database);
+  checkIdentities(database, true);
   historyValidation.set(database, undefined);
   return offset;
 }

@@ -94,7 +94,7 @@ export function readContinuationGate(repositories: ContinuationRepositories, env
 /** A checkpoint a continuation retains, read back by its owner run and digest. */
 export function retainedCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope,
   reference: NonNullable<RunEnvelope["continuation"]>["checkpoints"][number]) {
-  const row = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, reference.nodeId, reference.attempt, reference.claimGeneration);
+  const row = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
   if (row === undefined || row.runId !== reference.runId || continuationEvidenceDigest(row) !== reference.digest) throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
   return row;
 }
@@ -127,7 +127,7 @@ export function readRunCheckpoint(repositories: Pick<AuthorityRepositories, "run
   const own = () => repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
     .filter((checkpoint) => checkpoint.runId === envelope.runId).at(-1);
   if (envelope.sourceBound !== undefined || freshTasks && envelope.recovery === "restart-from-start") return own();
-  const latest = repositories.runCheckpoints.latest(envelope.workflow, envelope.itemId, nodeId);
+  const latest = repositories.runCheckpoints.latest(envelope.workflow, envelope.itemId, nodeId, envelope.runId);
   if (!freshTasks || latest === undefined || latest.runId === envelope.runId) return latest;
   if (envelope.retryOf === undefined && writtenUnderCancel(repositories.runs, latest.runId)) return own();
   if (referenceTypeId !== undefined) {

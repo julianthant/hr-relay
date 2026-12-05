@@ -27,6 +27,9 @@ events, notifications, and analytics use history from the same backup. Runs that
 waiting at backup time appear as discarded, with an explanation. Terminal runs keep their outcome.
 Workers, gates, and the write sequencer use the copy's own operational store. An imported
 confirmation uses its archived attempt, checkpoint, and write proof.
+If a run in the copy records a checkpoint for an item already in the archive, the dashboard
+reads each source's checkpoint history through its owning run. In the copy's Logs, the
+archived checkpoint event has its own log ID so both events remain visible after restart.
 
 Each refresh replaces the selected person's imported history as a unit and preserves runs created
 in the copy. If the histories share an identifier for a run or its evidence, refresh reports
