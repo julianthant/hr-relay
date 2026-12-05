@@ -7,14 +7,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import {
+  DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
+  windowsLocalApplicationData, workerBootstrapEnvironment,
+} from "../../src/models/config/secrets.js";
 import {
   DASHBOARD_LAUNCH_NONCE_ENV,
   DashboardLaunchNonceSchema,
 } from "../../src/backend/transports/http/frontend-owner.js";
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
-import { RuntimeProfileSchema, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { validatePreviewRuntime } from "../../src/backend/app/config/runtime-isolation.js";
+import { definePreviewRuntime, PreviewRuntimeRefusedError, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -37,13 +41,26 @@ interface Managed {
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
+  readonly preview?: PreviewRuntime;
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
   readonly writeError?: (message: string) => void;
   readonly copySignin?: Readonly<{ backendEntry: string; fixtureWorkspace?: string; ready(launchNonce: string): void; phone(): void; screens?(screens: readonly CopyDuoScreen[]): void }>;
 }
 
+function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
+  if (options.preview === undefined) return undefined;
+  const preview = validatePreviewRuntime(definePreviewRuntime(options.preview));
+  if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile !== undefined || options.copySignin !== undefined) {
+    throw new PreviewRuntimeRefusedError("launch", "requires the combined dashboard without an installed profile");
+  }
+  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
+    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+}
+
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
+  const previewEnvironment = previewChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
   const profile = options.profile ?? readRuntimeProfile();
   const copySignin = options.copySignin;
@@ -62,8 +79,10 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     return Promise.resolve(1);
   }
   const webArgs = mode === "backend" ? undefined : viteLaunchArgs();
-  const childEnvironment = { ...process.env, [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
-    ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }) };
+  const childEnvironment = { ...(previewEnvironment ?? {
+    ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
+    ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
+  }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
   const signals = options.signals ?? process;
   const managed: Managed[] = [];
   let stopping = false;
@@ -189,9 +208,13 @@ const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { values } = parseArgs({ options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
+    "backend-port": { type: "string" }, "lock-port": { type: "string" }, "frontend-port": { type: "string" }, "store-directory": { type: "string" },
   } });
   process.exitCode = await runDevDashboard({
-    profile: RuntimeProfileSchema.optional().parse(values.profile),
+    ...(values.profile === "preview" ? { preview: definePreviewRuntime({
+      backendPort: Number(values["backend-port"]), lockPort: Number(values["lock-port"]),
+      frontendPort: Number(values["frontend-port"]), storeDirectory: values["store-directory"],
+    }) } : { profile: RuntimeProfileSchema.optional().parse(values.profile) }),
     mode: values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard",
   });
 }

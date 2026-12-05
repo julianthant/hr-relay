@@ -5,7 +5,7 @@ import { join,resolve,win32 } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { describe,it,vi } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { applicationDataWorkspace,rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { applicationDataWorkspace,rebuildRuntimeIsolation,validatePreviewRuntime } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
 import { runtimeProfiles, profileForDashboardPort } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
@@ -41,6 +41,19 @@ describe("fixed application data", () => {
     assert.equal(resolveConfigWithProvenance({ paths: { browserProfileRoot: join(pair.stateRoot, "browsers") } }, { primaryDisplay: null }, undefined, pair).config.paths.browserProfileRoot, join(pair.stateRoot, "browsers"));
   });
 });
+
+it.each(Object.values(runtimeProfiles).map(({ namespace }) => namespace))(
+  "refuses the %s installed workspace and its children for a preview",
+  namespace => {
+    const workspace = join(applicationDataWorkspace(undefined, "production"), "..", namespace);
+    const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+    for (const storeDirectory of [workspace, join(workspace, "preview")]) {
+      assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory }), {
+        name: "PreviewRuntimeRefusedError", field: "storeDirectory",
+      });
+    }
+  },
+);
 
 describe("disposable profile startup", () => {
   it("resolves development backend paths inside the marked copy and forwards it to child bootstraps", async () => {

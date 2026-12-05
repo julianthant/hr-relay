@@ -28,6 +28,7 @@ import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-clo
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../transports/http/frontend-owner.js";
 import { openStaticBundle,type StaticBundle } from "../../../transports/http/static-bundle.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
+import { previewRuntime } from "../../config/runtime-isolation.js";
 import { createDashboardPreflight } from "../../preflight/dashboard-runners.js";
 import { composeRuntimePreflight,type RuntimePreflight } from "../../preflight/runtime-admission.js";
 import { DESCRIPTORS,SERVER_REGISTRY,descriptorSetHash } from "../../registries/workflow-registry.js";
@@ -260,7 +261,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   void bootImport.catch(() => {});
   const debugEvents = createDebugEventWriter({ enqueue: logWriter.appendDebug, clock, build: appVersion, development: frontend === "vite-dev" });
   context.attachSlowOperations(debugEvents);
-  context.sessionBackups.start(debugEvents);
+  if (previewRuntime === undefined) context.sessionBackups.start(debugEvents);
   startupCleanups.push(() => context.sessionBackups.requestCancellation());
   const loopDelayMonitor = composeLoopDelayMonitor(input.loopDelay, { clock, debugEvents });
   startupCleanups.push(() => loopDelayMonitor.stop());
@@ -270,7 +271,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor,
   };
   const setHash = descriptorSetHash(DESCRIPTORS.map((descriptor) => descriptor.contractFingerprint));
-  const runtimePreflight = composeRuntimePreflight({ duo: createDuoCredentialStore(admission, clock), admission, credentials: context.credentials, database, clock, repoRoot, isolation: input.isolation,
+  const runtimePreflight = composeRuntimePreflight({ duo: previewRuntime === undefined ? createDuoCredentialStore(admission, clock) : undefined, admission, credentials: context.credentials, database, clock, repoRoot, isolation: input.isolation,
     descriptors, descriptorSetHash: setHash, protectedSecrets, environment: env,
     ...(input.preflightRunnerFactory === undefined ? {} : { runnerFactory: input.preflightRunnerFactory }) });
   const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: descriptors.resolve,
@@ -296,7 +297,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   startupCleanups.push(requiredClosure(() => notificationObserver.stop()));
 
   // Start only after startup acceptance; stop drains the exact owned observation.
-
   const { runners: dashboardPreflightRunners, authority: preflightAuthority } = createDashboardPreflight({
     repoRoot,
     config: resolved.config,

@@ -469,6 +469,27 @@ identity, calls `FlushFileBuffers` and checks handle closure. Failed native hand
 allocations remain retained through the existing source-closure error. A successful native flush
 does not establish rename, journal-recovery or power-loss durability for Windows maintenance.
 
+### Dashboard preview runtime
+
+Launch a preview from the checkout with an existing private directory under the operating system's
+temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
+path of the temporary directory.
+
+```sh
+npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
+  --frontend-port 45102 --store-directory "$preview_directory"
+```
+
+The launcher passes the validated binding to the backend and Vite through the private
+`RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
+backend, lifetime lock, and frontend. The store must be a canonical absolute path and cannot
+overlap an installed profile's application data. Installed profile ports are reserved.
+
+Previews serve synthetic dashboard data on loopback. A seeded profile can resume for viewing, and
+an empty store shows the initial profile screen. Credential reads and browser actions are disabled.
+Starting a run returns a readiness refusal asking the operator to sign in. Stop the preview before
+removing its temporary directory.
+
 ### Environment and private test inputs
 
 The secure bootstrap does not load `.env` or `.env.providers`. Provider families and their file

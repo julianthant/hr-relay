@@ -220,25 +220,25 @@ export function windowsProgramFilesRoots(): readonly (string | undefined)[] {
 }
 
 export const DEVELOPMENT_DEBUG_MIRROR_ENV = "RELAY_DEV_DEBUG_MIRROR";
-
 export function developmentDebugMirrorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[DEVELOPMENT_DEBUG_MIRROR_ENV] === "1";
 }
 
 export const RUNTIME_PROFILE_ENV = "RELAY_RUNTIME_PROFILE";
-
 export function readRuntimeProfile(env: NodeJS.ProcessEnv = process.env) {
   return RuntimeProfileSchema.default("production").parse(env[RUNTIME_PROFILE_ENV]);
 }
 
+export const PREVIEW_RUNTIME_ENV = "RELAY_PREVIEW_RUNTIME";
+export function readPreviewRuntime(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env[PREVIEW_RUNTIME_ENV];
+}
 export const DISPOSABLE_PROFILE_WORKSPACE_ENV = "RELAY_DISPOSABLE_PROFILE_WORKSPACE";
-
 export function readDisposableProfileWorkspace(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
 }
 
 export const PARENT_BUILD_ID_ENV = "RELAY_PARENT_BUILD_ID";
-
 export function parentBuildId(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env[PARENT_BUILD_ID_ENV];
 }

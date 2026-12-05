@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ProfileOperationSchema } from "../../../../models/profiles/profile.js";
+import { previewRuntime } from "../../../app/config/runtime-isolation.js";
 import { captureCanonicalCredentialStartupLocks } from "../../configuration/canonical-credential-store.js";
 import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
 import { fsyncPath } from "../../private-path.js";
@@ -103,6 +104,7 @@ export function initializeInstallationWorkspace(recovery: StartupRecovery): void
   const { lifetime, workspace } = recovery;
   lifetime.initializeWorkspace(workspace, () => {
     lifetime.assertStartupWorkspace(workspace);
+    if (previewRuntime?.storeDirectory === workspace) return;
     const control = join(workspace, CONTROL);
     if (lstatMaybe(control) === undefined) return;
     assertNoSymlinkComponents(control); privateDirectory(control);
