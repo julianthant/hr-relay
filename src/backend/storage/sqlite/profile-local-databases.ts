@@ -181,7 +181,7 @@ export function assertProfileRestoreDatabaseBinding(path: string, expected: Prof
 const liveBindingScript = `
 const { DatabaseSync } = require("node:sqlite");
 const { constants, openSync, closeSync, lstatSync, fstatSync, readSync } = require("node:fs");
-const { dirname } = require("node:path");
+const { dirname } = require("node:path"); const { pathToFileURL } = require("node:url");
 const [path, expected, schema, application] = process.argv.slice(1);
 ${process.platform === "win32" ? "" : `const privatePathRejects = ${posixPrivatePathRejects.toString()};`}
 const identity = stats => [stats.dev, stats.ino, stats.mode, stats.uid, stats.nlink].join(":");
@@ -230,29 +230,29 @@ const check = descriptor => {
     if (suffix === "-journal" && companion !== undefined && companion.size > 0n) throw new Error("authority-readonly-source-journal-unsettled");
   }
 };
-let descriptor, database, result;
+const readBinding = source => {
+  const database = new DatabaseSync(source, { readOnly: true, allowExtension: false, defensive: true, timeout: 250 });
+  try { database.exec("PRAGMA query_only=ON; BEGIN");
+    const read = { version: database.prepare("PRAGMA user_version").get().user_version, app: database.prepare("PRAGMA application_id").get().application_id,
+      binding: database.prepare("SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1").get() };
+    database.exec("COMMIT"); return read;
+  } finally { database.close(); }
+};
+// A plain read-only open of a closed WAL file leaves -wal/-shm behind and rewrites -shm, which a guarded snapshot counts as a change. An open connection keeps -shm.
+const settled = () => { const wal = inspect(path + "-wal"), main = inspect(path); return inspect(path + "-shm") === undefined && (wal === undefined || wal.size === 0n) ? \`\${main?.size}:\${main?.mtimeNs}\` : undefined; };
+let descriptor, result;
 try {
   try {
-    check();
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    check(descriptor);
-    database = new DatabaseSync(path, { readOnly: true, allowExtension: false, defensive: true, timeout: 250 });
-    database.exec("PRAGMA query_only=ON; BEGIN");
-    const version = database.prepare("PRAGMA user_version").get().user_version;
-    const app = database.prepare("PRAGMA application_id").get().application_id;
-    if (version !== Number(schema) || app !== Number(application)) throw new Error("profile-database-schema-mismatch");
-    const binding = database.prepare("SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1").get();
-    database.exec("COMMIT");
-    check(descriptor);
-    result = { state: "bound", binding };
-  } finally {
-    try { database?.close(); }
-    finally { if (descriptor !== undefined) closeSync(descriptor); }
-  }
+    check(); descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); check(descriptor);
+    const before = settled(); let read;
+    if (before !== undefined) { try { read = readBinding(new URL("?immutable=1", pathToFileURL(path))); } catch (error) { if (settled() === before) throw error; } }
+    if (read === undefined || settled() !== before) read = readBinding(path);
+    if (read.version !== Number(schema) || read.app !== Number(application)) throw new Error("profile-database-schema-mismatch");
+    check(descriptor); result = { state: "bound", binding: read.binding };
+  } finally { if (descriptor !== undefined) closeSync(descriptor); }
   process.stdout.write(JSON.stringify(result));
 } catch (error) {
-  process.stdout.write(JSON.stringify({ state: "refused", message: error.message }));
-  process.exitCode = 1;
+  process.stdout.write(JSON.stringify({ state: "refused", message: error.message })); process.exitCode = 1;
 }
 `;
 
