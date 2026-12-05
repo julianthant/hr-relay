@@ -38,10 +38,10 @@ it("revalidates genuine active installation roots with actual Windows bigint obs
   const f = await createBoundProfileFixture();
   try {
     windows(f.machine.stateRoot, f.machine.artifactRoot);
-    f.machine.assertStorageRootsSafe();
+    f.machine.checks.assertStorageRootsSafe();
     assert.ok(policy.observations >= 2);
     policy.refuse = true;
-    assert.throws(() => f.machine.assertStorageRootsSafe(), /storage root ownership changed/u);
+    assert.throws(() => f.machine.checks.assertStorageRootsSafe(), /storage root ownership changed/u);
   } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); policy.paths.clear(); policy.exact = false; await f.close(); }
 });
 for (const kind of ["state", "artifact"] as const) it(`revalidates an active ${kind} root with an exact high Windows file ID`, async () => {
@@ -60,10 +60,10 @@ for (const kind of ["state", "artifact"] as const) it(`revalidates an active ${k
   });
   syncBuiltinESMExports();
   try {
-    f.machine.assertStorageRootsSafe();
+    f.machine.checks.assertStorageRootsSafe();
     assert.ok(reads >= 2); assert.ok(policy.observations >= 1);
     policy.refuse = true;
-    assert.throws(() => f.machine.assertStorageRootsSafe(), /storage root ownership changed/u);
+    assert.throws(() => f.machine.checks.assertStorageRootsSafe(), /storage root ownership changed/u);
   } finally {
     vi.restoreAllMocks(); syncBuiltinESMExports(); policy.paths.clear(); policy.highIds.clear(); policy.exact = false;
     await f.close();
@@ -83,7 +83,7 @@ it("admits synthetic directories and an existing database with exact Windows ide
   });
   syncBuiltinESMExports();
   const admission = RuntimeAdmission.syntheticFixture(database);
-  try { admission.assertStorageRootsSafe(); assert.ok(policy.observations >= 3); assert.ok(stat.mock.calls.length > 0); }
+  try { admission.checks.assertStorageRootsSafe(); assert.ok(policy.observations >= 3); assert.ok(stat.mock.calls.length > 0); }
   finally { admission.release(); }
 });
 it("preserves synthetic root policy and installation-overlap refusals", () => {

@@ -169,7 +169,7 @@ export function persistCorruptJournaledSettings(input: Readonly<{
   admission: RuntimeAdmission;
   credentials: CredentialStore;
 }>): Readonly<{ record: SettingsCurrentRecord }> {
-  input.admission.assertAuthorityDatabase(join(input.stateRoot, "state.db"));
+  input.admission.checks.assertAuthorityDatabase(join(input.stateRoot, "state.db"));
   const databasePath = join(input.stateRoot, "state.db");
   const options = { path: databasePath, busyTimeoutMs: 250, migrationOwner: "unit-test" };
   const open = () => AuthorityDatabase.open(input.admission, options, input.clock, undefined, undefined, undefined,

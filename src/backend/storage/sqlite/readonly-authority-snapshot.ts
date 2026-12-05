@@ -404,7 +404,7 @@ export function withAuthorityDatabaseReadOnly<Result>(admission:RuntimeAdmission
  return withOperationProof(() => {
    const path=resolve(pathInput);
    const owner = requireRuntimeAdmission(admission);
-   owner.assertReadOnlyAuthorityDatabase(path);
+   owner.checks.assertReadOnlyAuthorityDatabase(path);
    try { return withReadonlyAuthoritySnapshot(path, read, busyTimeoutMs); }
    catch (error) {
      if (hasUnprovedSourceClosure(error)) { owner.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: owner }); }

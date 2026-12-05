@@ -95,7 +95,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
               database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());
             assert.equal(row?.profile_id, active.profileId);
             fs.truncateSync(snapshot.path, 4096);
-            assert.throws(() => admission.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
+            assert.throws(() => admission.checks.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
           } finally { dispose(); }
         } finally { stopped.release(); }
       } finally { restore.release(); }

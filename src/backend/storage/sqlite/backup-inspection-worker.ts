@@ -127,7 +127,7 @@ export function inspectBackupFileOffThread(path: string, expectedSchemaVersion: 
 export async function inspectAuthorityBackupOffThread(admission: RuntimeAdmission, pathInput: string, expectedSchemaVersion: number | undefined,
   options: Readonly<{ signal?: AbortSignal; busyTimeoutMs?: number }> = {}): Promise<BackupCopyInspection> {
   const path = resolve(pathInput);
-  requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+  requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
   return inspectBackupFileOffThread(path, expectedSchemaVersion, options);
 }
 
@@ -139,7 +139,7 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
   options: Readonly<{ signal?: AbortSignal; busyTimeoutMs?: number }> = {}): Promise<void> {
   const source = resolve(sourcePathInput), destination = resolve(destinationPathInput);
   const owner = requireRuntimeAdmission(admission);
-  owner.assertReadOnlyAuthorityDatabase(source);
+  owner.checks.assertReadOnlyAuthorityDatabase(source);
   owner.assertAuthorityBackupWrite(destination);
   const request = CopyRequestSchema.parse({ protocol: COPY_PROTOCOL, source, destination, busyTimeoutMs: options.busyTimeoutMs ?? 250 });
   await runOnWorkerThread<undefined>(request, options.signal, message => {

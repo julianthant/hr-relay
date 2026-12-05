@@ -109,8 +109,8 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   const activate = AuthorityDatabase.publishFixedLayoutActivation.bind(AuthorityDatabase);
   const publication = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementation(admission => {
     assert.throws(() => admission.assertWritable(), /fixed-layout-runtime-refused/u);
-    assert.throws(() => admission.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
-    assert.throws(() => admission.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
+    assert.throws(() => admission.checks.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
+    assert.throws(() => admission.checks.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
     assert.throws(() => admission.assertBrowserRegistryCustody(), /fixed-layout-browser-mutation-refused/u);
     assert.equal(stoppedProfileOwnsCredentialCommand(admission, "layout", f.before.protectedCommandId), true);
     assert.equal(stoppedProfileOwnsCredentialCommand(admission, "layout", randomUUID()), false);

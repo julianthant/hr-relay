@@ -611,8 +611,15 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/admission.ts"],
-      "private": ["src/backend/storage/admission/copy-verifier.ts"],
-      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "private": [
+        "src/backend/storage/admission/admission/**",
+        "src/backend/storage/admission/copy-verifier.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/liveness-scope.ts",
+        "src/backend/storage/admission/admission/path-checks.ts"
+      ],
       "frozenImports": []
     },
     {

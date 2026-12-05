@@ -64,8 +64,8 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     forStoppedProfileLayout: [null, profileId, null, null, hostFacts],
     forStartupProfileUpgrade: [null, profileId, null, null, hostFacts],
     assertStoppedAuthorityBackup: [path, processLockRoot],
-    isFlatBackup: [],
-    isInstallation: [],
+    "checks.isFlatBackup": [],
+    "checks.isInstallation": [],
     flatBackupTiming: [],
     assertStoppedProfileUpgrade: [path, processLockRoot],
     assertReadyStoppedProfileUpgradeOwner: [null],
@@ -84,7 +84,7 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     assertStoppedProtectedSettingsWrite: [],
     sealStoppedEvidenceSchemaConversion: [null],
     assertEvidenceSchemaConversion: [{ ...statement, evidenceSchemaMac: "f".repeat(64) }],
-    assertCredentialRead: [],
+    "checks.assertCredentialRead": [],
     admitStoppedProfile: [profileId, null],
     admitStoppedProfileSettingsUpgrade: [profileId, null],
     admitStoppedProfileBackup: [profileId, null],
@@ -121,8 +121,8 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     forStoppedProfileLayout: shared ? exclusiveInstallation : offline,
     forStartupProfileUpgrade: shared ? exclusiveInstallation : offline,
     assertStoppedAuthorityBackup: shared ? exclusive : boundProfile,
-    isFlatBackup: [false],
-    isInstallation: [true],
+    "checks.isFlatBackup": [false],
+    "checks.isInstallation": [true],
     flatBackupTiming: refused("flat-backup-authority-required"),
     assertStoppedProfileUpgrade: shared ? exclusive : boundProfile,
     assertReadyStoppedProfileUpgradeOwner: upgradeOwner,
@@ -141,7 +141,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     assertStoppedProtectedSettingsWrite: settings,
     sealStoppedEvidenceSchemaConversion: settings,
     assertEvidenceSchemaConversion: boundProfile,
-    assertCredentialRead: [],
+    "checks.assertCredentialRead": [],
     admitStoppedProfile: shared ? exclusive : offline,
     admitStoppedProfileSettingsUpgrade: shared ? exclusive : offline,
     admitStoppedProfileBackup: shared ? exclusive : offline,
@@ -189,10 +189,12 @@ function adoptFlatStore(workspace: string, lifetime: RuntimeLifetimeLock) {
 async function observeCalls(admission: RuntimeAdmission, calls: readonly Call[]) {
   const result: Record<string, unknown> = {};
   for (const [method, args] of calls) {
-    const invoke: unknown = Reflect.get(admission, method);
+    const [facet, member] = method.includes(".") ? method.split(".") : [undefined, method];
+    const owner: unknown = facet === undefined ? admission : Reflect.get(admission, facet);
+    const invoke: unknown = typeof owner === "object" && owner !== null && member !== undefined ? Reflect.get(owner, member) : undefined;
     if (typeof invoke !== "function") throw new Error(`Missing admission method ${method}`);
     try {
-      const value: unknown = await Reflect.apply(invoke, admission, args);
+      const value: unknown = await Reflect.apply(invoke, owner, args);
       result[method] = value === undefined ? [] : [value];
     } catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -236,10 +238,13 @@ it.each(["dashboard", "worker", "machine", "initial", "read-lane"] as const)("pi
       admission = RuntimeAdmission.forReadLane({ stateRoot: root, path: join(root, "state.db"), binding: { installationId: randomUUID(), profileId }, assertSource: () => {}, checkpoint: false });
       const lane = admission;
       for (const [method, args] of calls) {
-        const invoke: unknown = Reflect.get(lane, method);
+        const [facet, member] = method.includes(".") ? method.split(".") : [undefined, method];
+        const owner: unknown = facet === undefined ? lane : Reflect.get(lane, facet);
+        assert.ok(typeof owner === "object" && owner !== null && member !== undefined, method);
+        const invoke: unknown = Reflect.get(owner, member);
         assert.ok(typeof invoke === "function", method);
-        assert.throws(() => Reflect.apply(invoke, lane, args), {
-          name: "ReadLaneWriteRefusedError", code: "read-lane-write-refused", member: method,
+        assert.throws(() => Reflect.apply(invoke, owner, args), {
+          name: "ReadLaneWriteRefusedError", code: "read-lane-write-refused", member,
           message: "read-lane-write-refused",
         });
       }
@@ -331,13 +336,13 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
   const profileId = fixture.admission.profileBinding.profileId;
   const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
   try {
-    fixture.admission.assertCredentialRead();
+    fixture.admission.checks.assertCredentialRead();
     await withOfflineMaintenance(fixture.machine, async operation => {
       const stopped = fixture.machine.admitStoppedProfile(profileId, operation);
       try {
         stopped.assertStoppedAuthorityBackup(fixture.path, processLockRoot);
         assert.throws(() => stopped.assertStoppedProtectedSettingsUpgrade(), { message: stoppedSettingsRequired });
-        assert.throws(() => stopped.assertCredentialRead(), { message: "profile-settlement-credential-read-refused" });
+        assert.throws(() => stopped.checks.assertCredentialRead(), { message: "profile-settlement-credential-read-refused" });
       } finally { stopped.release(); }
       const backup = fixture.machine.admitStoppedProfileBackup(profileId, operation);
       try {
@@ -386,8 +391,8 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
       const flat = await machine.forStoppedFlatBackup();
       try {
         const path = join(flat.stateRoot, "state.db");
-        assert.equal(flat.isFlatBackup(), true);
-        assert.equal(flat.isInstallation(), false);
+        assert.equal(flat.checks.isFlatBackup(), true);
+        assert.equal(flat.checks.isInstallation(), false);
         assert.equal(flat.profileMaintenanceSchemaVersion(), 6);
         assert.equal(flat.flatBackupTiming(), undefined);
         flat.assertStoppedAuthorityBackup(path, join(workspace, rebuildRuntimeIsolation.processLockRoot));

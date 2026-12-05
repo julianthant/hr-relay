@@ -132,16 +132,16 @@ it("refuses a group-writable source, a hard-linked source and a missing write-ah
 
 it("grants the checkpoint-only connection to the navigation lane alone", async () => {
   const { fixture, start } = await laneFixture();
-  assert.throws(() => { fixture.profile.admission.assertCheckpointOnlyDatabase(fixture.path); }, /read-lane-checkpoint-admission-required/u);
+  assert.throws(() => { fixture.profile.admission.checks.assertCheckpointOnlyDatabase(fixture.path); }, /read-lane-checkpoint-admission-required/u);
   const search = prepareReadLaneStart(fixture.profile.admission, fixture.database, "search");
   assert.equal(search.checkpoint, false);
   assert.throws(() => admitReadLane({ ...search, checkpoint: true }), /read-lane-checkpoint-refused/u);
   assert.throws(() => admitReadLane({ ...start, checkpoint: false }), /read-lane-checkpoint-refused/u);
   const lanes = [admitReadLane(start), admitReadLane(search)];
   try {
-    lanes[0].admission.assertCheckpointOnlyDatabase(fixture.path);
-    assert.throws(() => { lanes[0].admission.assertCheckpointOnlyDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
-    assert.throws(() => { lanes[1].admission.assertCheckpointOnlyDatabase(fixture.path); },
+    lanes[0].admission.checks.assertCheckpointOnlyDatabase(fixture.path);
+    assert.throws(() => { lanes[0].admission.checks.assertCheckpointOnlyDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
+    assert.throws(() => { lanes[1].admission.checks.assertCheckpointOnlyDatabase(fixture.path); },
       (error: unknown) => error instanceof ReadLaneWriteRefusedError && error.member === "checkpoint-only");
   } finally { for (const lane of lanes) lane.admission.release(); }
 });
@@ -158,21 +158,24 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
       assert.throws(() => AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "read-lane-admission", openMode }),
         ReadLaneWriteRefusedError);
     }
-    assert.throws(() => { admission.assertAuthorityDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
-    admission.assertReadOnlyAuthorityDatabase(fixture.path);
+    assert.throws(() => { admission.checks.assertAuthorityDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
+    admission.checks.assertReadOnlyAuthorityDatabase(fixture.path);
     admission.assertProfileRuntime();
 
-    const members = Object.keys(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype)).filter(member => member !== "constructor");
+    const classMembers = Object.keys(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype)).filter(member => member !== "constructor");
+    const facets = { checks: admission.checks } as const;
+    const members: readonly { owner: object; member: string }[] = [...classMembers.map(member => ({ owner: admission, member })),
+      ...Object.values(facets).flatMap(facet => Object.keys(facet).map(member => ({ owner: facet, member })))];
     for (const member of READ_MEMBERS) {
-      assert.ok(members.includes(member), member);
+      assert.ok(members.some(entry => entry.member === member), member);
       assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member);
     }
-    const refused = members.filter(member => !READ_MEMBERS.includes(member));
+    const refused = members.filter(entry => !READ_MEMBERS.includes(entry.member));
     assert.ok(refused.length > 20);
-    for (const member of refused) {
+    for (const { owner, member } of refused) {
       assert.throws(() => {
-        const value: unknown = Reflect.get(admission, member);
-        if (typeof value === "function") Reflect.apply(value, admission, []);
+        const value: unknown = Reflect.get(owner, member);
+        if (typeof value === "function") Reflect.apply(value, owner, []);
       }, (error: unknown) => error instanceof ReadLaneWriteRefusedError && error.code === "read-lane-write-refused" && error.member === member, member);
     }
   } finally { admission.release(); }

@@ -12,45 +12,50 @@ const METHODS = [
   "abortUnpublishedProfile", "acquireOfflineMaintenance", "admitProfile",
   "admitProfileAbort", "admitProfilePublication", "admitProfileSettlement",
   "admitStoppedProfile", "admitStoppedProfileBackup", "admitStoppedProfileRepair",
-  "admitStoppedProfileSettingsUpgrade", "assertArtifactRoot", "assertAuthorityBackupSource",
-  "assertAuthorityBackupWrite", "assertAuthorityDatabase", "assertAuthorityOpenMode",
+  "admitStoppedProfileSettingsUpgrade", "assertAuthorityBackupSource", "assertAuthorityBackupWrite",
   "assertAuthorityRestoreCurrent", "assertAutomaticRestoreBrowserRegistry", "assertBrowserRegistryCleanup",
   "assertBrowserRegistryCustody", "assertBrowserRegistryLaunch", "assertBrowserRegistryMaintenance",
-  "assertCanonicalCredentialCreation", "assertCanonicalCredentialErasure", "assertCheckpointOnlyDatabase",
-  "assertColdPendingLogout", "assertCredentialRead", "assertEvidenceSchemaConversion",
-  "assertExclusive", "assertFixedLayoutDatabase", "assertFixedProcessLockRoot",
+  "assertCanonicalCredentialCreation", "assertCanonicalCredentialErasure", "assertColdPendingLogout",
+  "assertEvidenceSchemaConversion", "assertFixedLayoutDatabase", "assertFixedProcessLockRoot",
   "assertLive", "assertOfflineMaintenance", "assertPendingLogoutCompletionOwner",
   "assertPendingLogoutInspectionDatabase", "assertPendingLogoutNativeClose", "assertPendingLogoutPublicationOwner",
-  "assertPendingLogoutSettlementDatabase", "assertProfileInitialization", "assertProfileMigration",
-  "assertProfileRestoreOwner", "assertProfileRuntime", "assertReadOnlyAuthorityDatabase",
-  "assertReadable", "assertReadyStoppedProfileLayoutOwner", "assertReadyStoppedProfileUpgradeOwner",
-  "assertReleasedProfileInitialization", "assertStartupUpgradeLease", "assertStateRoot",
+  "assertPendingLogoutSettlementDatabase", "assertProfileMigration", "assertProfileRestoreOwner",
+  "assertProfileRuntime", "assertReadable", "assertReadyStoppedProfileLayoutOwner",
+  "assertReadyStoppedProfileUpgradeOwner", "assertReleasedProfileInitialization", "assertStartupUpgradeLease",
   "assertStoppedAuthorityBackup", "assertStoppedIncompleteProfileInventory", "assertStoppedProfile",
   "assertStoppedProfileUpgrade", "assertStoppedProtectedSettingsUpgrade", "assertStoppedProtectedSettingsWrite",
   "assertStoppedRestoreProjection", "assertStoppedStartupRecoveryDatabase", "assertStoppedStartupRegistrationInspection",
-  "assertStorageRootsSafe", "assertWritable", "authorityBackupExpectedSource",
-  "beginAuthorityRestore", "beginOfflineMaintenance", "beginProfileSignUp",
-  "beginStoppedMachineControlUpgrade", "captureBrowserRegistryContext", "capturePendingLogoutSnapshot",
-  "captureProfileRestore", "captureStartupRegistrationProofs", "commitPendingLogoutSettlement",
-  "completePendingLogout", "completeStartupUpgradeLogout", "deleteProfileAccount",
-  "fixedLayoutActivation", "fixedLayoutBindings", "flatBackupTiming",
-  "forStartupProfileUpgrade", "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory",
-  "forStoppedLogoutSettlement", "forStoppedMaintenance", "forStoppedProfileLayout",
-  "forStoppedProfileUpgrade", "hasCapturedAuthorityRestore", "hasCurrentBrowserRegistry",
-  "isFlatBackup", "isInstallation", "isProfileInitialization",
-  "maintenanceOperation", "observeDashboardReadCustody", "prepareFixedLayoutPublication",
-  "preservesUnfinishedProfileState", "profileMaintenanceSchemaVersion", "publishProfileOperation",
-  "publishProfileRegistration", "publishProfileRegistry", "qualifyStoppedProtectedSettingsUpgrade",
-  "readAuthorityRestore", "readDuoReenrolCommitProfileIds", "readIncompleteProfileRegistration",
-  "readInstallationContext", "readPendingLogoutProfileIds", "readProfileOperations",
-  "readProfileRegistration", "readProfileRegistry", "readStartupProfileIds",
-  "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft", "release",
-  "requiresFlatStoreMigration", "resumeProfileAuthorityRestore", "retainSourceClosure",
-  "sealStoppedEvidenceSchemaConversion", "settleAuthorityRestore", "startCleanFlatStore",
-  "stoppedRestoreProjection", "stoppedStagedAuthority", "stoppedUpgradeLogout",
-  "upgradeBrowserRoots", "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
-  "withDashboardReadProof", "withDashboardRegistryProof", "withStatePaths",
+  "assertWritable", "authorityBackupExpectedSource", "beginAuthorityRestore",
+  "beginOfflineMaintenance", "beginProfileSignUp", "beginStoppedMachineControlUpgrade",
+  "captureBrowserRegistryContext", "capturePendingLogoutSnapshot", "captureProfileRestore",
+  "captureStartupRegistrationProofs", "commitPendingLogoutSettlement", "completePendingLogout",
+  "completeStartupUpgradeLogout", "deleteProfileAccount", "fixedLayoutActivation",
+  "fixedLayoutBindings", "flatBackupTiming", "forStartupProfileUpgrade",
+  "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "forStoppedLogoutSettlement",
+  "forStoppedMaintenance", "forStoppedProfileLayout", "forStoppedProfileUpgrade",
+  "hasCapturedAuthorityRestore", "hasCurrentBrowserRegistry", "maintenanceOperation",
+  "observeDashboardReadCustody", "prepareFixedLayoutPublication", "preservesUnfinishedProfileState",
+  "profileMaintenanceSchemaVersion", "publishProfileOperation", "publishProfileRegistration",
+  "publishProfileRegistry", "qualifyStoppedProtectedSettingsUpgrade", "readAuthorityRestore",
+  "readDuoReenrolCommitProfileIds", "readIncompleteProfileRegistration", "readInstallationContext",
+  "readPendingLogoutProfileIds", "readProfileOperations", "readProfileRegistration",
+  "readProfileRegistry", "readStartupProfileIds", "readStoppedControlCredentialInventorySource",
+  "reclassifyIncompleteProfileAsDraft", "release", "requiresFlatStoreMigration",
+  "resumeProfileAuthorityRestore", "retainSourceClosure", "sealStoppedEvidenceSchemaConversion",
+  "settleAuthorityRestore", "startCleanFlatStore", "stoppedRestoreProjection",
+  "stoppedStagedAuthority", "stoppedUpgradeLogout", "upgradeBrowserRoots",
+  "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync", "withDashboardReadProof",
+  "withDashboardRegistryProof",
 ];
+const FACETS = {
+  checks: [
+    "assertArtifactRoot", "assertAuthorityDatabase", "assertAuthorityOpenMode",
+    "assertCheckpointOnlyDatabase", "assertCredentialRead", "assertExclusive",
+    "assertProfileInitialization", "assertReadOnlyAuthorityDatabase", "assertStateRoot",
+    "assertStorageRootsSafe", "isFlatBackup", "isInstallation",
+    "isProfileInitialization", "withStatePaths",
+  ],
+};
 const STATICS = [
   "acquireDashboard", "acquireInitial", "acquireMachine",
   "acquireStoppedMachineControlMaintenance", "acquireWorker", "forFixedLayoutProfile",
@@ -73,6 +78,17 @@ it("keeps the exact instance members of an issued admission", () => {
   assert.deepEqual(membersOf("accessor"), ACCESSORS);
   assert.deepEqual(membersOf("method"), METHODS);
   for (const name of METHODS) assert.equal(typeof Reflect.get(RuntimeAdmission.prototype, name), "function", name);
+});
+
+it("keeps the exact facet members of an issued admission", () => {
+  const admission = RuntimeAdmission.syntheticFixture(":memory:");
+  try {
+    for (const [facet, members] of Object.entries(FACETS)) {
+      const value: unknown = Reflect.get(admission, facet);
+      assert.ok(typeof value === "object" && value !== null && Object.isFrozen(value), facet);
+      assert.deepEqual(Object.keys(value).sort(), members, facet);
+    }
+  } finally { admission.release(); }
 });
 
 it("keeps the exact static issuers", () => {

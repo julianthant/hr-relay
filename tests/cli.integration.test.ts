@@ -381,7 +381,7 @@ describe("the `storage transactions` CLI command", () => {
       .flatMap(result => result.type === "return" ? [result.value] : []));
     const fixture = fixtures.find(candidate => candidate.stateRoot === personRoot);
     assert.ok(fixture, "the history world was built on a bound profile fixture");
-    assert.equal(fixture.machine.isInstallation(), true);
+    assert.equal(fixture.machine.checks.isInstallation(), true);
     return fixture.machine;
   }
 
@@ -435,7 +435,7 @@ describe("the `storage transactions` CLI command", () => {
     try {
       const committed = w.commit(903);
       const person = findProfileFixtureAdmission(w.root);
-      assert.ok(person); assert.equal(person.isInstallation(), false);
+      assert.ok(person); assert.equal(person.checks.isInstallation(), false);
       const output = join(w.root, "report.json");
       const reported = z.strictObject({ output: z.string(), sourceDigest: z.string(), transactions: z.number() })
         .parse(JSON.parse(await runTransactions(person, ["--from", range.from, "--to", range.to, "--output", output])));

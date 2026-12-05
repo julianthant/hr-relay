@@ -281,9 +281,9 @@ function assertBackupInspection(manifest: StoppedAuthorityBackupManifest, inspec
 
 export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmission, manifestPathInput: string): VerifiedBackup {
   const admission = requireRuntimeAdmission(admissionInput), manifestPath = resolve(manifestPathInput);
-  admission.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
-  admission.assertStateRoot(manifestPath);
-  return verifyStoppedManifest(manifestPath, admission.authorityBackupExpectedSource(), path => admission.assertStateRoot(path), (backupPath, manifest) => {
+  admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
+  admission.checks.assertStateRoot(manifestPath);
+  return verifyStoppedManifest(manifestPath, admission.authorityBackupExpectedSource(), path => admission.checks.assertStateRoot(path), (backupPath, manifest) => {
     const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
     try { return inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion); }
     finally { copy.release(); }
@@ -380,7 +380,7 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
 
 export function reconcileStartupAuthorityStages(machine: RuntimeAdmission, profileId: string, operation: OfflineMaintenanceOperation): number {
   const id = z.uuid().parse(profileId), root = join(machine.stateRoot, "profiles", id);
-  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.assertStateRoot(root); };
+  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
   assertHeld();
   const context = machine.readInstallationContext();
   if (context === undefined || fileStatus(join(context.workspace, ".tracker", "control", "journal.json"), true) !== undefined) {
@@ -515,7 +515,7 @@ export class AuthorityBackupService {
     this.#directory = resolve(options.directory);
     this.#purpose = options.purpose;
     this.#signal = signal;
-    this.#admission.assertStateRoot(this.#directory);
+    this.#admission.checks.assertStateRoot(this.#directory);
     this.#clock = clock;
   }
 

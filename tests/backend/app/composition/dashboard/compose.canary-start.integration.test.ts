@@ -100,7 +100,7 @@ it("admits the fixed ordinary Person Lookup and serves private, run-scoped relea
 
     const intent = { ...WRITE_INTENT_ATTEMPTING, runId: canary.runId, workflowId: ingress.workflowId, itemId: run.envelope.itemId };
     const attempt = { ...WRITE_ATTEMPT, runId: canary.runId };
-    f.context.admission.assertAuthorityDatabase(f.profile.path);
+    f.context.admission.checks.assertAuthorityDatabase(f.profile.path);
     using raw = new DatabaseSync(f.profile.path);
     raw.exec("BEGIN IMMEDIATE");
     raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,

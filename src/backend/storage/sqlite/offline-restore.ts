@@ -310,7 +310,7 @@ export class OfflineAuthorityRestoreService {
     this.#runtimeAdmission.assertProfileRestoreOwner(resolve(options.authorityPath));
     if (credentialStore === undefined) throw new Error("profile-restore-credential-owner-required");
     assertCredentialStoreOwner(credentialStore, this.#runtimeAdmission);
-    this.#runtimeAdmission.assertStateRoot(resolve(options.suspectDirectory));
+    this.#runtimeAdmission.checks.assertStateRoot(resolve(options.suspectDirectory));
     this.#authorityPath = resolve(options.authorityPath);
     this.#suspectDirectory = resolve(options.suspectDirectory);
     this.#busyTimeoutMs = options.busyTimeoutMs;
@@ -328,7 +328,7 @@ export class OfflineAuthorityRestoreService {
     try {
       assertMaintenanceCustodyAvailable("restore");
       admission.captureProfileRestore(operation);
-      const directory = join(admission.stateRoot, "backups", "authority"); admission.assertStateRoot(directory);
+      const directory = join(admission.stateRoot, "backups", "authority"); admission.checks.assertStateRoot(directory);
       const newestPath = await withFenceProofCustody(async proofs => {
         const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
         const rejected: unknown[] = [], candidates: Array<{ path: string; createdAt: string }> = [];
@@ -404,7 +404,7 @@ export class OfflineAuthorityRestoreService {
   }
 
   async #restoreHeld(input: unknown, restoreAdmission: OfflineMaintenanceOperation, admission: RuntimeAdmission, proofs: DisposableStack): Promise<OfflineRestoreReport> {
-    admission.assertExclusive();
+    admission.checks.assertExclusive();
     admission.assertOfflineMaintenance(restoreAdmission);
     assertOfflineMaintenanceForProcessRoot(restoreAdmission, this.#processLockRoot);
     const request = OfflineRestoreRequestSchema.parse(input);
@@ -711,7 +711,7 @@ export async function resumeAutomaticAuthorityRestore(input: RestoreRecoveryInpu
 
 async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, proofs: DisposableStack) {
   const admission = requireRuntimeAdmission(input.admission), operation = input.restoreAdmission;
-  admission.assertExclusive(); admission.assertOfflineMaintenance(operation);
+  admission.checks.assertExclusive(); admission.assertOfflineMaintenance(operation);
   assertMaintenanceCustodyAvailable("restore");
   operation.consume();
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);

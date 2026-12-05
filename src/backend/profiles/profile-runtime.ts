@@ -195,7 +195,7 @@ export function captureSelectedProfileStorage(machineAdmission: RuntimeAdmission
   if (profileId === null) throw new Error("profile-session-stale");
   const authorityPath = join(machine.stateRoot, "profiles", profileId, "state.db");
   const assertCurrent = (): void => {
-    machine.assertStateRoot(authorityPath);
+    machine.checks.assertStateRoot(authorityPath);
     const current = machine.readProfileRegistry();
     if (current.activeProfileId !== profileId || current.sessionGeneration !== epoch
       || !current.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) {
