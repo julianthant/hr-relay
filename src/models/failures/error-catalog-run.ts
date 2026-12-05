@@ -53,6 +53,10 @@ export const RUN_ERRORS = Object.freeze({
     "The worker stopped before it answered. Nothing was retried.",
     EmptyParametersSchema,
   ),
+  WORKER_LOG_CHANNEL_FAILED: catalogEntry(
+    "The worker could not deliver its logs. Check the run's recorded result before retrying.",
+    EmptyParametersSchema,
+  ),
   WORKER_EXIT_SETTLEMENT_FAILED: catalogEntry(
     "A stopped worker’s runs could not be settled, so it cannot start.",
     EmptyParametersSchema,
