@@ -26,6 +26,7 @@ import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { assertCopySigninFixture } from "./copy-signin.js";
 import { demoPeople, demoPersonName, demoPlan } from "./demo-runs.js";
@@ -126,7 +127,6 @@ const books = [
   ["Sample Timekeeper Contacts.xlsx", "Timecard group", ["Group A", "Group B"], [], false, 1130],
 ] as const;
 const [rosterBook, , lookupBook] = books;
-const bookId = (name: string) => demoId(name);
 const bookState = (states: readonly string[], index: number) => states[index % states.length];
 
 /** The lookup results workbook reads as the output of the seeded Person Lookup run that succeeded. */
@@ -139,32 +139,52 @@ function lookupOrigin({ now, profileId }: Seed) {
     workflowLabel: run.workflow.label, rowCount: demoPeople.length, rowSubject: "person" });
 }
 
-function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): void {
-  const at = seed.now.toISOString();
+/** Leaves the library holding exactly this seed's workbooks and returns the roster's id for the chat's link. */
+function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
+  const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
-    const libraryId = bookId(name), savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
-    if (repository.read(libraryId) !== undefined) continue;
     const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
-    const workbook = { name, libraryId, themes: [], hasFormulas: false,
-      sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
-        rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
-    repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }),
-      name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" });
+    const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
+    // A workbook's contents and source run are fixed once it is created, so the id names them and a changed one is a new workbook.
+    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
+    current.set(name, libraryId);
+    if (repository.read(libraryId) === undefined) {
+      const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
+      const workbook = { name, libraryId, themes: [], hasFormulas: false,
+        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
+          rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
+      repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
+    }
+    // The repository replays an action it already holds, so a seed stopped between these writes finishes on the next run.
     const changes = [...(pinned ? [{ kind: "pin" as const }] : []), ...(tags.length === 0 ? [] : [{ kind: "set-tags" as const, tags: [...tags] }])];
     changes.forEach((change, index) => repository.libraryAction(libraryId,
-      { operationId: demoId(name, change.kind), expectedRevision: index + 1, expectedVersion: 1, change }, at));
+      { operationId: demoId(libraryId, change.kind), expectedRevision: index + 1, expectedVersion: 1, change }, at));
   }
+  const kept = new Set(current.values());
+  for (const { libraryId, version, state } of repository.catalog()) {
+    if (!kept.has(libraryId)) repository.libraryAction(libraryId,
+      { operationId: demoId(libraryId, "remove"), expectedRevision: state.revision, expectedVersion: version, change: { kind: "remove" } }, at);
+  }
+  const roster = current.get(rosterBook[0]);
+  if (roster === undefined) throw new Error("docs-demo-roster-missing");
+  return roster;
 }
 
 const plain = (text: string) => ({ kind: "plain" as const, text });
 const usage = { state: "measured" as const, inputTokens: 0, outputTokens: 0, totalTokens: 0, callCount: 0 };
 
 /** One saved chat: an answer that reads the roster workbook, then a dry-run start waiting for the operator's yes. */
-function seedChat({ assistantHistory: history, assistantProposals: proposals }: Authority, { now, profileId }: Seed): void {
-  const at = now.toISOString(), conversationId = demoId("assistant-proposal"), id = (part: string) => deriveStableUuid(conversationId, part);
+function seedChat({ assistantHistory: history, assistantProposals: proposals }: Authority, { now, profileId }: Seed, roster: string): void {
+  // The chat links the roster, so its id follows the roster's.
+  const at = now.toISOString(), conversationId = demoId("assistant-proposal", roster), id = (part: string) => deriveStableUuid(conversationId, part);
   history.reclaimExpired(at);
-  // The proposal is the last write, so a chat that has it is complete.
-  if (history.list(at).chats.some(chat => chat.id === conversationId) && proposals.read(id("proposal")) !== undefined) return;
+  // The proposal is the last write, so a chat that has it is complete. Any other chat is an earlier seed's or one a stopped seed left half-written.
+  const complete = proposals.read(id("proposal")) !== undefined;
+  for (const chat of history.list(at).chats) {
+    if (chat.id === conversationId && complete) continue;
+    history.apply({ operation: "clear", conversationId: chat.id, expectedRevision: chat.revision }, at);
+  }
+  if (complete) return;
   const created = history.apply({ operation: "create", conversationId, title: "Review today’s sample queue" }, at);
   if (created.state !== "saved") throw new Error("docs-demo-chat-not-saved");
   let revision = created.revision;
@@ -182,7 +202,7 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   const pending = demoPeople.filter((_, index) => bookState(rosterBook[2], index) === "Pending review");
   turn("roster", "Who on the Work Study roster is still pending review?", () => ({ kind: "answer", parts: [
     { kind: "text", runs: [plain(`${String(pending.length)} people on `),
-      { kind: "link", label: "Sample Work Study Roster", target: { kind: "workbook", libraryId: bookId(rosterBook[0]) } }, plain(" are pending review:")] },
+      { kind: "link", label: "Sample Work Study Roster", target: { kind: "workbook", libraryId: roster } }, plain(" are pending review:")] },
     { kind: "bullets", items: pending.map(([name, eid]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: eid }]) }] }));
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === "separations")?.descriptor;
   if (descriptor === undefined) throw new Error("docs-demo-workflow-missing");
@@ -201,6 +221,11 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   if (issued !== undefined) proposals.issue(issued);
 }
 
+/** The demo's workbooks and saved chat. A refresh replaces what an earlier seed left. */
+export function seedDemoContent(authority: Authority, seed: Seed): void {
+  seedChat(authority, seed, seedWorkbooks(authority.workbooks, seed));
+}
+
 function seedLocalStore(admission: RuntimeAdmission, seed: Seed): void {
   const at = seed.now.toISOString();
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
@@ -216,8 +241,7 @@ function seedLocalStore(admission: RuntimeAdmission, seed: Seed): void {
     busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, systemClock, undefined, undefined, undefined, credentials);
   try {
     database.bindAssistantEpoch(() => seed.epoch);
-    seedWorkbooks(database.authority.workbooks, seed);
-    seedChat(database.authority, seed);
+    seedDemoContent(database.authority, seed);
   } finally { database.close(); }
 }
 
