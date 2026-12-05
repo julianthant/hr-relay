@@ -20,20 +20,33 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 
 const actualSpawn = childProcesses.spawnSync;
 
-it.each(["absent", "empty"] as const)("keeps a closed store unchanged during a guarded live binding read with an %s WAL", async wal => {
+it.each(["absent", "empty", "empty with -shm"] as const)("keeps a closed store unchanged during a guarded live binding read with an %s WAL", async wal => {
   const f = await createBoundProfileFixture();
   const walPath = `${f.path}-wal`, shmPath = `${f.path}-shm`;
   try {
     assert.equal(existsSync(walPath), false);
     assert.equal(existsSync(shmPath), false);
-    if (wal === "empty") writeFileSync(walPath, "", { flag: "wx", mode: 0o600 });
+    const shmBytes = wal === "empty with -shm" ? closedShm(f.path) : undefined;
+    if (wal !== "absent") writeFileSync(walPath, "", { flag: "wx", mode: 0o600 });
+    if (shmBytes !== undefined) writeFileSync(shmPath, shmBytes, { flag: "wx", mode: 0o600 });
+    const shm = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
     readonlySnapshots.withReadonlyAuthoritySnapshot(f.path, () => {
       assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
     });
-    assert.equal(existsSync(walPath), wal === "empty");
-    assert.equal(existsSync(shmPath), false);
+    assert.equal(existsSync(walPath), wal !== "absent");
+    const after = lstatSync(shmPath, { bigint: true, throwIfNoEntry: false });
+    assert.deepEqual(after && [after.size, after.mtimeNs, after.ctimeNs], shm && [shm.size, shm.mtimeNs, shm.ctimeNs]);
   } finally { await f.close(); }
 });
+
+/** The -shm a connection leaves after a truncating checkpoint: the preserved refused store's companion state. */
+function closedShm(path: string): Buffer {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return readFileSync(`${path}-shm`);
+  } finally { database.close(); }
+}
 
 it("preserves the exact stopped-backup source witness after pending profile initialization", async () => {
   const f = await createBoundProfileFixture({ pending: "storage" }), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));

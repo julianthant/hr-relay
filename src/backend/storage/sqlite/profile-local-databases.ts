@@ -238,13 +238,13 @@ const readBinding = source => {
     database.exec("COMMIT"); return read;
   } finally { database.close(); }
 };
-// A plain read-only open of a closed WAL file leaves -wal/-shm behind and rewrites -shm, which a guarded snapshot counts as a change. An open connection keeps -shm.
-const settled = () => { const wal = inspect(path + "-wal"), main = inspect(path); return inspect(path + "-shm") === undefined && (wal === undefined || wal.size === 0n) ? \`\${main?.size}:\${main?.mtimeNs}\` : undefined; };
+// A plain read-only open of a closed WAL file leaves -wal/-shm behind and rewrites any -shm, which a guarded snapshot counts as a change; with no WAL frames the main file is the whole database.
+const settled = () => { const wal = inspect(path + "-wal"), main = inspect(path); return wal === undefined || wal.size === 0n ? \`\${main?.size}:\${main?.mtimeNs}:\${wal?.mtimeNs}\` : undefined; };
 let descriptor, result;
 try {
   try {
     check(); descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); check(descriptor);
-    const before = settled(); let read;
+    const before = settled(); let read; // A changed main file or WAL means a peer wrote during the immutable read, so read normally.
     if (before !== undefined) { try { read = readBinding(new URL("?immutable=1", pathToFileURL(path))); } catch (error) { if (settled() === before) throw error; } }
     if (read === undefined || settled() !== before) read = readBinding(path);
     if (read.version !== Number(schema) || read.app !== Number(application)) throw new Error("profile-database-schema-mismatch");
