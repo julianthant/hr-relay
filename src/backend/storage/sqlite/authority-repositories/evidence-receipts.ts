@@ -12,9 +12,11 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
-import type { AuthorityConnection } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
 
-type EvidenceConnection = Pick<AuthorityConnection, "authorityWrite" | "nativeReads" | "now" | "parseNativeRow" | "prepare" | "readRecord" | "repositories">;
+type EvidenceConnection = Pick<AuthorityConnection, "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord" | "repositories"> & Readonly<{
+  nativeReads: Pick<AuthorityNativeReads, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
+}>;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
 
 function insertOcrExtraction(connection: EvidenceConnection, input: unknown) {

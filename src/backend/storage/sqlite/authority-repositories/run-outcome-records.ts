@@ -18,10 +18,14 @@ import { runRecordFromRow } from "../run-record-row.js";
 import { runSettlementContext } from "../run-settlement-row.js";
 import type { RunAdmissionFact, RunStepFact } from "../run-state-facts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
-import type { AuthorityConnection } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
 
-type OutcomeConnection = Pick<AuthorityConnection, "authorityWrite" | "insertSimpleRecord" | "nativeReads" | "parseNativeRow" | "prepare"
-  | "readProjectedSettlement" | "readRecord" | "validateExternalQuerySources" | "withReadSnapshot">;
+type OutcomeConnection = Pick<AuthorityConnection, "authorityWrite" | "insertSimpleRecord" | "parseNativeRow" | "prepare"
+  | "readProjectedSettlement" | "readRecord" | "validateExternalQuerySources" | "withReadSnapshot"> & Readonly<{
+  nativeReads: Pick<AuthorityNativeReads, "appendRunStateFact" | "assertTerminalEvidenceOwner" | "authenticatedPublicationDeletion"
+    | "changeLogHighWater" | "countActivityConfirmations" | "readAuthorityChanges" | "readConfirmationPublication" | "readRunSettlementRow"
+    | "readTimelineRun" | "runStateFacts" | "selectTransactions">;
+}>;
 type RunOutcomeRepositories = Pick<AuthorityRepositories, "configSnapshots" | "confirmedTransactionSources" | "deletedRuns"
   | "dryRunScenarioResults" | "failures" | "gateResults" | "runResults" | "runStateFacts">;
 type RunFactClaim = Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1];
