@@ -70,12 +70,14 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
   const runs = plan.runs.map(row => {
     const person = demoPerson(row.state);
     const values = demoValues(person);
+    // The history archive admits a seeded run only under a "Synthetic " title.
+    const title = `Synthetic ${person.name}`;
     const events = row.events.flatMap((event): SpanEventWire[] => {
-      if (event.t === "run.queued") return [{ ...event, title: person.name }];
+      if (event.t === "run.queued") return [{ ...event, title }];
       if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
       return [...observedBy(row.run, row.workflow, event, values), event];
     });
-    return { ...row, run: { ...row.run, displayName: person.name }, events };
+    return { ...row, run: { ...row.run, displayName: title }, events };
   });
   return { ...plan, runs };
 }

@@ -13,7 +13,7 @@ it("names every demo run after a made-up person and records the values its finis
   const copy = planCopySeed(seed);
   const before = JSON.stringify(copy);
   const demo = demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput }));
-  const names = new Set<string>(demoPeople.map(([name]) => name));
+  const names = new Set<string>(demoPeople.map(([name]) => `Synthetic ${name}`));
 
   expect(JSON.stringify(copy)).toBe(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
