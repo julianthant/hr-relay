@@ -144,7 +144,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     "statements": [
       {
         "kind": "try",
-        "sha256": "763068765e2ab35262eea8c49b300d56d9f2317943cf017ef22b15010358ef55",
+        "sha256": "88801849a4e5cd6d76928dd2b9711be9bcfcb989e3a65e43ce897c74dc200f48",
         "occurrences": 1
       }
     ]
