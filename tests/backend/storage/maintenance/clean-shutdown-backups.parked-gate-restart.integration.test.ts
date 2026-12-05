@@ -15,7 +15,7 @@ import { insertMeasuredSearchRun } from "../../../support/helpers/backend/cross-
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 
-const raw = { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" };
+const raw = { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST", searchTimeoutMs: 30_000 };
 const separationInput: RunRecord["input"] = { raw, ingressSchemaHash: deriveSchemaHash(separationsDescriptor.canonicalInput, "input"),
   parsed: { schemaHash: deriveSchemaHash(separationsDescriptor.canonicalInput, "output"), protectedBindings: [],
     value: separationsDescriptor.canonicalInput.parse(raw) } };
