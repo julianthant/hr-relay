@@ -103,7 +103,7 @@ async function harness(nested = false, finishManual?: StepManualDeclaration) {
     assert.equal(response.state, "available", JSON.stringify(response));
     return response.snapshot;
   };
-  return { database, path, execution, parent: parent.descriptor, rerun,
+  return { database, path, execution, parent: parent.descriptor, child: modules[0]?.descriptor, rerun,
     useAdmissionDescriptors: (manual: StepManualDeclaration, exposeChild: boolean) => {
       const updated = workflows(nested, false, manual, exposeChild);
       assert.equal(updated.parent.descriptor.contractFingerprint, parent.descriptor.contractFingerprint);
@@ -163,6 +163,19 @@ it.each(admissionRefusals)("refuses admission before creating any of several chi
   assert.match(failure.summary, /delegation-typed-values-many-members/u);
   assert.equal(database.authority.runs.listChildren(root.envelope.runId).length, 0);
   assert.deepEqual(database.authority.dependencies.groups(root.envelope.runId), []);
+});
+
+it("names the open run that holds a member's item when admission refuses a second one", async () => {
+  const { database, execution, parent, child } = await harness();
+  assert.ok(child);
+  const blocker = execution.start(child, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
+  const root = execution.start(parent, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
+  const { run } = await execution.execute(root, world.SIGNAL);
+  assert.partialDeepStrictEqual(run?.lifecycle, { state: "terminal", outcome: "failed" });
+  const [failure] = database.authority.failures.listByRun(root.envelope.runId);
+  assert.equal(failure?.code, "RUN_DELEGATION_TARGET_ACTIVE");
+  assert.ok(failure.summary.includes(blocker.envelope.runId), failure.summary);
+  assert.equal(database.authority.runs.listChildren(root.envelope.runId).length, 0);
 });
 
 it("delegates as today with nothing typed: every member runs its own reading and carries no typed entry", async () => {
