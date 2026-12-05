@@ -74,6 +74,6 @@ export function defineRuntimeIsolation(input: unknown, profile: RuntimeProfile) 
   return Object.freeze({ ...base, backendPort, frontendPort, lockPort });
 }
 
-export function definePreviewIsolation(base: ReturnType<typeof defineRuntimeIsolation>, { backendPort, lockPort, frontendPort }: PreviewRuntime) {
+export function definePreviewIsolation(base: Omit<z.infer<typeof RuntimeIsolationSchema>, "backendPort" | "lockPort" | "frontendPort">, { backendPort, lockPort, frontendPort }: PreviewRuntime) {
   return Object.freeze({ ...base, backendPort, lockPort, frontendPort });
 }

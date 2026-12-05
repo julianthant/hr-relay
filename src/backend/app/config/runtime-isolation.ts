@@ -3,12 +3,12 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { readDisposableProfileWorkspace, readPreviewRuntime, readRuntimeProfile, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { definePreviewRuntime, defineRuntimeIsolation, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+import { definePreviewRuntime, defineRuntimeIsolation, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
-export const rebuildRuntimeIsolation = defineRuntimeIsolation({
+export const rebuildRuntimeIsolation: RuntimeIsolation = defineRuntimeIsolation({
   stateRoot: ".tracker/data",
   artifactRoot: ".tracker/data/artifacts",
   backendPort: 3938,
