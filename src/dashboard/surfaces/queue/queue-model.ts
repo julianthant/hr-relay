@@ -382,25 +382,16 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
 export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
   | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
 
-type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
-
 /** One flat, people-only list: operation children contribute their own members, never a row of their own. */
-export function queueMemberLines(
-  surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: MembersOf,
-): readonly QueueMemberLine[] {
+export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item }))
     .sort((a, b) => MEMBER_TIER[dsStatusOf(a.item.representative.status)] - MEMBER_TIER[dsStatusOf(b.item.representative.status)]);
-  const covered = new Set(surface.recordMembers?.runIds ?? []);
-  const open = members.filter(member => !covered.has(member.runId));
-  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation"))
-    .map(item => ({ kind: "run", key: item.key, item }));
-  const nested = open.flatMap(member => member.surfaceKind === "operation"
-    ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
-  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? [])
-    .map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
+  const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
+  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
+  const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
   const status = (line: QueueMemberLine) => line.kind === "run" ? line.item.representative.status : line.member.status;
-  const unique = new Map([...runs, ...nested, ...records].map(line => [line.key, line]));
-  return [...unique.values()].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
+  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
 }
 
 /** Assistive name of a member row: "<name>, <workflow>, <status>". */
@@ -432,7 +423,7 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
     native: { surface, item } };
 }
 
-export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: MembersOf) {
+export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>) {
   if (!("kind" in surface) && surface.recordMembers === undefined) return surface.memberRollup;
   const statuses = queueMemberLines(surface, members, membersOf).map(line => line.kind === "run" ? line.item.representative.status : line.member.status);
   return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,

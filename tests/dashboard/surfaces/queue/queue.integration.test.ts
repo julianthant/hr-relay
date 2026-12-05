@@ -177,7 +177,7 @@ describe("Queue consumes the served day boundary", () => {
     const { target, ...fields } = served;
     const ocrId = uuidOf(4311);
     const owner = { runId: ocrId, workflowId: "ocr", partitionDay: FIXTURE_DAY, label: "OCR", status: "running", panelKind: "run", section: target };
-    const ocr = QueueSurfaceWireSchema.parse({ ...base, runId: ocrId, workflowId: "ocr", title: "scan.pdf", memberRunIds: [], memberRollup: { total: 1, terminal: 0, failed: 0 },
+    const ocr = QueueSurfaceWireSchema.parse({ ...base, runId: ocrId, workflowId: "ocr", title: "scan.pdf", memberRunIds: [], memberRollup: { total: 0, terminal: 0, failed: 0 },
       parent: queueParentFixture(uuidOf(4310), { workflowId: base.workflowId }),
       recordMembers: { runIds: [ocrId], members: [{ ...fields, ownerRunId: ocrId, childRunIds: [ocrId], target: owner }] } });
     const parent = QueueSurfaceWireSchema.parse({ ...base, runId: uuidOf(4310), parent: null, title: "Emergency Contact", memberRunIds: [ocrId],
