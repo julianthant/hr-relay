@@ -232,7 +232,7 @@ function runInspection(request: InspectionRequest): WorkerReply {
     return { kind: "inspected", inspection: BackupCopyInspectionSchema.parse(withReadonlyAuthoritySnapshot(request.path, database => inspectOpenDatabase(database, request.expectedSchemaVersion), request.busyTimeoutMs)) };
   } catch (error) {
     const failure = failedReply(error);
-    return request.expectedSchemaVersion === undefined && isAuthorityInspectionIntegrityFailure(error)
+    return isAuthorityInspectionIntegrityFailure(error)
       ? { ...failure, code: INTEGRITY_FAILURE_CODE } : failure;
   }
 }

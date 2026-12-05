@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -42,6 +42,28 @@ it("keeps the served assistant closed until requested and preserves its close an
     await act(async () => launcher.click());
     assert.equal(panel.hidden, false);
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("displays the total from unread priority notifications and open assistant proposals", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(AssistantLauncher))));
+    const launcher = host.querySelector("button");
+    assert.ok(launcher);
+    assert.equal(launcher.getAttribute("aria-label"), "Assistant");
+    await act(async () => {
+      assistantNeeds.report(2);
+      assistantNeeds.reportProposals(1);
+    });
+    assert.equal(launcher.getAttribute("aria-label"), "Assistant, 3 needs you");
+    await act(async () => assistantNeeds.report(0));
+    assert.equal(launcher.getAttribute("aria-label"), "Assistant, 1 needs you");
+  } finally {
+    await act(async () => root.unmount());
+    assistantNeeds.report(0);
+    assistantNeeds.reportProposals(0);
+  }
 });
 
 it("reads an existing chat history and the model preference at load, and the model catalog only on the first open", async () => {

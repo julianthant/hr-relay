@@ -5,7 +5,15 @@ import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { auditRatchet, git } from "./development-ratchet.js";
-import { hasGenericFileName, isValueExportFile, reactComponentFindings, SHAPE_ARM_RULES, valueExportExcess } from "./shape-arms.js";
+import {
+  effectAndTimerFindings,
+  hasGenericFileName,
+  isValueExportFile,
+  reactComponentFindings,
+  SHAPE_ARM_RULES,
+  SHAPE_RULE_FIXES,
+  valueExportExcess,
+} from "./shape-arms.js";
 
 export const SHAPE_LINT_CONFIG = ".oxlintrc.shape.json";
 const ROOTS = ["src", "scripts", "tests", "electron"];
@@ -71,6 +79,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   return {
     ...measured,
     ...reactComponentFindings(cwd, files),
+    ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
     [SHAPE_ARM_RULES.genericFileName]: genericFileNames,
     [SHAPE_ARM_RULES.valueExports]: valueExports,
   };
@@ -94,12 +103,13 @@ export function measureDevelopmentShape(commit: string): Baseline {
 export function auditShapeBaseline(measured: Baseline, baseline: Baseline): string[] {
   const violations: string[] = [];
   for (const [rule, files] of Object.entries(measured)) {
+    const fix = SHAPE_RULE_FIXES[rule] ? ` ${SHAPE_RULE_FIXES[rule]}` : "";
     for (const [file, count] of Object.entries(files)) {
       const frozen = baseline[rule]?.[file];
       if (frozen === undefined) {
-        violations.push(`${rule}: ${file} has no baseline entry (found ${count}).`);
+        violations.push(`${rule}: ${file} has no baseline entry (found ${count}).${fix}`);
       } else if (count > frozen) {
-        violations.push(`${rule}: ${file} count ${count} exceeds its frozen count of ${frozen}.`);
+        violations.push(`${rule}: ${file} count ${count} exceeds its frozen count of ${frozen}.${fix}`);
       } else if (count < frozen) {
         violations.push(`${rule}: ${file} count ${count} is below its frozen count of ${frozen}. Lower the baseline entry to ${count}.`);
       }
