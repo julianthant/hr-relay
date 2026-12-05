@@ -88,6 +88,8 @@ export type AffectedTestsPlan = {
   // Count before the task shard limit, so replay can measure the full workload.
   shardCount: number;
   shards: string[][];
+  pastCap: string[];
+  excluded: string[];
 };
 
 function runtimeSpecifiers(path: string, content: string): string[] {
@@ -233,7 +235,7 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
     const after = commit(head);
     const changed = git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", before, after, "--"])
       .toString().split("\0").filter(Boolean);
-    if (changed.length === 0) return { core: false, shardCount: 0, shards: [] };
+    if (changed.length === 0) return { core: false, shardCount: 0, shards: [], pastCap: [], excluded: [] };
 
     const files = tree(after);
     const distances = distancesFrom(changed, reverseImports(after, files));
@@ -262,10 +264,16 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
       || globalInputs.some(file => distances.has(file));
     const ordered = [...files.keys()].filter(file =>
       file.startsWith("tests/") && !file.startsWith("tests/perf/") && file.endsWith(".integration.test.ts")
-      && !excludedTests.has(file) && (global || distances.has(file)))
+      && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
-    const shards = pack(ordered, durations);
-    return { core: global || shards.length > limit, shardCount: shards.length, shards: shards.slice(0, limit) };
+    const shards = pack(ordered.filter(file => !excludedTests.has(file)), durations);
+    return {
+      core: global || shards.length > limit,
+      shardCount: shards.length,
+      shards: shards.slice(0, limit),
+      pastCap: shards.slice(limit).flat(),
+      excluded: ordered.filter(file => excludedTests.has(file)),
+    };
   };
 }
 
