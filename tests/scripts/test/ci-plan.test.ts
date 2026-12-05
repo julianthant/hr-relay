@@ -128,8 +128,8 @@ describe("flat CI plan", () => {
     expect(createCiPlan(context("release", { head: "hotfix" })).fullRelease).toBe(false);
   });
 
-  it("plans the scheduled full run with every suite, perf, smoke and native shards", () => {
-    const full = { workflow: "full", event: "schedule", base: "", head: "development", draft: false, filters: {} };
+  it("plans the staging push full run with every suite, perf, smoke and native shards", () => {
+    const full = { workflow: "full", event: "push", base: "development", head: "staging", draft: false, filters: {} };
     const plan = createCiPlan(full);
     expect(plan).toMatchObject({ workflow: "full", fullRelease: true, lint: true, perf: true, smoke: true,
       unit: true, integration: true, architecture: true, testJobs: 40 });
@@ -141,7 +141,8 @@ describe("flat CI plan", () => {
       expect(() => verifyCiResults(plan, { ...releaseResults, [job]: { result: "skipped" } })).toThrow();
     }
     expect(createCiPlan({ ...full, event: "workflow_dispatch" })).toEqual(plan);
-    for (const invalid of [{ ...full, event: "workflow_dispatch", head: "task/ci/x" }, { ...full, head: "task/ci/x" }, { ...full, event: "push" }, { ...full, workflow: "release" },
+    for (const invalid of [{ ...full, event: "workflow_dispatch", head: "task/ci/x" }, { ...full, head: "task/ci/x" }, { ...full, head: "development" },
+      { ...full, event: "schedule" }, { ...full, event: "pull_request" }, { ...full, workflow: "release" },
       context("portable", { event: "schedule" }), context("fast", { event: "workflow_dispatch" })]) {
       expect(() => createCiPlan(invalid)).toThrow();
     }
