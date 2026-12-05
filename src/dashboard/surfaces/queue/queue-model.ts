@@ -468,7 +468,7 @@ export function queueScopeWorkflow(selected: QueueSurfaceWire, surfaces: readonl
     if (visited.has(current.runId)) throw new Error("queue-parent-cycle");
     visited.add(current.runId);
     const parent = rows.get(current.parent.runId);
-    if (parent === undefined) return current.parent.workflowId;
+    if (parent === undefined) return current.parent.filing?.rootWorkflowId ?? current.parent.workflowId;
     current = parent;
   }
   return current.workflowId;

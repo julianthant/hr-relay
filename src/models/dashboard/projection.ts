@@ -63,29 +63,32 @@ const RunFactWireSchema = z.strictObject({
 
 /** A run this row DELEGATED TO and is waiting on; the chip needs where to jump, what to call it, and what it is doing, so the wire carries all three. */
 const LinkedRunWireSchema = z.strictObject({
-  runId: RunIdSchema,
-  partitionDay: LocalDateSchema,
-  workflowId: WorkflowIdSchema,
-  label: z.string().min(1),
-  panelKind: PanelKindSchema,
-  status: QueueStatusSchema,
+  runId: RunIdSchema, partitionDay: LocalDateSchema,
+  workflowId: WorkflowIdSchema, label: z.string().min(1),
+  panelKind: PanelKindSchema, status: QueueStatusSchema,
 });
-
-export const QueueParentWireSchema = QueueParentSchema.extend({ ...LinkedRunWireSchema.shape, title: z.string().min(1) });
-
+export const QueueParentWireSchema = QueueParentSchema.extend({ ...LinkedRunWireSchema.shape, title: z.string().min(1), filing: z.strictObject({ rootWorkflowId: WorkflowIdSchema }).optional() });
 export const QueueMemberTargetSchema = z.discriminatedUnion("section", [
   LinkedRunWireSchema.extend({ section: z.literal("logs") }),
   LinkedRunWireSchema.extend({ section: z.literal("review"), record: DelegatedRecordRefSchema }),
 ]);
+export const FilingAttemptLinkSchema = LinkedRunWireSchema.extend({
+  section: z.literal("logs"), label: z.literal("OnBase Emergency Contact"), attempt: PositiveIntSchema, version: RowRevisionSchema,
+});
+const MemberFilingSchema = z.strictObject({
+  state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "cancelled", "filed", "filed-after-stop", "previewed"]),
+  saveLabel: z.enum(["Saved", "Already present", "Save previewed"]).optional(), current: FilingAttemptLinkSchema,
+});
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
   statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved", "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Cancelled", "Skipped", "Done outside Relay"]),
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({
-  kind: z.literal("record"), record: DelegatedRecordRefSchema, ...MemberPresentationFields,
+  kind: z.literal("record"), record: DelegatedRecordRefSchema, ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
 }).superRefine((member, context) => {
   if (new Set(member.childRunIds).size !== member.childRunIds.length
+    || member.filing !== undefined && !member.childRunIds.includes(member.filing.current.runId)
     || member.target.section === "review" && (member.target.runId !== member.record.runId
       || member.target.record.runId !== member.record.runId || member.target.record.recordId !== member.record.recordId)
     || member.target.section === "logs" && member.target.runId !== member.record.runId && !member.childRunIds.includes(member.target.runId)) {
@@ -117,8 +120,7 @@ export const QueueMemberSelectionSchema = z.discriminatedUnion("kind", [
 ]);
 export type QueueMemberSelection = z.infer<typeof QueueMemberSelectionSchema>;
 export const QueueRecordMembersSchema = z.strictObject({
-  members: z.array(z.discriminatedUnion("kind", [QueueRecordMemberSchema, QueueReadingMemberSchema, QueuePageFailureMemberSchema])),
-  runIds: z.array(RunIdSchema),
+  members: z.array(z.discriminatedUnion("kind", [QueueRecordMemberSchema, QueueReadingMemberSchema, QueuePageFailureMemberSchema])), runIds: z.array(RunIdSchema),
 }).superRefine((presentation, context) => {
   const ids = new Set(presentation.runIds);
   const keys = presentation.members.map(member => member.kind === "record" ? `${member.record.runId}/${member.record.recordId}`
@@ -131,7 +133,6 @@ export const QueueRecordMembersSchema = z.strictObject({
 export type QueueRecordMembers = z.infer<typeof QueueRecordMembersSchema>;
 export type QueueRecordMember = QueueRecordMembers["members"][number];
 export type QueueMemberTarget = z.infer<typeof QueueMemberTargetSchema>;
-
 /** The run's scheduling class, read from the run envelope (its one home); a deliberate MIRROR kept member-for-member identical by the mirror joint. */
 export const QueuePrioritySchema = z.enum(["interactive", "bulk"]);
 
@@ -156,8 +157,7 @@ export const RunWarningsWireSchema = z.discriminatedUnion("state", [
 ]);
 
 export const QueueBusinessOutcomeSchema = z.strictObject({
-  label: z.string().min(1),
-  tone: z.enum(["success", "warning", "neutral"]),
+  label: z.string().min(1), tone: z.enum(["success", "warning", "neutral"]),
 });
 export type QueueBusinessOutcome = z.infer<typeof QueueBusinessOutcomeSchema>;
 
