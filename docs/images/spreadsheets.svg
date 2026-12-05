@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 934 316" width="934" height="316" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">The spreadsheet library and the intake service</title>
+<desc id="d">A file or a synced SharePoint link becomes a spreadsheet in the library. A workflow run captures the content it starts with, writes result cells back with a receipt and can produce a results workbook or a ZIP. The intake service maps a roster&#x27;s columns, validates every row and puts one run per valid row on the run queue.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="933" height="315" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M194 60 L223 60 Q231 60 231 68 L231 81 Q231 89 239 89 L268 89" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M194 150 L223 150 Q231 150 231 142 L231 121 Q231 113 239 113 L268 113" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M434 87 L508 87" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M508 115 L434 115" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M674 101 L748 101" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M194 264 L268 264" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M434 264 L508 264" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="471" y="66" font-size="11.5" fill="#555555" text-anchor="middle">captured</text>
+<text x="471" y="80" font-size="11.5" fill="#555555" text-anchor="middle">content</text>
+<text x="471" y="132" font-size="11.5" fill="#555555" text-anchor="middle">result</text>
+<text x="471" y="146" font-size="11.5" fill="#555555" text-anchor="middle">cells</text>
+<text x="231" y="257" font-size="11.5" fill="#555555" text-anchor="middle">rows</text>
+<text x="471" y="257" font-size="11.5" fill="#555555" text-anchor="middle">manifest</text>
+<rect x="28" y="28" width="166" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="111" y="64.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">XLSX or CSV file</text>
+<rect x="28" y="118" width="166" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="111" y="147" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">SharePoint link</text>
+<text x="111" y="164" font-size="11.5" fill="#666666" text-anchor="middle">synced</text>
+<path d="M268 72 v58 a83 7 0 0 0 166 0 v-58" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="351" cy="72" rx="83" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="351" y="93.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Spreadsheet library</text>
+<text x="351" y="110.5" font-size="11.5" fill="#666666" text-anchor="middle">one current revision</text>
+<text x="351" y="125.5" font-size="11.5" fill="#666666" text-anchor="middle">per spreadsheet</text>
+<rect x="508" y="69" width="166" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="591" y="105.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Workflow run</text>
+<rect x="748" y="69" width="166" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="831" y="98" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Results workbook</text>
+<text x="831" y="115" font-size="11.5" fill="#666666" text-anchor="middle">or a ZIP</text>
+<rect x="28" y="232" width="166" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="111" y="268.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Roster file</text>
+<rect x="268" y="232" width="166" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="351" y="253.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Intake service</text>
+<text x="351" y="270.5" font-size="11.5" fill="#666666" text-anchor="middle">maps columns,</text>
+<text x="351" y="285.5" font-size="11.5" fill="#666666" text-anchor="middle">validates every row</text>
+<rect x="508" y="232" width="166" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="591" y="253.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run queue</text>
+<text x="591" y="270.5" font-size="11.5" fill="#666666" text-anchor="middle">one run per</text>
+<text x="591" y="285.5" font-size="11.5" fill="#666666" text-anchor="middle">valid row</text>
+</svg>

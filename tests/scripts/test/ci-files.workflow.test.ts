@@ -44,14 +44,14 @@ describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**', 'feasibility/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
-    expect(jobNames(development)).toEqual(["checks", "package-paths", "mac-package", "development"]);
+    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
     expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
-    expect(gate).toContain("needs: [checks, package-paths, mac-package]");
+    expect(gate).toContain("needs: [checks, docs, package-paths, mac-package]");
     expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
@@ -197,7 +197,7 @@ describe("development pull requests", () => {
   it("runs metadata on the requested PR events without polling workflow runs", () => {
     expect(pr.split("\npermissions:\n")[0]).toContain("on:\n  pull_request:\n    branches: [development]\n"
       + "    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]");
-    expect(jobNames(pr)).toEqual(["metadata", "non-task-checks", "non-task-result"]);
+    expect(jobNames(pr)).toEqual(["metadata", "non-task-checks", "docs", "non-task-result"]);
     expect(pr.split("\njobs:\n")[0]).not.toContain("concurrency:");
     expect(pr).not.toMatch(/listWorkflowRuns|listJobsForWorkflowRun|setTimeout|\bsleep\b/u);
     const metadata = job(pr, "metadata");
@@ -225,7 +225,7 @@ describe("development pull requests", () => {
     assert.ok(condition);
     assert.ok(resultCondition);
     assert.ok(name);
-    expect(result).toContain("needs: non-task-checks");
+    expect(result).toContain("needs: [non-task-checks, docs]");
     for (const head_ref of [taskBranch, "fix/ci-other", "chore/ci-other", "dependabot/npm_and_yarn/tool"]) {
       for (const [action, rerun] of [
         ["opened", true], ["synchronize", true], ["reopened", true], ["ready_for_review", true],

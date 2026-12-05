@@ -30,7 +30,7 @@ the served operator/date facts and those IDs remain fixed while the plan is revi
 A typed input control is a boolean switch or a `kind: "date"` control. A date control is one
 MM/DD/YYYY value for the whole start. The start plan refuses every entry with the control's declared
 `refusal` when a required date is missing or invalid. When entries carry different valid dates, it
-refuses every entry with "<label> must be one date for every entry in this start." instead.
+refuses every entry with `<label> must be one date for every entry in this start.` instead.
 Otherwise each run's canonical input holds the ISO date, and its raw input keeps the typed text.
 `submitsMode: false` keeps a single-mode surface's mode out of submissions. Work Study uses it for
 its one Employee IDs mode and the required effective date.
@@ -845,9 +845,7 @@ reference check can open a review gate.
 - Adding or changing a delegation requires verification of its registered targets, durable fan-out,
   and recovery behavior through worker composition.
 
-
 Workflow timeline groups may declare a default `system` and ordered `operatorFields`. Each field owns its operator label, optional fictional display-string `example` and exact node/input-or-output path sources. An optional `visibility: "logs"` limits a field to retained observations, excluding it from Explorer examples. Groups may also declare operator `description` text. The compiler checks that every source belongs to the group and resolves through its task contract; collection paths address all members, without selecting a candidate. Logs preserves member order and keeps each member’s declared fields together. Logs uses these declarations to project classified observations and eligible frozen action values. Unlisted paths remain in Run data and diagnostics. Explorer projects declared fields and examples in group order, with explicit definition-preview copy; an undeclared example is reported as unavailable rather than replaced by a run value.
-
 
 An operator field may declare optional closed `display.cases`, each with a string, number or boolean
 `value` and display `text`. Typed literals are distinct and duplicate typed cases refuse. Logs maps
