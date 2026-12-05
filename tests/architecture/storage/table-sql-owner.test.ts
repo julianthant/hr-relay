@@ -172,7 +172,7 @@ const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
     "purgeDeletedRuns: BEGIN IMMEDIATE": "Purges a group of deleted runs from one sidecar atomically.",
   },
   [`${SQLITE}profile-local-databases.ts`]: {
-    "liveBindingScript/<module>: BEGIN": "Pins profile identity reads in the detached read-only observer.",
+    "liveBindingScript/readBinding: BEGIN": "Pins profile identity reads in the detached read-only observer.",
     "withReadSnapshot: BEGIN": "Pins a sidecar reader's cursor and log rows to one snapshot.",
     "openSidecar: BEGIN IMMEDIATE": "Creates the log schema and owner record together.",
     "apply: BEGIN": "Reads the committed state batch from one authority version.",
