@@ -20,7 +20,7 @@ function Entry({ entry, onDecision, onCancelRun, timeInStep = false }: { entry: 
   if (entry.kind === "decision" && entry.decision.title === "Screenshot" && entry.decision.state === "recorded" && entry.decision.screenshots) return <LogScreenshots screenshots={entry.decision.screenshots} presentation={entry.decision.screenshots.some(shot => shot.boundary === "before-submit" || shot.boundary === "after-submit") ? "submit" : undefined} />;
   if (block && timeInStep) return block;
   if (entry.kind === "decision") return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-4 text-caption tabular-nums text-ui-muted">{entry.time}</time>{block}</div>;
-  if (entry.kind === "fields") return <PageCard title={entry.title} bare={entry.title === undefined && entry.result === undefined}>
+  if (entry.kind === "fields") return <PageCard className="[--ds-surface-1:var(--ui-table)]" title={entry.title} bare={entry.title === undefined && entry.result === undefined}>
     <FieldRows padded={entry.title !== undefined || entry.result !== undefined}>
       {entry.fields.map(field => <FieldRow key={field.id} kind={field.kind} label={field.label} value={field.value} unread={field.unread} mark={field.mark} />)}
     </FieldRows>
