@@ -139,7 +139,7 @@ class SharedBrowserHost<TabType extends Tab> {
       if (gen.closing !== undefined) throw new Error("Shared browser disconnected");
       if (slot.tab !== undefined && slot.tab.fingerprint !== request.fingerprint) await this.#closeTab(slot.tab.page, true);
       if (slot.tab === undefined || slot.tab.page.isClosed()) {
-        slot.tab = { page: await browser.openTab(), fingerprint: request.fingerprint };
+        slot.tab = { page: await this.#openTab(gen, browser, request.signal), fingerprint: request.fingerprint };
       }
       page = slot.tab.page;
       request.signal.throwIfAborted();
@@ -163,6 +163,23 @@ class SharedBrowserHost<TabType extends Tab> {
       });
     };
     return Object.freeze({ tab: page, assertCurrent, release });
+  }
+
+  /** Settles on abort even when Chromium never answers; a tab that arrives after the abort is closed. */
+  #openTab(gen: Generation<TabType>, browser: HostedBrowser<TabType>, signal: AbortSignal): Promise<TabType> {
+    signal.throwIfAborted();
+    const opening = browser.openTab();
+    return new Promise<TabType>((resolve, reject) => {
+      const abort = () => {
+        const reason: unknown = signal.reason;
+        reject(reason instanceof Error ? reason : new Error("Shared browser tab open was cancelled", { cause: reason }));
+        void opening.then(page => gen.closing === undefined ? this.#closeTab(page, true) : undefined)
+          .catch((error: unknown) => { if (gen.closing === undefined) this.#options.onFault?.(error); });
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      opening.then(page => { signal.removeEventListener("abort", abort); resolve(page); },
+        (error: unknown) => { signal.removeEventListener("abort", abort); reject(error instanceof Error ? error : new Error("Shared browser tab open failed", { cause: error })); });
+    });
   }
 
   async #closeTab(page: TabType, closeMain: boolean): Promise<void> {

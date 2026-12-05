@@ -3,7 +3,13 @@ import { it } from "vitest";
 import { createSharedBrowserHost } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
-function browserSessionInterface() {
+type FakeTab = { isClosed(): boolean; close(): Promise<void>; authenticated: boolean };
+function fakeTab(): FakeTab {
+  let closed = false;
+  return { isClosed: () => closed, async close() { closed = true; }, authenticated: false };
+}
+
+function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => fakeTab()) {
   const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
   const deadlines = new Map<number, () => void>();
   const processes: { crash(): void; closed: boolean }[] = [];
@@ -18,10 +24,7 @@ function browserSessionInterface() {
       const process = { closed: false, crash() { this.closed = true; disconnect(); } };
       processes.push(process);
       return {
-        async openTab() {
-          let closed = false;
-          return { isClosed: () => closed, async close() { closed = true; }, authenticated: false };
-        },
+        openTab,
         async close() { process.crash(); },
         onDisconnect(callback) { disconnect = callback; },
       };
@@ -79,6 +82,26 @@ it("closes five minutes after the last attachment releases", async () => {
   const expire = deadlines.get(clock.monotonicMs() + 300_000);
   assert.ok(expire);
   expire();
+  await host.close();
+  assert.equal(processes[0]?.closed, true);
+});
+
+it("cancels a stalled tab open, closes the tab that arrives late and still shuts down", async () => {
+  let arrive: ((tab: FakeTab) => void) | undefined;
+  const opening = Promise.withResolvers<void>();
+  const { host, processes, request } = browserSessionInterface(() => {
+    opening.resolve();
+    return new Promise(resolve => { arrive = resolve; });
+  });
+  const cancel = new AbortController();
+  const open = host.acquire({ ...request, system: "kuali", signal: cancel.signal });
+  await opening.promise;
+  cancel.abort(new Error("run stopped"));
+  await assert.rejects(open, /run stopped/u);
+  const late = fakeTab();
+  arrive?.(late);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(late.isClosed(), true);
   await host.close();
   assert.equal(processes[0]?.closed, true);
 });
