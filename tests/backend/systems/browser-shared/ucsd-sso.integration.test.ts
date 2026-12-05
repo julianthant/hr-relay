@@ -881,8 +881,10 @@ it("refuses replacement, navigation and generation changes during acquisition an
 });
 
 const DUO_PROMPT = "https://api-fixture.duosecurity.com/frame/v4/auth/prompt";
-for (const [system, recipe] of [
-  ["kuali", kualiLoginRecipe], ["new-kronos", newKronosLoginRecipe], ["onbase", onbaseLoginRecipe],
+for (const [system, recipe, link] of [
+  ["crm", crmLoginRecipe, undefined], ["kuali", kualiLoginRecipe, undefined], ["new-kronos", newKronosLoginRecipe, undefined],
+  ["ucpath", ucpathLoginRecipe, "Log in to UCPath"], ["i9", i9LoginRecipe, "Tracker I-9 Complete Application"],
+  ["onbase", onbaseLoginRecipe, undefined],
 ] as const) {
   it(`${system} goes straight to Duo clearance without credentials when an SSO session skips the form`, async () => {
     const browserContext = await guardedContext();
@@ -890,7 +892,7 @@ for (const [system, recipe] of [
       const page = await browserContext.newPage();
       const { context } = await contextFor({ url: "about:blank" }, undefined, system);
       const config = { ...context.config,
-        timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
+        timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1, duoApprovalCrmSeconds: 1 },
         urls: { ...context.config.urls, kuali: { prod: { entry: SSO } }, newKronos: { prod: { entry: SSO } } } };
       const entry = new URL(resolveSystemLoginUrl(config, system, "prod", "fixture")).href;
       let credentialReads = 0, posts = 0, prompts = 0;
@@ -899,7 +901,8 @@ for (const [system, recipe] of [
         if (route.request().method() === "POST") { posts++; await route.abort(); return; }
         if (url === DUO_PROMPT) { prompts++; await route.fulfill({ contentType: "text/html", body: "<main>Duo prompt</main>" }); return; }
         if (url === entry || url === SSO) {
-          await route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${DUO_PROMPT}">` });
+          await route.fulfill({ contentType: "text/html", body: link === undefined || url === SSO
+            ? `<meta http-equiv="refresh" content="0; url=${DUO_PROMPT}">` : `<a href="${SSO}">${link}</a>` });
           return;
         }
         await route.abort();

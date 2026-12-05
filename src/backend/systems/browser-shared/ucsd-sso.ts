@@ -5,7 +5,7 @@ import type { Frame, JSHandle, Locator, Page } from "playwright";
 import { recordBrowserAction } from "./action-notes.js";
 import { assertDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
-import { isDuoOrigin, probeAbsentControl } from "./authenticated-application.js";
+import { isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError, DuoTerminalRefusalError } from "./login-contract.js";
 import type {
@@ -292,10 +292,10 @@ export async function waitForSsoForm(
   // An existing SSO session can redirect straight to Duo, where no credential form will appear.
   const timeout = context.config.timeouts.navigationMs;
   const landing = await raceCancellation(
-    () => Promise.any([
+    () => Promise.race([
       ssoSubmitButton(context.page).waitFor({ state: "visible", timeout }).then(() => "sso-form" as const),
-      Promise.resolve().then(() => context.page.waitForURL(url => isDuoOrigin(url), { waitUntil: "commit", timeout })).then(() => "duo" as const),
-    ]).catch((error: unknown) => { throw error instanceof AggregateError ? error.errors[0] : error; }),
+      waitForDuoTopFrame(context.page, timeout).then(() => "duo" as const),
+    ]),
     system,
     "sso-form",
     context,

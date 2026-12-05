@@ -27,6 +27,16 @@ export function isDuoOrigin(url: URL | null): boolean {
     && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
 }
 
+// Observe, without driving, a top-frame arrival on Duo. Race it beside a primary wait: it can only win,
+// so it never settles otherwise and never delays or replaces the primary wait's own failure.
+export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
+  if (isDuoOrigin(URL.parse(page.url()))) return Promise.resolve();
+  return Promise.resolve().then(() => page.waitForEvent("framenavigated", {
+    predicate: frame => frame === page.mainFrame() && isDuoOrigin(URL.parse(frame.url())),
+    timeout,
+  })).then(() => undefined, async () => await new Promise<never>(() => undefined));
+}
+
 function describeCause(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -126,10 +136,10 @@ export async function assertAuthenticatedApplication(
 // A settle timeout proves nothing; the caller probes again either way.
 async function settleNavigation(page: Page, timeout: number): Promise<void> {
   // Duo's prompt polls and never goes idle; reaching it already settles the redirect.
-  await Promise.any([
-    Promise.resolve().then(() => page.waitForLoadState("networkidle", { timeout })),
-    Promise.resolve().then(() => page.waitForURL(url => isDuoOrigin(url), { waitUntil: "commit", timeout })),
-  ]).catch(() => undefined);
+  await Promise.race([
+    Promise.resolve().then(() => page.waitForLoadState("networkidle", { timeout })).catch(() => undefined),
+    waitForDuoTopFrame(page, timeout),
+  ]);
 }
 
 export function defineVerifiedLoginRecipe(input: Readonly<{

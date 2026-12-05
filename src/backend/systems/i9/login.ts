@@ -1,6 +1,6 @@
 import { resolveSystemLoginUrl } from "../../../models/config/instance.js";
 import { recordBrowserAction } from "../browser-shared/action-notes.js";
-import { defineVerifiedLoginRecipe } from "../browser-shared/authenticated-application.js";
+import { defineVerifiedLoginRecipe, isDuoOrigin, waitForDuoTopFrame } from "../browser-shared/authenticated-application.js";
 import { BrowserLoginError, type AuthenticatedApplicationVerifier, type SystemLoginContext, type SystemLoginRecipe } from "../browser-shared/login-contract.js";
 import { raceCancellation, ssoSubmitButton, submitSsoForm, verifyUcsdAuthenticatedApplication, waitForAuthenticatedLanding, waitForSsoForm } from "../browser-shared/ucsd-sso.js";
 import { I9_APP_ORIGIN, I9_UI_REGISTRY as ui } from "./driver/ui-registry.js";
@@ -80,25 +80,29 @@ const loginRecipe = defineVerifiedLoginRecipe({
     context.assertCurrent();
     if (!isI9AppHost(page.url())) {
       const origin = new URL(page.url()).origin;
-      if (origin !== "https://samlproxy.ucop.edu" && origin !== "https://a5.ucsd.edu") {
+      // Duo-first: an existing SSO session can skip the form and land on Duo.
+      if (origin !== "https://samlproxy.ucop.edu" && origin !== "https://a5.ucsd.edu" && !isDuoOrigin(URL.parse(page.url()))) {
         await run(() => ui.launch(page).click({ timeout: config.timeouts.navigationMs }));
         recordBrowserAction("clicked", "i9.login.launch");
-        await run(() => page.waitForURL(url => url.origin === "https://samlproxy.ucop.edu" || url.origin === "https://a5.ucsd.edu" || isI9AppHost(url.href), { timeout: config.timeouts.navigationMs }));
+        await run(() => page.waitForURL(url => url.origin === "https://samlproxy.ucop.edu" || url.origin === "https://a5.ucsd.edu" || isI9AppHost(url.href) || isDuoOrigin(url), { timeout: config.timeouts.navigationMs }));
       }
-      await run(() => ui.campus(page).or(ssoSubmitButton(page)).or(ui.searchOptions(page)).or(ui.dismissTraining(page)).first()
-        .waitFor({ state: "visible", timeout: config.timeouts.navigationMs }));
+      await run(() => Promise.race([
+        ui.campus(page).or(ssoSubmitButton(page)).or(ui.searchOptions(page)).or(ui.dismissTraining(page)).first()
+          .waitFor({ state: "visible", timeout: config.timeouts.navigationMs }),
+        waitForDuoTopFrame(page, config.timeouts.navigationMs),
+      ]));
       context.assertCurrent();
       if (new URL(page.url()).origin === "https://samlproxy.ucop.edu") {
         await run(() => ui.campus(page).selectOption({ label: "University of California, San Diego" }, { timeout: config.timeouts.navigationMs }));
         recordBrowserAction("selected", "i9.login.campus", "University of California, San Diego");
         await run(() => ui.selectCampus(page).click({ timeout: config.timeouts.navigationMs }));
-        await run(() => page.waitForURL(url => url.origin === "https://a5.ucsd.edu" || isI9AppHost(url.href), { timeout: config.timeouts.navigationMs }));
+        await run(() => page.waitForURL(url => url.origin === "https://a5.ucsd.edu" || isI9AppHost(url.href) || isDuoOrigin(url), { timeout: config.timeouts.navigationMs }));
       }
       context.assertCurrent();
       if (!isI9AppHost(page.url())) {
-        await waitForSsoForm("i9", context, token);
+        const landing = await waitForSsoForm("i9", context, token);
         context.assertCurrent();
-        if (new URL(page.url()).origin !== "https://a5.ucsd.edu") throw new BrowserLoginError("i9", "sso-form", "the UCSD SSO form is on an unexpected origin", page.url());
+        if (landing === "sso-form" && new URL(page.url()).origin !== "https://a5.ucsd.edu") throw new BrowserLoginError("i9", "sso-form", "the UCSD SSO form is on an unexpected origin", page.url());
         await submitSsoForm("i9", context, token);
         await waitForAuthenticatedLanding("i9", context, token, isI9AppHost, config.timeouts.duoApprovalSeconds * 1_000);
       }

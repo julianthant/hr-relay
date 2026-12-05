@@ -3,6 +3,8 @@ import { resolveSystemEntryUrl, resolveSystemLoginUrl } from "../../../models/co
 import { recordBrowserAction } from "../browser-shared/action-notes.js";
 import {
   defineVerifiedLoginRecipe,
+  isDuoOrigin,
+  waitForDuoTopFrame,
   probeAbsentControl,
   probeSessionCookie,
 } from "../browser-shared/authenticated-application.js";
@@ -161,16 +163,18 @@ async function clickPortalLoginControl(context: SystemLoginContext): Promise<voi
 // A click resolves before the SSO hop chain; wait for the observed destination.
 async function awaitLoginGate(
   context: SystemLoginContext,
-): Promise<"campus-discovery" | "sso-form" | "application"> {
+): Promise<"campus-discovery" | "sso-form" | "application" | "duo"> {
   context.assertCurrent();
   const { page, config } = context;
   const campus = campusLink(page);
+  const timeout = config.timeouts.navigationMs;
   try {
     context.assertCurrent();
     await raceCancellation(
-      () => campus.or(ssoSubmitButton(page))
-        .first()
-        .waitFor({ state: "visible", timeout: config.timeouts.navigationMs }),
+      () => Promise.race([
+        campus.or(ssoSubmitButton(page)).first().waitFor({ state: "visible", timeout }),
+        waitForDuoTopFrame(page, timeout),
+      ]),
       SYSTEM,
       "navigate-login-entry",
       context,
@@ -203,6 +207,8 @@ async function awaitLoginGate(
   if (ucpathMaintenanceFailureCode(page.url()) !== undefined) {
     throwUcpathLoginFailure("navigate-login-entry", "UCPath redirected to its maintenance page", page.url());
   }
+  // Duo-first: an existing SSO session skipped the form; the ceremony goes straight to Duo clearance.
+  if (isDuoOrigin(URL.parse(page.url()))) return "duo";
   const count = await campus.count();
   context.assertCurrent();
   return count > 0 ? "campus-discovery" : "sso-form";
