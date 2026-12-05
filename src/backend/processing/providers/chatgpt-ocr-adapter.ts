@@ -1,6 +1,5 @@
 import { ArtifactReadClosureUnprovedError } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { z } from "zod";
-import { pdf } from "pdf-to-img";
 import { createHash } from "node:crypto";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { ProviderCallOptions } from "../../../workflow-kit/providers.js";
@@ -63,6 +62,8 @@ export function createChatGptOcrPageReader(deps: ChatGptOcrPageDependencies) {
       if (size !== input.page.bytes || createHash("sha256").update(bytes).digest("hex") !== input.page.sha256)
         throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
       if (mediaType === "application/pdf") {
+        const { pdf } = await import("pdf-to-img");
+        current();
         const document = await pdf(bytes);
         let pdfFailure: { readonly error: unknown } | undefined;
         try {
