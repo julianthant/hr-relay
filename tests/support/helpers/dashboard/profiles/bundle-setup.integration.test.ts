@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { DASHBOARD_BUILD_COMMAND, writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
+import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { createBundleSetup } from "./bundle-setup.js";
 
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
@@ -28,9 +28,6 @@ function fixture() {
   const stamp = writeDashboardBuildIdentity({ repoRoot, distDir });
   const setup = createBundleSetup({
     MOCK_REPO_ROOT: repoRoot, MOCK_DIST_DIR: distDir,
-    bundleBuildInput: () => ({ buildScript: DASHBOARD_BUILD_COMMAND }),
-    buildArguments: () => ["run", "web:build"],
-    buildCommandLabel: () => DASHBOARD_BUILD_COMMAND,
   });
   return { repoRoot, distDir, stamp, setup };
 }

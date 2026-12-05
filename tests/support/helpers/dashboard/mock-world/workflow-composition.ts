@@ -4,8 +4,6 @@ import { useActivitySampleReport } from "../../../fixtures/dashboard/activity-sa
 import { useNotificationsSampleInbox, resolveSampleRun } from "../../../fixtures/dashboard/notifications-preview.js";
 import { useWorkspaceSearchData } from "../../../fixtures/dashboard/search-sample.js";
 import { LogPreview } from "../../../fixtures/dashboard/log-preview/log-preview.js";
-import { StatusMockHost } from "./status-mock/status-mock.js";
-import { statusMockHarness } from "./status-mock/status-mock-model.js";
 import type { RunStartWorkflow } from "../../../../../src/dashboard/surfaces/run-start/run-start.js";
 
 /** The given workflows are served; every other declared workflow is hidden, so the catalog lists only them. */
@@ -14,7 +12,7 @@ export function servedFixtureSources(workflows: readonly RunStartWorkflow[]): Wo
 }
 
 function harnessFor(): DashboardHarness {
-  return { ...statusMockHarness(StatusMockHost), LogPreview, useInbox: useNotificationsSampleInbox, useSearch: useWorkspaceSearchData, resolveRun: resolveSampleRun };
+  return { LogPreview, useInbox: useNotificationsSampleInbox, useSearch: useWorkspaceSearchData, resolveRun: resolveSampleRun };
 }
 
 export function MOCK_WORKFLOW_COMPOSITION(workflows: readonly RunStartWorkflow[]): WorkflowComposition {

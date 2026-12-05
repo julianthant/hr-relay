@@ -2,7 +2,7 @@ import type { Clock } from "../../../../../src/rules/time/clock.js";
 import { dateNavigationReader, seedDateNavigation } from "./date-navigation-server.js";
 import { AuthorityDatabase } from "../../synthetic-storage-admission.js";
 import { seedInitialSettingsRuntimeConfig } from "../../../fixtures/operator-command-fixtures.js";
-import { assertServedBundle } from "./bundle.js";
+import { assertServedBundle } from "../served-fixtures/bundle.js";
 import { composeSeededServices } from "./seeded-services.js";
 import { createSeededBffSetup } from "../profiles/seeded-bff-setup.js";
 
