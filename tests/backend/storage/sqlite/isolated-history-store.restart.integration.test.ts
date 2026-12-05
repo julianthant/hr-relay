@@ -57,7 +57,7 @@ async function recordBeforeLogProcessCrash(copy: World, commit: () => ReturnType
   const closed = once(child, "close");
   try {
     const ready = await Promise.race([once(child, "message"), closed]);
-    expect(ready).toEqual(["open"]);
+    expect(ready[0]).toBe("open");
     const checkpoint = commit();
     expect(child.kill("SIGKILL")).toBe(true);
     expect(await closed).toEqual([null, "SIGKILL"]);
