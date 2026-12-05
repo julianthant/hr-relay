@@ -13,8 +13,7 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, S
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
-import { parseCurrentRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { assertNoActiveHistoricalWorkbookReferences } from "./workbook-library-upgrade.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -612,12 +611,7 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
 export function migrateWorkbookCurrentContent(database: DatabaseSync, now: string) {
   if (database.prepare('SELECT 1 FROM workbook_operations WHERE receipt_json IS NULL LIMIT 1').get() !== undefined)
     throw new Error('workbook-no-versions-unsettled-operation');
-  const activeReferences = database.prepare(`SELECT reference.value AS bound
-    FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference WHERE runs.state<>'terminal'`);
-  for (const { bound } of activeReferences.iterate()) {
-    const reference = SchemaBoundCanonicalValueSchema.parse(JSON.parse(z.string().parse(bound)));
-    if (parseCurrentRunWorkbookReference(reference) === undefined) throw new Error('workbook-no-versions-active-historical-reference');
-  }
+  assertNoActiveHistoricalWorkbookReferences(database);
   validateWorkbookLibrary(database, { version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1 });
   const read = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
   for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())

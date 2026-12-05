@@ -93,7 +93,7 @@
     "src/backend/storage/sqlite/run-store-contracts.ts": 418,
     "src/backend/storage/sqlite/storage-doctor.ts": 934,
     "src/backend/storage/sqlite/timeline-repository.ts": 303,
-    "src/backend/storage/sqlite/workbook-library-repository.ts": 781,
+    "src/backend/storage/sqlite/workbook-library-repository.ts": 775,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
     "src/backend/storage/windows-private-path.ts": 370,
     "src/backend/systems/browser-shared/ucsd-sso.ts": 650,
