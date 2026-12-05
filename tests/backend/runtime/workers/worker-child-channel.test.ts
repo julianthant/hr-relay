@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { it } from "vitest";
-import { createWorkerChildChannel, type WorkerChildControlHandlers } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
+import { it, vi } from "vitest";
+import { WorkerLogChannelError } from "../../../../src/backend/storage/events/log-mutations.js";
+import { createWorkerChildChannel, createWorkerLogChannel, type WorkerChildControlHandlers } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
 import type { WorkerChildMessage } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -102,4 +103,23 @@ it("names a catalog-coded error to the parent and sends nothing for any other er
   c.child.failed(new Error("x"));
   c.child.failed(Object.assign(new Error("x"), { code: "NOT_A_CATALOG_CODE" }));
   assert.equal(c.sent.length, 1);
+});
+
+it("fails the log channel with a named error when a flush misses its deadline, ending every later flush", async () => {
+  vi.useFakeTimers();
+  try {
+    const failures: WorkerLogChannelError[] = [], sent: unknown[] = [];
+    const log = createWorkerLogChannel(error => { failures.push(error); });
+    log.attach(message => { sent.push(message); });
+    const drained = log.drain();
+    const settled = assert.rejects(drained, (error: unknown) => error instanceof WorkerLogChannelError
+      && error.code === "WORKER_LOG_CHANNEL_FAILED" && error.message === "worker-log-flush-deadline");
+    await vi.advanceTimersByTimeAsync(4_999);
+    assert.equal(failures.length, 0);
+    await vi.advanceTimersByTimeAsync(1);
+    await settled;
+    assert.equal(failures.length, 1);
+    assert.equal(sent.length, 1);
+    await assert.rejects(log.flush(), (error: unknown) => error === failures[0]);
+  } finally { vi.useRealTimers(); }
 });

@@ -106,11 +106,11 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const queuedWork = (workflowId: string): boolean => demand.queuedWorkflows([workflowId]).length !== 0;
-  const respawn = (member: WorkerPoolMember): void => {
+  const respawn = ({ member, activity }: WorkerMemberView): void => {
     const { workerId, workflowId } = member;
-    if (respawned.has(workerId) || !queuedWork(workflowId)) return;
-    respawned.add(workerId);
-    own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
+    // A crash after a claim fails that run, so respawns stay bounded by the queue; a crash before any claim gets one replacement.
+    if ((respawned.has(workerId) && activity?.state !== "busy") || !queuedWork(workflowId)) return;
+    respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
   };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
@@ -119,7 +119,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed") respawn(view.member);
+    if (reason === "crashed") respawn(view);
     // Reset retains its capacity for the replacement started by the command.
     if (reason !== "reset") serviceWaiting();
   };

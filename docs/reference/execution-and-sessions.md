@@ -544,8 +544,9 @@ acknowledging startup.
 
 Mutating controls require this supervisor's live child with matching member, PID, and lease start.
 External leases grant no control or adoption. Restart does not reconstruct ownership from PIDs.
-Dashboard boot restores capacity only for runnable queued work. A settled crash can trigger one
-supervised replacement while the home workflow has runnable work. A run waiting on a join or
+Dashboard boot restores capacity only for runnable queued work. A settled crash triggers a supervised
+replacement while the home workflow has runnable work. A member that crashes before reporting a claimed run gets
+one replacement; a crash after a reported claim fails that run and triggers another, so replacements stay bounded by the queue. A run waiting on a join or
 held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
