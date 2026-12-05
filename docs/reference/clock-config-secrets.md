@@ -489,9 +489,10 @@ A preview backend is its own composition root, `src/backend/app/bootstrap/previe
 It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
 route, so it cannot read a credential, start a browser or start a run. It constructs no credential
 store, browser or worker, and `tests/architecture/app/preview-root-isolation.test.ts` keeps those
-owners out of the modules it loads. A store serves one preview at a time: a running preview holds
-a `.preview-running` folder in its store, and a preview that was killed leaves that folder behind
-for the next launch to name. Stop the preview before removing its temporary directory.
+owners out of its startup. A store serves one preview at a time: the launcher holds a
+`.preview-running` folder in the store until both the backend and Vite have closed, and a launcher
+that was killed leaves that folder behind for the next launch to name. Vite writes nothing into the
+store. Stop the preview before removing its temporary directory.
 
 ### Environment and private test inputs
 

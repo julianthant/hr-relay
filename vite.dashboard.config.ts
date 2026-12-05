@@ -28,7 +28,8 @@ const ownerNonce = ownerNonceInput === undefined
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
 return defineConfig({
   root: "src/dashboard",
-  ...(previewRuntime === undefined ? {} : { envDir: false, cacheDir: resolve(previewRuntime.storeDirectory, "vite-cache") }),
+  // A preview reads no environment files.
+  ...(previewRuntime === undefined ? {} : { envDir: false }),
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
     configureServer(server) {

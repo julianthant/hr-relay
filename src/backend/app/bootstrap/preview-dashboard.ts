@@ -1,5 +1,3 @@
-import { mkdirSync, rmdirSync } from "node:fs";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Hono } from "hono";
 import { PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
@@ -22,28 +20,17 @@ function previewApp(): DashboardApp {
   return app;
 }
 
-// Serves one preview on its launch ports and returns its stop. One store serves one preview at a time.
-async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
-  const claim = join(storeDirectory, ".preview-running");
-  try { mkdirSync(claim, { mode: 0o700 }); }
-  catch (cause) { throw new PreviewRuntimeRefusedError("storeDirectory", "requires a store no other preview is serving; if none is running, remove the .preview-running folder a stopped preview left in it", { cause }); }
+// Serves one preview on its launch ports and returns its stop. The launcher holds the store's reservation.
+async function servePreviewDashboard({ backendPort, lockPort }: PreviewRuntime): Promise<() => Promise<void>> {
+  const lock = await acquireRuntimeLifetimeLock(lockPort);
   try {
-    const lock = await acquireRuntimeLifetimeLock(lockPort);
-    try {
-      const server = await startDashboardHttpServer({ app: previewApp(), port: backendPort });
-      return async () => {
-        try { await server.close(); }
-        finally {
-          try { await lock.close(); }
-          finally { rmdirSync(claim); }
-        }
-      };
-    } catch (error) {
-      await lock.close();
-      throw error;
-    }
+    const server = await startDashboardHttpServer({ app: previewApp(), port: backendPort });
+    return async () => {
+      try { await server.close(); }
+      finally { await lock.close(); }
+    };
   } catch (error) {
-    rmdirSync(claim);
+    await lock.close();
     throw error;
   }
 }

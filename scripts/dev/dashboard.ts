@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
@@ -43,6 +43,8 @@ export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
   readonly preview?: PreviewRuntime;
+  /** Explicit seam override for tests; a launch starts Vite. */
+  readonly webArgs?: readonly string[];
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
   readonly writeError?: (message: string) => void;
@@ -58,6 +60,18 @@ function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proc
   return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+}
+
+// One store serves one preview at a time, from launch until both of its processes have closed.
+function reservePreviewStore(preview: PreviewRuntime | undefined): () => void {
+  if (preview === undefined) return () => undefined;
+  const claim = join(preview.storeDirectory, ".preview-running");
+  try { mkdirSync(claim, { mode: 0o700 }); }
+  catch (cause) {
+    throw new PreviewRuntimeRefusedError("storeDirectory",
+      "requires a store no other preview is serving; if none is running, remove the .preview-running folder a stopped preview left in it", { cause });
+  }
+  return () => { rmdirSync(claim); };
 }
 
 // A port left out stays missing, so the refusal names its field.
@@ -84,11 +98,12 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     writeError('[dashboard] Start npm run backend first and wait for "listening".\n');
     return Promise.resolve(1);
   }
-  const webArgs = mode === "backend" ? undefined : viteLaunchArgs();
+  const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs();
   const childEnvironment = { ...(previewEnvironment ?? {
     ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
+  const releasePreviewStore = reservePreviewStore(options.preview);
   const signals = options.signals ?? process;
   const managed: Managed[] = [];
   let stopping = false;
@@ -117,6 +132,8 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
         }
       }
     }
+    try { releasePreviewStore(); }
+    catch { writeError("[dashboard] preview store reservation was not released.\n"); result = 1; }
     finish(result);
   }
 
