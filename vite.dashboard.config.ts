@@ -61,7 +61,7 @@ return defineConfig({
     },
   },
   build: {
-    outDir: distDir,
+    outDir,
     emptyOutDir: true,
     // Build the dashboard and design-system specimen together.
     rolldownOptions: {
