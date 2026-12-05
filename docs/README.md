@@ -71,4 +71,4 @@ owner of its rules.
 | Path | Contents |
 | --- | --- |
 | [`guard-inventory.json`](guard-inventory.json) | Every registered guard with its owner and reason. A test reads it. |
-| `images/` | The dashboard screenshot and the diagrams, as SVG. |
+| `images/` | The dashboard screenshots, taken from the demo profile, and the diagrams, as SVG. |

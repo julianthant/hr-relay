@@ -15,7 +15,7 @@ the rebuild.
 > Relay is a personal project. It is not affiliated with or endorsed by UC San Diego, and this
 > repository contains no real employee data.
 
-![The Relay dashboard with a Work-Study queue and one finished run open. The run's log lists each step with the values it read and the write it made. Every name and ID is made up.](docs/images/relay-dashboard.png)
+![The Relay dashboard on the demo profile: the Person Lookup queue grouped by what needs me, with one finished run open. The run's log lists each step and when it finished. Every name and ID is made up.](docs/images/relay-dashboard.png)
 
 *Demo data from the test seed: every name and ID is made up.*
 

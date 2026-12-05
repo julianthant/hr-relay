@@ -30,6 +30,8 @@ explanation:
 
 ![The workflow compiler turns a workflow definition into a descriptor. The run executor walks the descriptor and calls the task services, which reach each website through a system driver and its UI registry. The same descriptor feeds the Explorer screen and the labels in the Run dialog, Queue and Logs.](../images/workflow-compiler.svg)
 
+![The Explorer page in Settings shows the Person Lookup workflow: its run options, then each step in order, starting with Open browser sessions and Reference spreadsheets, with the fields each step reads.](../images/screen-explorer.png)
+
 - The run executor walks the descriptor and calls the registered task implementations.
 - The Explorer screen shows the descriptor's steps and sources.
 - The Run dialog, Queue and Logs take their labels from it.
