@@ -70,9 +70,8 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const actionable = data.state === "ready" && !data.stale;
   const all = data.state === "ready" ? data.workers : [];
   const live = all.filter(worker => worker.ended !== true);
-  // With nothing live, ended workers stay in view: they are all there is to Retry or Remove.
-  const ended = live.length === 0 ? [] : all.filter(worker => worker.ended === true);
-  const workers = live.length === 0 ? all : live.concat(showEnded ? ended : []);
+  const ended = all.filter(worker => worker.ended === true);
+  const workers = live.concat(showEnded ? ended : []);
   const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
   const pendingAdd = operations.add?.state === "pending" && operations.add.request.action === "add" ? operations.add.request : undefined;
   const adding = pendingAdd !== undefined;

@@ -10,7 +10,7 @@ it("counts only live workers while any are live", () => {
   assert.deepEqual(tallies.filter(tally => tally.count > 0), [{ state: "running", count: 1 }]);
 });
 
-it("counts ended workers when none are live", () => {
-  const tallies = sessionTallies([worker("b", "failed", true)]);
-  assert.deepEqual(tallies.filter(tally => tally.count > 0), [{ state: "failed", count: 1 }]);
+it("counts a worker that just started beside ended ones", () => {
+  const tallies = sessionTallies([worker("new", "starting"), worker("old", "failed", true)]);
+  assert.deepEqual(tallies.filter(tally => tally.count > 0), [{ state: "starting", count: 1 }]);
 });
