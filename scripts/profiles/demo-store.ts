@@ -16,7 +16,7 @@ import { seedIsolatedHistory } from "../../src/backend/storage/maintenance/isola
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../src/models/config/protected-settings.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } from "../../src/models/config/protected-settings.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
@@ -153,9 +153,9 @@ function seedLocalStore(admission: RuntimeAdmission, at: string): void {
   const current = credentials.read();
   // Sign-up validates an institutional-format placeholder. The demo need not retain it after enrollment.
   if (current.entries.ucpathUserId !== undefined || current.entries.ucpathPassword !== undefined) {
-    const result = credentials.apply({ commandId: randomUUID(), writeId: randomUUID(), updatedAt: at,
+    const result = credentials.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), updatedAt: at,
       commandFingerprint: sha256Hex("docs-demo-clear-signup-placeholder"), expectedRevision: current.revision,
-      protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, entries: { ucpathUserId: { clear: true }, ucpathPassword: { clear: true } } });
+      protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, entries: { ucpathUserId: { clear: true }, ucpathPassword: { clear: true } } }));
     if (result.state !== "applied") throw new Error("docs-demo-fixture-login-clear-failed");
   }
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"),
@@ -179,7 +179,7 @@ export async function seedDemoProfile(): Promise<void> {
       const profileId = await createDemoIdentity(machine, at);
       const admission = machine.admitProfile(profileId);
       try {
-        await withOperationProof(() => seedLocalStore(admission, at));
+        withOperationProof(() => seedLocalStore(admission, at));
         await withOperationProof(() => seedIsolatedHistory(admission, demoCopy, {
           fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
           build: existing => planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,

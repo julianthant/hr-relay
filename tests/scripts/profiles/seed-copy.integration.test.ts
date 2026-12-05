@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -116,8 +116,10 @@ it("refreshes and serves the standalone demo with privacy-safe data and read-onl
   expect(history.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBeGreaterThan(30);
   expect(history.prepare("SELECT count(*) AS total FROM timeline_events").get()?.total).toBeGreaterThan(100);
   expect(history.prepare("SELECT count(*) AS total FROM notifications").get()?.total).toBeGreaterThan(0);
-  for (const db of [store, history]) {
-    const scanPath = db === history ? "tests/scripts/profiles/generated-demo-history.txt" : "tests/scripts/profiles/generated-demo-settings.txt";
+  const databases = readdirSync(profile, { recursive: true }).filter(path => /\.(?:db|sqlite)$/u.test(path));
+  for (const path of databases) {
+    using db = new DatabaseSync(join(profile, path), { readOnly: true });
+    const scanPath = path.endsWith("imported-history.sqlite") ? "tests/scripts/profiles/generated-demo-history.txt" : "tests/scripts/profiles/generated-demo-settings.txt";
     for (const row of db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) {
       const table = String(row.name);
       const entries = db.prepare(`SELECT * FROM "${table.replaceAll('"', '""')}"`).all();
@@ -176,7 +178,7 @@ async function expectDemoDashboard(entry: string, env: NodeJS.ProcessEnv,
     expect(await response.json(), path).toMatchObject({ code: "PROFILE_TRANSITION_BLOCKED" });
   }
   await stop();
-});
+}
 
 async function openSeededDashboard(workspace: string, clock: Clock) {
   const lock = await acquireRuntimeLifetimeLock(0);
