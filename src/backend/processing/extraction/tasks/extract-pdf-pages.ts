@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { pdf } from "pdf-to-img";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
   ExtractPdfPages,
@@ -26,7 +27,6 @@ export const extractPdfPagesTask = defineTask(ExtractPdfPages, {
       return ctx.fail("unreadable-pdf", `artifact ${input.document.id} is empty`);
     }
 
-    const { pdf } = await import("pdf-to-img");
     let document;
     try {
       // A fresh copy: pdfjs detaches what it is given.

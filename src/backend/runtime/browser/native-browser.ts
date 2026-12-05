@@ -4,7 +4,7 @@ import { z } from "zod";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import type { BrowserContext, ConnectOverCDPTransport } from "playwright";
+import { chromium, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
 import type { Clock } from "../../../rules/time/clock.js";
 import { BrowserSessionClosureUnprovedError, BrowserProfileStillClosingError, type BrowserSessionCloseReason } from "../../../workflow-kit/session.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -65,7 +65,6 @@ const BROWSER_CLOSE_MESSAGE_ID = -(2 ** 31);
 
 async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]): Promise<BrowserContext> {
   const timeoutMs = z.number().positive().parse(input.timeoutMs);
-  const { chromium } = await import("playwright");
   const child = spawn(chromium.executablePath(), ["--remote-debugging-pipe",
     `--user-data-dir=${input.profileDirectory}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
     "--enable-automation", "--enable-unsafe-extension-debugging", "--disable-dev-shm-usage",
@@ -160,7 +159,6 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
 export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
   async launch(input) {
     if (input.ownedProcess !== undefined) return launchOwnedChromium(input);
-    const { chromium } = await import("playwright");
     const context = await chromium.launchPersistentContext(input.profileDirectory, {
       channel: "chromium",
       headless: input.headless,

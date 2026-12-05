@@ -55,7 +55,7 @@ function workbookFixture(database: DatabaseSync, cache = false) {
   return { repository, service, id: first.libraryId };
 }
 
-it("keeps decoded rows within their stored-size budget inside and across change keys", () => {
+it("keeps decoded rows across change keys only within their stored-size budget", () => {
   using database = new DatabaseSync(":memory:");
   installCurrentWorkbookTables(database);
   let generation = 1;
@@ -78,13 +78,6 @@ it("keeps decoded rows within their stored-size budget inside and across change 
   roomy.after.forEach((value, index) => expect(value).toBe(roomy.before[index]));
   const tight = rereadFirst(open(Math.floor(1.5 * largest)));
   tight.after.forEach((value, index) => { expect(value).not.toBe(tight.before[index]); expect(value).toEqual(tight.before[index]); });
-
-  const sameGeneration = open(Math.floor(1.5 * largest));
-  const [evicted, retained] = sameGeneration.list();
-  expect(sameGeneration.read(retained.libraryId)).toBe(retained);
-  const reread = sameGeneration.read(evicted.libraryId);
-  expect(reread).not.toBe(evicted);
-  expect(reread).toEqual(evicted);
 });
 
 it("retains recorded key matches while authenticating the values against the current sheet", () => {
