@@ -1,39 +1,74 @@
 # Documentation
 
-Start with the [codebase map](reference/codebase-structure.md) to find source, test, and documentation owners. For workflow changes, use the [workflow authoring guide](guides/workflow-authoring.md).
+Every page in `docs/` and the one job it has. Start with the [repository README](../README.md) for
+the short version. To write or edit a page, follow the [style guide](style-guide.md).
 
-Read the [root instructions](../AGENTS.md) for task rules. See the [runtime commands](../README.md#running-it) and [environment reference](reference/clock-config-secrets.md#environment-and-private-test-inputs) for setup. For operator workflow and run questions, use the [dashboard Assistant](../README.md#the-assistant).
+## Product
 
-## Folder map
+What Relay does, in the operator's words.
+
+| Page | Its job |
+| --- | --- |
+| [Workflows](product/workflows.md) | What a workflow is, which ones exist and how parents delegate to children. |
+| [How a run works](product/how-a-run-works.md) | One run from Start to result, the run states and the write sequence. |
+| [Scanned forms and review](product/scanned-forms.md) | How PDFs are read and approved before any workflow uses them. |
+| [The Assistant](product/assistant.md) | What the assistant panel can do and what it needs from the operator before it acts. |
+| [Spreadsheets and intake](product/spreadsheets.md) | The spreadsheet library and how a roster becomes runs. |
+| [Storage and backups](product/storage.md) | Where data lives, per-person stores, backups and upgrades. |
+| [Sign-in and Duo](product/sign-in-and-duo.md) | The two sign-ins and how Fast Duo answers Duo prompts without a phone. |
+| [The desktop app](product/desktop-app.md) | The Electron shell and Mac updates. |
+
+## Design
+
+| Page | Its job |
+| --- | --- |
+| [Architecture](architecture.md) | Why Relay is designed this way, with links into the source. |
+
+## Engineering
+
+How the code gets written, checked and merged.
+
+| Page | Its job |
+| --- | --- |
+| [The agent loop](engineering/agent-loop.md) | How a ticket becomes merged code through coder and reviewer agents. |
+| [Code quality](engineering/code-quality.md) | The gates, ceilings, guards and coverage floors that keep the code clean. |
+| [Branches and checks](engineering/branches-and-checks.md) | Branch protection, the CI workflows, required checks and the privacy check. |
+
+## Guides
+
+Steps for one task.
+
+| Page | Its job |
+| --- | --- |
+| [Running Relay locally](guides/running-locally.md) | Start the dashboard; the command list. |
+| [Running Relay on Windows](guides/windows.md) | The Windows launcher. |
+| [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow. |
+
+## Reference
+
+Current contracts, read by the agents before they change the matching code. Each page is the one
+owner of its rules.
+
+| Page | Its job |
+| --- | --- |
+| [Terminology](reference/terminology.md) | What the project's words mean. |
+| [Codebase map](reference/codebase-structure.md) | Which folder owns what, for source, tests and docs. |
+| [Workflow model](reference/workflow-model.md) | How workflows are declared and compiled. |
+| [Task contract](reference/task-contract.md) | What a task declares and returns. |
+| [Execution and sessions](reference/execution-and-sessions.md) | Workers, browser sessions and Duo. |
+| [Fast Duo](reference/fast-duo.md) | The Duo extension's entry points, credentials and enrollment contract. |
+| [Write safety](reference/write-safety.md) | The contract for every external write. |
+| [Operator trust](reference/operator-trust.md) | Receipts and the evidence behind them. |
+| [Clock, configuration and secrets](reference/clock-config-secrets.md) | Time, settings, environment and credentials. |
+| [Stores](reference/stores.md) | The catalog of every store and its bindings. |
+| [Data intake and Edit Data](reference/data-intake-and-edit-data.md) | Rosters, scanned forms and review. |
+| [Frontend and backend integration](reference/frontend-backend-integration.md) | How the dashboard talks to the backend. |
+| [Dashboard surfaces](reference/dashboard-surfaces.md) | The contract for each dashboard screen. |
+| [Guards and tests](reference/guards-and-tests.md) | Test layers, selection, guards and coverage policy. |
+
+## Other files
 
 | Path | Contents |
 | --- | --- |
-| `reference/` | Current contracts, codebase map, and store catalog. |
-| `guides/` | Workflow authoring and Windows launcher guides. |
-| `guard-inventory.json` | Registered guards and their owners. |
-| `images/` | Images used by the repository README. |
-
-## Reference index
-
-| Topic | References |
-| --- | --- |
-| Project vocabulary | [Terminology](reference/terminology.md) |
-| Source and tests | [Codebase map](reference/codebase-structure.md), [guards and tests](reference/guards-and-tests.md) |
-| Workflows and tasks | [Workflow model](reference/workflow-model.md), [task contract](reference/task-contract.md) |
-| Writes, sessions, and evidence | [Write safety](reference/write-safety.md), [execution and sessions](reference/execution-and-sessions.md), [operator trust](reference/operator-trust.md) |
-| Configuration and intake | [Clock, configuration, and secrets](reference/clock-config-secrets.md), [data intake and Edit Data](reference/data-intake-and-edit-data.md) |
-| Store bindings and catalog | [Stores](reference/stores.md) |
-| Dashboard | [Frontend and backend integration](reference/frontend-backend-integration.md), [dashboard surfaces](reference/dashboard-surfaces.md) |
-| Planned UCPath receipt acceptance | [Charter](reference/charter.md) |
-
-## Generated documents
-
-The workflow compiler derives descriptors and manifests from the registered definitions. See [Workflow authoring](guides/workflow-authoring.md#1--what-you-author-and-what-is-derived).
-
-## Repository policy
-
-[Repository governance](repository-governance.md) lists branch protection checks and privacy-check scope.
-
-## Evidence
-
-The [task instructions](../AGENTS.md#project-overview) own evidence placement, and the [Git instructions](../AGENTS.md#pr-instructions) own worktree naming. Selector manifests used by semantic registry tests live under [`tests/support/fixtures/ui/`](../tests/support/fixtures/ui/).
+| [`guard-inventory.json`](guard-inventory.json) | Every registered guard with its owner and reason. A test reads it. |
+| `images/` | The dashboard screenshot and the diagrams, as SVG. |

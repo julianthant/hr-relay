@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -31 982 333" width="982" height="333" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">What one machine holds</title>
+<desc id="d">One machine has an installation registry and, for each person, their own database, files and encrypted credentials. The OS keychain holds the keys that unlock the credentials. The backup service copies each database every hour, on quit and before an upgrade, and verifies every copy. Startup restores the newest backup only if SQLite reports damage.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="-9.5" y="-30.5" width="981" height="332" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<rect x="14" y="-7" width="442" height="285" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
+<text x="28" y="13" font-size="11.5" font-weight="600" fill="#555555">One machine</text>
+<path d="M442 60 L534 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M710 60 L772 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M204 232 L266 232" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<text x="488" y="53" font-size="11.5" fill="#555555" text-anchor="middle">copies</text>
+<text x="741" y="53" font-size="11.5" fill="#555555" text-anchor="middle">newest</text>
+<text x="235" y="225" font-size="11.5" fill="#555555" text-anchor="middle">unlocks</text>
+<rect x="28" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="116" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Install registry</text>
+<text x="116" y="74" font-size="11.5" fill="#666666" text-anchor="middle">who has signed up</text>
+<rect x="28" y="114" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="116" y="135.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Person B</text>
+<text x="116" y="152.5" font-size="11.5" fill="#666666" text-anchor="middle">their own database,</text>
+<text x="116" y="167.5" font-size="11.5" fill="#666666" text-anchor="middle">files and credentials</text>
+<rect x="28" y="200" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="116" y="229" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">OS keychain</text>
+<text x="116" y="246" font-size="11.5" fill="#666666" text-anchor="middle">holds the keys</text>
+<path d="M266 32 v56 a88 7 0 0 0 176 0 v-56" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="354" cy="32" rx="88" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="354" y="52.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Person A&#x27;s database</text>
+<text x="354" y="69.5" font-size="11.5" fill="#666666" text-anchor="middle">runs, settings,</text>
+<text x="354" y="84.5" font-size="11.5" fill="#666666" text-anchor="middle">write intents</text>
+<rect x="266" y="114" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="354" y="135.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Person A&#x27;s files</text>
+<text x="354" y="152.5" font-size="11.5" fill="#666666" text-anchor="middle">logs, artifacts,</text>
+<text x="354" y="167.5" font-size="11.5" fill="#666666" text-anchor="middle">browser profiles</text>
+<rect x="266" y="200" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="354" y="221.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Person A&#x27;s secrets</text>
+<text x="354" y="238.5" font-size="11.5" fill="#666666" text-anchor="middle">credentials,</text>
+<text x="354" y="253.5" font-size="11.5" fill="#666666" text-anchor="middle">encrypted on disk</text>
+<rect x="534" y="28" width="176" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="622" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Backup service</text>
+<text x="622" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">hourly, on quit, before</text>
+<text x="622" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">an upgrade; verified</text>
+<rect x="772" y="28" width="176" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="860" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Startup restore</text>
+<text x="860" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">only if SQLite</text>
+<text x="860" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">reports damage</text>
+</svg>

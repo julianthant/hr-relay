@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 844 240" width="844" height="240" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">From a scanned PDF to approved records</title>
+<desc id="d">The Run dialog sends PDFs to the OCR service, which splits them and reads one page at a time with my ChatGPT account. The admission check admits a page only when every field has a reading or a stated absence; a refused page fails with its own code. Person Lookup identifies each admitted person, then the run waits in Review. I compare, correct and approve, and the approved snapshot starts one child run per person.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="4.5" width="843" height="239" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M188 60 L240 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M400 60 L452 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M612 60 L664 60" fill="none" stroke="#ab3232" stroke-width="1.5" marker-end="url(#a-bad)"/>
+<path d="M532 92 L532 116 Q532 124 524 124 L116 124 Q108 124 108 132 L108 156" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<path d="M188 188 L240 188" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M400 188 L452 188" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M612 188 L664 188" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="214" y="53" font-size="11.5" fill="#555555" text-anchor="middle">PDFs</text>
+<text x="426" y="39" font-size="11.5" fill="#555555" text-anchor="middle">page</text>
+<text x="426" y="53" font-size="11.5" fill="#555555" text-anchor="middle">readings</text>
+<text x="638" y="53" font-size="11.5" fill="#ab3232" text-anchor="middle">refused</text>
+<text x="320" y="117" font-size="11.5" fill="#16764a" text-anchor="middle">admitted records</text>
+<text x="214" y="181" font-size="11.5" fill="#555555" text-anchor="middle">matches</text>
+<rect x="28" y="28" width="160" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="108" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run dialog</text>
+<text x="108" y="74" font-size="11.5" fill="#666666" text-anchor="middle">I attach PDFs</text>
+<rect x="240" y="28" width="160" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="320" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">OCR service</text>
+<text x="320" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">splits, then reads</text>
+<text x="320" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">one page at a time</text>
+<rect x="452" y="28" width="160" height="64" rx="32" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="532" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Admission check</text>
+<text x="532" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">every field read,</text>
+<text x="532" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">or stated absent</text>
+<rect x="664" y="28" width="160" height="64" rx="8" fill="#fbeeee" stroke="#ab3232" stroke-width="1.2"/>
+<text x="744" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Failed page</text>
+<text x="744" y="74" font-size="11.5" fill="#666666" text-anchor="middle">with its own code</text>
+<rect x="28" y="156" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="108" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Person Lookup</text>
+<text x="108" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">identifies each</text>
+<text x="108" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">admitted person</text>
+<rect x="240" y="156" width="160" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="320" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Review</text>
+<text x="320" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">I compare, correct</text>
+<text x="320" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">and approve</text>
+<rect x="452" y="156" width="160" height="64" rx="8" fill="#edf7f1" stroke="#16764a" stroke-width="1.2"/>
+<text x="532" y="192.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Approved snapshot</text>
+<rect x="664" y="156" width="160" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="744" y="177.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Child runs</text>
+<text x="744" y="194.5" font-size="11.5" fill="#666666" text-anchor="middle">one per</text>
+<text x="744" y="209.5" font-size="11.5" fill="#666666" text-anchor="middle">approved person</text>
+</svg>

@@ -1,12 +1,13 @@
-# Fast Duo for Relay
+# Fast Duo
 
 Fast Duo is the Duo authenticator extension that Relay stages into its owned
-Playwright Chromium sessions on macOS and Windows. It is shipped with the desktop
+Playwright Chromium sessions on macOS and Windows. Its source is in [`fast-duo/`](../../fast-duo), and
+[Sign-in and Duo](../product/sign-in-and-duo.md) explains what it is for. It is shipped with the desktop
 app; the operator manages sign-in and enrollment through the dashboard.
 
 ## Runtime entry points
 
-`src/backend/runtime/browser/fast-duo-extension.ts` stages an explicit file
+[`fast-duo-extension.ts`](../../src/backend/runtime/browser/fast-duo-extension.ts) stages an explicit file
 allowlist into each owned browser profile and writes the selected source manifest
 as `manifest.json`:
 
@@ -15,7 +16,7 @@ as `manifest.json`:
   extension UI. `workflow-duo-provider.ts` brokers public assertions from the
   backend under the current profile, worker and ceremony scope.
 - `relay-manifest.json` loads the enrollment background, page bridges and native
-  credential observer. `onboarding-duo-provider.ts` opens `src/options.html` for
+  credential observer. `onboarding-duo-provider.ts` opens `fast-duo/src/options.html` for
   the private profile draft. Its controls request state, open Duo, start, cancel
   or confirm an enrollment through the backend-owned browser broker. Return to Relay
   activates the original app/window captured before the setup browser opens; Close
@@ -65,6 +66,6 @@ npm run lint
 
 CI follows this install order. The `static` job runs the extension tests and
 the `lint` job runs the extension linter. See
-[VERIFICATION.md](VERIFICATION.md) for coverage and limits, and [DESIGN.md](DESIGN.md)
-for the retained enrollment interface. [LICENSE](LICENSE) and
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) accompany each staged runtime.
+[VERIFICATION.md](../../fast-duo/VERIFICATION.md) for coverage and limits, and [DESIGN.md](../../fast-duo/DESIGN.md)
+for the retained enrollment interface. [LICENSE](../../fast-duo/LICENSE) and
+[THIRD_PARTY_NOTICES.md](../../fast-duo/THIRD_PARTY_NOTICES.md) accompany each staged runtime.
