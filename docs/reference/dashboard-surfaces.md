@@ -176,7 +176,8 @@ An operation can carry record-member presentation separately from native member 
 is identified by its review-owner run and stable record ID; child histories can serve several records.
 Covered native children do not draw duplicate lines. OCR uses the existing Name/Status well for
 Reading, Looking up, Verified, Needs lookup and failed-page lines. A parent waiting for OCR approval
-keeps its page-count Reading line while OCR owns the person records and review gate. After OCR
+keeps its page-count Reading line while OCR reads pages. Once OCR offers its review, the parent shows
+OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
 show Previewing or Previewed, and read-only completions remain Verified. Line clicks and the name button select the exact
