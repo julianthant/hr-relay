@@ -168,7 +168,7 @@ async function expectDemoDashboard(entry: string, env: NodeJS.ProcessEnv,
   }
   expect((await client.notificationSnapshot()).length).toBeGreaterThan(0);
   expect((await client.workbookCatalog()).map(book => book.name)).toEqual(expect.arrayContaining(["Sample Work Study Roster.xlsx", "Sample Onboarding Tracker.xlsx"]));
-  assert.ok(client.assistantHistory && client.assistantConversation);
+  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantConversation === "function");
   const { selectedId } = await client.assistantHistory();
   assert.ok(selectedId);
   expect((await client.assistantConversation(selectedId)).messages).toHaveLength(4);
