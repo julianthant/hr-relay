@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { assertAuthenticatedApplication } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
+import { assertAuthenticatedApplication, defineVerifiedLoginRecipe } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { BrowserLoginError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { SystemLoginContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { buildNodeFailureRecord } from "../../../../src/backend/runtime/execution/run-failure.js";
 import { verifyCrmAuthenticatedApplication } from "../../../../src/backend/systems/crm/session.js";
 import { projectFailureForOperator } from "../../../../src/models/trust/failure.js";
@@ -132,5 +134,47 @@ describe("authenticated application URL identity", () => {
     assert.equal(failure.debug?.signInRefusal?.pageOrigin, "https://act-crm.my.site.com");
     assert.equal(failure.debug?.signInRefusal?.pagePath, "/hr/ONB_SearchOnboardings");
     assert.equal(JSON.stringify(failure).includes("kuali"), false);
+  });
+});
+
+describe("verified login recipe after navigation", () => {
+  const evidence = { system: "crm", url: "https://act-crm.my.site.com/hr/ONB_SearchOnboardings", positive: "fixture ready", negative: "fixture no sign-in" } as const;
+  function world(input: Readonly<{ settle: () => Promise<void>; authenticated: () => boolean; ceremony: () => Promise<void> }>) {
+    const seen = { leases: 0, recorded: 0, settleTimeouts: [] as number[] };
+    const page = { url: () => "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO",
+      waitForLoadState: async (_state: string, options: { timeout: number }) => { seen.settleTimeouts.push(options.timeout); await input.settle(); } };
+    const context = { assertCurrent: () => undefined, page, config: CONFIG, recordEvidence: () => { seen.recorded++; },
+      duoCeremony: { withCeremony: async (run: (token: DuoCeremonyLeaseToken) => Promise<unknown>) => { seen.leases++; return run({} as DuoCeremonyLeaseToken); } },
+    } as unknown as SystemLoginContext;
+    const recipe = defineVerifiedLoginRecipe({ system: "crm", navigate: async () => undefined, ceremony: input.ceremony,
+      verify: async () => input.authenticated() ? { authenticated: true, evidence }
+        : { authenticated: false, observedUrl: page.url(), reason: "fixture login required", check: "application-route" } });
+    return { seen, run: () => recipe(context) };
+  }
+
+  it("passes through a shared SSO session that lands after navigation without taking the Duo lease", async () => {
+    let settled = false;
+    const { seen, run } = world({ settle: async () => { settled = true; }, authenticated: () => settled,
+      ceremony: async () => { throw new Error("no ceremony expected"); } });
+    assert.equal(await run(), "already-authenticated");
+    assert.equal(seen.leases, 0);
+    assert.equal(seen.recorded, 1);
+    assert.deepEqual(seen.settleTimeouts, [CONFIG.timeouts.navigationMs]);
+  });
+
+  it("runs the ceremony for a first sign-in", async () => {
+    let signedIn = false;
+    const { seen, run } = world({ settle: async () => undefined, authenticated: () => signedIn,
+      ceremony: async () => { signedIn = true; } });
+    assert.equal(await run(), "logged-in");
+    assert.equal(seen.leases, 1);
+  });
+
+  it("never treats a settle timeout as authenticated and fails the ceremony as before", async () => {
+    const { seen, run } = world({ settle: async () => { throw new Error("Timeout exceeded"); }, authenticated: () => false,
+      ceremony: async () => { throw new Error("sign-in form never appeared"); } });
+    await assert.rejects(run(), /sign-in form never appeared/);
+    assert.equal(seen.leases, 1);
+    assert.equal(seen.recorded, 0);
   });
 });

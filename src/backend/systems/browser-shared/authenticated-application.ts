@@ -116,6 +116,15 @@ export async function assertAuthenticatedApplication(
 }
 
 
+// A settle timeout proves nothing; the caller probes again either way.
+async function settleNavigation(page: Page, timeout: number): Promise<void> {
+  try {
+    await page.waitForLoadState("networkidle", { timeout });
+  } catch {
+    // The next probe decides.
+  }
+}
+
 export function defineVerifiedLoginRecipe(input: Readonly<{
   system: BrowserSystemId;
   verify: AuthenticatedApplicationVerifier;
@@ -137,7 +146,13 @@ export function defineVerifiedLoginRecipe(input: Readonly<{
     context.assertCurrent();
     await input.navigate(context);
     context.assertCurrent();
-    if ((await probe()).authenticated) {
+    let landed = await probe();
+    if (!landed.authenticated) {
+      // A shared SSO session can still be redirecting into the app; only a positive probe skips the ceremony.
+      await settleNavigation(context.page, context.config.timeouts.navigationMs);
+      landed = await probe();
+    }
+    if (landed.authenticated) {
       await assertAuthenticatedApplication(input.system, context, input.verify);
       return LoginResultSchema.parse("already-authenticated");
     }
