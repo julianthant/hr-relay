@@ -94,21 +94,24 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 they merged more than 1,100 pull requests.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent, and later a reviewer agent. The coder pushes, task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and every installed app updates itself from it.](docs/images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent. The coder owns the ticket to the end. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
 
 - **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
   planner writes the tickets.
 - **A sweep starts the work.** A script picks up each ready ticket and starts a coder agent in its
   own worktree. A ticket names the paths its coder owns, so many tickets run in parallel.
+- **The coder owns the ticket to the end.** It stays with the ticket from the first read until
+  the merge. It pushes, watches CI and starts its own reviewer.
 - **CI on every push.** The fast plan runs lint, typecheck, the privacy scan, unit and architecture
   tests, and only the integration tests the change affects.
-- **A reviewer on a different model.** The sweep starts it when the coder asks. It judges one exact
-  commit and answers PUSH or FIX. A new commit needs a new verdict.
+- **A reviewer on a different model.** The coder starts it on a green commit and waits for the
+  answer. The reviewer judges that exact commit and answers PUSH or FIX. A new commit needs a new
+  verdict.
 - **Nobody merges by hand.** A pull request merges itself when its required checks pass.
 - **A full run before staging.** Every suite runs when `development` is pushed to staging. If it
   is red, the orchestrator files a fix ticket for each failure.
-- **A release updates every app.** On my go, staging goes to `main`. The release is tagged and
-  signed, and each installed app picks it up as an update.
+- **A release reaches the app.** On my go, staging goes to `main`. The release is tagged and
+  signed, and the Electron app receives the update request.
 - **The rules are tests.** About 100 architecture guards cap file size, function shape, duplication
   and dead code, and keep the layers apart.
 

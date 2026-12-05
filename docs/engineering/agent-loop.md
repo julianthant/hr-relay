@@ -6,7 +6,7 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent, and later a reviewer agent. The coder pushes, task CI runs on every push, and a red run goes back to the coder. The reviewer, a different model, judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and every installed app updates itself from it.](../images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets. The sweep, a script, picks up each ready ticket and starts a coder agent. The coder owns the ticket to the end. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](../images/agent-loop.svg)
 
 ## The roles
 
@@ -15,9 +15,9 @@ early December 2026 this loop merged more than 1,100 pull requests into `develop
 | Operator (me) | Says what to build, approves designs and live dry runs, and starts every production release. |
 | Orchestrator | An agent I talk to. It opens a planner for new work, makes the rulings that need judgment, files a fix ticket for each full-run failure and brings me the decisions that are mine. It writes no code. |
 | Planner | An agent the orchestrator opens. It works out the design with me and writes the tickets. It writes no code. |
-| Sweep | A script that runs every few minutes. It reads the project board, starts a coder on each ready ticket, starts a reviewer when a coder asks for one, relays the verdict and cleans up after a merge. |
-| Coder | Owns one ticket in one worktree, stays inside the paths the ticket names and pushes only its own `task/**` branch. |
-| Reviewer | Always a different model from the coder. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
+| Sweep | A script that runs every few minutes. It reads the project board and starts a coder on each ready ticket. |
+| Coder | Owns one ticket in one worktree from the first read until the merge. It stays inside the paths the ticket names, pushes only its own `task/**` branch, watches CI, starts its own reviewer and waits for the verdict. |
+| Reviewer | Started by the coder, and always a different model from it. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
 
 The coders and reviewers are Claude Code, Codex and Gemini sessions. Which tool takes which ticket
 changes with the work; the pairing rule does not.
@@ -35,10 +35,10 @@ changes with the work; the pairing rule does not.
    behavior starts with a failing test.
 4. **Task CI.** Every push runs the fast plan on that commit: lint, typecheck and build, the
    privacy scan, unit and architecture shards, and only the integration shards the change affects.
-   A red run goes back to the coder.
-5. **Review.** On a green commit the coder posts `Review request: <sha>` on the ticket. The
-   reviewer reads that commit against the ticket and the repository's rules and answers
-   `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>` with findings.
+   The coder watches the run. A red run is the coder's to fix.
+5. **Review.** On a green commit the coder starts a reviewer for that exact commit and waits for
+   the answer. The reviewer reads the commit against the ticket and the repository's rules and
+   answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>` with findings.
 6. **FIX rounds.** The coder fixes every blocking finding, pushes, waits for green and asks again.
    A verdict covers one commit, so a new commit needs a new verdict. A third FIX goes to the
    orchestrator for a ruling instead of a fourth round.
@@ -56,8 +56,8 @@ changes with the work; the pairing rule does not.
   to the run. Each fix goes through the same loop.
 - **Staging.** I preview staging myself.
 - **Release.** On my go, the [release command](../../scripts/release/README.md) merges, tags `main`
-  and restarts production. The tagged release is signed, and each installed app picks it up as
-  an update.
+  and restarts production. The tagged release is signed, and the Electron app receives the update
+  request.
 
 ## Why it is fast
 
