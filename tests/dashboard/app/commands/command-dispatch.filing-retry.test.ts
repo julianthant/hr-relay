@@ -7,7 +7,7 @@ import { createDashboardModelFixtures } from "../../../support/helpers/dashboard
 const { DETAIL, RUN_2, NOW } = createDashboardModelFixtures();
 
 it("matches a child Retry to a stopped run only when it is the current OnBase filing", () => {
-  const cancelled = { ...DETAIL, header: { ...DETAIL.header, status: "cancelled", parentRunId: RUN_2 },
+  const cancelled = { ...DETAIL, header: { ...DETAIL.header, workflowId: "onbase", status: "cancelled", parentRunId: RUN_2 },
     outcome: { state: "terminal", result: "cancelled", completedAt: NOW },
     cancellation: { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." } };
   const filingAttempts = { currentRunId: DETAIL.runId, stopAllowed: false,

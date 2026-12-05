@@ -277,14 +277,15 @@ it("serves Retry on a stopped OnBase filing only while it is the current attempt
     label: "Retry", intent: "neutral", icon: "retry", placement: ["banner"] };
   const attempts = [{ runId: RUN_2, partitionDay: "2026-12-03", attempt: 1, version: 4 },
     { runId: DETAIL.runId, partitionDay: "2026-12-04", attempt: 2, version: DETAIL.rowRevision }];
-  const stopped = { ...DETAIL, header: { ...DETAIL.header, status: "cancelled", parentRunId: RUN_2 },
+  const stopped = { ...DETAIL, header: { ...DETAIL.header, workflowId: "onbase", status: "cancelled", parentRunId: RUN_2, attempt: 2 },
     outcome: { state: "terminal", result: "cancelled", completedAt: NOW },
     cancellation: { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." },
     childRetry, filingAttempts: { currentRunId: DETAIL.runId, attempts, stopAllowed: false } };
   assert.equal(RunDetailWireSchema.safeParse(stopped).success, true);
   for (const changed of [
     { ...stopped, filingAttempts: undefined },
-    { ...stopped, filingAttempts: { ...stopped.filingAttempts, currentRunId: RUN_2, attempts: attempts.toReversed() } },
+    { ...stopped, header: { ...stopped.header, workflowId: "onboarding" } },
+    { ...stopped, filingAttempts: { ...stopped.filingAttempts, currentRunId: RUN_2, attempts: [attempts[1], { ...attempts[0], attempt: 3 }] } },
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [attempts[0], { ...attempts[1], attempt: 1 }] } },
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [attempts[1], attempts[1]] } },
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [] } },
