@@ -27,7 +27,7 @@ function sameStepKeys(left: readonly string[], right: readonly string[]): boolea
 /** Plans and results expire when any request-shaping fact changes. */
 export function runStartRequestFingerprint(
   draft: launchDraft.LaunchDraft, { library, worksheetSources, checkPending, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
-  { rowIdentity, workbookRows, rowSelectionFresh }: ReturnType<typeof useRunStartWorkbookRows>,
+  { rowIdentity, workbookRows, rowsToRun }: ReturnType<typeof useRunStartWorkbookRows>,
   pdfInput: ReturnType<typeof usePdfRunInput>, rerunSource: RerunLaunchSource | undefined,
   workflowId: string, typedValues: TypedInputDraft, customizeSteps: boolean, dryRun: boolean,
   captureBrowserScreenshots: boolean, selectedStepKeys: readonly string[], openRows: readonly Omit<OpenStepRow, "fold">[],
@@ -41,7 +41,7 @@ export function runStartRequestFingerprint(
   return launchDraft.launchRequestFingerprint({
     draft, rowIdentity, customizeSteps, typedValues, rerunSource,
     pdf: { draft: pdfInput.draft, picks: pdfInput.picks, loading: pdfInput.loading, error: pdfInput.error },
-    workbookRows: { state: workbookRows.state, fresh: rowSelectionFresh },
+    workbookRows: { state: workbookRows.state, rows: rowsToRun.map(row => JSON.stringify([row.sheetId, row.rowId])) },
     library: { loading: library.catalogLoading, refreshing: library.catalogRefreshing, error: library.catalogError, compatibility: library.compatibility },
     spreadsheets: launchDraft.namedSpreadsheets(draft, library.catalog),
     worksheetSources,
@@ -51,8 +51,8 @@ export function runStartRequestFingerprint(
 }
 
 export function useRunStartInputPreview(
-  { interruptedRerun, selectedWorkbookRows, sourceInputUnchanged, text }: launchDraft.LaunchDraft,
-  { rowCapability, rowReference, rowSelectionFresh, workbookRows }: ReturnType<typeof useRunStartWorkbookRows>,
+  { interruptedRerun, sourceInputUnchanged, text }: launchDraft.LaunchDraft,
+  { rowCapability, rowReference, rowsToRun, workbookRows }: ReturnType<typeof useRunStartWorkbookRows>,
   inputRun: RunStartWorkflow["inputRun"], typedValues: TypedInputDraft, snapshot: RerunValuesSnapshot | null,
   rerunSource: RerunLaunchSource | undefined, pdfSurface: UploadRunSurface | undefined, pdfInput: ReturnType<typeof usePdfRunInput>,
 ) {
@@ -61,22 +61,20 @@ export function useRunStartInputPreview(
     if (pdfSurface !== undefined) return previewPdfRun(pdfSurface, pdfInput.draft, pdfInput.picks);
     if (inputRun.state !== "present") return { entries: [], submissions: [], problem: null };
     if (rowCapability !== undefined) {
-      const selected = selectedWorkbookRows?.choices ?? [];
-      const value = previewWorkbookRows(inputRun.surface, selected, selected, typedValues);
-      if (!rowSelectionFresh) return { ...value, submissions: [], problem: "Selected rows are out of date. Choose them again." };
+      const value = previewWorkbookRows(inputRun.surface, rowsToRun, typedValues);
       if (rowReference === undefined) return { ...value, submissions: [], problem: null };
       if (workbookRows.state !== "ready") return { ...value, submissions: [], problem: workbookRows.error ?? (workbookRows.state === "loading" ? "Loading saved spreadsheet rows." : "Saved rows are unavailable. Refresh the spreadsheet.") };
       return value;
     }
     return previewRunInput(inputRun.surface, text, typedValues,
       sourceInputUnchanged && snapshot?.source.runId === rerunSource?.runId && snapshot?.source.version === rerunSource?.expectedVersion && snapshot !== null ? rerunTypedSourceInput(inputRun.surface.typedInput, snapshot.sourceInput) : undefined);
-  }, [interruptedRerun, inputRun, rowCapability, rowReference, selectedWorkbookRows, rowSelectionFresh, workbookRows.state, workbookRows.error, text, typedValues, snapshot, rerunSource, sourceInputUnchanged, pdfSurface, pdfInput.draft, pdfInput.picks]);
+  }, [interruptedRerun, inputRun, rowCapability, rowReference, rowsToRun, workbookRows.state, workbookRows.error, text, typedValues, snapshot, rerunSource, sourceInputUnchanged, pdfSurface, pdfInput.draft, pdfInput.picks]);
 }
 
 export function runStartPlanRequest(
-  { referenceSelections, selectedWorkbookRows, valueDrafts, copiedOmissions, browserMode }: launchDraft.LaunchDraft,
+  { referenceSelections, valueDrafts, copiedOmissions, browserMode }: launchDraft.LaunchDraft,
   { library, workbookCheck, requiredTypes, worksheetSources, checkSelections }: ReturnType<typeof useRunStartSpreadsheets>,
-  { rowCapability }: ReturnType<typeof useRunStartWorkbookRows>,
+  { rowCapability, rowsToRun }: ReturnType<typeof useRunStartWorkbookRows>,
   { workflowId, snapshot, acknowledgment, pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions,
     dryRun, captureBrowserScreenshots, priority }: {
     workflowId: string;
@@ -120,7 +118,7 @@ export function runStartPlanRequest(
       priority,
       ...(requiredTypes.length || checkSelections.length ? { workbookReferences: launchWorkbookReferences(requiredTypes, library.catalog, referenceSelections, values === null ? preview.submissions.length : 1,
         [...worksheetSources, ...checkSelections],
-        rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: selectedWorkbookRows?.choices ?? [] } : undefined,
+        rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: rowsToRun } : undefined,
         workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections }) } : {}),
       selectedStepKeys,
       // Send omission facts only after every declared form parses.
