@@ -36,8 +36,9 @@ afterEach(async () => {
       frames.set(frame, (frames.get(frame) ?? 0) + hitCount);
     }
     const topFrames = [...frames].sort((left, right) => right[1] - left[1]).slice(0, 20);
-    console.info("EC save-parent Ubuntu profile", JSON.stringify({ wallMs, userMs: Math.round(user / 1000),
-      systemMs: Math.round(system / 1000), phases, topFrames }));
+    const measurements = JSON.stringify({ wallMs, userMs: Math.round(user / 1000),
+      systemMs: Math.round(system / 1000), phases, topFrames });
+    console.info(`::notice title=EC save-parent Ubuntu profile::${measurements.replaceAll("%", "%25")}`);
   } finally {
     profiler.disconnect();
   }
