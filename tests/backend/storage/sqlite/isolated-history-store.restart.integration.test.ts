@@ -24,7 +24,7 @@ const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
 type World = Awaited<ReturnType<typeof openCurrentWorld>>;
 
 function reconcileLogs(world: World) {
-  const logs = openLogDatabases(world.authorityPath, world.stateRoot, "live");
+  const logs = openLogDatabases(world.authorityPath, world.stateRoot);
   try { logs.reconcile(); } finally { logs.close(); }
 }
 
@@ -50,7 +50,7 @@ async function recordBeforeLogProcessCrash(copy: World, commit: () => ReturnType
   const module = new URL("../../../../src/backend/storage/sqlite/profile-local-databases.ts", import.meta.url).href;
   const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
     import { openLogDatabases } from ${JSON.stringify(module)};
-    const logs = openLogDatabases(process.argv[1], process.argv[2], "live");
+    const logs = openLogDatabases(process.argv[1], process.argv[2]);
     process.on("disconnect", () => logs.close());
     process.send("open");
   `, copy.authorityPath, copy.stateRoot], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
