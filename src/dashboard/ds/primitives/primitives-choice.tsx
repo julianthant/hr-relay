@@ -46,9 +46,9 @@ export function SegmentedChoice<T extends string>({ label, value, options, onCha
   const thumb = useRef<HTMLSpanElement>(null);
   useTabIndicator(list, thumb, "[data-segment]");
   return <fieldset disabled={disabled} className="min-w-0"><legend className={cn(dsText.meta, "mb-[var(--ds-space-tight)] font-medium text-[color:var(--ds-fg-secondary)]", hideLabel && "sr-only")}>{label}</legend>
-    <div ref={list} className="ds-segment relative inline-flex h-8 items-center gap-[2px] rounded-[10px] p-[2px]">
+    <div ref={list} className="ds-segment relative inline-flex h-7 items-center gap-[2px] rounded-[10px] p-[2px]">
       <span ref={thumb} aria-hidden="true" className="ds-segment-thumb" />
-      {options.map(option => <label key={option.value} data-segment data-state={option.value === value ? "active" : "inactive"} className="relative z-[1] h-full cursor-pointer">
+      {options.map(option => <label key={option.value} data-segment data-state={option.value === value ? "active" : "inactive"} className="relative h-full cursor-pointer">
         <input type="radio" name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
         <span className="flex h-full items-center whitespace-nowrap rounded-[8px] px-[10px] text-[13px] leading-none text-[color:var(--ds-segment-fg)] transition-colors duration-[140ms] ease-out hover:text-[color:var(--ds-fg)] peer-checked:text-[color:var(--ds-fg)] peer-focus-visible:outline-2 peer-focus-visible:outline-[color:var(--ds-accent)] motion-reduce:transition-none">{option.label}</span>
       </label>)}
