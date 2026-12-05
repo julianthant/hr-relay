@@ -43,7 +43,7 @@ and a Duo signer in Relay's backend.
 5. The extension hands the signed answer back to the Duo page, and the sign-in completes.
 6. The worker reuses the signed-in session for its next runs.
 
-![A worker opens the system in a browser profile Relay owns and submits my credentials to the proved SSO form. Duo asks for the security key. The Fast Duo extension forwards the public request to the Duo signer in the backend, which takes the Duo lease, signs and advances the counter. The extension returns the signed assertion, Duo accepts it, and the worker reuses the session.](../images/duo-sign-in.svg)
+![A worker runs the workflow in a browser profile Relay owns. Relay's browser opens the system's sign-in page, and the university SSO takes my credentials, only on the proved form. The Duo prompt then asks for the security key. The Fast Duo extension catches that request in the page and forwards the public request to the Duo signer in the backend, which takes the Duo lease, signs and advances the counter. The extension hands the signed answer back to the Duo prompt. Duo accepts it, and the worker reuses the signed-in session for the next runs.](../images/duo-sign-in.svg)
 
 ## What keeps it safe
 
