@@ -124,10 +124,10 @@ export interface RunDetailQueryDeps {
     latestCheckpoint(
       workflowId: string,
       itemId: string,
-      nodeId: string,
+      nodeId: string, runId?: string,
     ): RunCheckpointRecord | undefined;
 
-    listCheckpoints(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
+    listCheckpoints(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 
     getWriteIntent(writeIntentId: string): WriteIntentRecord | undefined;
 

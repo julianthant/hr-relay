@@ -91,7 +91,7 @@ export function reconstructConfirmedOperation(repositories: Readonly<{
     authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean };
   commands: { get(id: string): unknown };
   commandAudits: { get(id: string): unknown };
-  runCheckpoints: { get(workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number): RunCheckpointRecord | undefined };
+  runCheckpoints: { get(...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId: string]): RunCheckpointRecord | undefined };
 }>,
   record: Pick<TimelineEventRecord, "payload">) {
   if (record.payload.kind !== "operation-confirmed") throw new Error("confirmed-history-kind-required");
@@ -115,7 +115,7 @@ export function reconstructConfirmedOperation(repositories: Readonly<{
     throw new Error("confirmed-history-publication-mismatch");
   }
   const storedCheckpoint = repositories.runCheckpoints.get(reference.workflowId, reference.itemId, reference.nodeId,
-    reference.attempt, reference.claimGeneration);
+    reference.attempt, reference.claimGeneration, reference.runId);
   if (storedCheckpoint === undefined && !repositories.writeIntents.authenticatedDeletion(facts.runId,publication)) throw new Error("confirmed-history-checkpoint-missing");
   const checkpoint = storedCheckpoint ?? publication.checkpoint;
   if (canonicalJsonStringify(checkpoint) !== canonicalJsonStringify(publication.checkpoint)) throw new Error("confirmed-history-checkpoint-publication-mismatch");

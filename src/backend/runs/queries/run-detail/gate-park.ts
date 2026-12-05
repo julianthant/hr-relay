@@ -570,7 +570,7 @@ function readIdentityGate(
           nodeId: stored.nodeId,
           claimGeneration: authority.claimGeneration,
         });
-      const checkpointEvent = deps.canonical!.database.authority.timelineEvents.get(eventId);
+      const checkpointEvent = deps.canonical!.database.authority.timelineEvents.get(eventId, runId);
       const expectedReference = timelineCheckpointReference(stored);
       const expectedKind = currentExecution ? "checkpoint-recorded" : "checkpoint-replayed";
       if (checkpointEvent?.payload.kind !== expectedKind

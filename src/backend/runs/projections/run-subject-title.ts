@@ -18,7 +18,7 @@ export interface SubjectCheckpointSource {
   latestCheckpoint(
     workflowId: string,
     itemId: string,
-    nodeId: string,
+    nodeId: string, runId?: string,
   ): RunCheckpointRecord | undefined;
 }
 
@@ -50,12 +50,12 @@ function leafAtPath(output: JsonValue, fieldPath: string): LeafLookup {
 
 export function resolveSubjectTitle(
   subjectProjection: SubjectProjectionAddress | undefined,
-  identity: Readonly<{ workflowId: string; itemId: string }>,
+  identity: Readonly<{ workflowId: string; itemId: string; runId?: string }>,
   authority: SubjectCheckpointSource,
 ): string | undefined {
   if (subjectProjection === undefined) return undefined;
   const { nodeId, fieldPath } = subjectProjection;
-  const stored = authority.latestCheckpoint(identity.workflowId, identity.itemId, nodeId);
+  const stored = authority.latestCheckpoint(identity.workflowId, identity.itemId, nodeId, identity.runId);
   if (stored === undefined) return undefined;
   const leaf = leafAtPath(stored.output.value, fieldPath);
   if (leaf.kind === "absent") return undefined;
