@@ -1,5 +1,6 @@
 import type { AuthorityConnection } from "./authority-repositories/connection.js";
 import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
+import { bindNativeReads } from "./authority-repositories/native-reads.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
@@ -485,7 +486,7 @@ export class AuthorityDatabase implements Disposable {
     if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#validatedExternalDataVersion = admittedDataVersion;
     this.#repositoryConnection = {
       admission: this.#admission,
-      native: () => this.#database,
+      nativeReads: bindNativeReads(this.#database, (table, row, schema) => this.#parseNativeRow(table, row, schema)),
       now: () => this.#clock.now(),
       prepare: (sql) => this.#database.prepare(sql),
       readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
@@ -4150,7 +4151,6 @@ export class AuthorityDatabase implements Disposable {
       ...createEvidenceReceiptRepositories(this.#repositoryConnection),
       runs: this.#buildRunRepository(),
       diagnosticBundles: createDiagnosticBundleRepository(this.#repositoryConnection),
-
 
       intakeSessions: imports.sessions,
       intakeManifests: imports.manifests,

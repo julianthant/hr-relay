@@ -1,14 +1,39 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import type { AuthorityTableName, TableName } from "../../../../models/config/authority.js";
 import type { DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../../workflow-kit/duo-ceremony-lease.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import type { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import type { AuthorityRepositories, ImmutableInsertResult } from "../authority-repositories.js";
+import type {
+  assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication, readTimelineRun,
+} from "../authority-run-evidence.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
+import type { readRunSettlementRow } from "../run-settlement-row.js";
+import type { appendRunStateFact, createRunStateFacts } from "../run-state-facts.js";
+import type { countActivityConfirmations, selectTransactions } from "../transaction-selection.js";
 
 type SqlParameter = string | number | null;
 type RunSettlement = NonNullable<ReturnType<AuthorityRepositories["runResults"]["getSettlement"]>>;
+/** `Read` with its database argument already bound. */
+type Bound<Read> = Read extends (database: never, ...rest: infer Rest) => infer Result ? (...rest: Rest) => Result : never;
+
+/** Readers that need the native handle, bound by the coordinator so repositories never hold it. */
+export interface AuthorityNativeReads {
+  readonly appendRunStateFact: Bound<typeof appendRunStateFact>;
+  readonly assertRefreshedReceiptSettlement: Bound<typeof assertRefreshedReceiptSettlement>;
+  readonly assertTerminalEvidenceOwner: Bound<typeof assertTerminalEvidenceOwner>;
+  readonly authenticatedPublicationDeletion: Bound<typeof authenticatedPublicationDeletion>;
+  readonly changeLogHighWater: Bound<typeof changeLogHighWater>;
+  readonly countActivityConfirmations: Bound<typeof countActivityConfirmations>;
+  readonly readAuthorityChanges: Bound<typeof readAuthorityChanges>;
+  readonly readConfirmationPublication: Bound<typeof readConfirmationPublication>;
+  readonly readRunSettlementRow: Bound<typeof readRunSettlementRow>;
+  readonly readTimelineRun: Bound<typeof readTimelineRun>;
+  readonly selectTransactions: Bound<typeof selectTransactions>;
+  readonly runCheckpoints: Omit<AuthorityRepositories["runCheckpoints"], "insert">;
+  readonly runStateFacts: ReturnType<typeof createRunStateFacts>;
+}
 
 interface AuthorityStatement {
   all(...parameters: SqlParameter[]): readonly unknown[];
@@ -18,8 +43,7 @@ interface AuthorityStatement {
 
 export interface AuthorityConnection {
   readonly admission: RuntimeAdmission;
-  /** The native handle, for row readers that take it directly. */
-  native(): DatabaseSync;
+  readonly nativeReads: AuthorityNativeReads;
   now(): Date;
   prepare(sql: string): AuthorityStatement;
   readRecord<Schema extends z.ZodType>(table: TableName, key: string, schema: Schema): z.output<Schema> | undefined;

@@ -10,13 +10,11 @@ import { localDatePart } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import { assertRefreshedReceiptSettlement } from "../authority-run-evidence.js";
 import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
-import { createRunCheckpointReads } from "../run-checkpoint-reads.js";
-import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementContext } from "../run-settlement-row.js";
+import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
 import type { AuthorityConnection } from "./connection.js";
 
-type EvidenceConnection = Pick<AuthorityConnection, "authorityWrite" | "native" | "now" | "parseNativeRow" | "readRecord" | "repositories">;
+type EvidenceConnection = Pick<AuthorityConnection, "authorityWrite" | "nativeReads" | "now" | "parseNativeRow" | "prepare" | "readRecord" | "repositories">;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
 
 function insertOcrExtraction(connection: EvidenceConnection, input: unknown) {
@@ -32,7 +30,7 @@ function insertOcrExtraction(connection: EvidenceConnection, input: unknown) {
       }
       return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
     }
-    const result = connection.native().prepare(`
+    const result = connection.prepare(`
               INSERT INTO artifacts
                 (id, kind, version, form_type, source_sha256, source_page, page_kind, page_fingerprint, source_kind, payload_json, created_at)
               VALUES (?, 'extracted', 1, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -47,10 +45,10 @@ function insertOcrExtraction(connection: EvidenceConnection, input: unknown) {
 function insertEvidenceReceipt(connection: EvidenceConnection, input: unknown) {
   const record = RunEvidenceReceiptSchema.parse(input);
   const json = canonicalJsonStringify(record);
-  const settlement = readRunSettlementRow(connection.native(),record.runId);
+  const settlement = connection.nativeReads.readRunSettlementRow(record.runId);
   if (settlement === undefined) throw new Error("receipt-current-settlement-unavailable");
   const terminal = runSettlementContext(settlement);
-  assertRefreshedReceiptSettlement(connection.native(),record,settlement);
+  connection.nativeReads.assertRefreshedReceiptSettlement(record,settlement);
   return connection.authorityWrite("run_receipts", () => {
     const existing = connection.readRecord("run_receipts", record.receiptId, RunEvidenceReceiptSchema);
     if (existing !== undefined) {
@@ -59,7 +57,7 @@ function insertEvidenceReceipt(connection: EvidenceConnection, input: unknown) {
       }
       return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
     }
-    const result = connection.native().prepare(`
+    const result = connection.prepare(`
               INSERT INTO run_receipts
                 (id, run_id, settlement_version, workflow, attempt, result, confidence, failure_id, payload_json, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -74,7 +72,7 @@ function insertEvidenceReceipt(connection: EvidenceConnection, input: unknown) {
 }
 
 function findCurrentReceipt(connection: EvidenceConnection, runId: string) {
-  const row = connection.native().prepare(`
+  const row = connection.prepare(`
             SELECT receipt.* FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
               AND settlement.settlement_version=receipt.settlement_version JOIN runs run ON run.id=settlement.run_id
             WHERE receipt.run_id=? AND ${CURRENT_RUN_SETTLEMENT_SQL}
@@ -96,7 +94,7 @@ function insertRunCheckpoint(connection: EvidenceConnection, input: unknown) {
       }
       return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
     }
-    const result = connection.native().prepare(`
+    const result = connection.prepare(`
               INSERT INTO run_checkpoints
                 (id, workflow, item_id, node_id, attempt, claim_generation, run_id, output_digest, payload_json, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -123,7 +121,7 @@ export function createEvidenceReceiptRepositories(connection: EvidenceConnection
       insert: (input: unknown) => insertOcrExtraction(connection, input),
       get: (extractionId: string) =>
         connection.readRecord("artifacts", extractionId, StoredOcrExtractionSchema),
-      findBySource: (sourceSha256: string) => connection.native().prepare(`
+      findBySource: (sourceSha256: string) => connection.prepare(`
           SELECT * FROM artifacts WHERE kind='extracted' AND source_sha256 = ? ORDER BY source_page, id
         `).all(sourceSha256).map((row) =>
         extractedArtifactFromRow(row)),
@@ -131,7 +129,7 @@ export function createEvidenceReceiptRepositories(connection: EvidenceConnection
     evidenceReceipts: Object.freeze({
       insert: (input: unknown) => insertEvidenceReceipt(connection, input),
       get: (receiptId: string) => connection.readRecord("run_receipts", receiptId, RunEvidenceReceiptSchema),
-      listByRun: (runId: string) => connection.native().prepare(`
+      listByRun: (runId: string) => connection.prepare(`
           SELECT * FROM run_receipts WHERE run_id = ? ORDER BY id
         `).all(RunIdSchema.parse(runId)).map((row) =>
         connection.parseNativeRow("run_receipts",row,RunEvidenceReceiptSchema)),
@@ -139,7 +137,7 @@ export function createEvidenceReceiptRepositories(connection: EvidenceConnection
     }),
     runCheckpoints: Object.freeze({
       insert: (input: unknown) => insertRunCheckpoint(connection, input),
-      ...createRunCheckpointReads(connection.native(), row => connection.parseNativeRow("run_checkpoints", row, RunCheckpointRecordSchema)),
+      ...connection.nativeReads.runCheckpoints,
     }),
   };
 }

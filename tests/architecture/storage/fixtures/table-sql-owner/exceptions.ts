@@ -5,7 +5,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
-  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/connection.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-reads.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -123,7 +123,7 @@ export const EXTRA_SQL = {
     tables: { run_batches: 4 },
   },
   [`${SQLITE}authority-repositories/run-outcome-records.ts`]: {
-    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 1, runs: 1 },
+    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 },
   },
   [`${SQLITE}authority-repositories/start-plans.ts`]: {
     reason: "Persists start plans and reads them back for request replay.",
@@ -279,7 +279,7 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}run-settlement-row.ts`]: {
     reason: "Reads a terminal run with its result at the applied version.",
-    tables: { run_results: 3, runs: 1 },
+    tables: { run_results: 2, runs: 1 },
   },
   [`${SQLITE}run-state-facts.ts`]: {
     reason: "Appends and reads validated facts in the table declared by its migration.",
