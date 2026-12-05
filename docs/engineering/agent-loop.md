@@ -3,8 +3,8 @@
 How a ticket becomes merged code without me writing or merging it.
 
 I build Relay with a team of coding agents. I decide what gets built and I sign off on anything
-that touches a real record. The agents write, review and merge the code. Between August and early
-December 2026 this loop merged more than 1,100 pull requests into `development`.
+that touches a real record. The agents write, review and merge the code. Between late October and
+early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
 ![The operator writes a ticket. A coder agent implements it in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. A reviewer agent on a different model judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. A scheduled full run covers development, the operator previews staging, and a release tags main.](../images/agent-loop.svg)
 

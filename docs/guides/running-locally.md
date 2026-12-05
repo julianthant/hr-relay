@@ -2,8 +2,8 @@
 
 How to start the dashboard and which commands the repository offers.
 
-Relay is built around my team's systems and needs UC San Diego accounts to do anything real, so it
-is mostly here to read. It needs Node.js 26 or later.
+Relay is built around one HR team's systems and needs UC San Diego accounts to do anything real, so
+you will mostly read it. It needs Node.js 26 or later.
 
 ## Start the dashboard
 
@@ -48,6 +48,6 @@ Windows, follow the [Windows guide](windows.md).
 
 Tests mirror the source tree under [`tests/`](../../tests): the tests for a file under
 `src/backend/` live at the same path under `tests/backend/`, as `<module>.test.ts` and
-`<module>.integration.test.ts`. Day to day the suites run in GitHub Actions rather than on my
+`<module>.integration.test.ts`. Day to day the suites run in GitHub Actions rather than on a
 laptop. The [guards and tests reference](../reference/guards-and-tests.md) explains how they are
 selected.

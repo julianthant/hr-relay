@@ -70,7 +70,7 @@ The [write safety reference](docs/reference/write-safety.md) has the full contra
 
 I build Relay with a team of coding agents. I decide what gets built and I sign off on anything
 that touches a real record. The agents write, review and merge the code: more than 1,100 pull
-requests between August and early December 2026.
+requests between late October and early December 2026.
 
 ![The operator writes a ticket. A coder agent implements it in its own worktree and pushes. Task CI runs on every push, and a red run goes back to the coder. A reviewer agent on a different model judges the green commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. A scheduled full run covers development, the operator previews staging, and a release tags main.](docs/images/agent-loop.svg)
 
@@ -110,8 +110,8 @@ npm run web:build
 npm run dashboard:prod
 ```
 
-Open `http://127.0.0.1:3938` after the server starts. [Running Relay locally](docs/guides/running-locally.md)
-has the other commands.
+Open `http://127.0.0.1:3938` after the server starts.
+[Running Relay locally](docs/guides/running-locally.md) has the other commands.
 
 ## Documentation
 

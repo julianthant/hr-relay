@@ -8,6 +8,10 @@
 <text x="230" y="16" font-size="11.5" font-weight="600" fill="#555555">src/backend: everything with an effect</text>
 <rect x="216" y="262" width="708" height="110" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
 <text x="230" y="282" font-size="11.5" font-weight="600" fill="#555555">Shared and browser-safe: the dashboard and the backend both import it</text>
+<path d="M101 92 L101 309 Q101 317 109 317 L214 317" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<text x="109" y="208.5" font-size="11.5" fill="#555555" text-anchor="start">imports</text>
+<path d="M837 223 L837 260" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<text x="845" y="246.5" font-size="11.5" fill="#555555" text-anchor="start">imports</text>
 <path d="M174 60 L230 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-start="url(#a-gray)" marker-end="url(#a-gray)"/>
 <path d="M376 60 L408 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
 <path d="M554 60 L586 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
@@ -18,8 +22,6 @@
 <path d="M481 92 L481 139" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
 <path d="M625 92 L625 107.5 Q625 115.5 617 115.5 L523 115.5 Q515 115.5 515 123.5 L515 139" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
 <path d="M683 92 L683 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<path d="M101 92 L101 318 Q101 326 109 326 L230 326" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
-<text x="108" y="213" font-size="11.5" fill="#555555" text-anchor="start">imports</text>
 <rect x="28" y="28" width="146" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="101" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">src/dashboard</text>
 <text x="101" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">screens and a</text>
@@ -46,8 +48,8 @@
 <text x="1049" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">Kronos · OnBase · I-9</text>
 <rect x="230" y="142" width="146" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="303" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">assistant</text>
-<text x="303" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">tool-calling agent,</text>
-<text x="303" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">proposes only</text>
+<text x="303" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">tool-calling agent:</text>
+<text x="303" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">reads, proposes runs</text>
 <path d="M408 146 v56 a73 7 0 0 0 146 0 v-56" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
 <ellipse cx="481" cy="146" rx="73" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
 <text x="481" y="166.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">storage</text>

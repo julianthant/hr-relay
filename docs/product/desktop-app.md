@@ -26,8 +26,8 @@ in [`electron/main.ts`](../../electron/main.ts) is deliberately thin.
 ## Updates on the Mac
 
 Mac releases check GitHub for signed updates in the background on launch and daily. Relay offers
-**Restart now** or **Later** while idle. A deferred update installs when you quit the Mac app with
+**Restart now** or **Later** while idle. A deferred update installs when I quit the Mac app with
 no active runs and Relay can confirm a clean shutdown. Relay restores the previous app if the new
 version fails to start. If the installer is interrupted, Relay reports the version on the next
-launch. If Relay is running from a disk image or another read-only location, move it to a writable
-Applications folder first.
+launch. If Relay is running from a disk image or another read-only location, it has to move to a
+writable Applications folder first.

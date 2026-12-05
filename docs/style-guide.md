@@ -42,7 +42,8 @@ guides and error messages point at those paths.
 - Sentence-case headings. Do not skip a level.
 - Use a numbered list for steps in order, a bullet list for parallel points and a table for
   lookups. Use prose for reasoning.
-- Wrap prose at 100 characters outside `docs/reference/`. Table rows stay on one line.
+- Wrap prose at 100 characters when you write a new page. Table rows and image lines stay on one
+  line. Do not rewrap a page you are only editing.
 - Links are relative and point at a file or a heading that exists. Link source files by path.
 - A code block names its language, for example `bash`, `json` or `ts`.
 
@@ -52,7 +53,8 @@ guides and error messages point at those paths.
 - The operator approves a new diagram before it is added. Prefer a numbered list or a table.
 - Every image has alt text that says what the diagram shows, in full sentences.
 - Match the two existing diagrams: a light panel, white boxes with dark text, one blue for the
-  agents or the main actor, grey arrows, green and red only for pass and fail.
+  agents or the main actor, a dark outline for the operator, grey arrows, and green and red only
+  for pass and fail.
 
 ## Checks
 
@@ -65,5 +67,5 @@ guides and error messages point at those paths.
 - a code block with no language, or a `mermaid` block;
 - trailing spaces, repeated blank lines and bare URLs.
 
-CI runs the same command in the `docs` job on every task push and on every pull request into
-`development`. A pull request cannot merge while it fails.
+CI runs the same command in the `docs` job on every task push and on every non-task pull request
+into `development`. A pull request cannot merge while it fails.
