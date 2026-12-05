@@ -109,13 +109,13 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
         && prior.backup === backupFileSetIdentity(prior.backupPath, true) && prior.logs === backupLogIdentity(prior.backupPath)) {
         current.set(manifestPath, prior); backupFailed ||= prior.failed; continue;
       }
-      let judged: Omit<VerifiedBackup, "failed"> | undefined;
+      let judged: Omit<VerifiedBackup, "failed"> | undefined, refused: unknown;
       try {
         // The verdict belongs to the files as they were before verification began; a backup that changed since is not the one inspected.
         const backupPath = join(backupRoot, parseBackupManifestFile(manifestPath).backupFileName);
         const file = fileIdentity(backupPath), backup = backupFileSetIdentity(backupPath, true), logs = backupLogIdentity(backupPath);
         judged = { manifest, backupPath, backup, logs };
-        const verified = await verifyBackupManifestOffThread(input.admission, manifestPath, { signal: input.signal });
+        const verified = await verifyBackupManifestOffThread(input.admission, manifestPath, { signal: input.signal }).catch((error: unknown) => { refused = error; throw error; });
         if (verified.backupPath !== backupPath || fileIdentity(backupPath) !== file || backupLogIdentity(backupPath) !== logs) {
           throw new Error("backup-changed-during-inspection");
         }
@@ -123,9 +123,9 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       } catch (error) {
         if (input.signal?.aborted === true) throw error;
         backupFailed = true;
-        if (judged !== undefined && !unjudged(error) && fileIdentity(manifestPath) === manifest
-          && backupFileSetIdentity(judged.backupPath, true) === judged.backup && backupLogIdentity(judged.backupPath) === judged.logs) current.set(manifestPath, { ...judged, failed: true });
       }
+      if (judged !== undefined && refused !== undefined && !unjudged(refused) && fileIdentity(manifestPath) === manifest
+        && backupFileSetIdentity(judged.backupPath, true) === judged.backup && backupLogIdentity(judged.backupPath) === judged.logs) current.set(manifestPath, { ...judged, failed: true });
     }
   }
   verifiedBackups.set(input.database, current);
