@@ -27,7 +27,7 @@ the operator; red required checks prevent merging.
 
 `Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
-fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan. `Staging`
+fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs on pull requests into `main` and operator manual starts, with `portable`
 for staging releases and `release` for hotfix and manual releases. Production also runs CodeQL
@@ -61,16 +61,13 @@ runner on Task PR events. Their `development` result comes from the push at the 
 Non-Task PRs get the `development` result from fast checks on open, synchronization, reopen and
 ready for review. Edits and label changes rerun metadata alone.
 
-The scheduled or dispatched Full workflow runs `decide` only on `development`. It reads GitHub
-through `scripts/ci/full-run.ts`. A passed or failed full run is final for that commit. A cancelled
-attempt remains eligible. For an eligible commit, full checks start when no other run is queued or
-in progress or when no full run started in the last six hours. A skipped decision succeeds and
-reports `Full run not started` in the run summary.
+The Full workflow runs on every push to `staging` and on an operator dispatch from `staging`.
+Development has no full run. The orchestrator files one fix ticket for each failure in a red full run.
 
-A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
+A full run uses the `full` plan (every unit, architecture and integration shard, lint, static,
 privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
 Its `full` job folds those results with the coverage result and writes the SHA and verdict to the run summary. A green full
-run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
+run is that job's success in a staging push or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
@@ -78,12 +75,12 @@ requests include perf and smoke even for Markdown-only changes. Both jobs instal
 build the dashboard and use tmpfs; smoke runs `npm run test:smoke`, perf runs `npm run test:perf`.
 Draft Staging and Production pull requests run lint, static, privacy and affected unit shards.
 Manual releases omit perf and smoke and select all routine and native suites.
-Development full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
+Full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
 
 For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
-`full-proof` passes only when the pull request's head commit has a green full run.
+`full-proof` passes without a full run because the push to `staging` runs it.
 
-Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A red development full run blocks no ticket merge: a ticket lands with green task CI and any required PUSH verdict for its head, and each failure gets a fix-forward ticket linked to the run. A staging-to-main release passes `full-proof` only when the staging head, or one of its
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A full run never gates a ticket merge: a ticket lands with green task CI and any required PUSH verdict for its head. Each staging full-run failure gets a fix-forward ticket linked to the run. A staging-to-main release passes `full-proof` only when the staging head, or one of its
 parents, has a green full run and carries exactly the staging head's tree. The main-to-staging
 sync passes without a full run because main moves only through the production gate.
 

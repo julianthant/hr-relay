@@ -138,9 +138,9 @@ The `development` result verifies the plan and fails for failed or cancelled dep
 `PR metadata` checks names and the workflow allowlist on all development PRs and the closing
 line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
-`full.yml` (`Full`) runs the schedule and dispatch decisions for development and calls
-`checks.yml` with kind `full` when the decision starts a run.
-`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For the sync, `full-proof` succeeds without looking up a full run.
+`full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
+`checks.yml` with kind `full`.
+`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For both heads, `full-proof` succeeds without looking up a full run; the staging push runs it.
 `production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
 manual starts with a required title. It calls `checks.yml` with kind `portable` for staging releases and `release` for hotfix and manual releases. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
 The callers share the same test job definitions and typed selection/result/timing policy in
