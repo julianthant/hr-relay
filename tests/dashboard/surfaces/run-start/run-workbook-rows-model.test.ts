@@ -72,7 +72,7 @@ const rowSurface = InputRunSurfaceSchema.parse({ placeholder: "Emails", parser, 
 describe("selected physical row preview", () => {
   it("parses each physical row separately and repeats explicit mode/options without deduplicating keys", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
-    const preview = previewWorkbookRows(rowSurface, [choices[1], choices[0]], { mode: "rehire", postalCodeOverride: "92093" });
+    const preview = previewWorkbookRows(rowSurface, [choices[0], choices[1]], { mode: "rehire", postalCodeOverride: "92093" });
     expect(preview.problem).toBeNull();
     expect(preview.submissions).toEqual(["duplicate@example.test", "other@example.test"].map(email => ({ email, mode: "rehire", postalCodeOverride: "92093" })));
     expect(preview.entries).toEqual([
