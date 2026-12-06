@@ -79,6 +79,7 @@ import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-view
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { closingSharedBrowser, createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
+import { createParentLoginMutex } from "../../../runtime/browser/parent-login-mutex.js";
 import { authorizeWorkflowBrowser, createBrowserControlAdmissions } from "./workflow-browser-scope.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
@@ -98,7 +99,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
   const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
   const history = database.dashboardHistory();
-  // A copy profile serves its sample runs and Sessions cards from the history archive; production never attaches one.
   const samples = history === database ? undefined : createCopySamples({ stored: readCopySeedSamples(historyArchivePath(stateRoot), admission.profileBinding),
     realSlots: () => database.authority.workerSlots.list(), changed: () => { projection.reconcileWorkerAuthority(); } });
   const notificationReads = composeNotificationReads(database, history);
@@ -146,8 +146,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assertAssistantEffect = (commandId: string): void => { composedAssistant.assertEffect(commandId); };
   profile.runtime.activity.beginSupervisorConstruction(profile.token);
   const nominatim = createNominatimGeocodeAdapter({clock});
-  const workerScheduler = input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock), browserControls = createBrowserControlAdmissions();
-  const browser = createWorkflowBrowserServer({ admission, clock, scheduler: workerScheduler, config: resolved.config, secrets: protectedSecrets,
+  const workerScheduler = input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock);
+  const browserControls = createBrowserControlAdmissions(), acquireLogin = createParentLoginMutex();
+  const browser = createWorkflowBrowserServer({ admission, clock, acquireLogin, scheduler: workerScheduler, config: resolved.config, secrets: protectedSecrets,
     duo: createDuoCredentialStore(admission, clock), leases: database.authority.duoCeremonyLeases, authorize: authorizeWorkflowBrowser({ snapshot: () => workers.pool.snapshot(), controlAdmitted: browserControls.admitted, database, resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }),
     onFault: error => reportSupervisorFault(error instanceof Error ? error : new Error("Shared browser host failed", { cause: error })) });
   const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter, { browser,
@@ -192,7 +193,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 
   const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
-  // The manifest identity hashes the facts from the running definitions; the on-disk pin is checked only when the assistant runs.
   const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;
   const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
@@ -207,7 +207,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     onFailure: reportSupervisorFault,
   });
   startupCleanups.push(() => applicationLifecycle.dispose());
-  // The kernel is made before the hub, so its ordinary settings commits reach the hub through this source.
   const settingsChanges = new Set<() => void>();
   const publishSettingsChanged = () => { for (const listener of [...settingsChanges]) listener(); };
   const ocrReadiness = createOcrStartReadiness(ocrAccount, CHATGPT_OCR_MODEL);
@@ -330,7 +329,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       guard: {
         runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
           assertCurrent();
-          // The kernel checks again after consuming the plan and inserting its runs.
           const plan = applying === undefined ? undefined : database.authority.startPlans.get(applying.startPlanId);
           const consumed = applying !== undefined && plan?.consumedBy?.commandId === applying.commandId ? plan : undefined;
           const belongsToStart = (row: RunRecord) => {
@@ -392,7 +390,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };
   const intake = composeIntake({ database, artifacts, parser: intakeParser, projections: intakeProjections, descriptors, clock, ids });
-  const workbookCommands = createCommandBrowserManager({ admission, leases: database.authority.duoCeremonyLeases,
+  const workbookCommands = createCommandBrowserManager({ admission, acquireLogin, leases: database.authority.duoCeremonyLeases,
     clock, scheduler: createTimeoutDeadlineScheduler(clock), recordEvidence: () => {
       assertCurrent();
       void debugEvents.emit({ category: "session", phase: "acquired", correlationId: randomUUID(), area: "workbook-sync",
@@ -451,12 +449,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const { hub } = shell;
   startupCleanups.push(requiredClosure(() => hub.close()));
-
   const initialPreflight = await preflightAuthority.refresh(new AbortController().signal);
   await resources.bootImport;
   assertCurrent();
   input.onInitialPreflight?.(initialPreflight);
-
   const app = createDashboardApp({
     debugEvents,
     debugReportRunReader: lifecycle,
@@ -528,7 +524,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const assistantSurface = assistantSurfaceCoverage(app.routes);
 
-  // Unfinished sends become delivery-unknown before any history route serves; expired chats are reclaimed now and hourly.
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
   composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());

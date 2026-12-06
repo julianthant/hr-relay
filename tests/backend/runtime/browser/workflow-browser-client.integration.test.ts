@@ -4,6 +4,7 @@ import type { ConnectOverCDPTransport } from "playwright";
 import { it } from "vitest";
 import { z } from "zod";
 import { createSharedCdpPipe } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
+import { createParentLoginMutex } from "../../../../src/backend/runtime/browser/parent-login-mutex.js";
 import { createWorkflowBrowserClient } from "../../../../src/backend/runtime/browser/workflow-browser-client.js";
 import { BrowserHostResponse, type BrowserHostOperation } from "../../../../src/backend/runtime/browser/workflow-browser-messages.js";
 import { closingSharedBrowser, connectWorkflowBrowserChild, serveWorkflowBrowser, type WorkflowBrowserChromium } from "../../../../src/backend/runtime/browser/workflow-browser-server.js";
@@ -66,7 +67,7 @@ function fakeHost(sessionAcquireMs?: number) {
     closeTab: tab => control.closeTab(tab),
   };
   const scheduler = { schedule(at: number, run: () => void) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } };
-  const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} },
+  const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} }, acquireLogin: createParentLoginMutex(),
     config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 } }, clock, scheduler,
     leases: { get: () => control.lease }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
     authorize(workerId, system) {
@@ -80,7 +81,6 @@ function fakeHost(sessionAcquireMs?: number) {
   return { server, control, launches, attachments, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
 }
 
-/** One worker's IPC pair: frames are serialized and delivered on a later turn, as child.send does. */
 function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
   const listeners = { parent: new Set<(message: unknown, handle: unknown) => void>(), child: new Set<(message: unknown, handle: unknown) => void>() };
   const endpoint = (side: keyof typeof listeners): IpcEndpoint => ({
@@ -117,10 +117,50 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
   };
 }
 
+it.each([
+  { holder: "crm", waiter: "onbase", outcome: "workflow-browser-done" },
+  { holder: "onbase", waiter: "crm", outcome: "workflow-browser-done" },
+  { holder: "crm", waiter: "onbase", outcome: "workflow-browser-refused" },
+] as const)("holds $holder sign-in in the parent while $waiter waits ($outcome)", async ({ holder, waiter, outcome }) => {
+  const { server, control } = fakeHost(), first = workerPipe(server), second = workerPipe(server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    const firstTab = await first.request(open(holder)), nextTab = await second.request(open(waiter));
+    assert.ok(firstTab.kind === "workflow-browser-response" && nextTab.kind === "workflow-browser-response");
+    const held = await first.request({ type: "acquire-login", attachment: firstTab.id });
+    assert.equal(held.kind, "workflow-browser-done");
+
+    let granted = false;
+    const waiting = second.request({ type: "acquire-login", attachment: nextTab.id }).then(receipt => { granted = true; return receipt; });
+    await settleAll();
+    assert.equal(granted, false);
+    if (outcome === "workflow-browser-refused") control.identity = "claim-two";
+    assert.equal((await first.request({ type: "release-login", login: held.id })).kind, "workflow-browser-done");
+    assert.equal((await waiting).kind, outcome);
+    if (outcome === "workflow-browser-refused") {
+      assert.equal((await second.request({ type: "release", attachment: nextTab.id, closeTab: true })).kind, "workflow-browser-done");
+      const currentTab = await second.request(open(waiter));
+      assert.ok(currentTab.kind === "workflow-browser-response");
+      assert.equal((await second.request({ type: "acquire-login", attachment: currentTab.id })).kind, "workflow-browser-done");
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 it("holds a killed OnBase worker's exit settlement until its tab detaches and closes", async () => {
   const host = fakeHost(), worker = workerPipe(host.server);
   worker.raw();
-  assert.equal((await worker.request(open("onbase"))).kind, "workflow-browser-response");
+  const opened = await worker.request(open("onbase"));
+  assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "acquire-login", attachment: opened.id })).kind, "workflow-browser-done");
+  const next = workerPipe(host.server, "worker-two");
+  next.raw();
+  const nextTab = await next.request(open("crm"));
+  assert.ok(nextTab.kind === "workflow-browser-response");
+  let granted = false;
+  const waiting = next.request({ type: "acquire-login", attachment: nextTab.id }).then(receipt => { granted = true; return receipt; });
   const detach = Promise.withResolvers<void>();
   host.control.closeTab = async tab => { await detach.promise; await tab.close(); };
   worker.kill();
@@ -128,10 +168,12 @@ it("holds a killed OnBase worker's exit settlement until its tab detaches and cl
   const released = worker.release().then(() => { settled = true; });
   await settleAll();
   assert.equal(settled, false, "exit settlement waits for the delayed detachment");
+  assert.equal(granted, false, "the next sign-in waits for native tab closure");
   detach.resolve();
   await released;
   assert.equal(host.attachments[0]?.closed, true, "the worker's CDP attachment is detached");
   assert.equal(host.attachments[0]?.tab.closed, true, "the exclusive OnBase tab is closed");
+  assert.equal((await waiting).kind, "workflow-browser-done");
   await host.server.close();
   assert.equal(host.launches[0]?.closed, true);
 });
@@ -292,6 +334,8 @@ it("signs nothing until the worker admits the Duo landing", async () => {
   const opened = await worker.request(open("crm"));
   assert.ok(opened.kind === "workflow-browser-response");
   assert.equal((await worker.request({ type: "admit-duo", attachment: opened.id })).kind, "workflow-browser-refused", "no ceremony is open yet");
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-refused");
+  assert.equal((await worker.request({ type: "acquire-login", attachment: opened.id })).kind, "workflow-browser-done");
   assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-done");
   const scope = host.duo[0]?.scope;
   assert.ok(scope?.admitted);
@@ -314,6 +358,7 @@ it("abandons a stalled Duo installation at its deadline and revokes one whose le
   host.control.lease = lease();
   const opened = await worker.request(open("crm"));
   assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "acquire-login", attachment: opened.id })).kind, "workflow-browser-done");
   host.control.install = () => new Promise(() => {});
   const stalled = worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION });
   while (host.duo.length === 0) await settle();
@@ -363,6 +408,7 @@ it("refuses a hung Duo broker stop as unproved at the close-proof deadline", asy
   host.control.lease = lease();
   const opened = await worker.request(open("crm"));
   assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "acquire-login", attachment: opened.id })).kind, "workflow-browser-done");
   assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-done");
   host.control.stopDuo = () => new Promise(() => {});
   const stopping = worker.request({ type: "stop-duo", attachment: opened.id });
@@ -377,7 +423,6 @@ it("keeps a second worker's UCPath open past a one-second acquisition deadline w
   first.raw();
   const held = await first.request(open("ucpath"));
   assert.ok(held.kind === "workflow-browser-response");
-  // The worker's own acquisition deadline, renewed by each heartbeat as the worker's session acquisition does.
   const acquisition = new AbortController();
   const arm = () => host.scheduler.schedule(host.clock.monotonicMs() + 1_000, () => { acquisition.abort(new Error("acquisition deadline")); });
   let deadline = arm();

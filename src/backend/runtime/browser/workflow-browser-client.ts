@@ -105,7 +105,6 @@ async function attachBrowser(input: Readonly<{
   timeoutMs: number;
   transport: ConnectOverCDPTransport;
   request: (operation: BrowserHostOperation, id?: ReturnType<typeof randomUUID>, signal?: AbortSignal, waiting?: () => void) => Promise<Receipt>;
-  /** Extends the worker's acquisition deadline while the tab waits behind another worker. */
   waiting?: () => void;
   data: Readonly<{ system: BrowserSystemId; fingerprint: Fingerprint; browserMode: BrowserPresentationMode; profileDirectory: string }>;
 }>) {
@@ -127,6 +126,11 @@ async function attachBrowser(input: Readonly<{
       async close(closeTab: boolean) {
         await request({ type: "release", attachment: id, closeTab });
         await browser.close();
+      },
+      async acquireLogin(signal: AbortSignal) {
+        const receipt = await request({ type: "acquire-login", attachment: id }, undefined, signal);
+        if (receipt.kind !== "workflow-browser-done") throw new Error("Shared browser missing login lock receipt");
+        return async () => { await request({ type: "release-login", login: receipt.id }); };
       },
       async withDuo<Result>(token: DuoCeremonyLeaseToken, run: () => Promise<Result>): Promise<Result> {
         await request({ type: "start-duo", attachment: id, generation: token.generation });
