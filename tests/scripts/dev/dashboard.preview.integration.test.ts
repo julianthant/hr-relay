@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
-import { previewViteCacheDirectory, reservePreviewFolders } from "../../../src/backend/app/config/launch-workspace.js";
+import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders } from "../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { DASHBOARD_FRONTEND_OWNER_PATH } from "../../../src/backend/transports/http/frontend-owner.js";
 
 const profileState = "/api/v1/profile/state";
 
@@ -111,6 +112,9 @@ it("names a stopped preview's cache while another preview is serving", async () 
   try {
     await live.ready();
     const dependency = await loadOptimizedModule(live.origin);
+    const owner = await fetch(live.origin + DASHBOARD_FRONTEND_OWNER_PATH);
+    assert.equal(owner.status, 200);
+    const liveCache = previewViteCacheDirectory(await owner.text());
     const [backendPort, lockPort, frontendPort] = ports.slice(3);
     assert.ok(backendPort && lockPort && frontendPort);
     // Simulate a killed launcher by leaving both owned folders behind.
@@ -121,6 +125,8 @@ it("names a stopped preview's cache while another preview is serving", async () 
       rmSync(reservation, { recursive: true });
       assert.throws(restart, error => error instanceof Error && error.message.includes(cache));
       assert.equal(existsSync(cache), true);
+      assert.equal(existsSync(reservation), false);
+      assert.equal(existsSync(join(liveCache, PREVIEW_FOLDER_MARKERS.cache)), true);
       const response = await fetch(live.origin + dependency);
       assert.equal(response.status, 200);
       await response.arrayBuffer();

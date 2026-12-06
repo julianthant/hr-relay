@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { readPreviewRuntime, windowsLocalApplicationData } from "../../../models/config/secrets.js";
@@ -102,39 +102,80 @@ export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
   return validatePreviewRuntime(definePreviewRuntime(input));
 }
 
-function launchOwner(launchNonce: string): string {
-  return createHash("sha256").update(launchNonce).digest("hex");
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 export function previewViteCacheDirectory(launchNonce: string): string {
-  return join(realpathSync(tmpdir()), `relay-preview-vite-${launchOwner(launchNonce)}`);
+  return join(realpathSync(tmpdir()), `relay-preview-vite-${digest(launchNonce)}`);
+}
+
+function readOwnedFolderMarker(path: string, kind: "cache" | "reservation"): string | undefined {
+  const folder = lstatSync(path, { throwIfNoEntry: false });
+  if (folder?.isDirectory() !== true || folder.uid !== (process.getuid?.() ?? folder.uid)) return undefined;
+  const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
+  if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+  try { return readFileSync(marker, "utf8"); }
+  catch (cause) {
+    // Another preview can release its cache between listing the directory and reading its marker.
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
+  }
+  return undefined;
+}
+
+function previewCachesForStore(store: string, reservedOwner?: string): string[] {
+  const temporary = realpathSync(tmpdir()), storeDigest = digest(store);
+  const caches: string[] = [];
+  for (const entry of readdirSync(temporary)) {
+    const owner = /^relay-preview-vite-([a-f0-9]{64})$/u.exec(entry)?.[1];
+    if (owner === undefined) continue;
+    const cache = join(temporary, entry);
+    if (owner === reservedOwner || readOwnedFolderMarker(cache, "cache") === `${owner}:${storeDigest}`) caches.push(cache);
+  }
+  return caches;
 }
 
 // Creates a folder marked with its kind and this launch. The release removes it only while that marker still names this launch.
 function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: string): () => void {
   const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
   mkdirSync(path, { mode: 0o700 });
-  writeFileSync(marker, owner, { mode: 0o600, flag: "wx" });
+  try { writeFileSync(marker, owner, { mode: 0o600, flag: "wx" }); }
+  catch (cause) { rmSync(path, { recursive: true }); throw cause; }
   return () => {
-    if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true && readFileSync(marker, "utf8") === owner) rmSync(path, { recursive: true });
+    if (readOwnedFolderMarker(path, kind) === owner) rmSync(path, { recursive: true });
   };
+}
+
+function markPreviewStore(store: string): void {
+  const marker = join(store, PREVIEW_FOLDER_MARKERS.store);
+  if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true) return;
+  const file = openSync(marker, "wx", 0o600);
+  try { closeSync(file); }
+  catch (cause) { unlinkSync(marker); throw cause; }
 }
 
 /** Reserves an admitted store for one launch and creates its Vite cache, both outside the store. Returns their release. */
 export function reservePreviewFolders(preview: PreviewRuntime, launchNonce: string): () => void {
-  const owner = launchOwner(launchNonce), reservation = `${preview.storeDirectory}.preview-running`;
+  const store = preview.storeDirectory, owner = digest(launchNonce), reservation = `${store}.preview-running`;
   let releaseReservation: () => void;
   try { releaseReservation = createOwnedFolder(reservation, "reservation", owner); }
   catch (cause) {
+    const caches = previewCachesForStore(store, readOwnedFolderMarker(reservation, "reservation"));
     throw new PreviewRuntimeRefusedError("storeDirectory",
-      `requires a store no other preview is serving; if none is running, remove the folder a stopped preview left at ${reservation}`, { cause });
+      `requires an unreserved store. Confirm the preview has stopped before removing these folders.\n${[reservation, ...caches].join("\n")}`, { cause });
   }
+  let releaseCache: (() => void) | undefined;
   try {
-    writeFileSync(join(preview.storeDirectory, PREVIEW_FOLDER_MARKERS.store), "", { mode: 0o600 });
-    const releaseCache = createOwnedFolder(previewViteCacheDirectory(launchNonce), "cache", owner);
-    return () => { try { releaseCache(); } finally { releaseReservation(); } };
+    const caches = previewCachesForStore(store);
+    if (caches.length > 0) throw new PreviewRuntimeRefusedError("storeDirectory",
+      `found Vite cache folders. Confirm the preview has stopped before removing them.\n${caches.join("\n")}`);
+    const release = createOwnedFolder(previewViteCacheDirectory(launchNonce), "cache", `${owner}:${digest(store)}`);
+    releaseCache = release;
+    markPreviewStore(store);
+    return () => { try { release(); } finally { releaseReservation(); } };
   } catch (cause) {
-    releaseReservation();
+    try { releaseCache?.(); } finally { releaseReservation(); }
+    if (cause instanceof PreviewRuntimeRefusedError) throw cause;
     throw new PreviewRuntimeRefusedError("launch", "could not mark the store or create a private Vite cache", { cause });
   }
 }
