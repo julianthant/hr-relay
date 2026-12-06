@@ -71,20 +71,24 @@ function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<stri
   }
 }
 
+type NodeTest = (node: ts.Node) => boolean;
+const NAME_HOLDERS: readonly NodeTest[] = [ts.isImportSpecifier, ts.isImportClause, ts.isNamespaceImport, ts.isExportSpecifier,
+  ts.isPropertyAccessExpression, ts.isQualifiedName, ts.isTypeReferenceNode, ts.isTypeQueryNode];
+const NAMED_DECLARATIONS: readonly NodeTest[] = [ts.isFunctionDeclaration, ts.isVariableDeclaration, ts.isParameter, ts.isBindingElement,
+  ts.isClassDeclaration, ts.isMethodDeclaration, ts.isPropertyDeclaration, ts.isPropertyAssignment, ts.isFunctionExpression];
+const VALUE_WRAPPERS: readonly NodeTest[] = [ts.isObjectLiteralExpression, ts.isArrayLiteralExpression, ts.isPropertyAssignment,
+  ts.isShorthandPropertyAssignment, ts.isSpreadElement, ts.isParenthesizedExpression];
+
 const DECLARATION_NAME = (node: ts.Identifier): boolean => {
   const parent = node.parent;
-  if (ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isExportSpecifier(parent)) return true;
-  if (ts.isPropertyAccessExpression(parent) || ts.isQualifiedName(parent) || ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent)) return true;
-  return (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)
-    || ts.isClassDeclaration(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertyAssignment(parent)
-    || ts.isFunctionExpression(parent)) && parent.name === node;
+  if (NAME_HOLDERS.some(test => test(parent))) return true;
+  return NAMED_DECLARATIONS.some(test => test(parent)) && "name" in parent && parent.name === node;
 };
 
 // A function value flows somewhere it can run: a call argument, a return, an arrow body or an assignment, possibly inside an object or array.
 function flowsToRun(node: ts.Node): boolean {
   let current = node;
-  while (ts.isObjectLiteralExpression(current.parent) || ts.isArrayLiteralExpression(current.parent) || ts.isPropertyAssignment(current.parent)
-    || ts.isShorthandPropertyAssignment(current.parent) || ts.isSpreadElement(current.parent) || ts.isParenthesizedExpression(current.parent)) current = current.parent;
+  while (VALUE_WRAPPERS.some(test => test(current.parent))) current = current.parent;
   const parent = current.parent;
   if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== current) return true;
   if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === current)) return true;
@@ -115,9 +119,14 @@ function collectImport(clause: ts.ImportClause, names: ModuleNames): void {
   }
 }
 
+// A member of another value (`const request = audit.request`) is a local, not a function alias.
+function namespaceMember(value: ts.Expression, names: ModuleNames): boolean {
+  return ts.isPropertyAccessExpression(value) && ts.isIdentifier(value.expression) && names.namespaces.has(value.expression.text);
+}
+
 function collectVariable(name: ts.Identifier, value: ts.Expression | undefined, names: ModuleNames): void {
   if (value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isClassExpression(value))) names.functions.add(name.text);
-  else if (value !== undefined && (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value))) names.aliases.set(name.text, value);
+  else if (value !== undefined && (ts.isIdentifier(value) || namespaceMember(value, names))) names.aliases.set(name.text, value);
   else names.locals.add(name.text);
 }
 
@@ -153,6 +162,22 @@ function moduleScope(source: ts.SourceFile) {
   return { resolve, declares: (name: string) => names.functions.has(name) || names.aliases.has(name) };
 }
 
+type Scope = ReturnType<typeof moduleScope>;
+
+function recordCall(path: string, node: ts.CallExpression | ts.NewExpression, scope: Scope, effects: Effects): void {
+  if (node.expression.kind === ts.SyntaxKind.ImportKeyword) effects.loads.push(...relativeModule(path, node.arguments?.[0]));
+  const bare = ts.isIdentifier(node.expression) ? node.expression : undefined;
+  const name = bare === undefined ? calledName(node.expression) : parameterShadows(bare) ? undefined : scope.resolve(bare.text);
+  if (name !== undefined) effects.calls.push(name);
+}
+
+// A function handed on as a value (a callback, an assignment, a return) is reached with its owner.
+function recordFlow(node: ts.Identifier, scope: Scope, effects: () => Effects): void {
+  if (DECLARATION_NAME(node) || !scope.declares(node.text) || !flowsToRun(node) || parameterShadows(node)) return;
+  const name = scope.resolve(node.text);
+  if (name !== undefined) effects().calls.push(name);
+}
+
 function startupEffects(path: string, text: string): Map<string, Effects> {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const blocks = new Map<string, Effects>();
@@ -163,18 +188,8 @@ function startupEffects(path: string, text: string): Map<string, Effects> {
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
       effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
     }
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      const effects = effectsFor(blocks, owner);
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) effects.loads.push(...relativeModule(path, node.arguments?.[0]));
-      const bare = ts.isIdentifier(node.expression) ? node.expression : undefined;
-      const name = bare === undefined ? calledName(node.expression) : parameterShadows(bare) ? undefined : scope.resolve(bare.text);
-      if (name !== undefined) effects.calls.push(name);
-    }
-    // A function handed on as a value (a callback, an assignment, a return) is reached with its owner.
-    if (ts.isIdentifier(node) && !DECLARATION_NAME(node) && scope.declares(node.text) && flowsToRun(node) && !parameterShadows(node)) {
-      const name = scope.resolve(node.text);
-      if (name !== undefined) effectsFor(blocks, owner).calls.push(name);
-    }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) recordCall(path, node, scope, effectsFor(blocks, owner));
+    if (ts.isIdentifier(node)) recordFlow(node, scope, () => effectsFor(blocks, owner));
     ts.forEachChild(node, child => { visit(child, owner); });
   };
   visit(source, AT_LOAD);

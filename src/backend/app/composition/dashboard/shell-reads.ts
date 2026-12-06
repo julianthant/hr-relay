@@ -14,13 +14,12 @@ export const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => modul
 
 export type ShellReadInput = Pick<BootstrapQueryDeps,
   "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility">
-  & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase };
+  & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase; sourceIdentity: string };
 
 /** Shell bootstrap, search and calendar reads; the lane serves calendar and search pages when the installed dashboard has one. */
 export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8Array = randomBytes(32),
   lane?: Pick<ShellRouteDeps, "searchPage"> & { calendar: NonNullable<ShellRouteDeps["calendar"]> }) {
-  const { database, clock } = input;
-  const sourceIdentity = database.getSourceDatabaseIdentity();
+  const { database, clock, sourceIdentity } = input;
   const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
   const bootstrap: BootstrapQueryDeps = { appVersion: input.appVersion, actorLabel: input.actorLabel, clock,

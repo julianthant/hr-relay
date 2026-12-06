@@ -95,7 +95,7 @@ export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKe
 }
 
 /** Shell bootstrap, search, export and subscription use the same production authority. */
-export function composeShell(input: ShellReadInput
+export function composeShell(input: Omit<ShellReadInput, "sourceIdentity">
   & Pick<OperatorXlsxExportServiceDependencies, "ids" | "artifacts">
   & DashboardStreamHubDeps
   & { activity: import("../../../runs/queries/activity-selection.js").ActivitySelectionService;
@@ -111,7 +111,7 @@ export function composeShell(input: ShellReadInput
   })));
   const cursorSigningKey = randomBytes(32);
   const lane = input.readLanes === undefined ? undefined : composeShellLaneReads(input.readLanes, cursorSigningKey);
-  const { routes, sourceIdentity } = composeShellReads({ ...input, database }, cursorSigningKey, lane);
+  const { routes, sourceIdentity } = composeShellReads({ ...input, database, sourceIdentity: database.getSourceDatabaseIdentity() }, cursorSigningKey, lane);
   const localSearch = { search: routes.search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
   return {
     ...routes,

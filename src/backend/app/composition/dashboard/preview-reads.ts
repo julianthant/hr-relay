@@ -5,6 +5,7 @@ import { BackfillGapObservationSchema } from "../../../runs/notifications/backfi
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { readRunPanel } from "../../../runs/queries/run-detail.js";
+import { authoritySourceDatabaseIdentity } from "../../../storage/sqlite/database-identity.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
@@ -57,7 +58,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
     notificationTarget: createHistoryNotificationTarget(database, reader, notificationDescriptors),
   });
   const preflight = composePreviewPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
-  const { routes } = composeShellReads({ database, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
+  const { routes } = composeShellReads({ database, sourceIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }), projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(authority.workbooks, workflows),
     preflightReport: preflight.dashboard,
   });
