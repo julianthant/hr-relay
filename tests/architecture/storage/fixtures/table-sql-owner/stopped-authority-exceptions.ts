@@ -13,6 +13,15 @@ export const STOPPED_AUTHORITY_SQL = {
     reason: "Compares the verified pre-layout settings with the admitted live settings.",
     tables: { settings_snapshots: 1 },
   },
+  [`${STOPPED}read-only-inspections.ts`]: {
+    reason: "Reads a diagnosed run's failure causes from the read-only timeline snapshot.",
+    tables: { run_failures: 1 },
+  },
+  [`${STOPPED}recovery-evidence-inspections.ts`]: {
+    reason: "Reads timeline, write-attempt, run and deleted-run evidence from read-only and preserved snapshots.",
+    tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 },
+    dynamic: "2d40bd047130893245b7feb672e2124abf5ffef3dd16fe6f204c2d2d9fc04909",
+  },
   [`${STOPPED}registered-person-startup.ts`]: {
     reason: "Invalidates the missing search projection before rebuilding it under stopped custody.",
     tables: { database_states: 1 },

@@ -10,7 +10,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/flat-archive-inventory.ts",
   "authority-database/flat-queued-run-cancellation.ts", "authority-database/flat-queued-run-settlement.ts",
   "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/registered-person-startup.ts",
-  "authority-database/stopped-upgrades.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-database/read-only-inspections.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/stopped-upgrades.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -88,11 +88,11 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 13, command_audits: 2, commands: 5, database_states: 5, database_upgrades: 1, deleted_runs: 5, diagnostic_files: 1,
-      diagnostic_snapshots: 3, exclusive_session_leases: 1, run_checkpoints: 3, run_evidence: 3, run_failures: 3, run_receipts: 2,
-      run_references: 2, run_results: 3, run_search: 1, run_state_facts: 1, runs: 17, settings_snapshots: 1, write_attempts: 2, write_intents: 2,
+      auth_leases: 5, authority_changes: 13, command_audits: 2, commands: 5, database_states: 5, database_upgrades: 1, deleted_runs: 4, diagnostic_files: 1,
+      diagnostic_snapshots: 3, exclusive_session_leases: 1, run_checkpoints: 3, run_failures: 2, run_receipts: 2,
+      run_references: 2, run_results: 3, run_search: 1, run_state_facts: 1, runs: 16, settings_snapshots: 1, write_intents: 2,
     },
-    dynamic: "4775391eb9e343cd2beb4fa472616e12b570b335da37f07e835761421b0d28b9",
+    dynamic: "0d0065e229e34c0c19e19e827c0b8ecea4b807e5eb082b3eb1fec7f23900133a",
   },
   ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-inspection.ts`]: {
