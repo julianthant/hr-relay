@@ -37,16 +37,16 @@ const inspectSeed = vi.hoisted(() => ({ enabled: false }));
 
 vi.mock("node:child_process", async importOriginal => {
   const child = await importOriginal<typeof import("node:child_process")>();
-  const probe = `
+  const sqliteProbe = `
     import assert from "node:assert/strict";
-    import { syncBuiltinESMExports } from "node:module";
     import { basename } from "node:path";
-    import sqlite from "node:sqlite";
+    import sqlite, { DatabaseSync as NativeDatabaseSync, StatementSync } from "node:sqlite";
     import { fileURLToPath } from "node:url";
+    export * from "node:sqlite";
     const tracked = new Set(["state.db", "timeline.db", "imported-history.sqlite"]);
     const opened = new Set();
     let attached = false;
-    sqlite.DatabaseSync = new Proxy(sqlite.DatabaseSync, { construct(database, args) {
+    export const DatabaseSync = new Proxy(NativeDatabaseSync, { construct(database, args) {
       const [source, options] = args;
       const name = basename(source instanceof URL ? fileURLToPath(source) : source);
       if (tracked.has(name)) {
@@ -55,26 +55,39 @@ vi.mock("node:child_process", async importOriginal => {
       }
       return Reflect.construct(database, args);
     } });
-    const run = sqlite.StatementSync.prototype.run;
-    sqlite.StatementSync.prototype.run = function (...args) {
+    export default { ...sqlite, DatabaseSync };
+    const run = StatementSync.prototype.run;
+    StatementSync.prototype.run = function (...args) {
       if (/^ATTACH DATABASE/iu.test(this.sourceSQL) && String(args[0]).includes("imported-history.sqlite")) {
         assert.equal(new URL(args[0]).searchParams.get("mode"), "ro");
         attached = true;
       }
       return run.apply(this, args);
     };
-    syncBuiltinESMExports();
+    export function assertSeedReads() {
+      assert.deepEqual(opened, tracked);
+      assert.equal(attached, true);
+    }`;
+  const sqliteUrl = `data:text/javascript,${encodeURIComponent(sqliteProbe)}`;
+  const probe = `
+    import { registerHooks } from "node:module";
+    const sqliteUrl = ${JSON.stringify(sqliteUrl)};
+    const { assertSeedReads } = await import(sqliteUrl);
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      return specifier === "node:sqlite" && context.parentURL !== sqliteUrl
+        ? { url: sqliteUrl, shortCircuit: true }
+        : nextResolve(specifier, context);
+    } });
     const send = process.send;
     process.send = (...args) => {
-      if (args[0]?.type === "hrauto-dashboard-ready") {
-        assert.deepEqual(opened, tracked);
-        assert.equal(attached, true);
-      }
+      if (args[0]?.type === "hrauto-dashboard-ready") assertSeedReads();
       return Reflect.apply(send, process, args);
     };`;
   const url = `data:text/javascript,${encodeURIComponent(probe)}`;
   return { ...child, spawn(command: string, args: readonly string[], options?: SpawnOptions) {
-    const launch = inspectSeed.enabled && args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args;
+    const entry = args.at(-1);
+    const launch = inspectSeed.enabled && entry?.endsWith("preview-dashboard.ts") === true
+      ? [...args.slice(0, -1), "--import", url, entry] : args;
     return options === undefined ? child.spawn(command, launch) : child.spawn(command, launch, options);
   } };
 });
