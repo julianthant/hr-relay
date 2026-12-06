@@ -98,36 +98,46 @@ export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKe
   };
 }
 
-/** Shell bootstrap, search, export and subscription use the same production authority. */
-export function composeShell(input: Pick<BootstrapQueryDeps,
+type ShellReadInput = Pick<BootstrapQueryDeps,
   "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility">
-  & Pick<OperatorXlsxExportServiceDependencies, "ids" | "artifacts">
-  & DashboardStreamHubDeps
-  & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold">; activity: import("../../../runs/queries/activity-selection.js").ActivitySelectionService;
-    /** The Activity lane's whole XLSX document; without it the selected report is read and collected here. */
-    readActivityDocument?: Extract<OperatorXlsxExportServiceDependencies, { readActivityDocument: unknown }>["readActivityDocument"]; database: AuthorityDatabase; descriptors: Parameters<typeof createAuthorityCrossDateSearchService>[0]["descriptors"] }
-): ShellRouteDeps {
-  const { projection, clock, ids, artifacts } = input;
-  const database = input.database.dashboardHistory();
-  input.database.registerRunSearchDeclarations(WORKFLOW_MODULES.map(({ descriptor }) => ({
-    workflow: descriptor.id, version: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
-    subjectProjection: descriptor.subjectProjection ?? null,
-  })));
+  & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase };
+
+export function composeShellReads(input: ShellReadInput) {
+  const { database, clock } = input;
   const sourceIdentity = database.getSourceDatabaseIdentity();
   const cursorSigningKey = randomBytes(32);
   const lane = input.readLanes === undefined ? undefined : composeShellLaneReads(input.readLanes, cursorSigningKey);
   const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
-  const localSearch = { search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
+  const bootstrap: BootstrapQueryDeps = { appVersion: input.appVersion, actorLabel: input.actorLabel, clock,
+    modules: DASHBOARD_CATALOG_MODULES, descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
+    preflightReport: input.preflightReport, projection: input.projection,
+    authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
+    workbookCompatibility: input.workbookCompatibility };
+  return { routes: { bootstrap, search, calendar: lane?.calendar ?? createCalendarQuery(database, clock),
+    ...(lane === undefined ? {} : { searchPage: lane.searchPage }) }, lane, sourceIdentity };
+}
+
+/** Shell bootstrap, search, export and subscription use the same production authority. */
+export function composeShell(input: ShellReadInput
+  & Pick<OperatorXlsxExportServiceDependencies, "ids" | "artifacts">
+  & DashboardStreamHubDeps
+  & { activity: import("../../../runs/queries/activity-selection.js").ActivitySelectionService;
+    /** The Activity lane's whole XLSX document; without it the selected report is read and collected here. */
+    readActivityDocument?: Extract<OperatorXlsxExportServiceDependencies, { readActivityDocument: unknown }>["readActivityDocument"];
+    descriptors: Parameters<typeof createAuthorityCrossDateSearchService>[0]["descriptors"] }
+): ShellRouteDeps {
+  const { clock, ids, artifacts } = input;
+  const database = input.database.dashboardHistory();
+  input.database.registerRunSearchDeclarations(WORKFLOW_MODULES.map(({ descriptor }) => ({
+    workflow: descriptor.id, version: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+    subjectProjection: descriptor.subjectProjection ?? null,
+  })));
+  const { routes, lane, sourceIdentity } = composeShellReads({ ...input, database });
+  const localSearch = { search: routes.search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
   return {
-    bootstrap: { appVersion: input.appVersion, actorLabel: input.actorLabel, clock, modules: DASHBOARD_CATALOG_MODULES,
-      descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
-      preflightReport: input.preflightReport, projection, authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
-      workbookCompatibility: input.workbookCompatibility },
-    search,
-    ...(lane === undefined ? {} : { searchPage: lane.searchPage }),
+    ...routes,
     searchMetadataExports: lane?.searchMetadataExports ?? { export: request => exportSearchMetadata(localSearch, request) },
-    calendar: lane?.calendar ?? createCalendarQuery(database, clock),
     xlsxExports: composeGeneratedExports({ clock, ids, sourceIdentity, artifacts, authority: input.database.authority.operatorXlsxExports,
       ...(lane === undefined ? localSearch : { readSearchDocument: lane.readSearchDocument }),
       ...(input.readActivityDocument === undefined ? { activityReport: (from: string, to: string, token: string) => input.activity.readSelected(from, to, token) }

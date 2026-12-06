@@ -47,21 +47,7 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
     if (deps.applicationLifecycle === undefined) throw new SectionUnavailableError("Application lifecycle is unavailable");
     return c.json(deps.applicationLifecycle.snapshot());
   });
-  app.get("/api/v1/bootstrap", async (c) => c.json(await buildBootstrap(deps.bootstrap)));
-
-  app.get("/api/v1/calendar", async (c) => {
-    const entries = [...new URL(c.req.url).searchParams];
-    if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error("calendar-duplicate-query");
-    const query = CalendarQuerySchema.parse(Object.fromEntries(entries));
-    if (deps.calendar === undefined) throw new SectionUnavailableError("calendar authority is unavailable");
-    const result = await deps.calendar.read(query, c.req.raw.signal);
-    return typeof result === "string" ? laneJson(result) : c.json(result);
-  });
-
-  app.get("/api/v1/search", async (c) => {
-    const query = parseCrossDateSearchRouteQuery(c.req.url);
-    return deps.searchPage === undefined ? c.json(deps.search.search(query)) : laneJson(await deps.searchPage(query, c.req.raw.signal));
-  });
+  registerShellReadRoutes(app, deps);
 
   app.post("/api/v1/exports/search", async c=>{
     if(deps.searchMetadataExports===undefined)throw new SectionUnavailableError("search metadata export is unavailable");
@@ -88,6 +74,28 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
     });
   });
 
+  registerShellEventRoute(app, deps);
+}
+
+export function registerShellReadRoutes(app: DashboardApp, deps: Pick<ShellRouteDeps, "bootstrap" | "calendar" | "search" | "searchPage">): void {
+  app.get("/api/v1/bootstrap", async (c) => c.json(await buildBootstrap(deps.bootstrap)));
+
+  app.get("/api/v1/calendar", async (c) => {
+    const entries = [...new URL(c.req.url).searchParams];
+    if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error("calendar-duplicate-query");
+    const query = CalendarQuerySchema.parse(Object.fromEntries(entries));
+    if (deps.calendar === undefined) throw new SectionUnavailableError("calendar authority is unavailable");
+    const result = await deps.calendar.read(query, c.req.raw.signal);
+    return typeof result === "string" ? laneJson(result) : c.json(result);
+  });
+
+  app.get("/api/v1/search", async (c) => {
+    const query = parseCrossDateSearchRouteQuery(c.req.url);
+    return deps.searchPage === undefined ? c.json(deps.search.search(query)) : laneJson(await deps.searchPage(query, c.req.raw.signal));
+  });
+}
+
+export function registerShellEventRoute(app: DashboardApp, deps: Pick<ShellRouteDeps, "hub" | "debugEvents">): void {
   app.get("/events/v1", async (c) => {
     const query = StreamQuerySchema.parse(rawRouteQuery(c.req.url));
     const connectionId = randomUUID();
@@ -110,5 +118,4 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
       },
     });
   });
-
 }

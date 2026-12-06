@@ -69,11 +69,7 @@ async function readPreflightBody(request: Request): Promise<PreflightBodyRead> {
 }
 
 export function registerSettingsPreflightRoutes(app: DashboardApp, deps: SettingsPreflightRouteDeps): void {
-  app.get("/api/v1/preflight", c => {
-    const raw = c.req.query("selection");
-    const selection = raw === undefined ? undefined : PreflightSelectionSchema.parse(JSON.parse(raw) as unknown);
-    return c.json(deps.preflight.read?.(selection) ?? { state: "unavailable", code: "PREFLIGHT_READ_FAILED", reason: "Preflight report reader is unavailable." });
-  });
+  registerPreflightReadRoutes(app, deps);
   app.use("/api/v1/preflight/rerun", preflightRerunIngressGuard);
   app.post("/api/v1/preflight/rerun", async (c) => {
     const body = await readPreflightBody(c.req.raw);
@@ -109,5 +105,13 @@ export function registerSettingsPreflightRoutes(app: DashboardApp, deps: Setting
       const code = error.reason === "active" ? "PREFLIGHT_RERUN_ACTIVE" : "PREFLIGHT_RATE_LIMITED";
       return c.json(wireError(code, error.message, true), 429);
     }
+  });
+}
+
+export function registerPreflightReadRoutes(app: DashboardApp, deps: { preflight: Pick<SettingsPreflightRouteDeps["preflight"], "read"> }): void {
+  app.get("/api/v1/preflight", c => {
+    const raw = c.req.query("selection");
+    const selection = raw === undefined ? undefined : PreflightSelectionSchema.parse(JSON.parse(raw) as unknown);
+    return c.json(deps.preflight.read?.(selection) ?? { state: "unavailable", code: "PREFLIGHT_READ_FAILED", reason: "Preflight report reader is unavailable." });
   });
 }
