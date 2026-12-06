@@ -316,12 +316,12 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       });
       nominatim.attach(child, router);
       if (services?.readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, services.readOcrMode);
-      if (services?.browser !== undefined) connectWorkflowBrowserChild(services.browser, child,
+      const releaseBrowser = services?.browser === undefined ? undefined : connectWorkflowBrowserChild(services.browser, child,
         request.args[request.args.indexOf("--worker-id") + 1], { router, fail: failLog });
-      if (logWriter !== undefined) reconcileExit = async ({ code, signal }) => {
-        if (logReceiver?.drained && code === 0 && signal === null) return;
-        try { await logWriter.reconcile(); }
-        catch (error) { logWriter.reportFault(error); throw error; }
+      if (logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async ({ code, signal }) => {
+        const logged = logWriter === undefined || (logReceiver?.drained === true && code === 0 && signal === null) ? undefined
+          : logWriter.reconcile().catch((error: unknown) => { logWriter.reportFault(error); throw error; });
+        await Promise.all([releaseBrowser?.(), logged]); // Tabs close before the exit settles and the worker's leases release.
       };
       child.once("close", () => router.close());
       let transfer: Promise<void>;
