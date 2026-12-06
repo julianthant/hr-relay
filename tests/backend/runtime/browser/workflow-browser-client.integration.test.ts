@@ -103,7 +103,7 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
       client.bind(workerRouter, request => { deliver("parent", request); }, { browserLost: lost, fault: error => { failures.push(error); } });
       return client;
     },
-    async request(operation: BrowserHostOperation) {
+    async request(operation: unknown) {
       const id = randomUUID();
       deliver("parent", { kind: "workflow-browser-request", id, operation });
       for (let turn = 0; turn < 50; turn++) {
@@ -116,6 +116,27 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
     kill() { child.connected = false; for (const listener of closeListeners) listener(); },
   };
 }
+
+it.each([["crm", "onbase"], ["onbase", "crm"]] as const)("holds %s sign-in in the parent while %s waits", async (holder, waiter) => {
+  const { server } = fakeHost(), first = workerPipe(server), second = workerPipe(server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    const firstTab = await first.request(open(holder)), nextTab = await second.request(open(waiter));
+    assert.ok(firstTab.kind === "workflow-browser-response" && nextTab.kind === "workflow-browser-response");
+    const held = await first.request({ type: "acquire-login", attachment: firstTab.id });
+    assert.equal(held.kind, "workflow-browser-done");
+
+    let granted = false;
+    const waiting = second.request({ type: "acquire-login", attachment: nextTab.id }).then(receipt => { granted = true; return receipt; });
+    await settleAll();
+    assert.equal(granted, false);
+    assert.equal((await first.request({ type: "release-login", login: held.id })).kind, "workflow-browser-done");
+    assert.equal((await waiting).kind, "workflow-browser-done");
+  } finally {
+    await server.close();
+  }
+});
 
 it("holds a killed OnBase worker's exit settlement until its tab detaches and closes", async () => {
   const host = fakeHost(), worker = workerPipe(host.server);
