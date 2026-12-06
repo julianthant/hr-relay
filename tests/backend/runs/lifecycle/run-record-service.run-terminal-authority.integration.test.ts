@@ -116,8 +116,6 @@ describe("atomic success terminal authority", () => {
     const database = await openDatabase();
     const running = startRunning(database);
     const { result, authorization, factoryAuthorization } = resultRequest(database, running);
-    // A second connection corrupts the exact checkpoint while this authority
-    // remains open: terminal settlement must independently reject the absence.
     const path = syntheticDatabasePath(database);
     assert.equal(path, join(roots.at(-1) ?? "", "state.db"));
     const raw = new DatabaseSync(path);
@@ -133,7 +131,6 @@ describe("atomic success terminal authority", () => {
       () => database.terminalizeSuccess({ result, authorization }, factoryAuthorization),
       /has no exact stored checkpoint|timeline-checkpoint-reference-mismatch/,
     );
-    // Reopening also refuses the now-dangling durable checkpoint event.
     assert.throws(() => AuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
     ), /timeline-checkpoint-reference-mismatch/);
@@ -199,7 +196,6 @@ describe("public settlement write boundaries", () => {
           raw.exec("DROP TRIGGER injected_completion");
           assert.equal(service.terminalize(request, personLookupDescriptor, built?.factoryAuthorization).state, "applied");
           const settled = database.authority.runs.get(RUN_ID); assert.ok(settled?.completion);
-          // Discard the acknowledgement and replay through an independently opened connection.
           const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "c-replay" }, CLOCK);
           try {
             const replay = new RunRecordService({ database: reopened, clock: CLOCK, publishQueued: () => { throw new Error("unexpected queue publication"); }, ids: { uuid: () => UUID_7 } });

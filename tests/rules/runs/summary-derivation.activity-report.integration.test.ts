@@ -36,7 +36,6 @@ type DashboardWorld,
 import { personLookupDescriptor,separationsKualiFinalizationDescriptor } from "../../support/helpers/registered-workflows.js";
 import { atomicWriteCheckpoint,seedAtomicWriteOwner } from "../../support/helpers/timeline-write-fixture.js";
 
-/** C completion contract: projection fixtures still carry a valid terminal settlement. */
 function runRecordOf(input: Parameters<typeof runRecordBase>[0]) {
   const lifecycle = RunLifecycleSchema.parse(input.lifecycle ?? {state:"queued"});
   if (lifecycle.state !== "terminal" || !["done","failed"].includes(lifecycle.outcome)) return runRecordBase(input);
@@ -142,7 +141,6 @@ function personResult(w: DashboardWorld, seed: number, identity: string) {
   canonicalResults.get(w)?.set(run.envelope.runId,result);
 }
 
-// The seeded days intentionally cross lifecycle and workflow categories.
 function deleteFixtureRun(w: DashboardWorld, seed: number): void {
   const run = w.authority.getRun(uuidOf(seed));
   assert.ok(run);
@@ -212,7 +210,6 @@ function seedActivityWorld(w: DashboardWorld): void {
   deleteFixtureRun(w, 6);
 
   atDayOffset(w, 2);
-  // An unregistered workflow still counts; its label and category remain unavailable.
   queuedEventOf(w, { seed: 7, workflow: "unknown-flow" });
   w.authority.put(runRecordOf({
     seed: 7,
@@ -392,7 +389,6 @@ describe("the Activity report", () => {
         },
         runs: 1,
         completion: clean,
-        // Interrupted is terminal lifecycle but still requeueable, so status and open-work columns differ.
         needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 0, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } },
         failed: 0, cancelled: 0, partial: 0, open: 1,
       },
@@ -413,8 +409,6 @@ describe("the Activity report", () => {
       },
     ]);
 
-    // The Who sample rides the OPEN buckets only — a terminal bucket carries
-    // none, and the schema refuses either mistake.
     assert.deepEqual(report.statuses, [
       { status: "blocked", runs: 1, sample: [uuidOf(7)] },
       { status: "done", runs: 1, sample: [] },
@@ -422,8 +416,6 @@ describe("the Activity report", () => {
       { status: "queued", runs: 2, sample: [uuidOf(3), uuidOf(9)] },
       { status: "running", runs: 1, sample: [uuidOf(8)] },
     ]);
-    // Outcomes are AUTHORITY's settled verdicts, so only the five terminal
-    // rows appear — the running and queued rows have reached none.
     assert.deepEqual(report.outcomes, [
       { outcome: "done", runs: 1 },
       { outcome: "failed", runs: 3 },
@@ -440,7 +432,6 @@ describe("the Activity report", () => {
     seedActivityWorld(w);
     const report = w.projection.buildActivityReportWire(D0, D2);
 
-    // "3 failures" reads very differently once two of them are known retryable.
     assert.deepEqual(report.failures, [
       { workflowId: "person-lookup", registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" },
         code: "STALE_SESSION", sentence: operatorFailureSentence("STALE_SESSION"), runs: 1, transient: 1, sample: [uuidOf(2)] },
@@ -476,7 +467,6 @@ describe("the Activity report", () => {
     assert.equal(report.durations.unmeasuredRuns, 1);
     assert.equal(report.durations.measuredRuns + report.durations.unmeasuredRuns, report.terminalRuns);
 
-    // 5s, 10s, 20s, 60s.
     assert.deepEqual(report.durations.medianMs, { state: "present", value: 10_000 });
     assert.deepEqual(report.durations.longestMs, { state: "present", value: 60_000, runId: uuidOf(4) });
     assert.equal(report.durations.totalMs, 95_000);
@@ -656,8 +646,6 @@ describe("the Activity report inherits the day's exclusions rather than re-decid
     const report = w.projection.buildActivityReportWire(D2, D2);
     const dayWire = w.projection.buildDashboardDayWire(D2);
 
-    // The members ride the day payload flat for layout — the report counts the
-    // operation once and the members not at all.
     assert.equal(dayWire.queueSurfaces.length, 5);
     assert.equal(dayWire.queueSurfaces.filter(isQueueMember).length, 2);
     assert.equal(report.totalRuns, 3);
@@ -684,7 +672,6 @@ describe("the Activity report refuses rather than inventing a window", () => {
   it("refuses to serve aggregates while the projection is degraded", async () => {
     const w = await world({ descriptors: REGISTRY, collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
-    // Counts come from authority, so an unreadable authority source is what degrades them.
     const workerMembers = w.authority.workerMembers.bind(w.authority);
     w.authority.workerMembers = () => {
       throw new Error("pool unreadable");
@@ -697,8 +684,6 @@ describe("the Activity report refuses rather than inventing a window", () => {
       /degraded and refuses to serve activity aggregates/,
     );
 
-    // A half-folded range is never served as healthy; the guarded rebuild is
-    // what makes it answerable again.
     w.authority.workerMembers = workerMembers;
     w.scheduledRebuilds[0]();
     assert.equal(w.projection.health().state, "live");
@@ -715,7 +700,6 @@ describe("the Activity report refuses rather than inventing a window", () => {
   });
 });
 
-// Write history outlives run history; an empty run range may still contain filed transactions.
 describe("the Activity report's write-ledger block", () => {
   function fileLedgerEntry(
     w: DashboardWorld,
@@ -738,8 +722,6 @@ describe("the Activity report's write-ledger block", () => {
     assert.deepEqual(report.ledger, {
       systems: [{ system: "ucpath", entries: 2, prod: 1, test: 1 }],
     });
-    // The seam, stated as an assertion: the block is NOT a partition of the
-    // range's runs, and nothing on the wire pretends it is.
     assert.notEqual(report.ledger.systems[0]?.entries, report.totalRuns);
   });
 

@@ -18,7 +18,6 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { PersonLookupCanonicalInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 
-/** Tables populated by the closure fixture, independent of the runtime registry. */
 export const CHECK_CLOSURE_TABLES = [
   "artifacts",
   "assistant_attachments",
@@ -78,16 +77,10 @@ type RunningRun = ReturnType<World["prepareRunning"]>;
 export type CheckClosureStore = Readonly<{
   databasePath: string;
   database: AuthorityDatabase;
-  /** Closes the authority database but keeps the files on disk. */
   closeDatabase(): void;
-  /** Closes the database if still open and removes the temporary workspace. */
   cleanup(): Promise<void>;
 }>;
 
-/**
- * Opens one authority store and fills as many registry tables as the repository and service
- * APIs allow, with interlinked rows, so whole-store checks run against a realistic closure.
- */
 export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boolean }> = {}): Promise<CheckClosureStore> {
   const world = createAuthorityAccountingTestWorld();
   const { CLOCK } = world;
@@ -109,7 +102,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
 
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
 
-  // Run A (RUN_ID): failed, with diagnostics, receipt, command, gate result and OCR review chain.
   world.terminalizeForTrust(database);
   await mutate("diagnostic_snapshots");
   await mutate("run_receipts");
@@ -119,7 +111,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
   await mutate("ocr_approved_snapshots");
   await mutate("command_audits");
 
-  // Further person-lookup runs share the slot RUN_ID's claim has released.
   const runOwnedBy = (tag: string, held: (run: RunningRun) => void) => {
     const runId = fixtureUuid(`closure-run-${tag}`);
     const itemId = fixtureUuid(`closure-item-${tag}`);
@@ -145,7 +136,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     held(current);
   };
 
-  // Run B: done with a result and a success receipt.
   runOwnedBy("0101", run => {
     const terminal = world.terminalSuccessRequest(database, run);
     database.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
@@ -156,7 +146,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
       run: settled, result, failure: undefined, checkpoints: [], writes: [], gateResults: [] }).receipt);
   });
 
-  // Run C: cancelled, then deleted (leaves a deleted_runs tombstone).
   runOwnedBy("0102", run => {
     const service = testRunService(database, CLOCK);
     const requested = service.transition({ commandId: fixtureUuid("closure-cancel-request"), runId: run.envelope.runId,
@@ -171,7 +160,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     assert.equal(service.delete({ commandId: fixtureUuid("closure-delete"), runId: run.envelope.runId, expectedVersion: cancelled.version }).state, "deleted");
   });
 
-  // Run D: cancelled and kept; exclusive and Duo ceremony leases are taken and released by the slot.
   runOwnedBy("0103", run => {
     const workerId = world.claimedWorkerId(run);
     const exclusive = database.authority.exclusiveSessionLeases.acquire({ identityKey: HASH_A, workerId, sessionId: fixtureUuid("closure-session"), now: NOW });
@@ -190,11 +178,9 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
       expectedVersion: requested.run.version, claim: { workerId, claimGeneration: run.claimGeneration }, endedAt: NOW }, personLookupDescriptor).state, "applied");
   });
 
-  // Committed writes on a second workflow, claimed through their own slot.
   commitWrite(database, databasePath, CLOCK, 1);
   commitWrite(database, databasePath, CLOCK, 2);
 
-  // Queued runs and their satellites last, so no claim above picks them up.
   for (const table of ["gate_results", "run_requests", "run_batches", "worker_pools"] as const) await mutate(table);
   const checkpointRunId = fixtureUuid("closure-checkpoint-run"), checkpointItemId = fixtureUuid("closure-checkpoint-item");
   database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId: checkpointRunId, itemId: checkpointItemId,
@@ -229,7 +215,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     cleanup: async () => { closed = true; world.cleanup(); } };
 }
 
-/** Leaves two interactive person-lookup runs running, each held by its own worker slot; interactive priority claims them ahead of the queued bulk runs. */
 function holdTwoRuns(database: AuthorityDatabase): void {
   for (const poolIndex of [1, 2]) {
     const slot = database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, WORKFLOW_ID, poolIndex, NOW));

@@ -339,7 +339,6 @@ function backupDirectory(root: string): string {
   return join(root, "backups", "authority");
 }
 
-/** Offline native evidence corruption; never bypass a production repository owner. */
 function createImportedTimelineFixtureWriter(input: { stateRoot: string; clock: typeof CLOCK; pid: number }) {
   return { emit(value: unknown): void {
     const event = SpanEventWireSchema.parse({ ...(value as Record<string, unknown>), pid: input.pid });

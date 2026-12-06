@@ -11,14 +11,12 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { UUID_6 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
-// Reads fall through to the frozen base; only the named members are replaced.
 const overlay = <T extends object>(base: T, members: Readonly<Record<string, unknown>>): T =>
   Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
 
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
 
-/** Runs each matching native statement, then fails it, as a rollback or release that did its work but reported a fault. */
 function faultNative(matches: (sql: string) => boolean, fault: Error, during?: () => void): void {
   const exec: unknown = Reflect.get(DatabaseSync.prototype, "exec");
   assert.ok(typeof exec === "function");
@@ -30,7 +28,6 @@ function faultNative(matches: (sql: string) => boolean, fault: Error, during?: (
   });
 }
 
-/** Reads the closure the profile admission holds, checks it, then proves it so the fixture's lifetime can close. */
 async function proveHeldClosure(path: string, check: (closure: AuthoritySourceClosureUnprovedError) => void): Promise<void> {
   let held: unknown;
   try { boundProfileAdmission(path).browserRegistry.assertBrowserRegistryCustody(); } catch (error) { held = error; }
@@ -124,7 +121,6 @@ describe("write fence claim admission", () => {
       let result: unknown;
       const unwind = new Error("the caller unwinds on the returned refusal");
       try {
-        // The sequencer fences inside its own transaction, so the fence runs on a savepoint; it then unwinds on the refusal.
         assert.throws(() => h.database.withAuthorityTransaction(({ writeIntents }) => {
           result = operation === "fenceAttempt"
             ? writeIntents.fenceAttempt({ ...fence, claim })
@@ -147,7 +143,6 @@ describe("write fence claim admission", () => {
     const slowOperations: string[] = [];
     const h = await harness({ slowOperation: operation => { slowOperations.push(operation.name); } });
     const { run, claim } = claimRunning(h.database, h.clock);
-    // The storage owner check's own refusal; the service and its transaction are the production code.
     const ownerCheck = new WorkerControlRefusal("worker-execution-lost");
     const database = new Proxy(h.database, { get: (target, key) => {
       if (key === "assertCurrentExecution") return () => { throw ownerCheck; };
@@ -258,7 +253,6 @@ describe("write fence claim admission", () => {
         expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
       if (faultRollback) faultNative(sql => sql === "ROLLBACK", rollbackFault);
     };
-    // Over the slow-operation threshold, so a transaction that committed past the denial would report itself.
     slowFence = () => { h.clock.advanceMonotonic(51); };
 
     let caught: unknown;
@@ -370,7 +364,6 @@ describe("write fence claim admission", () => {
         return typeof value === "function" ? value.bind(target) as unknown : value;
       } });
     } });
-    // Past the probe-to-fence budget, so a budget check after the fence would replace the refusal.
     expireProbeBudget = () => { h.clock.advanceMonotonic(60_000); };
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
@@ -402,7 +395,6 @@ describe("write fence claim admission", () => {
         expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
     };
 
-    // The probe wraps its step failure; the sequencer must hand that failure over as-is.
     await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof Error
       && !(error instanceof RunLifecycleRefusedError) && error.cause === unrelated);
     assert.equal(release, undefined);

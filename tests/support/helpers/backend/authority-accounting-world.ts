@@ -453,7 +453,6 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       prepareAssistantModelPreference: async () => () => true });
     return { profileId, kernel };
   }
-  /** One phase-one chat: an accepted turn, its settled reply and the proposal that reply rendered. */
   function phaseOne(db: AuthorityDatabase) {
     db.bindAssistantEpoch(() => 1);
     const history = db.authority.assistantHistory, proposals = db.authority.assistantProposals, conversationId = randomUUID();

@@ -16,7 +16,6 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     const { repeatEvidenceDigest } = await import("../../../../src/models/run/rerun.js");
     const { admissions, retirements } = collectEvidenceSchemaAdmissions({ descriptors: [descriptor], runs: [f.run], writes: f.writes,
       checkpoints: f.checkpoints, results: [f.result], gates: [] });
-    // The pre-initials Separations input is retired history, so its sealed retirement answers with the stored hash, as production does.
     assert.ok(retirements.some(entry => entry.owner.id === f.run.envelope.runId));
     const schemaReader: import("../../../../src/models/storage/evidence-schema-admission.js").EvidenceSchemaReader = (owner, source, oldHash, currentHash) => {
       if (oldHash === currentHash) return oldHash;

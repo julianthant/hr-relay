@@ -270,7 +270,6 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
         const systems = workflowProjections(target).systems;
         const inherited = Object.fromEntries(Object.entries(parent.envelope.requestedInstance ?? {}).filter(([system]) => systems.includes(system)));
         const resolvedInstance = resolveInstances(target, inherited);
-        // Person Lookup returns identity to its caller. Batch members own each individual comparison.
         const checkReferences = target.workbookCheck === undefined || target.id === "person-lookup" ? []
           : (parent.input.workbookReferences ?? []).filter(bound => parseRunWorkbookReference(bound).request.typeId === target.workbookCheck?.id);
         const children = plan.children.map((planned, index) => {

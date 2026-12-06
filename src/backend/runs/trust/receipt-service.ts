@@ -24,7 +24,6 @@ import { assertTrustEvidenceIdentity,requireTrustRun } from "./run-reader.js";
 export interface ReceiptServiceDeps {
   readonly runReader?: Pick<RunRecordService, "read">;
   readonly database: AuthorityDatabase;
-  /** The composition root's registered descriptors, by workflow id. */
   readonly descriptors: readonly AnyWorkflowDescriptor[];
 }
 
@@ -74,7 +73,6 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         intent,
         attempts: authority.writeAttempts.listByIntent(intent.writeIntentId),
       })),
-    // Gate decisions come from durable gate rows, not task checkpoints.
     listGateResultsByRun: (runId: string) => authority.gateResults.listByRun(runId),
     listDelegationsByRun: (runId: string, retained?: RunResultRecord) => {
       const run = requireTrustRun(deps.runReader, runId);

@@ -30,7 +30,6 @@ function repositoryMutator(declaration: ts.Declaration | undefined): boolean {
 }
 
 function audit(extraSource?: string): readonly string[] {
-  // Scan every core helper: moving a forbidden call into another core module cannot hide it.
   const roots = gitVisibleFiles(["src/backend/runtime", "src/backend/runs"])
     .filter((file) => file.endsWith(".ts") && !["src/backend/runs/commands/command-kernel.ts", "src/backend/runs/lifecycle/run-fan-out.ts"].includes(file));
   roots.push("src/backend/app/composition/dashboard/write-safety.ts");
@@ -47,7 +46,6 @@ function audit(extraSource?: string): readonly string[] {
     const source = program.getSourceFile(resolve(REPO_ROOT, file));
     assert.ok(source, `guard source missing: ${file}`);
     const visit = (node: ts.Node): void => {
-      // The canonical service owns its repository mutations, but its exported port/sweep helpers do not.
       if (file === "src/backend/runs/lifecycle/run-record-service.ts" && ts.isClassDeclaration(node)
         && node.name?.text === "RunRecordService") return;
 

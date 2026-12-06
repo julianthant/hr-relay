@@ -30,7 +30,6 @@ import { AuthorityDatabase as FixtureDatabase } from "../../../support/helpers/s
 import { atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 
-/** Admissions are frozen, so the store reads and the repair service record which admission the command handed them. */
 const admitted = vi.hoisted((): { reads: Array<{ owner: RuntimeAdmission; stateRoot: string }>; repairs: Array<{ owner: RuntimeAdmission; stateRoot: string }>; failRead: boolean; failRepair: boolean } => ({ reads: [], repairs: [], failRead: false, failRepair: false }));
 vi.mock("../../../../src/backend/storage/sqlite/authority-database.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-database.js")>();
@@ -76,7 +75,6 @@ function seedTransaction(person: RuntimeAdmission, path: string) {
   } finally { database.close(); }
 }
 
-/** One claimed run with its settled start command and no `run.queued` root; the ids are fixed, so two seeded stores hold the same run id. */
 function seedRunWithoutRoot(person: RuntimeAdmission, path: string, claim: boolean): string {
   const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-stores-test" }, clock);
   try {
@@ -108,7 +106,6 @@ function seedRunWithoutRoot(person: RuntimeAdmission, path: string, claim: boole
   } finally { database.close(); }
 }
 
-/** An installation with two ready people, the second signed in unless `signedOut`; `holders` names whose stores get the run. */
 async function installation(holders: ReadonlyArray<"first" | "second">, signedOut = false, transaction = false, claim = true) {
   const first = await createBoundProfileFixture();
   cleanups.push(() => first.close());
@@ -130,22 +127,18 @@ async function installation(holders: ReadonlyArray<"first" | "second">, signedOu
   });
   return {
     person: second.admission, machine: second.machine, workspace: first.workspace, transactionId, ...people,
-    /** Both people's store files, to show a refusal wrote nothing. */
     stores: () => [readFileSync(first.path), readFileSync(second.path)],
-    /** The machine is back to an ordinary stopped state: no maintenance operation is left held. */
     assertMaintenanceReleased() { second.machine.machine.acquireOfflineMaintenance().release(); },
     runId: firstRun ?? secondRun ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     repair(args: readonly string[]) {
       return composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, first.workspace, second.machine);
     },
-    /** The people whose stores the command read and repaired, in order; each of those admissions is released. */
     released: () => ({ reads: released(admitted.reads.splice(0)), repairs: released(admitted.repairs.splice(0)) }),
   };
 }
 
 const RepairedSchema = z.strictObject({ profileId: z.string(), report: z.looseObject({ state: z.string(), runId: z.string() }) });
 
-/** Read straight from the file after the command: how many `run.queued` roots the store holds for the run. */
 function queueRoots(path: string, runId: string): number {
   const raw = new DatabaseSync(path, { readOnly: true });
   try {
@@ -154,7 +147,6 @@ function queueRoots(path: string, runId: string): number {
   } finally { raw.close(); }
 }
 
-/** A refusal: exit 1, the named reason, nothing written to either person's store, and nobody left admitted. */
 async function assertRefused(world: Awaited<ReturnType<typeof installation>>, args: readonly string[], reason: RegExp,
   touched: { reads: string[]; repairs: string[] } = { reads: [], repairs: [] }): Promise<void> {
   const before = world.stores();

@@ -45,7 +45,6 @@ function thrownTask(thrown: Thrown) {
   });
 }
 
-/** `deadline` reaches the task deadline while the failure screenshot is being taken; `deadline-pending` also keeps that screenshot in flight past it. */
 type Page = BrowserScreenshotEvidence["state"] | "throws" | "deadline" | "deadline-pending";
 
 type Refusal = Extract<BrowserScreenshotEvidence, { state: "unavailable" }>["reason"];

@@ -305,10 +305,6 @@ describe("canonical notification producers", () => {
   });
 });
 
-/**
- * Holds each off-thread backup inspection until the test settles it; the stand-in verdict is the synchronous full inspection.
- * The store inspection before it gets the same synchronous stand-in, so a pass reaches the backups without waiting on a worker start.
- */
 function holdBackupInspections() {
   const store = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
     withReadonlyAuthoritySnapshot(path, database => backupInspection.inspectOpenDatabase(database)));

@@ -56,7 +56,6 @@ import {
 } from "../helpers/kuali-finalization-fixtures.js";
 import { personLookupDescriptor } from "../helpers/registered-workflows.js";
 
-/* ── person-lookup: the live Phase-1 exit run ────────────────────────────── */
 
 export const EXIT_RUN_ID = "4ebf7275-0158-49af-a78f-1f37948efb27";
 export const EXIT_TRACE_ID = "pl-000619-4ebf";
@@ -65,9 +64,7 @@ export const EXIT_EID = "10873698";
 export const EXIT_CRM_RECORD_ID = "a1ZVr000004Xoq9MAC";
 
 const ENQUEUED_AT = "2026-08-04T00:06:19.000Z";
-/** attempt 1 — `searching` succeeded before the CRM browser died. */
 const SEARCH_OBSERVED_AT = "2026-08-04T00:06:41.500Z";
-/** attempt 2 — the re-run after the worker reopened the poisoned CRM session. */
 const ATTEMPT_2_AT = "2026-08-04T00:11:00.000Z";
 const CROSS_VERIFY_OBSERVED_AT = "2026-08-04T00:11:12.800Z";
 const ACTIVE_STATUS_AT = "2026-08-04T00:11:13.000Z";
@@ -364,7 +361,6 @@ export function seedPersonLookupExitRun(
   return { run: terminal, checkpoints: database.authority.runCheckpoints.listByItem(terminal.envelope.workflow, terminal.envelope.itemId) };
 }
 
-/* ── separations-kuali-finalization: deterministic receipt evidence ──────── */
 
 export const KUALI_RUN_ID = "d1254233-dd33-4bc5-afaf-c2bf52ea693f";
 export const KUALI_INTENT_ID = "9c1e4b2a-7d55-4a11-9f6e-2b8c0d3f1a77";
@@ -702,7 +698,6 @@ const RUNNING_LIFECYCLE = Object.freeze({
 
 
 
-/** The live chunk-3 approval, at the ids and instants that run actually had. */
 export const GATE_RUN_ID = "774cb34c-c684-44d7-9c43-b4d460c8a51c";
 export const GATE_TRACE_ID = "si-161551-774c";
 export const GATE_ITEM_ID = "45104510-4510-4510-8510-451045104510";

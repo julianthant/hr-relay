@@ -78,6 +78,5 @@ try {
 } finally {
   moduleObserver.deregister();
   if (!entered) { database?.close(); child?.release(); machine.release(); }
-  // A worker never closes its lifetime listener; exiting after the channel drains releases it.
   if (proved || process.exitCode === 1) { process.once("disconnect", () => process.exit()); process.disconnect?.(); }
 }

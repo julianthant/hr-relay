@@ -94,7 +94,6 @@ it("finishes an interrupted shutdown backup retirement at the next startup befor
   } finally { await f.close(); }
 });
 
-// A person with no backup yet has no backup directory either.
 const shutdownManifestCount = (directory: string) => existsSync(directory)
   ? readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length : 0;
 

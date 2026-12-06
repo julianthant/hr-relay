@@ -18,7 +18,6 @@ import { withCanonicalRunCommandScope } from "../../../../src/backend/storage/sq
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { randomUUID } from "node:crypto";
 
-/** Seeds the journal a prior release left, using the original native lifecycle path. */
 export function recordHistoricalRecover({ database, clock, lifecycle }: { database: AuthorityDatabase; clock: Clock; lifecycle: RunRecordService },
   descriptorOf: AnyWorkflowDescriptor | ((workflow: string) => AnyWorkflowDescriptor | undefined), input: unknown) {
   const request = CommandRequestSchema.parse(input);

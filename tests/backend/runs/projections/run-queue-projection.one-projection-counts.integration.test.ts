@@ -30,8 +30,8 @@ describe("one-projection-counts", () => {
     const world = await makeWorld();
     worlds.push(world);
 
-    queuedEventOf(world, { seed: 1 }); // plain queued
-    queuedEventOf(world, { seed: 2 }); // running
+    queuedEventOf(world, { seed: 1 });
+    queuedEventOf(world, { seed: 2 });
     claimEventOf(world, 2);
     world.authority.put(runRecordOf({
       seed: 2,
@@ -45,10 +45,10 @@ describe("one-projection-counts", () => {
       version: 2,
     }));
     queuedEventOf(world, { seed: 3 });
-    queuedEventOf(world, { seed: 4, shape: "operation" }); // delegated group
+    queuedEventOf(world, { seed: 4, shape: "operation" });
     queuedEventOf(world, { seed: 5, shape: "operation-member", parentSeed: 4 });
     queuedEventOf(world, { seed: 6, shape: "operation-member", parentSeed: 4 });
-    queuedEventOf(world, { seed: 7 }); // rejected/failed terminal
+    queuedEventOf(world, { seed: 7 });
     world.writer.emit({
       t: "span.ended", kind: "run", ts: world.clock.now().toISOString(), workflow: "person-lookup",
       runId: uuidOf(7), attempt: 1, traceId: `pl-100007-${uuidOf(7).slice(0, 4)}`,
@@ -63,7 +63,7 @@ describe("one-projection-counts", () => {
         authorizedAt: "2026-08-03T17:20:00.000Z", failureId: uuidOf(9007) },
     }));
 
-    queuedEventOf(world, { seed: 8 }); // parked on an operator gate
+    queuedEventOf(world, { seed: 8 });
     world.writer.emit({
       t: "gate.opened", ts: world.clock.now().toISOString(), workflow: "person-lookup",
       runId: uuidOf(8), attempt: 1, traceId: `pl-100008-${uuidOf(8).slice(0, 4)}`,
@@ -76,22 +76,18 @@ describe("one-projection-counts", () => {
 
     const payload = world.projection.buildDashboardDayWire(DAY);
 
-    // The three renderings, each read off the ONE payload:
     const workflowPanelTotal = payload.workflowCounts.reduce((sum, { count }) => sum + count, 0);
     const statusBarSum = payload.statusCounts.reduce((sum, { count }) => sum + count, 0);
     const renderedQueueRows = payload.queueSurfaces.filter(isQueueTopLevel).length;
 
     assert.equal(workflowPanelTotal, statusBarSum);
     assert.equal(statusBarSum, renderedQueueRows);
-    assert.equal(renderedQueueRows, 6); // 1,2,3,4,7,8 — members contained
+    assert.equal(renderedQueueRows, 6);
 
-    // Containment applied once, inside the projection: the members ride flat
-    // for layout, counted only in their operation's rollup.
     const operation = payload.queueSurfaces.find(({ runId }) => runId === uuidOf(4));
     if (operation?.surfaceKind !== "operation") assert.fail("the delegated group must project as an operation");
     assert.equal(operation.memberRollup.total, 2);
 
-    // And the month calendar rendering descends from the same fold.
     assert.deepEqual(payload.monthCounts, [{ day: DAY, count: 6 }]);
 
 

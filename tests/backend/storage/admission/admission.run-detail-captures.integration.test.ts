@@ -320,7 +320,6 @@ describe("run capture authority", () => {
       }
       assert.equal(service.read(id).state, "deleted");
       assert.equal(h.database.authority.diagnosticBundles.get(bundle.bundleId), undefined);
-      // Membership leaves; content-addressed bytes remain independently verifiable.
       await h.artifactReader.verify(refOf(ATTACHMENT));
     });
   }

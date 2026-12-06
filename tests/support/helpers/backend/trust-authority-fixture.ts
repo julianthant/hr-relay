@@ -16,7 +16,6 @@ import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { makeWorld, uuidOf } from "./dashboard-harness.js";
 import { bindFixtureLogQueue } from "../storage/captured-logs.js";
 
-/** Trust acceptance uses actual SQLite service reads; the empty projector supplies evidence only. */
 export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   const world = await makeWorld({ profileFixture });
   const profile = await createBoundProfileFixture();
@@ -104,10 +103,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
     } };
 }
 
-/** Real folded evidence deliberately contradicts the separate SQLite lifecycle oracle. */
 export function foldTrustGate(world: Awaited<ReturnType<typeof makeWorld>>, run: RunRecord, state: "open" | "resolved") {
-  // The fold's separate SQLite fixture still needs the exact retained owner;
-  // its deliberately stale gate evidence does not fabricate a new run.
   world.authority.records.set(run.envelope.runId, run);
   const e = run.envelope; const ts = world.clock.now().toISOString();
   if (world.projection.runFold(e.runId) === undefined) world.writer.emit({ t: "run.queued", kind: "run", ts, workflow: e.workflow, runId: e.runId,

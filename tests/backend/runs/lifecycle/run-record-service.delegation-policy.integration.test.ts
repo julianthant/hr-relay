@@ -237,7 +237,6 @@ it("refuses copying a protected value to another field during delegation admissi
   const runId = f.root.envelope.runId;
   const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
   const refusal = vi.spyOn(f.execution.lifecycle, "admitDelegation").mockImplementationOnce((batch, plans) => {
-    // Let the executor plan normally so the invalid mapping reaches admission.
     admitting = true;
     return admit(batch, plans);
   });
@@ -322,7 +321,6 @@ it("pins nested and later sibling admissions to A across real Settings rotations
   }
 });
 
-/** The parent's OS exit event: its claimed runs settle while the in-process execution still holds the old claim. */
 function exitWorker(f: Awaited<ReturnType<typeof fixture>>, workerId: string): void {
   reconcileExitedWorker({ machine: f.profile.machine, admission: f.profile.admission, database: f.database, clock: f.clock,
     lifecycle: f.execution.lifecycle, lock: parentLock(f), workerId });
@@ -675,7 +673,6 @@ for (const policy of ["cascade", "independent"] as const) {
     assert.ok(retained);
     terminal(f.currentRoot(), "failed");
     assert.equal(f.currentRoot().claimGeneration, retained.claimGeneration);
-    // Only the exit settlement terminalizes the parent: its failed evidence binds the retained claim, never a fresh one.
     const evidence = terminalEvidenceResult(RunResultRecordSchema.parse(f.database.authority.runResults.get(f.root.envelope.runId)));
     assert.equal(evidence?.kind, "failed-evidence");
     const held = runClaim(retained); assert.ok(held);

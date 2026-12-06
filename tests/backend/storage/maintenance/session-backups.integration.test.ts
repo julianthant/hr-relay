@@ -10,9 +10,7 @@ import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/b
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
-// Fails the close of the next descriptor opened on a temporary backup copy, after the descriptor really closed.
 const closeFault = vi.hoisted(() => ({ armed: undefined as (() => void) | undefined, descriptors: new Set<number>() }));
-// Runs once right after the next listing of the given directory returns.
 const afterListing = vi.hoisted(() => ({ directory: undefined as string | undefined, run: undefined as (() => void) | undefined }));
 vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -79,7 +77,6 @@ function startCase(authority: OpenAuthority, clock: ReturnType<typeof manualCloc
   sessionBackups.start({ emit: input => events.push(input) });
   cleanups.push(async () => {
     sessionBackups.requestCancellation();
-    // An unproved closure legitimately fails the drain and makes a dedicated profile refuse release.
     let drainFailure: { error: unknown } | undefined;
     await sessionBackups.awaitCancellation().catch((error: unknown) => { if (!hasUnprovedSourceClosure(error)) drainFailure = { error }; });
     if (existsSync(directory)) chmodSync(directory, 0o700);
@@ -232,7 +229,6 @@ describe("hourly in-session backup", () => {
       const f = await fixture();
       closeFault.armed = () => f.sessionBackups.requestCancellation();
       await expect(f.sessionBackups.check()).resolves.toBe("failed");
-      // The drain settles on the same thread-idle promise after the take's disposal callback already ran.
       await expect(f.sessionBackups.awaitCancellation()).rejects.toBeInstanceOf(AuthoritySourceClosureUnprovedError);
       expect(readdirSync(f.directory).filter(name => name.endsWith(".sqlite.tmp"))).toHaveLength(1);
     });
@@ -265,7 +261,6 @@ describe("hourly in-session backup", () => {
     });
     afterAll(async () => { await retainedAuthority?.close(); });
 
-    // Manifests bind backups to this unchanged authority. Give each case independent files and a fresh pass.
     const retainedFixture = () => {
       assert.ok(retainedAuthority);
       const clock = manualClock(new Date(Date.parse(START) + NEXT_BACKUP));
@@ -298,7 +293,6 @@ describe("hourly in-session backup", () => {
       expect(f.names(".session.sqlite.manifest.json")).toEqual([older]);
       expect(f.names(".session.sqlite")).toEqual([older.slice(0, -".manifest.json".length)]);
     });
-    // Makes a file unreadable in place, or moves it behind an unsearchable folder so even its existence cannot be probed; returns the undo.
     const lock = (f: ReturnType<typeof retainedFixture>, fileName: string, how: "mode" | "unsearchable folder") => {
       const path = join(f.directory, fileName);
       if (how === "mode") { chmodSync(path, 0o000); const undo = () => { if (existsSync(path)) chmodSync(path, 0o600); }; cleanups.push(undo); return undo; }

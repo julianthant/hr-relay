@@ -121,7 +121,6 @@ function childJob(script: string) {
   const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", script], { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   child.stdout.on("data", (bytes: Buffer) => { output += bytes.toString("utf8"); });
-  // Child diagnostics remain private; parent reports only exit and fixed protocol tokens.
   child.stderr.resume();
   const done = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
   return { child, done, output: () => output };

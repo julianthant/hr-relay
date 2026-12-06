@@ -74,7 +74,6 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose();
 });
 
-/** A recording artifact writer: content-addressed by digest, like the real one. */
 function recordingArtifacts(): DiagnosticArtifactWriter & { readonly puts: () => readonly string[] } {
   const puts: string[] = [];
   const stored = new Map<string, Uint8Array>();
@@ -172,7 +171,6 @@ describe("diagnostic values at capture", () => {
         { key: "screen", classification: "safe-diagnostic", transform: "allow", value: "ucpath.smart-hr.transaction" },
         { key: "employeeName", classification: "sensitive-hr", transform: "digest", value: "Jane Q Public" },
         { key: "ucpathPassword", classification: "secret", transform: "drop", value: "hunter2" },
-        // Unclassified: no classification/transform at all.
         { key: "storageState", value: { cookies: ["session=abc"] } },
         "not even an object",
       ],
@@ -329,14 +327,12 @@ describe("the failure and its bundle land together", () => {
     const failure = database.authority.failures.get(failureId);
     assert.ok(failure);
 
-    // The forward reference is populated, and it resolves.
     assert.ok(failure.diagnosticBundleId);
     const bundle = database.authority.diagnosticBundles.get(failure.diagnosticBundleId);
     assert.ok(bundle);
     assert.equal(bundle.runId, RUN_ID);
     assert.deepEqual(bundle.origin, { kind: "failure", failureId });
     assert.equal(bundle.retention.kind, "ordinary");
-    // The attachment reached the content-addressed store and its index row.
     assert.deepEqual(artifacts.puts(), ["text/yaml"]);
     const indexed = database.authority.diagnosticBundles.listAttachments(bundle.bundleId);
     assert.equal(indexed.length, 1);
@@ -404,7 +400,6 @@ describe("retention and the pin sweep", () => {
     const authority = await openAuthorityHarness();
     disposers.push(authority.dispose);
     const { database, clock } = authority;
-    // A run and a failure the bundles can reference.
     database.authority.runs.enqueue(personLookupQueuedRun());
 
     const service = createDiagnosticCaptureService({

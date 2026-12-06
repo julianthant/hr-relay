@@ -5,71 +5,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { afterEach, describe, it, vi } from "vitest";
 import { historyWorld } from "../../../support/helpers/storage/transaction-history-fixture.js";
-/** Activity shape stays stable; confirmed database history replaces file folding. */
 
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
-/** Activity shape stays stable; confirmed database history replaces file folding. */
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect } from "vitest";
@@ -273,7 +209,6 @@ async function profileFixture() {
 }
 const ts = "2026-09-08T12:00:00.000Z";
 const RUN_ID = randomUUID();
-/** A run span, which `state.db` keeps as run evidence; the run itself is not created. */
 function span(runId = RUN_ID) {
   return { t: "gate.opened" as const, ts, workflow: "person-lookup", pid: 123, runId, attempt: 1,
     traceId: "pl-120000-abcd", spanPath: "pl-120000-abcd/gate", gate: "approval" };
@@ -507,7 +442,6 @@ afterEach(_afterEachFixture0);
   it("rolls back deletion when an operation has lost its current attempt", async () => {
     const { database, run, path } = await committed();
     try {
-      // Model damaged retained ownership without removing the confirmed event.
       const before = database.getMeta();
       {
         using raw = new DatabaseSync(path);

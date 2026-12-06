@@ -57,7 +57,6 @@ it("keeps the restore descriptor and stopped custody when source verification an
   const mutationLock = join(workspace, ".tracker", "control", ".installation-mutation.lock");
   vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
     const opened = open(target, flags, mode);
-    // Backup validation reads this manifest earlier, before the installation mutation.
     if (target === manifestPath && fs.existsSync(mutationLock)) descriptor = opened;
     return opened;
   });

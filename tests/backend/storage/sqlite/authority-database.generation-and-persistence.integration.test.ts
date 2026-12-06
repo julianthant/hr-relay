@@ -347,14 +347,12 @@ afterEach(cleanup);
     assert.equal(database.authority.runs.get(RUN_ID)?.runNumber, 1);
     assert.equal(database.authority.runs.get(RUN_ID_2)?.runNumber, 2);
 
-    // A stale reader that re-uses #2 is refused by NAME, not by an index error.
     assert.throws(
       () => database.authority.runs.enqueue(queuedRunAt(RUN_ID_3, {
         itemId: UUID_8, traceId: "pl-170003-0003", runNumber: 2,
       })),
       /already spent \(its next unspent number is #3\)/,
     );
-    // …and nothing landed, so the counter did not move either.
     assert.equal(database.authority.runs.get(RUN_ID_3), undefined);
     assert.equal(database.authority.runs.nextWorkflowRunNumber(WORKFLOW_ID), 3);
   });
@@ -363,11 +361,7 @@ afterEach(cleanup);
     const database = await openDatabase();
     if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.authority.runs.enqueue(queuedRunAt(RUN_ID, { runNumber: 1 }));
-    // A different workflow starts at 1 again — the ordinal names a run WITHIN
-    // one workflow's history, and a global sequence would make `#1` unreadable.
     assert.equal(database.authority.runs.nextWorkflowRunNumber("separations"), 1);
-    // A gap is legal: a refused fan-out entry leaves nothing behind, and the
-    // numbers around the gap still name the runs they always named.
     if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.authority.runs.enqueue(queuedRunAt(RUN_ID_2, {
       itemId: UUID_6, traceId: "pl-170002-0002", runNumber: 7,

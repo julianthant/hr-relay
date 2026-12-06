@@ -193,7 +193,6 @@ describe("DB-only authority backups", () => {
   });
 });
 
-/** A queued run with a queued span and a step note, written to the live timeline.db the way the log writer would. */
 function runWithLogRows(world: Awaited<ReturnType<typeof openCurrentWorld>>, seed: number) {
   const run = runRecordOf({ seed, enqueuedAt: NOW });
   world.database.authority.runs.enqueue(run);

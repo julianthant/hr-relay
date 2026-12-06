@@ -12,7 +12,6 @@ import { predecessorSeparationsRerun } from "../../../support/helpers/backend/pr
 import { RETIRED_INPUT_GENERATIONS } from "../../../../src/models/storage/evidence-schema-admission.js";
 import { NAME_DOMAIN_CANONICAL_INPUT_HASH, PRE_INITIALS_CANONICAL_INPUT_HASH } from "../../../support/fixtures/storage/pre-initials-separations.js";
 
-// Catch any fixture composition that accidentally falls back to elapsed system time.
 vi.mock("../../../../src/rules/time/clock.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/rules/time/clock.js")>();
   let elapsedMs = 0;
@@ -91,7 +90,6 @@ it("admits a store written by the pre-initials build as retired history without 
           assert.equal(database.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
           assert.throws(() => database.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, stored, fresh), /source-changed/u);
           assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
-          // The receipt the pre-initials build stored reads back unchanged.
           assert.deepEqual(createReceiptService({ database, runReader: testRunService(database, CLOCK), descriptors: [descriptor] }).ensureReceipt(f.run.envelope.runId), f.receipt);
           assert.deepEqual(frozenRows(f.path), before);
         } finally { database.close(); admission.release(); }

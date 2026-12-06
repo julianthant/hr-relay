@@ -32,7 +32,6 @@ function journalWrite(f: Fixture): void {
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
   const state = { snapshots: 0, raced: false };
-  // Captured before the prototype probe and invoked below with its original connection.
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringRace(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
@@ -93,7 +92,7 @@ async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"] | 
       try {
         const sources = z.array(z.object({ path: z.string() })).safeParse(JSON.parse(args[4]));
         if (sources.success && sources.data.some(source => source.path === backupPath)) readers.add(args[3]);
-      } catch { /* a different child, not the backup copy */ }
+      } catch (error) { void error; }
     }
     return actualSpawn(command, args, options);
   });
@@ -119,7 +118,6 @@ it("reports the same invalid backup when the backup changes during its read with
 
 function corruptTablePage(path: string): void {
   const checkpoint = new DatabaseSync(path);
-  // VACUUM first: the forward migrations drop tables, and a corrupt freelist page is not a live page.
   try { checkpoint.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"); } finally { checkpoint.close(); }
   const fd = openSync(path, "r+");
   try {
@@ -150,13 +148,11 @@ it("still reports an unhealthy authority when a live page is corrupt", async () 
     const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, owner).run(context);
     assert.equal(observation.state, "unhealthy");
   }
-  // Shutdown planner maintenance reads the corrupt page too, and close reports it.
   assert.throws(() => f.database.close(), /database disk image is malformed/u);
 });
 
 const BINDING_SQL = "SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1";
 
-/** Runs effect once, inside the active-authority binding read: the binding SELECT on the owner image, not on a backup copy or the live connection. */
 function duringBindingRead(effect: () => void) {
   const state = { fired: false, imageDirectory: undefined as string | undefined };
   const actualWrite = fs.writeFileSync;
