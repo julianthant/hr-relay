@@ -3,14 +3,15 @@ import type { QueueSurfaceWire } from "../../../../models/dashboard/projection.j
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { DashboardDayPatchSchema } from "../../../../models/dashboard/subscription.js";
-import type { RunRecord } from "../../../../models/run/record.js";
+import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../../queries/canonical-runs.js";
 import type { PublishedSurface } from "./projection-day-reads.js";
 import { openQueueRowRead, type QueueRowRead } from "./projection-row-reads.js";
 import { projectQueueRow } from "./projection-rows.js";
 import type { ProjectionCursor, QueueProjectionReadDeps, RunQueueProjectionChange } from "./projection-types.js";
-import type { QueueWorkerAuthority } from "./projection-worker-authority.js";
+import { liveRunDigest, liveRunFactsOf, type LiveRunFacts, type QueueWorkerAuthority } from "./projection-worker-authority.js";
 
 type DayPatch = { day: string; patch: z.infer<typeof DashboardDayPatchSchema> };
 
@@ -46,6 +47,11 @@ function queueRunOrder(left: RunRecord, right: RunRecord): number {
 class PublicationRunIndex {
   readonly runs = new Map<string, RunRecord>();
   readonly #children = new Map<string, Map<string, RunRecord>>();
+  readonly #digests = new Map<string, bigint>();
+  readonly #claimed = new Set<string>();
+  #sum = 0n;
+  // A child's parent link and visibility are fixed at creation, so authenticated facts stay valid while it keeps its parent.
+  readonly #parents = new Map<string, QueueParent>();
 
   constructor(runs: readonly RunRecord[]) {
     for (const run of runs) this.#replace(run.envelope.runId, run);
@@ -63,17 +69,51 @@ class PublicationRunIndex {
     return affected;
   }
 
+  facts(): LiveRunFacts {
+    return { sum: this.#sum, claimedIds: [...this.#claimed].sort() };
+  }
+
+  /** Parent facts for these runs; only a run the index has not authenticated yet reaches the authority's family read. */
+  parentsOf(runs: readonly RunRecord[], authority: QueueProjectionReadDeps["authority"]): Map<string, QueueParent | null> {
+    const missing = runs.flatMap(run => run.envelope.parent === undefined || this.#parents.has(run.envelope.runId) ? [] : [run.envelope]);
+    if (missing.length > 0) {
+      for (const [id, parent] of authority.queueParents(missing)) if (parent !== null && this.runs.has(id)) this.#parents.set(id, parent);
+    }
+    const result = new Map<string, QueueParent | null>();
+    for (const run of runs) {
+      const id = run.envelope.runId, parent = run.envelope.parent === undefined ? null : this.#parents.get(id);
+      if (parent === undefined) throw new ProjectionDegradedError("queue-parent-source-unavailable");
+      result.set(id, parent);
+    }
+    return result;
+  }
+
   childrenOf(id: string): readonly RunRecord[] {
     return [...(this.#children.get(id)?.values() ?? [])].sort(queueRunOrder);
   }
 
+  /** Replaces this run's fingerprint term, claim and authenticated parent fact. */
+  #account(id: string, run: RunRecord | undefined): void {
+    const former = this.runs.get(id)?.envelope.parent, next = run?.envelope.parent;
+    if (run === undefined || former?.runId !== next?.runId || former?.edgeId !== next?.edgeId) this.#parents.delete(id);
+    this.#sum -= this.#digests.get(id) ?? 0n;
+    this.#digests.delete(id);
+    this.#claimed.delete(id);
+    if (run === undefined) return;
+    const digest = liveRunDigest(run);
+    this.#digests.set(id, digest);
+    this.#sum += digest;
+    if (runClaim(run) !== undefined) this.#claimed.add(id);
+  }
+
   #replace(id: string, run: RunRecord | undefined): void {
-    const formerParent = this.runs.get(id)?.envelope.parent?.runId;
-    if (formerParent !== undefined) {
-      const siblings = this.#children.get(formerParent);
+    const former = this.runs.get(id)?.envelope.parent;
+    if (former !== undefined) {
+      const siblings = this.#children.get(former.runId);
       siblings?.delete(id);
-      if (siblings?.size === 0) this.#children.delete(formerParent);
+      if (siblings?.size === 0) this.#children.delete(former.runId);
     }
+    this.#account(id, run);
     if (run === undefined) { this.runs.delete(id); return; }
     this.runs.set(id, run);
     const parent = run.envelope.parent?.runId;
@@ -119,9 +159,7 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
     for (const child of direct) nearby.set(child.envelope.runId, child);
   }
   const runs = [...nearby.values()];
-  const envelopes = runs.flatMap(run => run.envelope.parent === undefined ? [] : [run.envelope]);
-  const parents = envelopes.length === 0 ? undefined : deps.authority.queueParents(envelopes);
-  const read = openQueueRowRead(deps, { runs, parents, cacheReview: true });
+  const read = openQueueRowRead(deps, { runs, parents: index.parentsOf(runs, deps.authority), cacheReview: true });
   return { byId: index.runs, children, read, affected };
 }
 
@@ -167,10 +205,9 @@ export class QueuePublications {
     this.#rows.clear();
   }
 
-  rebaseline(): readonly RunRecord[] {
-    const runs = listCanonicalRuns(this.#deps.reader, "live");
-    this.#index = new PublicationRunIndex(runs);
-    return runs;
+  rebaseline(): LiveRunFacts {
+    this.#index = new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
+    return this.#index.facts();
   }
 
   /** Worker authority can publish a run's new status before its spans arrive. */
@@ -193,7 +230,7 @@ export class QueuePublications {
       const scope: PublicationRead = { byId, children, read, affected: affectedRuns(runIds, byId, children) };
       const pass = new PublicationPass(workerChanged);
       for (const runId of scope.affected) this.#refresh(pass, runId, scope);
-      return this.#publish(pass, () => runs, workerChanged);
+      return this.#publish(pass, () => liveRunFactsOf(runs), workerChanged);
     });
   }
 
@@ -202,7 +239,7 @@ export class QueuePublications {
     const scope = scopedPublicationRead(this.#deps, index, index.refresh(runIds, this.#deps.reader));
     const pass = new PublicationPass(false);
     for (const id of scope.affected) this.#refresh(pass, id, scope);
-    return this.#publish(pass, () => [...index.runs.values()].sort(queueRunOrder), false);
+    return this.#publish(pass, () => index.facts(), false);
   }
 
   #refresh(pass: PublicationPass, runId: string, scope: PublicationRead): void {
@@ -251,7 +288,7 @@ export class QueuePublications {
     pass.snapshotNeeded = true;
   }
 
-  #publish(pass: PublicationPass, runs: () => readonly RunRecord[], workerChanged: boolean): RunQueueProjectionChange[] {
+  #publish(pass: PublicationPass, runs: () => LiveRunFacts, workerChanged: boolean): RunQueueProjectionChange[] {
     const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || pass.patches.length > 1;
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());

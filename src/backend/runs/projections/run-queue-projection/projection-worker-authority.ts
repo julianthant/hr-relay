@@ -1,5 +1,6 @@
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { BrowserSystemId, IsoInstant } from "../../../../rules/identity/ids.js";
+import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { DashboardBackgroundReadResult } from "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { listCanonicalRuns } from "../../queries/canonical-runs.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
@@ -13,8 +14,25 @@ export interface BackgroundWorkerFacts {
 type StoredBatches = readonly { sessionId: string; version: number }[];
 interface StoredFacts { readonly storeJson: string; readonly claimedIds: readonly string[]; readonly batches: StoredBatches }
 
+/** The live runs a fingerprint covers: a commutative digest sum, so one run's change replaces only its own term. */
+export interface LiveRunFacts { readonly sum: bigint; readonly claimedIds: readonly string[] }
+
+/** The run facts the worker authority covers, as one digest term. */
+export function liveRunDigest(run: RunRecord): bigint {
+  const lifecycle = run.lifecycle.state === "claimed" || run.lifecycle.state === "validating" || run.lifecycle.state === "running"
+    ? { ...run.lifecycle, heartbeatAt: undefined } : run.lifecycle;
+  // Served step interrupts change with the pause request and the write fence.
+  return BigInt(`0x${sha256Hex(JSON.stringify([run.envelope, run.displayName, run.runNumber, run.sessionId, run.appVersion,
+    lifecycle, run.cancelRequested, run.pause]))}`);
+}
+
+export function liveRunFactsOf(runs: readonly RunRecord[]): LiveRunFacts {
+  return { sum: runs.reduce((total, run) => total + liveRunDigest(run), 0n),
+    claimedIds: runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId).sort() };
+}
+
 /** The stored worker pools, batch revisions and live runs that a fingerprint covers. */
-function storedFacts(authority: QueueProjectionReadDeps["authority"], source: readonly RunRecord[]): StoredFacts {
+function storedFacts(authority: QueueProjectionReadDeps["authority"], runs: LiveRunFacts): StoredFacts {
   const pools = authority.listWorkerPools().map((pool) => ({
     workflowId: pool.workflow,
     desiredWorkers: pool.desiredWorkers,
@@ -23,16 +41,7 @@ function storedFacts(authority: QueueProjectionReadDeps["authority"], source: re
     plannedAt: pool.plannedAt,
   }));
   const batches = authority.listRunBatches().map(({ sessionId, version }) => ({ sessionId, version })).sort((a, b) => a.sessionId.localeCompare(b.sessionId));
-  const runs = source.map((run) => ({
-    envelope: run.envelope, displayName: run.displayName, runNumber: run.runNumber,
-    sessionId: run.sessionId, appVersion: run.appVersion,
-    lifecycle: run.lifecycle.state === "claimed" || run.lifecycle.state === "validating" || run.lifecycle.state === "running"
-      ? { ...run.lifecycle, heartbeatAt: undefined } : run.lifecycle,
-    cancelRequested: run.cancelRequested,
-    // Served step interrupts change with the pause request and the write fence.
-    pause: run.pause,
-  }));
-  return { storeJson: JSON.stringify({ pools, batches, runs }), claimedIds: source.filter((run) => runClaim(run) !== undefined).map((run) => run.envelope.runId), batches };
+  return { storeJson: JSON.stringify({ pools, batches, runs: runs.sum.toString(16) }), claimedIds: runs.claimedIds, batches };
 }
 
 /** The live worker members, slots and write fences that a fingerprint covers. */
@@ -77,12 +86,12 @@ export class QueueWorkerAuthority {
   }
 
   /** A published snapshot fixes the fingerprint at its runs, and the foreground identity the worker must match. */
-  recordSnapshot(runs: readonly RunRecord[]): void {
+  recordSnapshot(runs: LiveRunFacts): void {
     this.#fingerprint = this.#capture(runs);
     this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#capture(runs, true) };
   }
 
-  rebaseline(runs?: readonly RunRecord[]): void {
+  rebaseline(runs?: LiveRunFacts): void {
     this.#fingerprint = this.#capture(runs);
   }
 
@@ -123,14 +132,14 @@ export class QueueWorkerAuthority {
   }
 
   /** Capture shared authority at a snapshot/reconcile boundary, including the batch revisions row patches may expose. */
-  #capture(canonicalRuns?: readonly RunRecord[], foreground = false): string {
+  #capture(canonicalRuns?: LiveRunFacts, foreground = false): string {
     const facts = foreground ? undefined : this.#background;
     if (facts !== undefined) return this.#captureBackground(facts);
     const authority = this.#deps.authority;
     const key = authority.changeKey?.();
     let built: StoredFacts | undefined = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
     if (built === undefined) {
-      built = storedFacts(authority, canonicalRuns ?? listCanonicalRuns(this.#deps.reader, "live"));
+      built = storedFacts(authority, canonicalRuns ?? liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")));
       if (key !== undefined) this.#storedCanonical = { key, ...built };
     }
     const fingerprint = liveFacts(authority, built.claimedIds) + built.storeJson;
