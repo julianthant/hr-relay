@@ -15,6 +15,42 @@ export function profileForDashboardPort(port: string): RuntimeProfile | undefine
   });
 }
 
+const PreviewPortSchema = z.number().int().min(1).max(65535);
+const PreviewRuntimeSchema = z.strictObject({
+  backendPort: PreviewPortSchema,
+  lockPort: PreviewPortSchema,
+  frontendPort: PreviewPortSchema,
+  storeDirectory: z.string().min(1),
+});
+const previewPortFields = ["backendPort", "lockPort", "frontendPort"] as const;
+const installedPorts = new Set<number>(Object.values(runtimeProfiles).flatMap(
+  ({ backendPort, lockPort, launcherLockPort, frontendPort }) => [backendPort, lockPort, launcherLockPort, frontendPort],
+));
+
+export type PreviewRuntime = z.infer<typeof PreviewRuntimeSchema>;
+
+export class PreviewRuntimeRefusedError extends Error {
+  constructor(readonly field: keyof PreviewRuntime | "launch", reason: string, options?: ErrorOptions) {
+    super(`preview runtime ${field}: ${reason}`, options);
+    this.name = "PreviewRuntimeRefusedError";
+  }
+}
+
+export function definePreviewRuntime(input: unknown): PreviewRuntime {
+  const launch = PreviewRuntimeSchema.safeParse(input);
+  if (!launch.success) {
+    const field = PreviewRuntimeSchema.keyof().safeParse(launch.error.issues[0]?.path[0]);
+    throw new PreviewRuntimeRefusedError(field.success ? field.data : "launch", "invalid or missing launch value");
+  }
+  for (const field of previewPortFields) {
+    const port = launch.data[field];
+    if (installedPorts.has(port) || previewPortFields.some(other => other !== field && launch.data[other] === port)) {
+      throw new PreviewRuntimeRefusedError(field, "port must differ from installed and other preview ports");
+    }
+  }
+  return Object.freeze(launch.data);
+}
+
 export const RebuildArtifactRootSchema = z.literal(".tracker/data/artifacts");
 
 const RuntimeIsolationSchema = z.strictObject({

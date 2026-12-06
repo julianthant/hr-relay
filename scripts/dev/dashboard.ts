@@ -7,14 +7,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import {
+  DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
+  windowsLocalApplicationData, workerBootstrapEnvironment,
+} from "../../src/models/config/secrets.js";
 import {
   DASHBOARD_LAUNCH_NONCE_ENV,
   DashboardLaunchNonceSchema,
 } from "../../src/backend/transports/http/frontend-owner.js";
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
-import { RuntimeProfileSchema, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { reservePreviewFolders, validatePreviewRuntime } from "../../src/backend/app/config/launch-workspace.js";
+import { definePreviewRuntime, PreviewRuntimeRefusedError, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -37,13 +41,33 @@ interface Managed {
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
+  readonly preview?: PreviewRuntime;
+  /** Explicit seam override for tests; a launch starts Vite. */
+  readonly webArgs?: readonly string[];
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
   readonly writeError?: (message: string) => void;
   readonly copySignin?: Readonly<{ backendEntry: string; fixtureWorkspace?: string; ready(launchNonce: string): void; phone(): void; screens?(screens: readonly CopyDuoScreen[]): void }>;
 }
 
+function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
+  if (options.preview === undefined) return undefined;
+  const preview = validatePreviewRuntime(definePreviewRuntime(options.preview));
+  if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile !== undefined || options.copySignin !== undefined) {
+    throw new PreviewRuntimeRefusedError("launch", "requires the combined dashboard without an installed profile");
+  }
+  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
+    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+}
+
+// A port left out stays missing, so the refusal names its field.
+function launchPort(value: string | undefined): number | undefined {
+  return value === undefined ? undefined : Number(value);
+}
+
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
+  const previewEnvironment = previewChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
   const profile = options.profile ?? readRuntimeProfile();
   const copySignin = options.copySignin;
@@ -61,9 +85,13 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     writeError('[dashboard] Start npm run backend first and wait for "listening".\n');
     return Promise.resolve(1);
   }
-  const webArgs = mode === "backend" ? undefined : viteLaunchArgs();
-  const childEnvironment = { ...process.env, [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
-    ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }) };
+  const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs();
+  const childEnvironment = { ...(previewEnvironment ?? {
+    ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
+    ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
+  }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
+  // One store serves one preview at a time, from launch until both of its processes have closed.
+  const releasePreview = options.preview === undefined ? () => undefined : reservePreviewFolders(options.preview, launchNonce);
   const signals = options.signals ?? process;
   const managed: Managed[] = [];
   let stopping = false;
@@ -92,6 +120,8 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
         }
       }
     }
+    try { releasePreview(); }
+    catch { writeError("[dashboard] could not clean up the preview launch directories.\n"); result = 1; }
     finish(result);
   }
 
@@ -146,9 +176,10 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     launch("web", webArgs);
     return done;
   }
-  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]),
+  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined
+    ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/preview-dashboard.ts", import.meta.url))] : [
     copySignin?.backendEntry ?? fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))),
-    ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])], true);
+    ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])])], true);
   progress = setInterval(() => {
     if (stopping || ready) return;
     writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -185,13 +216,27 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   return done;
 }
 
+const PREVIEW_SWITCHES = ["backend-port", "lock-port", "frontend-port", "store-directory"] as const;
+
+export function launchOptionsFromArguments(args: readonly string[]): DashboardLauncherOptions {
+  const { values } = parseArgs({ args: [...args], options: {
+    profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
+    "backend-port": { type: "string" }, "lock-port": { type: "string" }, "frontend-port": { type: "string" }, "store-directory": { type: "string" },
+  } });
+  const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
+  if (values.profile === "preview") {
+    return { mode, preview: definePreviewRuntime({
+      backendPort: launchPort(values["backend-port"]), lockPort: launchPort(values["lock-port"]),
+      frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
+    }) };
+  }
+  // An installed profile never takes a launch-supplied store or port; dropping one would start it on its own.
+  const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
+  if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
+  return { mode, profile: RuntimeProfileSchema.optional().parse(values.profile) };
+}
+
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  const { values } = parseArgs({ options: {
-    profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
-  } });
-  process.exitCode = await runDevDashboard({
-    profile: RuntimeProfileSchema.optional().parse(values.profile),
-    mode: values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard",
-  });
+  process.exitCode = await runDevDashboard(launchOptionsFromArguments(process.argv.slice(2)));
 }
