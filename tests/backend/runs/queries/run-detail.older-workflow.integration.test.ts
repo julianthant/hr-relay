@@ -25,6 +25,7 @@ import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import { failureRecordOf, runEndedEventOf, taskEventsOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";
+import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -260,7 +261,7 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
   // The world's timeline reads the log files; ingesting the action note refreshes the touched run's panel.
   const hub = createDashboardStreamHub({ projection: w.projection,
     backfillGaps: { detected: () => assert.fail("unexpected stream backfill") },
-    runPanels: { read: (id, signal) => readRunPanel(deps, id, signal) },
+    runPanels: { read: (id, signal) => readRunPanel(deps, id, signal), describeRefusal: failureStatus },
   });
   try {
     const connection = await hub.connect({ day: action.retentionDate, run: run.envelope.runId });

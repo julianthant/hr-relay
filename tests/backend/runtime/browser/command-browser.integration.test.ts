@@ -15,6 +15,7 @@ import { composeProfileActivity } from "../../../../src/backend/profiles/profile
 import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeProfileClosureInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { createCommandBrowserManager, CommandBrowserError } from "../../../../src/backend/runtime/browser/command-browser.js";
+import { createParentLoginMutex } from "../../../../src/backend/runtime/browser/parent-login-mutex.js";
 import type { CommandBrowserInput } from "../../../../src/backend/systems/browser-shared/command-session.js";
 import { workerProfileDirectory } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
 import { createBrowserRoots, commandProfileDirectory } from "../../../../src/backend/storage/browser-roots.js";
@@ -35,7 +36,7 @@ function deferred() {
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
-async function fixture() {
+async function fixture(acquireLogin?: ReturnType<typeof createParentLoginMutex>) {
   const f = await createBoundProfileFixture();
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission,
     credentials: boundProfileCredentials(f.admission), clock, hostFacts: { primaryDisplay: null } });
@@ -44,13 +45,40 @@ async function fixture() {
   const config = { ...resolved, features: { ...resolved.features, duoWebAuthn: false } };
   const native = browsers.fakeLauncher();
   const manager = createCommandBrowserManager({ admission: f.admission, leases: context.database.authority.duoCeremonyLeases,
-    clock, scheduler, launcher: native.launcher, recordEvidence: () => {} });
+    clock, scheduler, launcher: native.launcher, recordEvidence: () => {},
+    ...(acquireLogin === undefined ? {} : { acquireLogin }) });
   const input: CommandBrowserInput = { commandId: randomUUID(), requestDigest: "a".repeat(64), config,
     signal: new AbortController().signal, assertCurrent: context.assertCurrent,
     protectedSecrets: protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-password" }) };
   return { f, context, config, native, manager, input, profileId: f.admission.profileBinding.profileId,
     async close() { await context.account.close(); context.database.close(); await f.close(); } };
 }
+
+it("shares the parent login lock for manual sign-in and releases it before browser download work", async () => {
+  const acquireLogin = createParentLoginMutex(), w = await fixture(acquireLogin);
+  const commandReady = deferred(), allowDownload = deferred();
+  const releaseOnbase = await acquireLogin(w.input.signal);
+  let authenticating = false;
+  const command = w.manager.withBrowser(w.input, async browser => {
+    assert.ok(browser.withLogin);
+    commandReady.resolve();
+    await browser.withLogin(async () => { authenticating = true; });
+    await allowDownload.promise;
+  });
+  try {
+    await Promise.race([commandReady.promise, command]);
+    assert.equal(authenticating, false);
+    releaseOnbase();
+    const releaseNext = await acquireLogin(w.input.signal);
+    assert.equal(authenticating, true);
+    assert.equal(w.native.contextClosed(), false);
+    releaseNext();
+  } finally {
+    releaseOnbase();
+    allowDownload.resolve();
+    await command.finally(() => w.close());
+  }
+});
 
 for (const headless of [false, true]) it(`opens the command page with the matching viewport (headless=${headless})`, async () => {
   const w = await fixture();
