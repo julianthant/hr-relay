@@ -46,9 +46,13 @@ it("closes a nested Select before its dialog and restores focus and toast access
       }, "Open dialog"),
       createElement(DialogContent, {
         title: "Run options",
-        children: createElement(Select, { "aria-label": "Sound" },
-          createElement("option", { value: "on" }, "On"),
-          createElement("option", { value: "off" }, "Off")),
+        children: createElement(Select, {
+          "aria-label": "Sound",
+          children: [
+            createElement("option", { key: "on", value: "on" }, "On"),
+            createElement("option", { key: "off", value: "off" }, "Off"),
+          ],
+        }),
       }),
     );
   }
@@ -72,12 +76,12 @@ it("closes a nested Select before its dialog and restores focus and toast access
     await escape(select);
     assert.equal(dialog.isConnected, false);
     assert.equal(viewport.hasAttribute("inert"), false);
-    assert.equal(document.activeElement, opener);
+    assert.ok(document.activeElement === opener);
 
     const toast = element('[aria-label="Dismiss notification"]', viewport);
     await act(async () => toast.focus());
-    assert.equal(document.activeElement, toast);
+    assert.ok(document.activeElement === toast);
     await act(async () => toast.click());
-    assert.equal(viewport.querySelector('[aria-label="Dismiss notification"]:not([data-ending-style])'), null);
+    assert.ok(viewport.querySelector('[aria-label="Dismiss notification"]:not([data-ending-style])') === null);
   });
 });
