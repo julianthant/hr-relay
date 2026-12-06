@@ -105,7 +105,9 @@ it("fails a decision reader that opens a log database", () => {
 
 it("does not route log mutations through the state authority", () => {
   const state = source("backend/storage/sqlite/authority-database.ts");
+  const repositories = source("backend/storage/sqlite/authority-database/native-repository-binding.ts");
   assert.doesNotMatch(state.text, /\bauthorityWrite\(\s*this\.#transactionConnection\s*,\s*["'](?:timeline_events|debug_events)["']/u);
+  assert.doesNotMatch(repositories.text, /\bauthorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
   assert.doesNotMatch(state.text,
     /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
 });
