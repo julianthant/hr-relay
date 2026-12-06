@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -412,6 +412,10 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(rootWithPreflight.state, "applied", JSON.stringify(rootWithPreflight));
 
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
+    const referenced = new Set(database.readProfileResourceCustody().artifactReferences.map(ref => `${ref.sha256}.artifact`));
+    const unreferenced = readdirSync(context.admission.artifactRoot).filter(name => name.endsWith(".artifact") && !referenced.has(name))
+      .map(name => `${name}:${readFileSync(join(context.admission.artifactRoot, name)).subarray(0, 8).toString("hex")}`);
+    assert.deepEqual(unreferenced, [], JSON.stringify([...referenced]));
   } finally {
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
