@@ -262,7 +262,7 @@
     "tests/architecture/storage/table-sql-owner.test.ts": 569,
     "tests/architecture/tooling/guard-manifest.test.ts": 784,
     "tests/architecture/tooling/helpers/ratchet-arms.ts": 611,
-    "tests/architecture/tooling/helpers/reviewed-catch-defaults.ts": 387,
+    "tests/architecture/tooling/helpers/reviewed-catch-defaults.ts": 382,
     "tests/architecture/tooling/helpers/runner-invocation-audit.ts": 881,
     "tests/architecture/tooling/module-interface-lock.test.ts": 425,
     "tests/architecture/tooling/test-data-ownership.test.ts": 607,

@@ -20,10 +20,10 @@ export async function settleWorkerExit(fact: WorkerExitFact, reconcileLogs: () =
 export const WORKER_EXIT_SETTLEMENT_TIMEOUT_MS = 60_000;
 
 /** Resolves with the settlement, or rejects with `overdue()` once `ms` passes without it. */
-export function settledWithin<Result>(settled: Promise<Result>, ms: number, after: (ms: number, run: () => void) => MonotonicDeadlineHandle,
+export async function settledWithin<Result>(settled: Promise<Result>, ms: number, after: (ms: number, run: () => void) => MonotonicDeadlineHandle,
   overdue: () => Error): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    const deadline = after(ms, () => { reject(overdue()); });
-    void settled.then(result => { deadline.cancel(); resolve(result); }, (error: unknown) => { deadline.cancel(); reject(error); });
-  });
+  const expired = Promise.withResolvers<never>();
+  const deadline = after(ms, () => { expired.reject(overdue()); });
+  try { return await Promise.race([settled, expired.promise]); }
+  finally { deadline.cancel(); }
 }
