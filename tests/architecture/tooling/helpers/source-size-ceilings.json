@@ -285,7 +285,6 @@
     "tests/backend/profiles/profile-session.integration.test.ts": 1153,
     "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts": 776,
     "tests/backend/runs/commands/command-kernel.intake-command-arms.integration.test.ts": 665,
-    "tests/backend/runs/commands/intake-service.integration.test.ts": 799,
     "tests/backend/runs/exports/operator-xlsx-export-service.integration.test.ts": 658,
     "tests/backend/runs/lifecycle/ocr-review-authority.integration.test.ts": 611,
     "tests/backend/runs/lifecycle/run-record-service.authority-journal-and-settlement.integration.test.ts": 664,
