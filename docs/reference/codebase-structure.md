@@ -401,6 +401,8 @@ launch imports and content-addressed loading; `guards-and-tests.md` owns its cac
 `tests/support/helpers/backend/public-profile-shell.ts` owns fresh public-profile roots and the canonical signup/Duo request sequence shared by shell and first-run completion proofs.
 `tests/support/helpers/backend/served-assistant.ts` owns the signed-in dashboard fixture shared by the Assistant composition suites. `compose.assistant-ucpath-check.integration.test.ts` proves the served Assistant reads the settled job row.
 `tests/backend/runs/lifecycle/run-record-service.write-parking.integration.test.ts` owns write-park journal and event atomicity.
+`tests/backend/runs/queries/intake-command-result.integration.test.ts` owns settled intake command readback. It shares the intake surface harness,
+`tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
 
 | Behavior | Test owner |
 | --- | --- |
