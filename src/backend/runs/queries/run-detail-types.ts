@@ -20,7 +20,6 @@ import type { ServedRunProjection } from "../projections/served-run-projection.j
 export interface RunDetailTrustDeps {
   receiptAvailable?(runId: string): boolean;
   readonly failureResolution?: ReturnType<typeof createFailureResolutionQuery>;
-  /** Derive-and-persist the run's receipt; see `ensureRunEvidenceReceipt`. */
   ensureReceipt(runId: string): RunEvidenceReceipt;
   getFailure(failureId: string): FailureRecord | undefined;
   countFailuresByFingerprint(fingerprint: string): number;
@@ -35,9 +34,7 @@ export interface RunDetailGateNodeView {
   readonly resultSchemaHash: string;
 }
 
-// Write proof forms use the commit contract schema, not the transaction output schema.
 export interface RunDetailWriteContractView {
-  /** The commit task the intent's `taskId` names. */
   readonly commitTaskId: string;
   readonly completionKind: "receipt" | "save-verify" | "upload-verify";
   readonly proofSchemaHash: string;
@@ -48,9 +45,7 @@ export interface RunDetailWriteContractView {
 export interface RunDetailDataOriginView {
   readonly nodeId: string;
   readonly step: string;
-  /** The producing task contract; node id alone is not an observed-log address. */
   readonly taskId: string;
-  /** The transaction beat that invokes the task; ordinary nodes are `task`. */
   readonly role?: "task" | "probe" | "prepare" | "commit" | "verify";
   readonly dir: "read" | "write";
   readonly system?: string;
@@ -59,16 +54,13 @@ export interface RunDetailDataOriginView {
     maxAge: number | "unbounded";
     override: "forbidden" | "audited";
   }>[];
-  /** Commit nodes this node's facts can statically reach (ref workflow-model ). */
   readonly operatorFields?: readonly Readonly<{ label: string; kind: "input" | "output"; fieldPath: string; declaration?: string; display?: OperatorFieldDisplay }>[];
   readonly feeds: readonly Readonly<{ nodeId: string; label: string }>[];
 }
 
-// Context data comes from declared origins, not a second descriptor details contract.
 export interface RunDetailDescriptorView {
   readonly version?: number;
   readonly contractFingerprint?: string;
-  /** Ref dashboard-surfaces: where the RUN resolves the subject's name, if it ever does. */
   readonly subjectProjection?: AnyWorkflowDescriptor["subjectProjection"];
   readonly titleProjection?: AnyWorkflowDescriptor["titleProjection"];
 
@@ -78,11 +70,9 @@ export interface RunDetailDescriptorView {
     label: string;
     nodes: readonly Readonly<{ id: string; label: string }>[];
   }>[];
-  /** Absent for a descriptor with no gate node; empty is the same answer. */
   readonly gateNodes?: readonly RunDetailGateNodeView[];
 
   readonly writeContracts?: readonly RunDetailWriteContractView[];
-  // Optional for read-only fixtures; production supplies node origin facts from the module.
   readonly dataOrigins?: readonly RunDetailDataOriginView[];
   readonly capabilities?: Readonly<{
     editData?:
@@ -98,18 +88,14 @@ export type CanonicalRunReader = Pick<RunRecordService, "read" | "list" | "withR
 export interface RunDetailQueryDeps {
   readonly authorityIdentity?: Readonly<{ installationId: string; profileId: string }>;
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
-  /** The local profile's display name, which names who answered a decision. */
   readonly operatorName?: () => string;
-  /** Bounded, versioned same-item history read, composed only with lifecycle authority. */
   readonly itemAttemptHistory?: Readonly<{
     read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;
-  /** Sole lifecycle read port; separate from the complete Context/Rerun backing bundle. */
   readonly runReader?: CanonicalRunReader;
-  /** Explicit canonical backing for consumers that require retained authority reads. */
   readonly canonical?: {
     readonly reader: Pick<RunRecordService, "read" | "list">;
-    readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & Partial<Pick<AuthorityDatabase, "evidenceSchemaHash">>;
+    readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & { readonly runLifecycle?: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> };
     readonly descriptors: {
       resolve(workflowId: string): AnyWorkflowDescriptor | undefined;
     };
@@ -120,7 +106,6 @@ export interface RunDetailQueryDeps {
   readonly authority: {
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
-    /** Ref workflow-model's "latest compatible attempt wins" read, for edit values. */
     latestCheckpoint(
       workflowId: string,
       itemId: string,
@@ -133,13 +118,10 @@ export interface RunDetailQueryDeps {
 
     listGateResults(runId: string): readonly GateResultRecord[];
   };
-  /** Resolves the CURRENT registered descriptor for a workflow. */
   readonly descriptors: {
     resolve(workflowId: string): RunDetailDescriptorView | undefined;
   };
-  /** Absent until a composition wires the 2g trust services. */
   readonly trust?: RunDetailTrustDeps;
-  /** exact diagnostic authority plus its content-addressed byte verifier. */
   readonly captures?: DiagnosticBundleQueryDeps & Readonly<{
     authority: DiagnosticBundleQueryDeps["authority"]
       & Pick<AuthorityRepositories["diagnosticBundles"], "listByRun">;

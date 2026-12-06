@@ -72,11 +72,11 @@ it("accounts separately for durable admission and atomic master settlement, pers
     assert.equal(database.getMeta().authorityGeneration, 3);
     assert.throws(() => service().save(first.libraryId, 1, first.workbook), { code: "WORKBOOK_VERSION_CONFLICT" });
     assert.equal(database.getMeta().authorityGeneration, 5);
-    const inspection = database.inspectSchema();
+    const inspection = database.dashboard.inspectSchema();
     const fingerprint = inspectAuthorityBackupReadOnly(f.path).authorityContentFingerprint;
     database.close(); database = f.open();
     assert.deepEqual(service().read(first.libraryId), second);
-    assert.deepEqual(database.inspectSchema(), inspection);
+    assert.deepEqual(database.dashboard.inspectSchema(), inspection);
     assert.equal(inspectAuthorityBackupReadOnly(f.path).authorityContentFingerprint, fingerprint);
     assert.throws(() => database.withAuthorityTransaction(() => {
       service().save(second.libraryId, 2, { ...second.workbook, name: "Rolled back.xlsx" });

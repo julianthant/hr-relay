@@ -17,24 +17,21 @@ import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 const IDLE_MS = 10 * 60_000;
-/** The first pass reads the store once for integrity, each backup once, and the runs once each for notification sources and live-run leases; idle passes after it read nothing. */
 const idle = (backups: number) => ({ wholeStore: 1 + backups, liveRunLists: 2 });
 
-/** Store reads the gate watch makes over an idle period on a store holding a queued run and `backups` verified backups, optionally logging an event-loop stall each minute. */
 async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<ReturnType<typeof idle>> {
   const f = await fixture();
   try {
     using peer = churn === "mixed" ? new DatabaseSync(f.path) : undefined;
     seedRun(f, RunRecordSchema.parse(QUEUED_RUN));
     const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-    const service = new AuthorityBackupService(f.db, { directory }, f.clock);
+    const service = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
     for (let index = 0; index < backups; index++) {
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: index,
         observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
       await service.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       f.clock.advanceWall(1_000);
     }
-    // Counted through the synchronous inspection: the worker thread start is not what this measures.
     const stores = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
       withReadonlyAuthoritySnapshot(path, database => inspectOpenDatabase(database)));
     const backupCopies = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
@@ -53,10 +50,10 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
           await Promise.all([receipt, writer?.flush()]);
           expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
           if (elapsed === IDLE_MS / 2 && peer !== undefined) {
-            const captured = f.db.capturedChangeKey();
+            const captured = f.db.changes.capturedChangeKey();
             const beforePeer = f.db.changeKey();
             peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
-            expect(f.db.capturedChangeKey()).toEqual(captured);
+            expect(f.db.changes.capturedChangeKey()).toEqual(captured);
             const afterPeer = f.db.changeKey();
             expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
             expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);
@@ -79,10 +76,8 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
 }
 
 describe("dashboard idle load", () => {
-  it("reads the store and each backup once over an idle period, not once a minute", async () => {
-    const small = await idleReads(1);
-    const large = await idleReads(4);
-    expect({ small, large }).toEqual({ small: idle(1), large: idle(4) });
+  it.each([1, 4])("reads the store and each of %i backup(s) once over an idle period, not once a minute", async backups => {
+    expect(await idleReads(backups)).toEqual(idle(backups));
   });
 
   it("does not re-read the store because of its own event-loop stall lines", async () => {

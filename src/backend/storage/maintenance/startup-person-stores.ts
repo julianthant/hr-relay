@@ -54,7 +54,6 @@ function causedByUnresolvedWrites(error: unknown): boolean {
 
 export const buildVersion = () => z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8"))).version;
 
-/** Unproved closure and unavailable maintenance or browser custody are machine conditions, never one person's hold. */
 function machineWideStartupFailure(error: unknown, seen = new Set<unknown>()): boolean {
   if (seen.has(error)) return false;
   seen.add(error);
@@ -63,14 +62,12 @@ function machineWideStartupFailure(error: unknown, seen = new Set<unknown>()): b
   return machineWideStartupFailure(error.cause, seen) || error instanceof AggregateError && (error.errors as readonly unknown[]).some(nested => machineWideStartupFailure(nested, seen));
 }
 
-/** The sign-in code of a hold whose step error may carry no catalog code; such a hold is refused as a conversion (F2). */
 function heldStepCode(error: unknown): ErrorCatalogCode {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   const parsed = ErrorCatalogCodeSchema.safeParse(code);
   return parsed.success ? parsed.data : "PROFILE_STARTUP_CONVERSION_REFUSED";
 }
 
-/** Each person's startup standing for one runtime lifetime; boot continues for everyone who is not held. */
 const startupStandings = new WeakMap<object, Map<string, PersonStartupStanding>>();
 function startupStandingsFor(lifetime: object): Map<string, PersonStartupStanding> {
   const standings = startupStandings.get(lifetime) ?? new Map<string, PersonStartupStanding>();
@@ -78,13 +75,11 @@ function startupStandingsFor(lifetime: object): Map<string, PersonStartupStandin
   return standings;
 }
 
-/** Applies one startup event and reports whether it wrote a new hold, so each hold is logged once. */
 function advanceStartupStanding(standings: Map<string, PersonStartupStanding>, profileId: string, event: PersonStartupEvent): boolean {
   const before = standings.get(profileId) ?? UNCHECKED_STARTUP_STANDING;
   const next = personStartupTransition(before, event);
   if ("refused" in next) throw new PersonStartupStandingRefusedError(next.refused, before.standing, event.type);
   if (next.state === before) return false;
-  // A person who becomes held goes last, so the layout move refuses with the earliest hold still standing.
   if (next.state.standing === "held" && before.standing !== "held") standings.delete(profileId);
   standings.set(profileId, next.state);
   return next.state.standing === "held";
@@ -165,18 +160,16 @@ interface StartupPersonStoreDependencies {
   readonly readBootSettings: (repositories: AuthorityRepositories) => SettingsFileRecord;
 }
 
-/** Error text can carry input, so the boot log gets a leading kebab-case token plus closed cause rows (class, code, SQLite result code, frames). */
 function logRefusalReason(dependencies: StartupPersonStoreDependencies, stateRoot: string, refusal: Error & { code: string }, area: string, clock: Clock): void {
   const { appendEmergencyFault } = dependencies;
   const reason = causeChainToken(refusal.cause) ?? "unnamed-cause";
-  // The refusal is already held for the person; a boot log that cannot be written must not turn it into a boot failure.
   try {
     const build = buildVersion(), now = clock.now();
     appendEmergencyFault({ stateRoot, build, code: refusal.code, now, area, reason });
     for (const cause of serializeErrorCauses(refusal.cause)) {
       appendEmergencyFault({ stateRoot, build, code: cause.code, cause, now, area, reason: cause.reason });
     }
-  } catch { /* best effort */ }
+  } catch { return; }
 }
 
 function hasStringCode(refusal: Error): refusal is Error & { code: string } {
@@ -219,7 +212,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
   const { withStoppedMachineStorage } = dependencies;
   lifetime.assertHeld();
   assertMaintenanceCustodyAvailable("restore");
-  const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.classifyStartupFailure(machine, profileId));
+  const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
   if (classification.kind === "version-skew") throw classification.error;
   if (classification.kind === "intact") throw inspection;
   if (classification.kind === "missing-run-search-projection") {
@@ -227,9 +220,9 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
         const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
         owned.push(admission);
-        AuthorityDatabase.repairMissingRunSearchProjection(admission, operation, clock);
+        AuthorityDatabase.stopped.repairMissingRunSearchProjection(admission, operation, clock);
       });
-      await withStoppedMachineStorage(workspace, lifetime, async machine => { AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); });
+      await withStoppedMachineStorage(workspace, lifetime, async machine => { AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); });
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
       throw new StartupProjectionRepairError(error);
@@ -274,15 +267,14 @@ async function recoverRegisteredPersonCrash(dependencies: StartupPersonStoreDepe
 
 async function upgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
   hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
-  return AuthorityDatabase.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
+  return AuthorityDatabase.stopped.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
 }
 
 function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string): void {
-  // A full or unavailable diagnostic log must not interrupt stopped maintenance.
   try {
     appendLocalDebug({ stateRoot: join(workspace, rebuildRuntimeIsolation.stateRoot), build: buildVersion(), now: clock.now(),
       event: { category: "boot", phase: "started", area: "profile-startup-upgrade", reason: stage, pinned: false } });
-  } catch { /* best effort */ }
+  } catch { return; }
 }
 
 async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock): Promise<void> {
@@ -302,8 +294,8 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
-        let inspection: ReturnType<typeof AuthorityDatabase.inspectRegisteredPersonAtStartup> | undefined;
-        try { inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); }
+        let inspection: ReturnType<typeof AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup> | undefined;
+        try { inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
         catch (error) { hold(profileId, error, "upgrade-inspection"); }
         if (inspection === undefined) return [];
         return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !inspection.requiresContinuation ? [] : [profileId];
@@ -321,7 +313,7 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
       } catch (error) { hold(profileId, error, "upgrade"); continue; }
       try {
         await withStoppedMachineStorage(workspace, lifetime, async machine => {
-          const inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+          const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
           if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || inspection.requiresContinuation) throw new Error("profile-startup-readback-unproved");
         });
       } catch (error) { hold(profileId, error, "upgrade-readback"); continue; }
@@ -349,7 +341,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
@@ -375,7 +367,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
       appendLocalDebug({ stateRoot, build: buildVersion(), now: clock.now(),
         event: { category: "boot", phase: "settled", area: "profile-startup-repair", reason: "unfinished-store-stages-cleared",
           message: "Cleared unfinished storage files.", pinned: false } });
-    } catch { /* The debug log does not gate startup. */ }
+    } catch (error) { void error; }
   }
   const registered = profiles.filter(profileId => !isStartupHeld(standings, profileId));
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
@@ -420,7 +412,6 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
     const { registrationProofs, readyReenrolCommits } = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return { registrationProofs: undefined, readyReenrolCommits: [] };
       const registrationProofs = await machine.profiles.captureStartupRegistrationProofs();
-      // Onboarding may change the operations directory. In that case read it after recovery.
       const readyReenrolCommits = registrationProofs.length === 0 ? machine.profiles.readDuoReenrolCommitProfileIds() : undefined;
       return { registrationProofs, readyReenrolCommits };
     });
@@ -495,7 +486,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
 
 async function initializeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
   hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
-  await AuthorityDatabase.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(
+  await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(
     () => initializePersonStores(dependencies, workspace, lifetime, hostFacts, clock)));
 }
 
@@ -513,7 +504,6 @@ async function initializePersonStores(dependencies: StartupPersonStoreDependenci
     }
   }
   if (startupHolds(standings).length === 0) return;
-  // No session exists at boot; a held person left selected would block every other sign-in and could not log out.
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   try {
     const registry = createProfileRegistry(machine), selected = registry.read().activeProfileId;
@@ -559,18 +549,17 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
     publication = await withDefaultLayoutSource(sourceWorkspace, lifetime, async () => {
       await resumePendingAutomaticRestore(dependencies, sourceWorkspace, lifetime);
       await withStoppedMachineStorage(sourceWorkspace, lifetime, async convert => {
-        if (convert.machine.requiresFlatStoreMigration()) await convert.startCleanFlatStore(profileBrowserClosure);
+        if (convert.machine.requiresFlatStoreMigration()) await convert.stopped.startCleanFlatStore(profileBrowserClosure);
       });
       await withStoppedMachineStorage(sourceWorkspace, lifetime, control => upgradeStoppedControl(control, hostFacts, clock));
       await prepareRegisteredPersonStores(dependencies, sourceWorkspace, lifetime, hostFacts, clock);
-      // The layout moves every person at the current schema, so one held person stops the move with their own refusal.
       const [held] = startupHolds(startupStandingsFor(lifetime));
       if (held !== undefined) throw held.cause instanceof Error ? held.cause : new FixedLayoutRefusedError(held.cause);
       return withStoppedMachineStorage(sourceWorkspace, lifetime, async (machine, owned) => {
         const sources: Array<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }> = [], profiles: FixedLayoutActivation[] = [];
         const operation = machine.machine.maintenanceOperation();
         for (const profileId of machine.machine.readStartupProfileIds()) {
-          const admission = await machine.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
+          const admission = await machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
           owned.push(admission);
           const processLockRoot = join(sourceWorkspace, rebuildRuntimeIsolation.processLockRoot);
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);
@@ -601,7 +590,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
               preAuthorityGeneration: manifest.authorityGeneration, preAuthorityContentFingerprint: manifest.authorityContentFingerprint,
               settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint, priorActive: priorActive ?? null,
               ...(priorActive === undefined ? { settingsInitialization: { commandId: randomUUID(), auditId: randomUUID() } } : {}),
-              ...(admission.stoppedUpgradeLogout() === undefined ? {} : { logout: admission.stoppedUpgradeLogout() }),
+              ...(admission.upgrade.stoppedUpgradeLogout() === undefined ? {} : { logout: admission.upgrade.stoppedUpgradeLogout() }),
               ...(settingsUpdate === undefined ? {} : { settingsUpdate }),
               snapshot });
           } catch (error) { primary = { error }; }

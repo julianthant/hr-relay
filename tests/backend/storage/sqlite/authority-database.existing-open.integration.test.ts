@@ -90,12 +90,12 @@ it("creates a genuine pending profile only through initializeProfile and refuses
   const f = await createBoundProfileFixture({ pending: "storage" });
   try {
     assertAbsent(f.path);
-    assert.throws(() => AuthorityDatabase.withProfileOnboardingTimeline(f.admission, systemClock, () => assert.fail("missing database must not admit diagnostic writes")), /profile-database-binding-required/u);
+    assert.throws(() => AuthorityDatabase.stopped.withProfileOnboardingTimeline(f.admission, systemClock, () => assert.fail("missing database must not admit diagnostic writes")), /profile-database-binding-required/u);
     assertAbsent(f.path);
     assert.throws(() => AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "existing-open-test" }), /profile-bound-authority-required/u);
-    AuthorityDatabase.initializeProfile(f.admission);
+    AuthorityDatabase.stopped.initializeProfile(f.admission);
     assert.equal(existsSync(f.path), true);
-    assert.throws(() => AuthorityDatabase.initializeProfile(f.admission), /profile-database-initialization-already-exists/u);
+    assert.throws(() => AuthorityDatabase.stopped.initializeProfile(f.admission), /profile-database-initialization-already-exists/u);
 
   } finally { await f.close(); }
 });
@@ -104,7 +104,7 @@ it("refuses ordinary profile authority for the onboarding diagnostic writer", as
   const f = await createBoundProfileFixture();
   try {
     const before = readFileSync(f.path);
-    assert.throws(() => AuthorityDatabase.withProfileOnboardingTimeline(f.admission, systemClock, () => assert.fail("ready profile must not use draft diagnostic authority")), /profile-initialization-authority-required/u);
+    assert.throws(() => AuthorityDatabase.stopped.withProfileOnboardingTimeline(f.admission, systemClock, () => assert.fail("ready profile must not use draft diagnostic authority")), /profile-initialization-authority-required/u);
     assert.deepEqual(readFileSync(f.path), before);
   } finally { await f.close(); }
 });
@@ -161,7 +161,7 @@ it("keeps existing writable WAL and canonical binding at a URI-sensitive filesys
     try {
       database.authority.commands.insert(COMMAND_FIXTURES[0]);
       assert.equal(database.getMeta().authorityGeneration, generation + 1);
-      assert.equal(database.inspectSchema().pragmas.journalMode, "wal");
+      assert.equal(database.dashboard.inspectSchema().pragmas.journalMode, "wal");
       assert.equal(existsSync(`${f.path}-wal`), true);
       const second = open(f);
       try {

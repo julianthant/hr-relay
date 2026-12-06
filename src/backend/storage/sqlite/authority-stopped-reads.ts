@@ -49,7 +49,6 @@ export function browserProfileInventory(database: DatabaseSync, inspectedSchemaV
     : Object.freeze({ state: "initialized" as const, record: settings });
   const configSnapshots = database.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
     .map(row => ConfigSnapshotRecordSchema.parse(nativeOrdinaryRecordFromRow("settings_snapshots", convert("settings_snapshots", row))));
-  // A predecessor slot's pause is its newest lease directive, which the custody migration carries onto the slot.
   const predecessorPaused = (slot: WorkerSlotRecord) => ({ ...slot, paused: database.prepare("SELECT directive FROM worker_leases WHERE worker_id=? ORDER BY lease_generation DESC LIMIT 1").get(slot.workerId)?.directive === "pause" });
   const slots = database.prepare("SELECT * FROM worker_slots ORDER BY ordinal").all()
     .map(inspectedSchemaVersion < WORKER_CUSTODY_SCHEMA_VERSION ? row => predecessorPaused(predecessorWorkerSlotFromRow(row)) : workerSlotFromRow);
@@ -66,7 +65,7 @@ export function maintenanceInventory(database: DatabaseSync, inspection: ReturnT
   return Object.freeze({ authorityGeneration: inspection.authorityGeneration, ...browserProfiles, runs, writeIntents, duoLeases, exclusiveSessionLeases, pendingArtifacts, upgrades: readAuthorityUpgradeRecords(database), artifactReferences: readManagedArtifactReferencesFromDatabase(database, artifactRoot) });
 }
 
-export function flatQueuedRunCancellationInventory(database: DatabaseSync, artifactRoot: string, assertResourcesClosed: (facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) => void) {
+export function flatQueuedRunCancellationInventory(database: DatabaseSync, artifactRoot: string, assertResourcesClosed: (facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) => void) {
   const inspection = inspectNativeAuthority(database, 6);
   if (inspection.installationId !== undefined || inspection.profileId !== undefined) throw new Error("queued-run-cancellation-binding-refused");
   const facts = maintenanceInventory(database, inspection, artifactRoot);
@@ -86,15 +85,15 @@ export function flatQueuedRunCancellationInventory(database: DatabaseSync, artif
 }
 
 export function requireStoppedUpgradeSource(admission: RuntimeAdmission, path: string, processLockRoot: string, _clock: Clock, backup = false): void {
-  if (backup) requireRuntimeAdmission(admission).assertStoppedAuthorityBackup(path, processLockRoot);
-  else requireRuntimeAdmission(admission).assertStoppedProfileUpgrade(path, processLockRoot);
+  if (backup) requireRuntimeAdmission(admission).upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
+  else requireRuntimeAdmission(admission).upgrade.assertStoppedProfileUpgrade(path, processLockRoot);
   requireDatabaseSourcePath(path);
   const operation = admission.machine.maintenanceOperation();
   admission.machine.assertOfflineMaintenance(operation);
   assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
 }
 
-export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true): AuthorityCopyInspection {
+export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true, onInspectedImage?: (location: string) => void): AuthorityCopyInspection {
   const parsedPath = z.string().min(1).parse(path);
   if (!existsSync(parsedPath) || statSync(parsedPath).size === 0) {
     throw new Error(`authority database ${parsedPath} is missing or empty`);
@@ -124,6 +123,7 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     const inspection = inspectOpenDatabase(database, false, workbookPayloads);
     database.exec("COMMIT");
     transactionOpen = false;
+    const location = database.location(); if (location !== null) onInspectedImage?.(location);
     return inspection;
   } finally {
     try {
@@ -133,14 +133,11 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     }
   }
 }
-
-/** A reader that fails to close keeps its snapshot files with the retained owner. */
 function closeSnapshotReader(database: DatabaseSync, snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot>): void {
   try { database.close(); } catch (error) { throw retainAuthoritySourceClosure([error], { snapshot, database }); }
   try { snapshot.assertUnchanged(); } finally { snapshot.dispose(); }
 }
 
-/** A direct reader's unproved close stays registered with the admission that ran it, even when a caller folds the error into a report. */
 export function withDirectReaderAdmission<T>(admission: RuntimeAdmission, read: () => T): T {
   try { return read(); } catch (error) {
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
@@ -156,7 +153,7 @@ export type AuthorityReadIdentitySnapshot = Readonly<{
 export function inspectAuthorityReadIdentityReadOnly(
   path: string,
   busyTimeoutMs: number,
-  readWithinSnapshot?: (database: DatabaseSync) => void,
+  readWithinSnapshot?: (database: DatabaseSync) => void, fingerprint = authorityContentFingerprint,
 ): AuthorityReadIdentitySnapshot {
   const parsedPath = z.string().min(1).parse(path);
   if (!existsSync(parsedPath) || statSync(parsedPath).size === 0) {
@@ -203,7 +200,7 @@ export function inspectAuthorityReadIdentityReadOnly(
     readWithinSnapshot?.(database);
     const snapshot = Object.freeze({
       authorityGeneration: meta.authority_generation,
-      authorityContentFingerprint: FingerprintSchema.parse(authorityContentFingerprint(database)),
+      authorityContentFingerprint: FingerprintSchema.parse(fingerprint(database)),
     });
     database.exec("COMMIT");
     transactionOpen = false;
@@ -281,7 +278,7 @@ function structuralSpanRootIssues(roots: readonly SpanAuthorityRunRoot[]): reado
   return issues;
 }
 
-export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readonly SpanAuthorityRunRoot[], busyTimeoutMs: number): SpanAuthorityReadSnapshot {
+export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readonly SpanAuthorityRunRoot[], busyTimeoutMs: number, fingerprint = authorityContentFingerprint): SpanAuthorityReadSnapshot {
   const roots = z.array(SpanAuthorityRunRootSchema).readonly().parse(rootsInput);
   const rootIssues = structuralSpanRootIssues(roots);
   if (!existsSync(path) || statSync(path).size === 0) throw new Error("span-authority-database-missing-or-empty");
@@ -343,7 +340,7 @@ export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readon
       return SpanAuthorityRunResolutionSchema.parse(mismatches.length === 0 ? {state:"live",runId:root.runId}
         : {state:"malformed",runId:root.runId,table:"runs",summary:mismatches.join("; ")});
     });
-    const snapshot = SpanAuthorityReadSnapshotSchema.parse({authorityGeneration:meta.authority_generation,authorityContentFingerprint:authorityContentFingerprint(database),
+    const snapshot = SpanAuthorityReadSnapshotSchema.parse({authorityGeneration:meta.authority_generation,authorityContentFingerprint:fingerprint(database),
       liveRunCount,tombstoneOrdinalFindings:[],malformedRecords,resolutions,
       missingSpanRunIds:malformedRecords.length === 0 ? missingSpanRunIds : []});
     database.exec("COMMIT");transactionOpen = false;
@@ -391,6 +388,5 @@ export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync
           }
         }
       }
-      // Table scans return rows in storage order, which a rebuild can change; inventories compare this list, so order it by content.
       return Object.freeze([...references.values()].sort((a, b) => a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0).map(reference => Object.freeze(reference)));
 }

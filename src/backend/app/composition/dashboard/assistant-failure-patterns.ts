@@ -6,7 +6,7 @@ export const failurePatternLane = defineLaneRead(import.meta.url, "assistant-fai
   lane: "search", priority: "background", sourceProof: "per-read", cache: false,
   tables: ["runs", "run_search", "run_failures"],
   args: failurePatternInput,
-  chunks: ({ history, nowMs }, request) => queryFailurePatterns(history, request, nowMs,
+  chunks: ({ history, nowMs }, request) => queryFailurePatterns(history.dashboard, request, nowMs,
     workflow => DESCRIPTORS.find(descriptor => descriptor.id === workflow)),
 });
 

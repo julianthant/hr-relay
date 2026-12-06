@@ -31,7 +31,7 @@ describe("current stopped authority initialization", () => {
       credentialTrap(f.root);
       const trapPath = join(f.root, "credentials", "protected.json"), trap = lstatSync(trapPath);
       const before = storageTree(f.root), locksBefore = storageTree(f.input.processLockRoot);
-      const source = withStoppedProfileMaintenanceSync(f.admission, stopped => AuthorityDatabase.inspectStoppedUpgrade(stopped, f.path, f.input.processLockRoot, f.clock));
+      const source = withStoppedProfileMaintenanceSync(f.admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, f.path, f.input.processLockRoot, f.clock));
       assert.deepEqual(await f.run(true), { state: "planned", fromSchemaVersion: 7,
         toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
       assert.deepEqual(storageTree(f.root), before);

@@ -330,7 +330,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
     }
     const { writeIntentId, intentGeneration, traceId, workflowId, itemId, attempt, system, idempotencyKey, idempotencyKeyDigest, bindingProofDigest } = ledger;
     const outcome = checkpoint.output.value;
-    database.commitWriteAttempt({ writeIntentId, generation: intentGeneration, completionProof, confirmedAt, outcome,
+    database.writes.commitWriteAttempt({ writeIntentId, generation: intentGeneration, completionProof, confirmedAt, outcome,
       transaction: { ...ledger, configFingerprint: active.configFingerprint },
       committedSpan: { kind: "write-committed-span", writeIntentId, intentGeneration, runId, traceId, workflowId, itemId,
         attempt, system, idempotencyKey, idempotencyKeyDigest, bindingProofDigest, occurredAt: confirmedAt, outcome },
@@ -338,7 +338,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
     const running = authority.runs.get(runId);
     assert.ok(running?.lifecycle.state === "running");
     const built = buildRunResult(finalization, running, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), clock);
-    database.terminalizeSuccess({ result: built.record, authorization: {
+    database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
       kind: "done", runId, workflowId, attempt, descriptorVersion: run.envelope.descriptorVersion,
       contractFingerprint: run.envelope.contractFingerprint, expectedVersion: running.version, authorizedAt: confirmedAt,
       claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, resultDigest: built.record.resultDigest,

@@ -49,8 +49,8 @@ describe("the storage read benchmark at 10,000 runs", () => {
   }
 
   it("finds no check in a read that follows no commit, so a found check is the commit's", () => {
-    fixture.reader.summaryWorkflows();
-    const warm = traceSqliteStatements(() => fixture.reader.summaryWorkflows());
+    fixture.reader.dashboard.summaryWorkflows();
+    const warm = traceSqliteStatements(() => fixture.reader.dashboard.summaryWorkflows());
     assert.throws(() => storeCheck(warm.statements), /ran the store check 0 times/u);
   });
 });

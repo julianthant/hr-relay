@@ -45,7 +45,6 @@ function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: s
     connection.prepare(`INSERT INTO canonical_run_page SELECT row_number() OVER (
       ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id),id FROM runs ${workflow === undefined ? "" : "WHERE workflow=?"}`)
       .run(...(workflow === undefined ? [] : [workflow]));
-    // The temp-table writes advance total_changes, so the stored count is one past this statement.
     connection.prepare(`INSERT INTO canonical_run_page_state VALUES(1,?,?,total_changes()+1,?)`).run(key.authorityGeneration, key.dataVersion, workflow ?? null);
     connection.runQueries.countTemporaryChanges(connection.runQueries.rawChangeKey().totalChanges - key.totalChanges);
   }
@@ -53,14 +52,12 @@ function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: s
     WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
 }
 
-// Either representation can reveal active membership when a row's state has drifted.
 function listNonTerminal(connection: RunQueryConnection): readonly RunRecord[] {
   return connection.withReadSnapshot(() => Object.freeze(connection.prepare(`SELECT * FROM runs ${connection.nativeOperations.runIndex("runs_nonterminal_idx")}
     WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'
     ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id`).all().map(runRecordFromRow)));
 }
 
-// Active is the listNonTerminal predicate, so a row whose state column and lifecycle JSON disagree counts as active.
 function countByTerminal(connection: RunQueryConnection): ReturnType<Runs["countByTerminal"]> {
   return connection.withReadSnapshot(() => {
     const one = (row: unknown): number => z.strictObject({ n: z.number().int() }).parse(row).n;
@@ -88,7 +85,6 @@ function findByTrace(connection: RunQueryConnection, traceId: string): RunRecord
   `).all(parsed);
   if (rows.length === 0) return undefined;
   if (rows.length > 1) {
-    // Trace identity is frozen at enqueue; duplicate trace IDs are corruption, not ambiguous lookup.
     throw new Error(`trace ${parsed} identifies ${String(rows.length)} runs; a trace id names exactly one`);
   }
   return runRecordFromRow(rows[0]);
@@ -125,7 +121,6 @@ function deleteRun(connection: RunQueryConnection, input: unknown): ReturnType<R
     for (const row of connection.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) connection.nativeOperations.assertConfirmationPublication(WriteIntentIdRowSchema.parse(row).id);
     const prepared = connection.nativeOperations.prepareNativeRunDeletion(run,request,ref => inspectArtifactDeletionFile(connection.admission,ref));
     const record = connection.nativeOperations.executeNativeRunDeletion(prepared,step => { connection.runQueries.afterDeleteStep(request.runId, step); });
-    // The run's log rows are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
     connection.runQueries.purgeRunLogs(request.runId);
     return {result:record,changes:1 + record.removed.reduce((sum,entry) => sum + entry.rows,0)};
   });
@@ -177,9 +172,7 @@ function listByItem(connection: RunQueryConnection, input: unknown): readonly Ru
   `).all(query.workflow, query.itemId));
 }
 
-/** Run reads, the canonical run page, and run deletion. */
 export function createRunQueryRepository(connection: RunQueryConnection): RunQueryRepository {
-  // Typed before freezing so each arrow takes its parameter types from the contract.
   const repository: RunQueryRepository = {
     get: (runId) => connection.runRows.read(runId),
     search: (input) => connection.withReadSnapshot(() => {

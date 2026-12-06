@@ -129,10 +129,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
-      const service = new AuthorityBackupService(f.admission, database, { directory: join(f.stateRoot, "backups", "authority") }, clock);
+      const service = new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
       assert.throws(() => service.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }), StorageMaintenanceCustodyUnavailableError);
       assert.throws(() => openAuthorityBackupSourceReadOnly(f.admission, f.path), StorageMaintenanceCustodyUnavailableError);
-      await assert.rejects(database.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
+      await assert.rejects(database.backup.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
       assert.equal(existsSync(target), false);
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
       assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credential), protectedBytes);
@@ -262,7 +262,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([f.path, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`)]);
-      await assert.rejects(f.machine.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
+      await assert.rejects(f.machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
         error => assertRefusal(error, "layout-migration"));
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);

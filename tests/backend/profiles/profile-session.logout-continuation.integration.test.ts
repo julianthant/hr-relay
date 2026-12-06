@@ -40,7 +40,7 @@ async function fixture(withForeign = false) {
     activity: { hasUnquiescedWork: () => true },
     prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const active = await finishProfileOnboarding(source, source.signUp(withFixtureUcpath({ ...fields, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-22T12:00:00.000Z" })));
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("actual fixture signup required");

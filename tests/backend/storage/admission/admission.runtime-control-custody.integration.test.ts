@@ -115,8 +115,8 @@ it("initializes one canonical pending profile with exact identity and refuses a 
     expect(claim.profiles).toHaveLength(0);
     const pendingClaim = profile.admission.profileBinding.profileId;
     expect(() => { Reflect.apply(profile.machine.profiles.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
-    AuthorityDatabase.initializeProfile(profile.admission);
-    expect(() => AuthorityDatabase.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
     const raw = new DatabaseSync(path, { readOnly: true });
     try {
       expect(raw.prepare("SELECT schema_version,installation_id,profile_id FROM database_states WHERE id=1").get()).toMatchObject({
@@ -136,7 +136,7 @@ it("publishes the held onboarding draft and replaces setup with issued runtime c
     expect(active.profileId).toBe(profileId);
     expect(ready.admission.profileBinding.profileId).toBe(profileId);
     expect(() => setup.assertLive()).toThrow(/released admission/u);
-    expect(() => AuthorityDatabase.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
     expect(ready.machine.readProfileRegistry().profiles[0]?.lifecycle).toBe("ready");
     expect(existsSync(join(ready.workspace, ".tracker/control", "profile-publication.json"))).toBe(false);
     expect(existsSync(join(ready.machine.stateRoot, "state.db"))).toBe(false);

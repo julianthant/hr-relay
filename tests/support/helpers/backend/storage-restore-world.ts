@@ -30,7 +30,6 @@ import { AuthorityDatabase } from "../synthetic-database-admission.js";
 import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 
-/** ESRCH: no such process. EPERM: the ID now belongs to another user's process, so our child is gone (CI reuses IDs quickly). */
 function isNotOurProcess(error: unknown): boolean {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
   return code === "ESRCH" || code === "EPERM";
@@ -53,7 +52,6 @@ export interface DrillPaths {
   readonly processLockRoot: string;
   readonly credentials: CredentialStore;
   renewAfterRestore(): void;
-  /** The boot's stopped startup recovery over this workspace; only attempting drills carry it. */
   readonly recoverAtStartup?: (clock: Clock) => Promise<void>;
 }
 
@@ -286,7 +284,7 @@ export function createStorageRestoreTestWorld() {
   }
 
   async function takeBackup(database: AuthorityDatabase, paths: DrillPaths): Promise<string> {
-    const service = new AuthorityBackupService(paths.admission,database, { directory: paths.backupDirectory }, CLOCK);
+    const service = new AuthorityBackupService(paths.admission,database.backup, { directory: paths.backupDirectory }, CLOCK);
     const report = await service.request({
       trigger: "schema-migration",
       requiredGeneration: database.getMeta().authorityGeneration,
@@ -349,6 +347,6 @@ export function createStorageRestoreTestWorld() {
     roots.splice(0);
     assert.equal(retainedAttemptScratch.size, 0, 'storage-restore-attempt-scratch-retained');
   };
-  return { CLOCK, roots, admissions, composeStorageCommand, repairAutomatically, drillPaths, attemptingDrillPaths, 
+  return { CLOCK, roots, admissions, composeStorageCommand, repairAutomatically, drillPaths, attemptingDrillPaths,
     get childrenSpawned() { return childrenSpawned; }, open, seedRealShapedAuthority, takeBackup, corrupt, pretendAliveIdentity, deadPid, cleanup };
 }

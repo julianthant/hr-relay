@@ -41,11 +41,10 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   }
   assert.match(source("backend/runs/projections/run-queue-projection/projection-logs.ts").text, timelineAccess);
 
-  const authority = source("backend/storage/sqlite/authority-database.ts");
-  const store = authority.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "AuthorityDatabase");
-  assert.ok(store && ts.isClassDeclaration(store));
-  const daySources = store.members.find(member => member.name?.getText(authority) === "checkQueueDaySources");
-  assert.ok(daySources);
+  const authority = source("backend/storage/sqlite/authority-database/dashboard-binding.ts");
+  const daySources = authority.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "bindDashboard");
+  assert.ok(daySources && ts.isFunctionDeclaration(daySources) && daySources.body);
+  assert.match(daySources.getText(authority), /checkQueueDaySources: .*=> checkQueueDaySources\(session\(\)\.queueReadConnection, day, previous\)/u);
   assert.doesNotMatch(daySources.getText(authority), timelineAccess);
 
   const search = source("backend/runs/queries/search.ts");
@@ -104,12 +103,17 @@ it("fails a decision reader that opens a log database", () => {
 });
 
 it("does not route log mutations through the state authority", () => {
-  const state = source("backend/storage/sqlite/authority-database.ts");
+  const stateOwners = ["authority-database.ts", ...["change-position", "connection-scopes", "dashboard-binding",
+    "execution-binding", "native-closure", "profile-custody", "run-deletion-files", "session-repositories",
+    "write-confirmations"].map(name => `authority-database/${name}.ts`)];
+  for (const owner of stateOwners) {
+    const text = source(`backend/storage/sqlite/${owner}`).text;
+    assert.doesNotMatch(text, /\bauthorityWrite\(\s*(?:this\.#|session\(\)\.)transactionConnection\s*,\s*["'](?:timeline_events|debug_events)["']/u);
+    assert.doesNotMatch(text,
+      /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
+  }
   const repositories = source("backend/storage/sqlite/authority-database/native-repository-binding.ts");
-  assert.doesNotMatch(state.text, /\bauthorityWrite\(\s*this\.#transactionConnection\s*,\s*["'](?:timeline_events|debug_events)["']/u);
   assert.doesNotMatch(repositories.text, /\bauthorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
-  assert.doesNotMatch(state.text,
-    /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
 });
 
 const logTableWriters = new Map([

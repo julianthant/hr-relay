@@ -71,7 +71,7 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
     assert.equal(store.read().revision, request.expectedRevision);
     assert.equal(store.apply(request).state, "applied");
     setup.release();
-    assert.throws(() => setup.forStoppedProfileUpgrade(), /released admission/u);
+    assert.throws(() => setup.upgrade.forStoppedProfileUpgrade(), /released admission/u);
   } finally { machine.release(); rmSync(workspace, { recursive: true, force: true }); }
 });
 

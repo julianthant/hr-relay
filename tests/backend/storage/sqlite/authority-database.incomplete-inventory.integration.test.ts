@@ -65,7 +65,7 @@ function corruptFixture(database: DatabaseSync, sql: string, ...values: (string 
 }
 async function reclassify(f: Fixture): Promise<void> {
   const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  try { await machine.reclassifyIncompleteProfileAsDraft(f.profileId); }
+  try { await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId); }
   finally { machine.release(); }
 }
 for (const repeat of [false, true]) it(`prepares production settings initialization with repeat activation ${repeat} without changing authority`, async () => {
@@ -75,8 +75,8 @@ for (const repeat of [false, true]) it(`prepares production settings initializat
     try { initialize(database, repeat); } finally { database.close(); }
     const before = [f.databasePath, f.registryPath, f.keyPath, f.protectedPath].map(path => readFileSync(path));
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-    const child = machine.forStoppedIncompleteProfileInventory(f.profileId);
-    try { assert.equal(AuthorityDatabase.readIncompleteOnboardingInventory(child).empty, true); }
+    const child = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
+    try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child).empty, true); }
     finally { child.release(); machine.release(); }
     assert.deepEqual([f.databasePath, f.registryPath, f.keyPath, f.protectedPath].map(path => readFileSync(path)), before);
   } finally { await f.close(); }
@@ -93,9 +93,9 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
     const sidecarBytes = sidecars.map(path => readFileSync(path));
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      const child = machine.forStoppedIncompleteProfileInventory(f.profileId);
+      const child = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
       try {
-        const inventory = AuthorityDatabase.readIncompleteOnboardingInventory(child);
+        const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child);
         assert.equal(inventory.empty, true);
         assert.deepEqual(inventory.counts.map(row => row.table), AUTHORITY_TABLE_REGISTRY.map(table => table.name));
         for (const [table, count] of [["commands", 1], ["command_audits", 1], ["settings", 1], ["settings_snapshots", 2], ["workbook_types", 1], ["workbook_payloads", 0], ["exclusive_session_leases", 0]] as const) {
@@ -106,10 +106,10 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
       const dashboard = join(f.profileRoot, "dashboard.db"), displaced = join(f.workspace, "displaced-dashboard.db");
       renameSync(dashboard, displaced);
       try {
-        await assert.rejects(machine.reclassifyIncompleteProfileAsDraft(f.profileId), /authority-backup-source-missing|log-database-file-unsafe/u);
+        await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /authority-backup-source-missing|log-database-file-unsafe/u);
         assert.equal(machine.readProfileRegistry().profiles.length, 1);
       } finally { renameSync(displaced, dashboard); }
-      await machine.reclassifyIncompleteProfileAsDraft(f.profileId);
+      await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
       assert.equal(machine.readProfileRegistry().profiles.length, 0);
     } finally { machine.release(); }
     assert.deepEqual(readFileSync(f.databasePath), before);

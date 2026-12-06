@@ -62,7 +62,7 @@ interface AdmissionLifecycle {
 export function admitDelegation(dependencies: RunRecordServiceDependencies, batch: ChildRunBatchContext,
   suppliedPlans: readonly DelegationPlan<AnyWorkflowRef>[], lifecycle: AdmissionLifecycle) {
   batch.signal.throwIfAborted();
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   return dependencies.database.withAuthorityTransaction(repositories => {
     const nodes = descriptorRuntimeNodes(batch.descriptor);
     if (!nodes.includes(batch.owner)) throw new Error("delegation-owner-binding-mismatch");
@@ -270,7 +270,6 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
         const systems = workflowProjections(target).systems;
         const inherited = Object.fromEntries(Object.entries(parent.envelope.requestedInstance ?? {}).filter(([system]) => systems.includes(system)));
         const resolvedInstance = resolveInstances(target, inherited);
-        // Person Lookup returns identity to its caller. Batch members own each individual comparison.
         const checkReferences = target.workbookCheck === undefined || target.id === "person-lookup" ? []
           : (parent.input.workbookReferences ?? []).filter(bound => parseRunWorkbookReference(bound).request.typeId === target.workbookCheck?.id);
         const children = plan.children.map((planned, index) => {
@@ -476,7 +475,7 @@ function authenticateObservationOrigins(repositories: AuthorityRepositories, des
 function reusableDelegationRead(repositories: AuthorityRepositories, dependencies: RunRecordServiceDependencies,
   manifest: z.infer<typeof DelegationManifestSchema>, planned: DelegationPlan<AnyWorkflowRef>["children"][number],
   target: AnyWorkflowDescriptor) {
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   if (planned.sourceRecordIds === undefined) return undefined;
   const group = repositories.dependencies.authenticateGroup(manifest);
   const sourceIndex = group.invocation.children.findIndex(source => source.canonicalInputFingerprint === planned.canonicalInputFingerprint

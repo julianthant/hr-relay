@@ -39,7 +39,7 @@ describe("atomic success terminal authority", () => {
       writtenAt: NOW,
     });
     assert.throws(
-      () => database.terminalizeSuccess({ result, authorization }, factoryAuthorization),
+      () => database.runLifecycle.terminalizeSuccess({ result, authorization }, factoryAuthorization),
       /marked condition-false but has a stored checkpoint/,
     );
   });

@@ -34,7 +34,7 @@ describe("stopped upgrade admission with an in-session backup", () => {
     const operation = bound.machine.machine.acquireOfflineMaintenance();
     operation.consume();
     try {
-      const owner = await bound.machine.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
+      const owner = await bound.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
       owner.release();
     } finally { operation.release(); }
   });

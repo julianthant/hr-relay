@@ -56,7 +56,6 @@ it("checks mounted dashboard registry evidence without synchronous filesystem re
       return Reflect.apply(read, fs, args);
     });
     syncBuiltinESMExports();
-    // The fixture has more than eight present evidence paths per request, so 32 requests exceed Koffi's 256-call capacity.
     const reads = Array.from({ length: 32 }, () => f.machine.machine.withDashboardRegistryProof(check));
     try { await Promise.all(reads); }
     finally {
@@ -128,7 +127,7 @@ async function fixture() {
     prepareLogout: (_profileId, owner) => {
       logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-      return { source: logoutDatabase.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
+      return { source: logoutDatabase.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
     } });
   const registry = createProfileRegistry(machine);
   const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
@@ -205,7 +204,7 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const setup = f.machine.profiles.admitProfile(claim);
     assert.throws(() => AuthorityDatabase.open(setup, { path: join(setup.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
     assert.throws(() => setup.checks.assertAuthorityDatabase(":memory:"), /outside admission/u);
-    AuthorityDatabase.initializeProfile(setup);
+    AuthorityDatabase.stopped.initializeProfile(setup);
     setup.release();
     const path = join(f.machine.stateRoot, "machine", "operations", `${operation.operationId}.json`);
     const bytes = readFileSync(path);
@@ -627,7 +626,7 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
         protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: "2026-10-01T12:00:00.000Z", entries: { ucpathPassword: { set: "disposable-fixture-password" } } })),
       { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE", reason: "offline-maintenance-busy" });
       assert.deepEqual(f.machine.readProfileRegistry(), registry);
-      const stopped = admission.forStoppedMaintenance(operation);
+      const stopped = admission.stopped.forStoppedMaintenance(operation);
       try {
         stopped.checks.assertReadOnlyAuthorityDatabase(path);
         assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
@@ -714,11 +713,11 @@ it("refuses foreign stopped diagnostic references before deleting any retained s
   const stage=await createContentAddressedArtifactWriter({admission:f.admission})
     .stageDiagnostic(Buffer.from("fixture retained diagnostic"),{mediaType:"application/json"},"ordinary");
   const root=f.admission.artifactRoot,before=fs.readdirSync(root).sort();
-  const operation=f.machine.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedMaintenance(operation);
+  const operation=f.machine.machine.acquireOfflineMaintenance(),stopped=f.admission.stopped.forStoppedMaintenance(operation);
   try {
     copyFileSync(foreign.path,f.path);
     const bytes=readFileSync(f.path);
-    assert.throws(()=>AuthorityDatabase.reclaimStoppedDiagnostics(stopped,f.path,
+    assert.throws(()=>AuthorityDatabase.stopped.reclaimStoppedDiagnostics(stopped,f.path,
       join(f.workspace,rebuildRuntimeIsolation.processLockRoot),systemClock,operation), /profile-maintenance-binding-mismatch/u);
     assert.deepEqual(fs.readdirSync(root).sort(),before);
     assert.deepEqual(readFileSync(f.path),bytes);

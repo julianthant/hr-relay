@@ -5,7 +5,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { defineLaneRead } from "../../storage/sqlite/dashboard-read-host.js";
 
 export interface CalendarQueryService { read(input: CalendarQuery): CalendarWire }
-export function createCalendarQuery(database: Pick<AuthorityDatabase, "queryRunCalendar">, clock: Pick<Clock, "now">): CalendarQueryService {
+export function createCalendarQuery(database: Pick<AuthorityDatabase["dashboard"], "queryRunCalendar">, clock: Pick<Clock, "now">): CalendarQueryService {
   return { read(input) {
     const query = CalendarQuerySchema.parse(input);
     const today = searchPartitionDay(clock.now());
@@ -16,5 +16,5 @@ export function createCalendarQuery(database: Pick<AuthorityDatabase, "queryRunC
 
 export const calendarLaneRead = defineLaneRead(import.meta.url, "calendar", {
   lane: "search", priority: "interactive", args: CalendarQuerySchema, sourceProof: "per-read",
-  run: ({ history, nowMs }, query) => history.withDashboardQueueRead(() => createCalendarQuery(history, { now: () => new Date(nowMs) }).read(query)),
+  run: ({ history, nowMs }, query) => history.dashboard.withDashboardQueueRead(() => createCalendarQuery(history.dashboard, { now: () => new Date(nowMs) }).read(query)),
 });

@@ -21,8 +21,8 @@ async function pending(predecessor = false) {
   const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" });
-      let source: ReturnType<typeof database.capturePendingLogoutSource>;
-      try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+      let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+      try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
       return { source, intentFailed(error): never { throw error; } };
     }, activity: { hasUnquiescedWork: () => true } });
   const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
@@ -62,8 +62,8 @@ it("issues only actual stopped Logout2 source access while ordinary credential a
     } finally { writeFileSync(protectedPath, protectedBytes); }
     assert.equal(stoppedProfileOwnsCredentialCommand(w.stopped, "logout", w.protectedCommandId), true);
     assert.deepEqual(w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path), w.operation);
-    const facts = AuthorityDatabase.readProfileMaintenanceInventory(w.stopped);
-    assert.equal(facts.authorityGeneration, AuthorityDatabase.readProfileMaintenanceInventory(w.stopped).authorityGeneration);
+    const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped);
+    assert.equal(facts.authorityGeneration, AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped).authorityGeneration);
     for (const refuse of [() => w.stopped.assertProfileRuntime(), () => w.stopped.checks.assertCredentialRead(),
       () => w.stopped.assertWritable(), () => w.stopped.checks.assertAuthorityDatabase(w.f.path),
       () => w.stopped.logout.assertPendingLogoutSettlementDatabase(":memory:"),
@@ -91,7 +91,7 @@ for (const mutation of ["operation", "selection", "owner", "parent", "native-ope
         assert.deepEqual(w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path), w.operation);
       } else {
         assert.throws(() => w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path));
-        assert.throws(() => AuthorityDatabase.readProfileMaintenanceInventory(w.stopped));
+        assert.throws(() => AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped));
       }
     } finally { await w.close(); }
   });
@@ -107,7 +107,7 @@ for (const mutation of ["copy-bytes", "copy-release", "owner", "native-operation
       assert.equal(observed?.profileId, w.operation.profileId);
       for (const refuse of [() => copy.assertWritable(), () => copy.assertProfileRuntime(), () => copy.checks.assertCredentialRead(),
         () => copy.checks.assertAuthorityDatabase(path), () => copy.checks.assertReadOnlyAuthorityDatabase(w.f.path),
-        () => copy.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")),
+        () => copy.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")),
         () => copy.logout.assertPendingLogoutSettlementDatabase(w.f.path)]) assert.throws(refuse);
       assert.deepEqual(readFileSync(path), bytes); assert.deepEqual(readFileSync(w.f.path), sourceBytes);
       if (mutation === "copy-bytes") appendFileSync(path, "changed-copy");
@@ -149,7 +149,7 @@ it("owns its fixed-source temporary readonly snapshot without granting arbitrary
     for (const path of [join(w.f.stateRoot, `unrelated-${randomUUID()}`), join(w.f.workspace, `unrelated-${randomUUID()}`)]) {
       const bytes = Buffer.from("safe unrelated state file");
       writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
-      assert.throws(() => w.stopped.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")), /profile-pending-logout-copy-delegation-refused/u);
+      assert.throws(() => w.stopped.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")), /profile-pending-logout-copy-delegation-refused/u);
       assert.deepEqual(readFileSync(path), bytes);
     }
     inspection.snapshot.assertUnchanged();
@@ -157,7 +157,7 @@ it("owns its fixed-source temporary readonly snapshot without granting arbitrary
       database.prepare("SELECT installation_id AS installationId, profile_id AS profileId FROM database_states WHERE id=1").get());
     assert.equal(observed?.installationId, w.owner.profileBinding.installationId);
     assert.equal(observed?.profileId, w.operation.profileId);
-    assert.throws(() => w.stopped.verifiedReadOnlyCopy(inspection.snapshot.path, createHash("sha256").update(readFileSync(inspection.snapshot.path)).digest("hex")));
+    assert.throws(() => w.stopped.copies.verifiedReadOnlyCopy(inspection.snapshot.path, createHash("sha256").update(readFileSync(inspection.snapshot.path)).digest("hex")));
     assert.throws(() => inspection.admission.logout.capturePendingLogoutSnapshot());
     assert.throws(() => w.owner.logout.capturePendingLogoutSnapshot()); assert.throws(() => w.f.machine.logout.capturePendingLogoutSnapshot());
     assert.deepEqual(readFileSync(w.f.path), sourceBytes); assert.deepEqual(readFileSync(w.operationPath), operationBytes);

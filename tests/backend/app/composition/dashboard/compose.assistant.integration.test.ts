@@ -60,7 +60,6 @@ vi.mock("../../../../../src/backend/runs/commands/run-worker-capacity.js", async
   return { ...actual, createRunWorkerCapacity: vi.fn(actual.createRunWorkerCapacity) };
 });
 
-// The composed submit, as the typed-yes owner receives it; `tamper` resends one claimed row under a changed attribution first.
 const submitProbe = vi.hoisted(() => ({ submit: undefined as undefined | AssistantTypedProposalPorts["submit"],
   tamper: undefined as undefined | ((attribution: Record<string, unknown>) => unknown), tampered: [] as unknown[] }));
 vi.mock("../../../../../src/backend/assistant/typed-proposals.js", async importOriginal => {
@@ -284,14 +283,12 @@ it('admits no assistant command outside a claimed proposal row or session claim'
     const { run } = seedAssistantReadRun({ context, clock });
     const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'assistant',
       family: 'run', type: 'cancel', target: { runId: run.envelope.runId, expectedVersion: run.version } };
-    // In process, the composed kernel refuses an assistant-source command with no claimed row or session claim before any effect.
     const kernel = vi.mocked(workerCapacity.createRunWorkerCapacity).mock.calls.at(-1)?.[0].kernel; assert.ok(kernel);
     const unclaimed = { ...command, commandId: randomUUID() };
     assert.throws(() => kernel.execute(unclaimed), /assistant-effect-not-authorized/);
     assert.equal(context.database.authority.commands.get(unclaimed.commandId), undefined);
     assert.equal(context.database.authority.commandAudits.findByCommand(unclaimed.commandId), undefined);
     assert.equal(context.database.authority.runs.get(run.envelope.runId)?.version, run.version);
-    // HTTP cannot mint an assistant command: the operator ingress stamps its own source.
     assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'applied');
     assert.equal(context.database.authority.commands.get(command.commandId)?.source, 'dashboard');
   });
@@ -486,7 +483,6 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
         : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Started.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
-    // The dashboard's own assistant controller over the served history sends the message and later presses the chip's Stop.
     const history = await createAssistantHistory(client as Required<typeof client>, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, new AbortController().signal);
     if (history.chats.read().length === 0) await history.chats.create();
     const chatId = history.chats.selectedId?.() ?? history.chats.read()[0]?.id; assert.ok(chatId);
@@ -510,7 +506,6 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const chip = controller.snapshot().sessions?.[0]; assert.ok(chip?.stop);
     const { runId } = chip;
 
-    // The start is the assistant's own command under its session claim.
     const starts = context.database.authority.assistantProposals.sessions;
     const commandId = z.object({ id: z.string() }).array().parse(readFixtureAuthority(context, database =>
       database.prepare("SELECT id FROM commands WHERE family='start' AND json_extract(request_json,'$.source')='assistant'").all()));
@@ -522,7 +517,6 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
 
     await vi.waitFor(() => assert.equal(workers.length, 1, 'Assistant start launches a worker from an empty pool'), { timeout: 10_000, interval: 50 });
     assert.deepEqual(context.database.authority.workerSlots.active(workflowId).map(slot => slot.workerId), workers.map(worker => worker.workerId));
-    // The composed submit refuses any attribution but the owning claim's, before the kernel sees the command.
     const owned = assistantSessionAttribution(claimed.claim), profileId = context.admission.profileBinding.profileId, store = context.database.authority.assistantProposals;
     assert.equal(attributionOwnsCommand(store, start, owned, profileId), true);
     const submit = submitProbe.submit; assert.ok(submit);
@@ -534,11 +528,9 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     await assert.rejects(async () => submit({ ...start, source: SourceSurfaceIdSchema.parse('dashboard') }, owned), AssistantToolRefusal);
     assert.deepEqual(context.database.authority.commandAudits.findByCommand(start.commandId), audits);
 
-    // Queue and Logs both serve the run.
     const day = await client.dashboardDay(searchPartitionDay(new Date(clock.now().toISOString())));
     const row = day.queueSurfaces.find(surface => surface.runId === runId); assert.ok(row, 'queue row');
     assert.deepEqual(row.startedBy, { kind: 'assistant', readOnly: true });
-    // The real dashboard app, mounted over the composed backend, selects the served run and shows the line in its Queue and its Logs header.
     const { actor } = await served.bootstrap(), line = `Started by the assistant for ${actor.label} · read only`;
     const openRun = workflowId === 'ucpath-check' ? `&run=${runId}` : '';
     const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}${openRun}`, pretendToBeVisual: true });
@@ -546,7 +538,6 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
     Reflect.set(dom.window.navigator, 'locks', { request: async (_name: string, run: () => unknown) => run() });
     Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    // This composition serves no profile routes; the app's sign-in gate reads the one fixture state and everything else is the composed backend.
     const appClient = createDashboardClient({ baseUrl: origin, fetchImpl: async (input, init) => new URL(input).pathname === '/api/v1/profile/state'
       ? Response.json(FIXTURE_ACTIVE_PROFILE_STATE) : originalFetch(input, init) });
     const root = createRoot(dom.window.document.getElementById('root')!);
@@ -563,7 +554,6 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });
     assert.equal(logs.status, 200); assert.equal(RunDetailWireSchema.parse(await logs.json()).header.runId, runId);
 
-    // The served chip's Stop goes through the controller and the command executor to the real kernel, and the re-read chip offers no Stop.
     await controller.stop(chip.stop);
     assert.equal(feedback.at(-1)?.kind, 'confirmed', JSON.stringify(feedback));
     const after = context.database.authority.runs.get(runId); assert.ok(after);
@@ -613,7 +603,7 @@ it.each([
       const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
         { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
       const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
-      const result = database.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
+      const result = database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
         contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
         claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration } } }, built.authorization);
       assert.equal(result.state, 'applied');
@@ -708,7 +698,6 @@ it.each([
     assert.ok(proposed.kind === 'result' && proposed.result.state === 'answered' && proposed.receipt !== undefined, JSON.stringify(proposed));
     const store = context.database.authority.assistantProposals, open = store.open(conversationId); assert.ok(open);
 
-    // The yes's row is first resent through the composed submit as if a different accepted message had answered it.
     submitProbe.tampered.length = 0;
     submitProbe.tamper = attribution => ({ ...attribution, acceptedMessageId: randomUUID() });
     const yesId = randomUUID();
@@ -718,7 +707,6 @@ it.each([
     const [refusal] = submitProbe.tampered;
     assert.ok(refusal instanceof AssistantToolRefusal && refusal.code === 'ASSISTANT_PROPOSAL_REFUSED', String(refusal));
 
-    // The yes that answered the proposal owns its one row command, which reached the kernel once.
     const record = store.read(open.snapshot.id); assert.ok(record);
     assert.deepEqual(record.lifecycle, { state: 'answered', answerMessageId: yesId });
     const [row] = record.rows; assert.ok(row?.result.state === 'applied', JSON.stringify(record.rows));
@@ -792,14 +780,12 @@ it.each([
       const planned = await client.executeCommand({ ...envelope, source: "dashboard", family: "worker-browser",
         type: "plan-worker-count", target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
       assert.equal(planned.state, "applied");
-      // The plan response waits for the member start, including a failed start's exit settlement.
       const day = await client.dashboardDay(searchPartitionDay(clock.now()));
       const card = day.workerCards.find(worker => worker.workflowId === workflowId);
       assert.ok(card);
       assert.equal(card.stopReason, "setup-refused");
       assert.equal(card.failureCode, code);
     } else {
-      // Seed the supported saved-but-inactive Settings record. Current saves activate immediately.
       const patch = { "browser.headless": { set: false } };
       const current = context.settings.read().record, revision = current.revision + 1;
       const settings = mergeSettingsPatch(current.settings, patch), settingsFingerprint = derivePersistedSettingsFingerprint(settings);
@@ -1280,7 +1266,6 @@ it("restores the previous settings override, refuses to revert the original twic
     assert.deepEqual(authority.settingsCurrent.get(), restored);
     assert.equal(authority.assistantAppliedEdits.list(at).length, 2);
     assert.equal((await respond("Undo the setting change.", [{ name: "list_today_edits", args: {} },
-      // Both records are now offered as choices, including the original stale edit.
       { name: "undo_edit", args: { edit: "[[U2.g1]]" } }])).state, "no-reply");
     assert.equal((await respond("Undo edit 2.", [list, undo(2)])).state, "answered");
     assert.equal(authority.settingsCurrent.get()?.settings.browser?.headless, changed);

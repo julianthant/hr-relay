@@ -61,7 +61,7 @@ export type AuthorityBackupSource = Pick<
   "getMeta" | "getSourceDatabaseIdentity" | "onlineBackupTo"
 >;
 
-// Read-only WAL connections can create SQLite companions and cannot remove them on close.
+// Read-only SQLite WAL connections can create and leave sidecar files.
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
@@ -177,17 +177,11 @@ export function verifyBackupManifestAtPath(admissionInput: RuntimeAdmission, man
   return verifyManifest(admissionInput, manifestPathInput);
 }
 
-/** Verifies the bytes asynchronously and runs the SQLite inspection on a worker thread. */
 export function verifyBackupManifestOffThread(admissionInput: RuntimeAdmission, manifestPathInput: string,
   options: Readonly<{ signal?: AbortSignal }>): Promise<VerifiedBackup> {
   return verifyManifest(admissionInput, manifestPathInput, options);
 }
 
-/**
- * Reads another person's backup, checked against `source` with the same identity and inspection checks as verifyBackupManifestAtPath.
- * The verified copy admission holds the backup file; the manifest digest is proved on the private snapshot that the inspection and
- * `read` use. Nothing next to the backup is written or removed.
- */
 export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmission, manifestPathInput: string,
   source: Extract<AuthorityBackupExpectedSource, { kind: "profile" }>,
   read: (database: Parameters<typeof inspectOpenDatabase>[0], manifest: AuthorityBackupManifest, timelinePath?: string) => T): VerifiedBackup & Readonly<{ value: T }> {
@@ -200,7 +194,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
   }
   assertExpectedBackupSource(source, manifest);
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
-  const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
+  const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   try {
     const { inspection, value } = withVerifiedBackupTimeline(backupPath, expectedBackupLogs(manifest), timelinePath => withAuthorityDatabaseReadOnly(copy, backupPath, database => {
       const image = database.location();
@@ -227,7 +221,7 @@ async function verifyManifest(
   const prepare = () => {
     const manifestPath = resolve(z.string().min(1).parse(manifestPathInput));
     if (!existsSync(manifestPath)) throw new Error(`backup manifest ${manifestPath} does not exist`);
-    const expected = admission.authorityBackupExpectedSource();
+    const expected = admission.upgrade.authorityBackupExpectedSource();
     if (expected.kind !== "profile") throw new Error("profile-backup-binding-required");
     const manifest = parseBackupManifestFile(manifestPath);
     if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) {
@@ -240,8 +234,8 @@ async function verifyManifest(
     ? prepare() : await admission.machine.withDashboardReadProof(prepare);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
-  const copyAdmission = offThread === undefined ? admission.verifiedReadOnlyCopy(backupPath, manifest.sha256)
-    : await admission.verifiedReadOnlyCopyAsync(backupPath, manifest.sha256);
+  const copyAdmission = offThread === undefined ? admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256)
+    : await admission.copies.verifiedReadOnlyCopyAsync(backupPath, manifest.sha256);
   let inspection: BackupCopyInspection;
   try {
     if (offThread === undefined) inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion);
@@ -283,8 +277,8 @@ export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmissi
   const admission = requireRuntimeAdmission(admissionInput), manifestPath = resolve(manifestPathInput);
   admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
   admission.checks.assertStateRoot(manifestPath);
-  return verifyStoppedManifest(manifestPath, admission.authorityBackupExpectedSource(), path => admission.checks.assertStateRoot(path), (backupPath, manifest) => {
-    const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
+  return verifyStoppedManifest(manifestPath, admission.upgrade.authorityBackupExpectedSource(), path => admission.checks.assertStateRoot(path), (backupPath, manifest) => {
+    const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
     try { return inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion); }
     finally { copy.release(); }
   });
@@ -369,11 +363,11 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
       if (!("assertLive" in owner)) throw new Error("abandoned-backup-stopped-profile-required");
       const admission = requireRuntimeAdmission(owner);
       const assertHeld = () => {
-        admission.assertReadyStoppedProfileUpgradeOwner(machine);
+        admission.upgrade.assertReadyStoppedProfileUpgradeOwner(machine);
         admission.machine.assertOfflineMaintenance(operation);
       };
       assertHeld();
-      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.readProfileMaintenanceInventory(admission).upgrades);
+      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission).upgrades);
     },
   };
 }
@@ -432,7 +426,6 @@ function reconcileAbandonedBackups(root: string, assertHeld: () => void, readUpg
 
   const claimed = new Set<string>();
   if (unpaired.length > 0) {
-    // A missing manifest cannot make a recorded upgrade backup eligible for cleanup.
     for (const record of readUpgrades()) {
       if (record.phase === "settled") claimed.add(basename(record.backup.manifestPath, ".manifest.json"));
     }
@@ -520,7 +513,7 @@ export class AuthorityBackupService {
   }
 
   request(input: unknown): Promise<AuthorityBackupRunReport> {
-    this.#admission.assertAuthorityBackupWrite(this.#directory);
+    this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const request = AuthorityBackupRequestSchema.parse(input);
     assertMaintenanceCustodyAvailable("backup");
     this.#requiredGeneration = Math.max(this.#requiredGeneration, request.requiredGeneration);
@@ -585,12 +578,10 @@ export class AuthorityBackupService {
     }
   }
 
-  /** Resolves whether the profile had no live log writer, so no committed evidence can be in transit to it. */
   async #snapshotProfile(stateCopy: string, logRoot: string): Promise<boolean> {
     const root = this.#admission.stateRoot, path = join(root, "state.db");
     const writer = activeLogWriter(path);
     if (writer === undefined && this.#purpose === "in-session") throw new Error("backup-log-writer-unavailable");
-    // The stopped source already proves that its authority files did not change, including its WAL companions.
     using state = writer === undefined ? undefined : openReadOnlyDatabase(path, 250);
     const version = (db: NonNullable<typeof state>) => db.prepare("PRAGMA data_version").get()?.data_version;
     const before = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
@@ -601,7 +592,7 @@ export class AuthorityBackupService {
         const probes = writer === undefined ? [] : sources.map(path => { validateLogFile(path, true); return readers.use(openReadOnlyDatabase(path, 250)); });
         const versions = probes.map(version);
         await this.#source.onlineBackupTo(stateCopy);
-        this.#admission.assertAuthorityBackupWrite(this.#directory);
+        this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
         try { await copyLiveLogsOffThread(root, logRoot, writer === undefined, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
@@ -617,8 +608,8 @@ export class AuthorityBackupService {
   }
 
   async #createOne(upgrading: boolean): Promise<StoppedAuthorityBackupManifest> {
-    this.#admission.assertAuthorityBackupWrite(this.#directory);
-    const expected = this.#admission.authorityBackupExpectedSource();
+    this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
+    const expected = this.#admission.upgrade.authorityBackupExpectedSource();
     mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
     const token = randomUUID();
     const temporaryBackupPath = join(this.#directory, `.authority-${token}.sqlite.tmp`);
@@ -636,10 +627,10 @@ export class AuthorityBackupService {
         mkdirSync(temporaryLogRoot, { mode: 0o700 });
         stopped = await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
       } else await this.#source.onlineBackupTo(temporaryBackupPath);
-      this.#admission.assertAuthorityBackupWrite(this.#directory);
+      this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
       const inspectedDigest = await sha256File(temporaryBackupPath);
-      const copyAdmission = this.#purpose === "in-session" ? await this.#admission.verifiedReadOnlyCopyAsync(temporaryBackupPath, inspectedDigest)
-        : this.#admission.verifiedReadOnlyCopy(temporaryBackupPath, inspectedDigest);
+      const copyAdmission = this.#purpose === "in-session" ? await this.#admission.copies.verifiedReadOnlyCopyAsync(temporaryBackupPath, inspectedDigest)
+        : this.#admission.copies.verifiedReadOnlyCopy(temporaryBackupPath, inspectedDigest);
       let inspection: BackupCopyInspection;
       try {
         const schemaVersion = this.#source.getMeta().schemaVersion;
@@ -664,7 +655,7 @@ export class AuthorityBackupService {
         try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, { stopped, upgrading }, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
-        this.#admission.assertAuthorityBackupWrite(this.#directory);
+        this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
         removeReadOnlyInspectionCompanions(temporaryBackupPath);
       }
       renameSync(temporaryBackupPath, finalBackupPath);
@@ -677,16 +668,16 @@ export class AuthorityBackupService {
           }
           fsyncPath(source);
           const byteSize = statSync(source).size, sha256 = await sha256File(source);
-          this.#admission.assertAuthorityBackupWrite(this.#directory);
+          this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
           renameSync(source, target);
           finalPaths.push(target);
           return { byteSize, sha256 };
         };
         logFiles = { timeline: await publish("timeline"), dashboard: await publish("dashboard") };
-        removeLogStage(temporaryLogRoot, () => this.#admission.assertAuthorityBackupWrite(this.#directory));
+        removeLogStage(temporaryLogRoot, () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory));
       }
       const stats = statSync(finalBackupPath);
-      this.#admission.assertAuthorityBackupWrite(this.#directory);
+      this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
       fsyncPath(this.#directory);
       const verification = {
         state: "verified",
@@ -722,15 +713,13 @@ export class AuthorityBackupService {
         ...(logFiles === undefined ? {} : { logFiles }),
         verification,
       });
-      // The one read of the final bytes: they must still be the bytes that were inspected.
       await verifyBackupBytesAtPath(finalBackupPath, manifest);
       if (manifest.manifestVersion === 4) await verifyBackupLogFiles(finalBackupPath, manifest);
       const manifestFileName = `${backupFileName}.manifest.json`, manifestText = `${canonicalJsonStringify(manifest)}\n`;
       writeFileSync(temporaryManifestPath, manifestText, { encoding: "utf8", mode: 0o600, flag: "wx" });
       fsyncPath(temporaryManifestPath);
       if (readFileSync(temporaryManifestPath, "utf8") !== manifestText) throw new Error("backup-manifest-readback-mismatch");
-      this.#admission.assertAuthorityBackupWrite(this.#directory);
-      // A backup counts only once its manifest exists, so it is published last.
+      this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
       finalManifestPath = join(this.#directory, manifestFileName);
       renameSync(temporaryManifestPath, finalManifestPath);
       finalPaths.push(finalManifestPath);
@@ -741,7 +730,7 @@ export class AuthorityBackupService {
     if (primary?.error instanceof AuthoritySourceClosureUnprovedError) throw primary.error;
     const cleanupFailures: unknown[] = [];
     try {
-      if (existsSync(temporaryLogRoot)) removeLogStage(temporaryLogRoot, () => this.#admission.assertAuthorityBackupWrite(this.#directory));
+      if (existsSync(temporaryLogRoot)) removeLogStage(temporaryLogRoot, () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory));
     } catch (error) { cleanupFailures.push(error); }
     if (primary !== undefined) {
       try { if (finalManifestPath !== undefined && existsSync(finalManifestPath)) rmSync(finalManifestPath); }
