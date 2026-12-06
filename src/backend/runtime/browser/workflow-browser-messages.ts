@@ -11,6 +11,8 @@ export const BrowserHostOperation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("probe"), profileDirectory: z.string().min(1) }),
   z.strictObject({ type: z.literal("open"), system: BrowserSystemIdSchema, browserMode: BrowserPresentationModeSchema,
     fingerprint: FingerprintSchema, profileDirectory: z.string().min(1) }),
+  z.strictObject({ type: z.literal("acquire-login"), attachment: Id }),
+  z.strictObject({ type: z.literal("release-login"), login: Id }),
   z.strictObject({ type: z.literal("release"), attachment: Id, closeTab: z.boolean() }),
   z.strictObject({ type: z.literal("start-duo"), attachment: Id, generation: PositiveIntSchema }),
   z.strictObject({ type: z.literal("admit-duo"), attachment: Id }),
@@ -29,7 +31,6 @@ export type BrowserHostRequest = z.infer<typeof BrowserHostRequest>;
 export const BrowserHostResponse = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("workflow-browser-response"), id: Id, outcome: z.literal("opened"), revision: PositiveIntSchema }),
   z.strictObject({ kind: z.literal("workflow-browser-done"), id: Id }),
-  /** The open still waits behind another worker's tab; the worker extends its acquisition deadline. */
   z.strictObject({ kind: z.literal("workflow-browser-waiting"), id: Id }),
   z.strictObject({ kind: z.literal("workflow-browser-refused"), id: Id, reason: z.enum(["unavailable", "closing-unproved", "cancelled"]) }),
   z.strictObject({ kind: z.literal("workflow-browser-message"), attachment: Id, message: z.record(z.string(), JsonValueSchema) }),
