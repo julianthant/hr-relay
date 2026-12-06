@@ -4,7 +4,11 @@ The mounted dashboard uses a typed client facade for served data and commands. A
 
 Run and item Pause/Resume, exact-membership Pause all, and confirmed Pause all and quit use the
 canonical typed command facade. The application lifecycle query supplies runtime generation,
-current target versions and update availability. Application pause commands attempt to refresh every
+current target versions and update availability. Resume on a single batch run also releases restart
+and Pause all pauses on its delegated runs. Bulk Resume applies to its submitted targets. A Pause
+applied directly to a delegated run stays in effect. A run whose child retry requires operator
+Resume keeps its own Resume control. Use it after the replacement has settled.
+Application pause commands attempt to refresh every
 affected Queue run before handing off a committed quit. The backend reports refresh faults and the
 quit observer still checks the active quit hold and run readiness. Queue producers retain the
 orthogonal pause state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
