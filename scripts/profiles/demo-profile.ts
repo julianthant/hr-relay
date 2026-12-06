@@ -11,7 +11,7 @@ const args = z.union([
 async function main(mode: "seed" | "launch" | "--owned-backend"): Promise<void> {
   process.env[RUNTIME_PROFILE_ENV] = "development";
   if (mode === "seed") {
-    const { seedDemoProfile } = await import("./demo-store.js");
+    const { seedDemoProfile } = await import("../seeds/docs-demo.js");
     await seedDemoProfile();
     process.stdout.write("Demo profile refreshed. Start it with npm run dashboard:demo.\n");
     return;
@@ -25,7 +25,7 @@ async function main(mode: "seed" | "launch" | "--owned-backend"): Promise<void> 
 }
 
 async function startDemoBackend(): Promise<void> {
-  const { bindDemoWorkspace, demoDuo, demoWorkspace } = await import("./demo-store.js");
+  const { bindDemoWorkspace, demoDuo, demoWorkspace } = await import("../seeds/docs-demo.js");
   bindDemoWorkspace(demoWorkspace());
   const [{ captureBuildId }, { runSecureEnvironmentBootstrap }, { startRebuildRuntime },
     { rebuildRuntimeIsolation }, { composeDashboardApplication }] = await Promise.all([
@@ -53,7 +53,7 @@ async function startDemoBackend(): Promise<void> {
 }
 
 async function demoResumeProof(origin: string): Promise<string> {
-  const { bindDemoWorkspace, demoPorts, demoWorkspace } = await import("./demo-store.js");
+  const { bindDemoWorkspace, demoPorts, demoWorkspace } = await import("../seeds/docs-demo.js");
   const [{ docsDemoRegistryBinding }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }, { createProfileVerifiers }] = await Promise.all([
     import("../../src/backend/app/composition/dashboard/runtime-contracts.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
@@ -75,7 +75,7 @@ async function demoResumeProof(origin: string): Promise<string> {
 
 async function openDemoDashboard(): Promise<void> {
   const [{ demoCopy, demoPorts }, { runDevDashboard }, { resumeKey, stateRoute, waitForFrontend, copySigninLaunchOptions }, { chromium }] = await Promise.all([
-    import("./demo-store.js"), import("../dev/dashboard.js"), import("./copy-signin.js"), import("playwright"),
+    import("../seeds/docs-demo.js"), import("../dev/dashboard.js"), import("./copy-signin.js"), import("playwright"),
   ]);
   const origin = `http://127.0.0.1:${demoPorts.frontendPort}`;
   const proof = await demoResumeProof(origin);
