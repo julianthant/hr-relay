@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "vitest";
 import { realWorkerProcessSpawner } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createNominatimGeocodeAdapter } from "../../../../../src/backend/processing/providers/geocode-adapters.js";
 import { requireStoppedPool } from "../../../../../src/backend/runtime/workers/worker-pool.js";
+import { WorkerExitLogUnreconciledError } from "../../../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { createBrowserRoots, workerProfileDirectory, type BrowserRootLaunchInput } from "../../../../../src/backend/storage/browser-roots.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { createDashboardChildTestWorld, type RealChildRecord } from "../../../../support/helpers/backend/dashboard-child-world.js";
@@ -80,7 +81,7 @@ describe("real worker processes under the composed pool", () => {
       { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() });
     if (outcome === "failed") {
       assert.deepEqual(logFaults, [failure]);
-      assert.deepEqual(h.faults, [failure]);
+      assert.deepEqual(h.faults.map(fault => [fault instanceof WorkerExitLogUnreconciledError, fault.cause]), [[true, failure]]);
       assert.deepEqual(h.settled, [pools.WORKER_1]);
       assert.throws(() => { requireStoppedPool(views); }, { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
       return;

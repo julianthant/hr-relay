@@ -6,19 +6,29 @@ export type ExitSettlement = Readonly<{ fact: WorkerExitFact }> & Readonly<
   | { state: "failed"; cause: unknown }
 >;
 
+export class WorkerExitLogUnreconciledError extends Error {
+  constructor(cause: unknown) { super("worker-exit-log-unreconciled", { cause }); this.name = "WorkerExitLogUnreconciledError"; }
+}
+
+export async function reconcileExitEffects(browsersClosed: Promise<void> | undefined, logReconciled: Promise<void> | undefined): Promise<void> {
+  const [closed, logged] = await Promise.allSettled([browsersClosed, logReconciled]);
+  if (closed.status === "rejected") { const failure: unknown = closed.reason; throw failure; }
+  if (logged.status === "rejected") throw new WorkerExitLogUnreconciledError(logged.reason);
+}
+
 export async function settleWorkerExit(fact: WorkerExitFact, port: Pick<WorkerProcessPort, "reconcileExit">,
   settleRuns: () => void | Promise<void>): Promise<ExitSettlement> {
   const failures: unknown[] = [];
   try { if (port.reconcileExit !== undefined) await port.reconcileExit(fact); } catch (error) { failures.push(error); }
-  try { await settleRuns(); } catch (error) { failures.push(error); }
+  if (failures.every(error => error instanceof WorkerExitLogUnreconciledError)) {
+    try { await settleRuns(); } catch (error) { failures.push(error); }
+  }
   if (failures.length === 0) return { fact, state: "settled" };
   return { fact, state: "failed", cause: failures.length === 1 ? failures[0] : new AggregateError(failures, "worker exit settlement failed") };
 }
 
-/** How long a pool stop waits for an exited member's first exit settlement before failing custody. */
 export const WORKER_EXIT_SETTLEMENT_TIMEOUT_MS = 60_000;
 
-/** Resolves with the settlement, or rejects with `overdue()` once `ms` passes without it. */
 export async function settledWithin<Result>(settled: Promise<Result>, ms: number, after: (ms: number, run: () => void) => MonotonicDeadlineHandle,
   overdue: () => Error): Promise<Result> {
   const expired = Promise.withResolvers<never>();
