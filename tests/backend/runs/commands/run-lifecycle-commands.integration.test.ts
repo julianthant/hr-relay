@@ -29,6 +29,9 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backen
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { ocrForm } from "../../../../src/models/ocr/form-registry.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
+import { ItemAttemptHistoryResponseSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
 import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
@@ -385,6 +388,23 @@ function assertMemberRetryHeldBehindFiling(env: Awaited<ReturnType<typeof openCo
   assert.notEqual(database.authority.runs.get(retriedFiling.envelope.runId)?.lifecycle.state, "terminal");
 }
 
+async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly string[]) {
+  const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
+  const read = async (path: string) => {
+    const response = await fetch(`${origin}${path}`, { headers: { origin } });
+    const body = await response.text();
+    assert.equal(response.status, 200, `${path}: ${body}`);
+    const parsed: unknown = JSON.parse(body);
+    return parsed;
+  };
+  for (const runId of runIds) {
+    assert.equal(RunDetailWireSchema.parse(await read(`/api/v1/runs/${runId}`)).runId, runId);
+    assert.equal(RunPanelBatchSchema.parse(await read(`/api/v1/runs/panels?ids=${runId}`))[0]?.detail.runId, runId);
+    assert.equal(RunDetailSectionResponseSchema.parse(await read(`/api/v1/runs/${runId}/logs`)).section, "logs");
+    ItemAttemptHistoryResponseSchema.parse(await read(`/api/v1/runs/${runId}/attempt-history`));
+  }
+}
+
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
   for (const held of claimedRuns.splice(0)) {
     const claim = runClaim(held);
@@ -438,9 +458,8 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
     assert.equal(retriedMember.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 2));
-
-
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
+    await assertRunReadsServe(env, [failedMember.envelope.runId, retriedMember.envelope.runId, root.envelope.runId]);
   } finally {
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
