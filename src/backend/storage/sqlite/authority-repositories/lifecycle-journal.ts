@@ -9,11 +9,11 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
-import type { AuthorityConnection, AuthorityNativeReads, LifecycleLookupRow } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
 
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
-  nativeReads: Pick<AuthorityNativeReads, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
+  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
 }>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
@@ -179,7 +179,7 @@ function findCancellation(connection: JournalConnection, runId: string) {
 
 function listDelegationRefreshes(connection: JournalConnection, runId: string) {
   const id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
-  return projected === undefined ? connection.nativeReads.readDelegationRefreshCommands(id)
+  return projected === undefined ? connection.nativeOperations.readDelegationRefreshCommands(id)
     : projected.filter(entry => entry.operation === "delegation-refresh" && entry.requestRunId === id)
       .sort(lifecycleCommandOrder).map(entry => lifecycleCommandFromRow(entry.row));
 }
@@ -248,7 +248,7 @@ function insertCommand(connection: JournalConnection, input: unknown) {
       if (canonicalJsonStringify(existing) !== json) throw new CommandIdReusedError(record.commandId);
       return { result: Object.freeze({ state: "existing" as const, record }), changes: 0 };
     }
-    const result = { changes: connection.nativeReads.insertNativeCommand(record) };
+    const result = { changes: connection.nativeOperations.insertNativeCommand(record) };
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
@@ -265,7 +265,7 @@ function insertAudit(connection: JournalConnection, input: unknown) {
     const result = connection.prepare(`
               INSERT INTO command_audits (id, command_id, code, payload_json, created_at) VALUES (?, ?, ?, ?, ?)
             `).run(record.auditId, record.request.commandId, null, json, record.completedAt);
-    connection.nativeReads.settleNativeCommand(record);
+    connection.nativeOperations.settleNativeCommand(record);
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }

@@ -3,8 +3,10 @@ import { createEvidenceReceiptRepositories } from "./authority-repositories/evid
 import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
 import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
 import { createLifecycleJournalRepository } from "./authority-repositories/lifecycle-journal.js";
-import { bindNativeReads } from "./authority-repositories/native-reads.js";
+import { bindNativeOperations } from "./authority-repositories/native-operations.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
+import { createRunQueryRepository } from "./authority-repositories/run-queries.js";
+import { createRunMutationRepository } from "./authority-repositories/run-mutations.js";
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
 import { createWriteRepositories } from "./authority-repositories/write-intents.js";
@@ -57,7 +59,7 @@ import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendCon
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import { RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
+import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
@@ -67,7 +69,6 @@ import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/tr
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
-import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { capturedInstantClock } from "../../../rules/time/clock.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema, delegationJoinDisposition, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
@@ -101,7 +102,7 @@ import { createFailureResolutionRepository } from "./failure-resolution.js";
 import { createGeneratedArtifactRepository,generatedArtifactFromRow } from "./generated-artifacts.js";
 import { createImportedArtifactRepositories,importedArtifactFromRow } from "./imported-artifacts.js";
 import { initialFailureColumns, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
-import { deletionArtifactValues,executeNativeRunDeletion,prepareNativeRunDeletion } from "./native-run-deletion.js";
+import { deletionArtifactValues } from "./native-run-deletion.js";
 import { createNotificationMetadataRepositories,validateNotificationMetadata } from "./notification-publications.js";
 import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
@@ -110,7 +111,7 @@ import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transiti
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
 import { runStateFactFromRow } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
-import { RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, type RunAdmission } from "./run-store-contracts.js";
+import { RunHeartbeatRequestSchema, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
@@ -124,17 +125,17 @@ import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { CommandIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
+import { CommandIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteAttemptRecord,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
-import { assertWorkflowRunResultAuthorization,workflowDelegationAccounting,descriptorRuntimeNodes,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { assertWorkflowRunResultAuthorization, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
 import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
-import { type DelegationAuthenticationMemo, currentDelegationManifests, authenticateCancellationSource, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
+import { type DelegationAuthenticationMemo, currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
 import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
 import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
 import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
@@ -489,7 +490,7 @@ export class AuthorityDatabase implements Disposable {
     this.#repositoryConnection = {
       ...this.#rowAccess,
       admission: this.#admission,
-      nativeReads: bindNativeReads(this.#database, (table, row, schema) => this.#parseNativeRow(table, row, schema)),
+      nativeOperations: bindNativeOperations(this.#database, (table, row, schema) => this.#parseNativeRow(table, row, schema)),
       now: () => this.#clock.now(),
       insertSimpleRecord: (table, { key, input, schema, createdAt }) => this.#insertSimpleRecord(table, key, input, schema, createdAt),
       withReadSnapshot: (read) => this.#withReadSnapshot(read),
@@ -504,6 +505,16 @@ export class AuthorityDatabase implements Disposable {
       delegationSnapshotMemo: () => this.#delegationReads.snapshotMemo(),
       delegation: this.#delegation,
       writeReads: this.#writeReads, writeRows: this.#writeRows, runRows: this.#runRows, claims: this.#claims,
+      runQueries: {
+        authorityGeneration: () => this.getMeta().authorityGeneration,
+        historyOwned: () => this.#historyOwner !== undefined,
+        runSummaryWorkflows: () => this.#getRunSummaries().workflows(),
+        assertOpen: () => { this.#assertOpen(); },
+        rawChangeKey: () => this.#rawChangeKey(),
+        countTemporaryChanges: changes => { this.#temporaryProjectionChanges += changes; },
+        afterDeleteStep: (runId, step) => this.#lifecycleHooks?.afterDeleteStep?.({ runId, step }),
+        purgeRunLogs: runId => { this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [runId] }); },
+      },
       exec: (sql) => { this.#database.exec(sql); },
       runtimeConfigGeneration: () => this.authority.runtimeConfig.get()?.generation,
       readProjectedAdmission: (generation, read) => this.#readProjectionRecord(this.#projectionRowReads?.admissions, generation, read),
@@ -4077,263 +4088,9 @@ export class AuthorityDatabase implements Disposable {
   #buildRunRepository(): RunRepository {
     return Object.freeze({
       ...createRunAdmissionRepository(this.#repositoryConnection),
-      get: (runId: string) => this.#runRows.read(runId),
-      search: (input: unknown) => this.withAuthorityReadSnapshot(() => {
-        this.#validateExternalQuerySources();
-        return createRunSearchIndex(this.#database).search(input, this.getMeta().authorityGeneration, this.#historyOwner !== undefined);
-      }),
-
-      listPage: (input: Readonly<{ workflow?: string; offset: number; limit: number }>) => {
-        const { workflow, offset, limit } = z.strictObject({ workflow: z.string().optional(),
-          offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(1001) }).parse(input);
-        this.#withReadSnapshot(() => { this.#validateExternalQuerySources(); });
-        this.#database.exec(`CREATE TEMP TABLE IF NOT EXISTS canonical_run_page(position INTEGER PRIMARY KEY,run_id TEXT NOT NULL UNIQUE);
-          CREATE TEMP TABLE IF NOT EXISTS canonical_run_page_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,
-            data_version INTEGER NOT NULL,source_changes INTEGER NOT NULL,workflow TEXT);`);
-        this.#assertOpen();
-        const key = this.#rawChangeKey();
-        const state = z.strictObject({ generation: z.number().int(), data_version: z.number().int(), source_changes: z.number().int(),
-          workflow: z.string().nullable() }).optional().parse(this.#database.prepare("SELECT generation,data_version,source_changes,workflow FROM canonical_run_page_state WHERE id=1").get());
-        if (state?.generation !== key.authorityGeneration || state.data_version !== key.dataVersion || state.source_changes !== key.totalChanges || state.workflow !== (workflow ?? null)) {
-          this.#database.exec("DELETE FROM canonical_run_page; DELETE FROM canonical_run_page_state");
-          this.#database.prepare(`INSERT INTO canonical_run_page SELECT row_number() OVER (
-            ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id),id FROM runs ${workflow === undefined ? "" : "WHERE workflow=?"}`)
-            .run(...(workflow === undefined ? [] : [workflow]));
-          // The temp-table writes advance total_changes, so the stored count is one past this statement.
-          this.#database.prepare(`INSERT INTO canonical_run_page_state VALUES(1,?,?,total_changes()+1,?)`).run(key.authorityGeneration, key.dataVersion, workflow ?? null);
-          this.#temporaryProjectionChanges += this.#rawChangeKey().totalChanges - key.totalChanges;
-        }
-        return Object.freeze(this.#database.prepare(`SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
-          WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
-      },
-      // Either representation can reveal active membership when a row's state has drifted.
-      listNonTerminal: () => this.#withReadSnapshot(() => Object.freeze(this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_nonterminal_idx")}
-        WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'
-        ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id`).all().map(runRecordFromRow))),
-      // Active is the listNonTerminal predicate, so a row whose state column and lifecycle JSON disagree counts as active.
-      countByTerminal: () => this.#withReadSnapshot(() => {
-        const one = (row: unknown): number => z.strictObject({ n: z.number().int() }).parse(row).n;
-        const active = one(this.#database.prepare(`SELECT count(*) AS n FROM runs ${runIndex(this.#database, "runs_nonterminal_idx")}
-          WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'`).get());
-        return Object.freeze({ finished: one(this.#database.prepare("SELECT count(*) AS n FROM runs").get()) - active, active });
-      }),
-      listByWorkflow: (workflow: string) => Object.freeze(this.#database.prepare(`
-        SELECT * FROM runs WHERE workflow = ? ORDER BY created_at, id
-      `).all(workflow).map((row) => runRecordFromRow(row))),
-      listActiveOwners: (workflow: string) => Object.freeze(this.#database.prepare(`
-        SELECT owner_worker_id AS workerId, id AS runId FROM runs
-        WHERE workflow = ? AND state IN ('claimed', 'validating', 'running')
-      `).all(workflow).map((row) => Object.freeze(z.strictObject({
-        workerId: z.string(), runId: z.string(),
-      }).parse(row)))),
-      listCurrentByWorkflow: (workflow: string) => Object.freeze(this.#database.prepare(`
-        SELECT t.* FROM runs AS t
-        WHERE t.workflow = ?
-          AND 1=1
-        ORDER BY t.created_at, t.id
-      `).all(workflow).map((row) => runRecordFromRow(row))),
-      listByPauseState: (state: "requested" | "paused") => Object.freeze(this.#database.prepare(`
-        SELECT * FROM runs WHERE pause_state = ? ORDER BY created_at, id
-      `).all(state).map((row) => runRecordFromRow(row))),
-      listWorkflows: () => Object.freeze(this.#getRunSummaries().workflows()),
-      findByTrace: (traceId: string) => {
-        const parsed = TraceIdSchema.parse(traceId);
-        const rows = this.#database.prepare(`
-          SELECT * FROM runs
-          WHERE trace_id = ?
-          ORDER BY created_at, id
-        `).all(parsed);
-        if (rows.length === 0) return undefined;
-        if (rows.length > 1) {
-          // Trace identity is frozen at enqueue; duplicate trace IDs are corruption, not ambiguous lookup.
-          throw new Error(`trace ${parsed} identifies ${String(rows.length)} runs; a trace id names exactly one`);
-        }
-        return runRecordFromRow(rows[0]);
-      },
-      listByItem: (input: unknown) => {
-        const query = RunItemQuerySchema.parse(input);
-        const rows = this.#database.prepare(`
-          SELECT * FROM runs WHERE workflow = ? AND item_id = ? ORDER BY created_at, id
-        `).all(query.workflow, query.itemId);
-        return Object.freeze(rows.map((row) => runRecordFromRow(row)));
-      },
-      nextItemAttempt: (input: unknown) => {
-        const query = RunItemQuerySchema.parse(input);
-        return this.#runRows.nextItemAttempt(query.workflow, query.itemId);
-      },
-      nextWorkflowRunNumber: (workflow: string) => this.#runRows.nextWorkflowRunNumber(workflow),
-      listByWorker: (workerId: string) => {
-        const rows = this.#database.prepare(`
-          SELECT * FROM runs WHERE owner_worker_id = ? ORDER BY created_at, id
-        `).all(WorkerIdSchema.parse(workerId));
-        return Object.freeze(rows.map((row) => runRecordFromRow(row)));
-      },
-      listBySession: (sessionId: string) => Object.freeze(this.#database.prepare(`
-        SELECT * FROM runs WHERE batch_id = ? ORDER BY created_at, id
-      `).all(RunSessionIdSchema.parse(sessionId)).map((row) => runRecordFromRow(row))),
-
-      listParkedAtGate: () => {
-        const rows = this.#database.prepare(`
-          SELECT * FROM runs WHERE state = 'parked-gate' ORDER BY created_at, id
-        `).all();
-        return Object.freeze(rows.map((row) => {
-          const record = runRecordFromRow(row);
-          if (record.lifecycle.state !== "parked-gate") {
-            throw new Error(
-              `run ${record.envelope.runId} is stored under state 'parked-gate' but its record's lifecycle `
-              + `reads ${record.lifecycle.state}; the runs row and its payload_json disagree`,
-            );
-          }
-          return record;
-        }));
-      },
-      assertDeletionAllowed: (input: unknown) => {
-        const request = RunDeleteInputSchema.parse(input);
-        const run = this.#runRows.read(request.runId);
-        if (run === undefined) throw new Error("run-deletion-owner-missing");
-        prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref),"preflight");
-      },
-      delete: (input: unknown) => {
-        const request = RunDeleteInputSchema.parse(input);
-        return this.#authorityWrite("runs", () => {
-          const run = this.#runRows.read(request.runId);
-          if (run === undefined) throw new Error("run-deletion-owner-missing");
-          for (const { id } of this.#database.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) assertConfirmationPublication(this.#database, String(id));
-          const prepared = prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref));
-          const record = executeNativeRunDeletion(this.#database,prepared,step => this.#lifecycleHooks?.afterDeleteStep?.({runId:request.runId,step}));
-          // The run's log rows are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
-          this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [request.runId] });
-          return {result:record,changes:1 + record.removed.reduce((sum,entry) => sum + entry.rows,0)};
-        });
-      },
-      listChildren: (parentRunId: string) => {
-        const rows = this.#database.prepare(`
-          SELECT * FROM runs WHERE parent_id = ? ORDER BY created_at, id
-        `).all(RunIdSchema.parse(parentRunId));
-        return Object.freeze(rows.map((row) => runRecordFromRow(row)));
-      },
+      ...createRunQueryRepository(this.#repositoryConnection),
       ...createRunClaimRepository(this.#repositoryConnection),
-      transition: (input: unknown) => {
-        const request = RunTransitionRequestSchema.parse(input);
-        if (request.lifecycle.state === "terminal"
-          && (request.lifecycle.outcome === "done" || request.lifecycle.outcome === "failed")) {
-          throw new Error(
-            `run ${request.runId} outcome ${request.lifecycle.outcome} requires atomic terminal authority`,
-          );
-        }
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, (current) => RunRecordSchema.parse({ ...current, lifecycle: request.lifecycle }),
-        );
-      },
-      requeue: (input: unknown) => {
-        const request = RunRequeueRequestSchema.parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, (current) => RunRecordSchema.parse({
-            ...current,
-            lifecycle: {
-              state: "queued",
-              requeuedFrom: request.cause,
-              ...(request.notBefore === undefined ? {} : { notBefore: request.notBefore }),
-            },
-          }),
-        );
-      },
-      resume: (input: unknown) => {
-        const request = RunResumeRequestSchema.parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
-            if (current.lifecycle.state !== "parked-gate" && current.lifecycle.state !== "parked-write") {
-              throw new Error(`run ${request.runId} is ${current.lifecycle.state}; only a parked run resumes`);
-            }
-            return RunRecordSchema.parse({
-              ...current,
-              envelope: { ...current.envelope, startAt: request.startAt },
-              lifecycle: { state: "queued" },
-            });
-          },
-        );
-      },
-      requestCancellation: ({ runId, expectedVersion, now, errorSummary, cancellationSource }) => this.#runRows.mutate({ runId: RunIdSchema.parse(runId), expectedVersion: z.number().int().positive().parse(expectedVersion), now: IsoInstantSchema.parse(now), claim: undefined }, (current) => {
-          if (runClaim(current) === undefined) {
-            if (current.lifecycle.state !== "queued" || cancellationSource === undefined
-              || this.authority.delegationManifests.listByParentRun(runId).length === 0) throw new Error(`run ${runId} holds no claim for a cancel request`);
-            authenticateCancellationSource(this.authority, current, cancellationSource);
-            for (const manifest of this.authority.delegationManifests.listByParentRun(runId)) this.authority.dependencies.authenticateGroup(manifest);
-          }
-          return RunRecordSchema.parse({ ...current, cancelRequested: true, ...(errorSummary !== undefined && { cancelSummary: errorSummary }) });
-        },
-      ),
-      advanceRevision: ({ runId, expectedVersion, now }) => this.#runRows.mutate({ runId: RunIdSchema.parse(runId), expectedVersion: z.number().int().positive().parse(expectedVersion), now: IsoInstantSchema.parse(now), claim: undefined }, (current) => current,
-      ),
-      updatePresentation: (input: unknown) => {
-        const request = RunPresentationRequestSchema.parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
-            const { displayName: _previous, ...rest } = current;
-            return RunRecordSchema.parse(request.displayName === null ? rest : { ...rest, displayName: request.displayName });
-          },
-        );
-      },
-      setPause: (input: unknown, accountingAuthorization?: object) => {
-        const request = z.strictObject({ runId: RunIdSchema, expectedVersion: z.number().int().positive(),
-          now: IsoInstantSchema, claim: RunClaimTokenSchema.optional(),
-          pause: RunRecordSchema.shape.pause, continuation: RunRecordSchema.shape.envelope.shape.continuation, acknowledge: z.boolean().optional(),
-        }).parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, current => {
-          if (accountingAuthorization !== undefined && (workflowDelegationAccounting(accountingAuthorization, current) === undefined
-            || request.continuation !== undefined || request.pause !== undefined || current.pause?.state !== "paused"))
-            throw new Error("delegation-accounting-resume-envelope-change-refused");
-          if (request.acknowledge === true && request.claim === undefined) throw new Error("run-pause-claim-required");
-          const next = interruptTransition(current, { kind: request.acknowledge === true ? "acknowledge-pause" : request.pause === undefined ? "resume" : "pause" });
-          if (next.state === "refused") throw new Error(`run-pause-refused: ${next.reason}`);
-          if (next.interrupt !== (request.pause === undefined ? "none" : request.pause.state === "requested" ? "pause-requested" : "paused")) throw new Error(`run-pause-transition-mismatch: ${next.interrupt}`);
-          const { pause: _pause, ...withoutPause } = current;
-          return RunRecordSchema.parse({ ...withoutPause, ...(request.pause === undefined ? {} : { pause: request.pause }),
-            ...(request.continuation === undefined ? {} : { envelope: { ...current.envelope, continuation: request.continuation } }),
-            ...(request.acknowledge ? { lifecycle: { state: "queued", requeuedFrom: "recovery" } } : {}) });
-        });
-      },
-      bumpPriority: (input: unknown) => {
-        const request = RunPriorityBumpRequestSchema.parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
-            if (current.lifecycle.state !== "queued") {
-              throw new Error(
-                `run ${request.runId} is ${current.lifecycle.state}; only a queued run's claim order can be bumped`,
-              );
-            }
-            return RunRecordSchema.parse({
-              ...current,
-              envelope: { ...current.envelope, priority: "interactive" },
-            });
-          },
-        );
-      },
-      injectCheckpointPatches: (input: unknown) => {
-        const request = RunInjectPatchesRequestSchema.parse(input);
-        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
-
-            if (runClaim(current) !== undefined) {
-              throw new Error(
-                `run ${request.runId} resumed while you were editing — your edit was not applied; `
-                + "reload the current state",
-              );
-            }
-            if (current.lifecycle.state !== "queued" && current.lifecycle.state !== "parked-gate") {
-              throw new Error(
-                `run ${request.runId} is ${current.lifecycle.state}; checkpoint corrections apply only `
-                + "to a non-executing resumable run",
-              );
-            }
-            const merged = new Map(
-              (current.envelope.injected ?? []).map((patch) =>
-                [`${String(patch.nodeId)}\0${patch.fieldPath}`, patch] as const),
-            );
-            for (const patch of request.patches) {
-              merged.set(`${String(patch.nodeId)}\0${patch.fieldPath}`, patch);
-            }
-            return RunRecordSchema.parse({
-              ...current,
-              envelope: { ...current.envelope, injected: [...merged.values()] },
-            });
-          },
-        );
-      },
+      ...createRunMutationRepository(this.#repositoryConnection),
     });
   }
 
