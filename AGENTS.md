@@ -17,8 +17,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 - Install: `npm ci`
 - Dashboard (backend and web): `npm run dashboard`; backend only `npm run backend`; web only `npm run web`
-- CLI: `npm run cli`
-- Dashboard preview: `npm run preview -- --scenario everyday`
+- CLI: `npm run cli`. Dashboard preview: `npm run preview -- --scenario everyday`
 - Names: `npm run names:check` before the first push and before opening a PR
 - Privacy: `npm run privacy:check` before publication
 

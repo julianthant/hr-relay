@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
@@ -60,7 +60,7 @@ function makeScenarioBranch(holding: string): string {
   git(source, "switch", "-c", "preview-scenario-branch");
   const scenarios = join(source, "scripts/seeds/scenarios.ts");
   const contents = readFileSync(scenarios, "utf8");
-  assert.match(contents, /  empty: seedScenario/u);
+  assert.ok(contents.includes("  empty: seedScenario"));
   writeFileSync(scenarios, contents.replace("  empty: seedScenario", '  "branch-only": seedScenario'));
   git(source, "add", "scripts/seeds/scenarios.ts");
   git(source, "-c", "user.name=Preview", "-c", "user.email=preview@example.test", "commit", "-qm", "Name a scenario for this branch");

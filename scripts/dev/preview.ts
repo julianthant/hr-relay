@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { definePreviewRuntime, type PreviewRuntime } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
@@ -115,7 +116,7 @@ function install(step: Step): Promise<void> {
 }
 
 function runNode(args: readonly string[], step: Step): Promise<void> {
-  return runStep(process.execPath, ["--conditions=development", "--import", "tsx", ...args], step);
+  return runStep(process.execPath, [...workerExecArgv(["--conditions=development"]), ...args], step);
 }
 
 async function buildAndServe(step: Step, temporary: string, scenario: string): Promise<void> {
