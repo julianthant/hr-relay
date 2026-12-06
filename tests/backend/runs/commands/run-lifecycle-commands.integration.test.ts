@@ -4,7 +4,7 @@ import { copyFileSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
@@ -340,7 +340,8 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
 }
 
 function executeComposedCommand(env: Awaited<ReturnType<typeof openComposedDashboard>>, request: unknown, ocr = false) {
-  const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${env.dashboard.port}` });
+  const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${env.dashboard.port}`, fetchImpl: (url, init) =>
+    fetch(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), connection: "close" } }) });
   const day = searchPartitionDay(env.clock.now());
   const scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: { day } };
   const readback: CommandExecutionOptions["readback"] = ocr ? command => verifyOcrReviewEffect(client, command)
@@ -382,7 +383,7 @@ async function assertChildStartsRefused(env: Awaited<ReturnType<typeof openCompo
   const activeRuntime = context.database.authority.runtimeConfig.get(); assert.ok(activeRuntime);
   for (const childWorkflow of ["emergency-contact-member", "onbase"] as const) {
     assert.throws(() => preflight.currentScope(childWorkflow), (error: unknown) => error instanceof PreflightAdmissionRefusal && error.reason === "scope-mismatch");
-    const planned = await fetch(`${origin}/api/v1/start-plans`, { method: "POST", headers: { origin, "content-type": "application/json" },
+    const planned = await fetch(`${origin}/api/v1/start-plans`, { method: "POST", headers: { origin, "content-type": "application/json", connection: "close" },
       body: JSON.stringify({ workflowId: childWorkflow, submissions: [{}], dryRun: true }) });
     assert.equal(planned.status, 404);
     const started = kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "run-start", requestedBy: "local-operator",
@@ -521,6 +522,8 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
   const claimedRuns: RunRecord[] = [];
   try {
     await using batch = await seedFinishedEmergencyContactBatch(env);
+    expect.soft(batch.approval.reply !== undefined && "state" in batch.approval.reply && batch.approval.reply.state).toBe("applied");
+    expect.soft(batch.approval.kind, batch.approval.kind === "uncertain" ? batch.approval.feedback.code : "OCR approval").toBe("confirmed");
     const { root, doneMember, failedMember, failedFiling } = batch;
     const { context, clock, kernel, kernelDeps } = env;
     const { database } = context;
@@ -553,7 +556,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
 
     const memberRetry = retryCommand(failedMember, clock);
     const memberApplied = await executeComposedCommand(env, { ...memberRetry, source: "queue" });
-    assert.equal(memberApplied.kind, "confirmed", memberApplied.kind === "confirmed" ? undefined : memberApplied.feedback.code);
+    assert.equal(memberApplied.kind, "confirmed", memberApplied.kind === "confirmed" ? "Member Retry" : memberApplied.feedback.code);
     assert.equal(kernel.execute({ ...memberRetry, source: "dashboard" }).state, "already-applied");
     const retriedMember = database.authority.runs.listChildren(root.envelope.runId).find(child => child.envelope.retryOf === failedMember.envelope.runId);
     assert.ok(retriedMember);
@@ -575,8 +578,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     await assertFailedMemberLogs(env, failedMember);
     await assertFailedMemberLogs(env, settledMember);
     await assertDistinctAttemptReads(env, [failedMember.envelope.runId, settledMember.envelope.runId]);
-    assert.equal(batch.approval.reply !== undefined && "state" in batch.approval.reply && batch.approval.reply.state, "applied");
-    assert.equal(batch.approval.kind, "confirmed", batch.approval.kind === "uncertain" ? batch.approval.feedback.code : undefined);
   } finally {
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
