@@ -120,7 +120,7 @@ try {
     const manifestPath = join(directory, report.manifests[0].backupFileName + ".manifest.json");
 
 
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const service = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path, suspectDirectory: join(state, "backups", "suspects"),
       processLockRoot, busyTimeoutMs: 250}, async () => {}, undefined,
       { copyFile: copyFileSync, atomicReplace(source, destination) {

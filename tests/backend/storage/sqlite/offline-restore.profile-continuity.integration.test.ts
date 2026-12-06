@@ -617,7 +617,7 @@ describe("profile restore continuity", () => {
         const child=machine.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
         const store=createCredentialStore({admission:child,stateRoot:root,});
 
-        const proof=child.acquireOfflineMaintenance();
+        const proof=child.machine.acquireOfflineMaintenance();
         const service=new OfflineAuthorityRestoreService(profileBrowserClosure, child,{authorityPath:path,suspectDirectory:join(root,'backups','suspects'),busyTimeoutMs:250,processLockRoot},async()=>{${barrier}},undefined,undefined,store);
         await service.restore({ manifestPath }, proof);
       }finally{machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
