@@ -7,12 +7,19 @@ import { assertSourceClosuresProved } from "../../source-closure.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { requireRuntimeAdmission } from "../admission-identity.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
-import { recordOf } from "./admission-record.js";
+import { recordOf, type AdmissionScope } from "./admission-record.js";
 import { readLaneFacet } from "./liveness-scope.js";
 import { assertMachineRuntime } from "./machine-lease.js";
 
 type BrowserSignup = Readonly<{ operationId: string; accountId: string; providerGeneration: number }>;
 type BrowserRegistryContext = Readonly<{ machineRoot: string; installationId: string; sessionGeneration: number; profileId: string | null }>;
+
+/** Scopes whose roots hold no browser registry; they only prove their storage roots safe. */
+const UNREGISTERED_SCOPES: ReadonlySet<AdmissionScope> = new Set(["profile-layout", "stopped-control-inventory", "flat-backup",
+  "synthetic", "synthetic-verified-copy", "synthetic-stopped-staged"]);
+const REGISTERED_SCOPES: ReadonlySet<AdmissionScope> = new Set(["profile-ready-upgrade", "installation", "profile", "profile-maintenance",
+  "profile-restore", "profile-initialization", "profile-upgrade", "profile-settlement", "profile-pending-logout-inventory",
+  "stopped-incomplete-profile-inventory"]);
 
 /** Browser-root registry custody for the admission's machine and profile. */
 export interface AdmissionBrowserRegistry {
@@ -51,17 +58,8 @@ function assertBrowserRegistryCustody(self: RuntimeAdmission): void {
 
 function hasCurrentBrowserRegistry(self: RuntimeAdmission): boolean {
   requireRuntimeAdmission(self); self.assertReadable(); const r = recordOf(self); assertSourceClosuresProved(r.sourceFailures);
-  switch (r.scope) {
-    case "profile-layout": case "stopped-control-inventory": case "flat-backup":
-    case "synthetic": case "synthetic-verified-copy": case "synthetic-stopped-staged":
-      self.checks.assertStorageRootsSafe(); return false;
-    case "profile-ready-upgrade":
-    case "installation": case "profile": case "profile-maintenance": case "profile-restore":
-    case "profile-initialization": case "profile-upgrade": case "profile-settlement":
-    case "profile-pending-logout-inventory": case "stopped-incomplete-profile-inventory":
-      break;
-    default: throw new Error("browser-registry-purpose-unavailable");
-  }
+  if (UNREGISTERED_SCOPES.has(r.scope)) { self.checks.assertStorageRootsSafe(); return false; }
+  if (!REGISTERED_SCOPES.has(r.scope)) throw new Error("browser-registry-purpose-unavailable");
   assertBrowserRegistryCustody(self); captureBrowserRegistryContext(self); return true;
 }
 
