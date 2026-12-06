@@ -106,9 +106,8 @@ interface ReviewMemory {
   discardedRecords?: readonly string[];
   binding?: DashboardCommandBinding;
   rowWait?: ReturnType<typeof createRowWait>;
-  heldRevision?: number;
-  version: number;
-  listeners: Set<() => void>;
+  heldRevision?: number; awaitedRevision?: number;
+  version: number; listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
 }
@@ -122,12 +121,10 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
   if (clients === undefined) { clients = new WeakMap(); reviewMemories.set(client, clients); }
   let memories = clients.get(owner);
   if (memories === undefined) { memories = new Map(); clients.set(owner, memories); }
-  const key = JSON.stringify([actor, day, runId]);
-  const held = memories.get(key);
+  const key = JSON.stringify([actor, day, runId]), held = memories.get(key);
   if (held !== undefined) return held;
   const memory: ReviewMemory = {
-    version: 0,
-    listeners: new Set(),
+    version: 0, listeners: new Set(),
     subscribe: notify => {
       memories.set(key, memory);
       memory.listeners.add(notify);
@@ -140,7 +137,8 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
     prune: () => {
       if (memory.listeners.size > 0) return;
       memory.binding = undefined;
-      if (!hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
+      const waiting = memory.awaitedRevision !== undefined && (memory.heldRevision ?? memory.awaitedRevision) <= memory.awaitedRevision;
+      if (!waiting && !hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
         && memories.get(key) === memory) memories.delete(key);
     },
   };
@@ -166,17 +164,14 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     [client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day]);
   const snapshot = useCallback(() => memory.version, [memory]);
   useSyncExternalStore(memory.subscribe, snapshot, snapshot);
-  useEffect(() => { memory.binding = binding; }, [memory, binding]);
   const { attempt, draft } = memory, page = resource.page, review = page?.ocr, day = binding?.authority.dayState.day;
   const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
     ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
-  useEffect(() => { memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); }, [memory, runRevision]);
-  useEffect(() => () => memory.rowWait?.stop(), [memory, binding?.scope]);
+  useEffect(() => { memory.binding = binding; memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); }, [memory, binding, runRevision]);
   const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded"
     && review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
     && (memory.confirmed === undefined || !memory.confirmed.approved && review.revision.revision >= memory.confirmed.revision);
-  const dirty = hasReviewDraft(draft);
-  const blocked = attempt !== undefined && attempt.state !== "refused";
+  const dirty = hasReviewDraft(draft), blocked = attempt !== undefined && attempt.state !== "refused";
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
   const send = useCallback(async (request: CommandRequest, captured?: Pick<ReviewDraft, "fields" | "includes">, check = false) => {
@@ -216,9 +211,14 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     publishReview(memory);
     if (memory.listeners.size > 0) {
       memory.binding?.feedback(outcome);
-      if (confirmed && actedOn !== undefined) (memory.rowWait ??= createRowWait()).wait(actedOn, memory.heldRevision ?? actedOn, () => {
-        if (memory.binding?.scope === start.scope) start.authority.dayState.refresh();
-      });
+      if (confirmed && actedOn !== undefined) {
+        memory.awaitedRevision = actedOn;
+        (memory.rowWait ??= createRowWait()).wait(actedOn, memory.heldRevision ?? actedOn, () => {
+          memory.awaitedRevision = undefined;
+          if (memory.binding?.scope === start.scope) start.authority.dayState.refresh();
+          memory.prune();
+        });
+      }
     }
   }, [client, memory]);
   const save = useCallback(() => {

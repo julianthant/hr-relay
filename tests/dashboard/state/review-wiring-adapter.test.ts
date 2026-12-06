@@ -14,14 +14,10 @@ import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { detail, editorWorld, hostedReviewRow, parentRow, selection } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { button, changeInput, detail, editorWorld, hostedReviewRow, mountEditorHost, parentRow, saveEdits, selection, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
-beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-});
+beforeEach(stubEditorGlobals);
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("opens the exact stable record, retains operator focus on refresh, and retries a changed source image", async () => {
@@ -136,23 +132,7 @@ it.each(["inline", "without a served review section"] as const)("refuses the hos
   assert.equal(host.querySelectorAll("[data-review-record-id]").length, 0);
 });
 
-async function mountEditor(h: ReturnType<typeof editorWorld>) {
-  vi.useFakeTimers();
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(h.Harness)));
-  await vi.waitFor(() => assert.ok(host.querySelector<HTMLInputElement>('input[name="contact.name"]')));
-  return host;
-}
-function changeInput(host: HTMLElement, key: string, value: string) {
-  const input = host.querySelector<HTMLInputElement>(`input[name="${key}"]`); assert.ok(input);
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"); assert.ok(descriptor !== undefined && typeof descriptor.set === "function");
-  descriptor.set.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-async function saveEdits() { await act(async () => { await vi.advanceTimersByTimeAsync(450); await vi.advanceTimersByTimeAsync(10); }); }
-function button(host: HTMLElement, label: string) {
-  const target = [...host.querySelectorAll("button")].find(button => button.textContent === label); assert.ok(target); return target;
-}
+const mountEditor = (h: ReturnType<typeof editorWorld>) => mountEditorHost(h, host => (root = createRoot(host)));
 
 it("does not offer Add record on an emergency-contact review", async () => {
   const host = await mountEditor(editorWorld());
@@ -204,6 +184,7 @@ it("settles a pending batch save on the remounted OCR row that already advanced 
   await act(async () => root?.unmount()); root = undefined; host.remove();
   h.showParent(false);
   host = await mountEditor(h);
+  await act(async () => h.resumeRefresh());
   await act(async () => release());
   await saveEdits();
   await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
@@ -211,6 +192,21 @@ it("settles a pending batch save on the remounted OCR row that already advanced 
   assert.equal(h.commands.length, 1);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Batch Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
+});
+
+it("reopens the day once when a batch save confirms and the remounted OCR row never advances", async () => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }); let host = await mountEditor(h);
+  h.pauseRefresh();
+  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  await act(async () => root?.unmount()); root = undefined; host.remove();
+  h.showParent(false);
+  host = await mountEditor(h);
+  assert.equal(h.dayRefreshes(), 0);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
+  assert.equal(h.dayRefreshes(), 1);
+  assert.equal(h.commands.length, 1);
 });
 
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {

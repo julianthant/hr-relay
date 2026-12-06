@@ -1965,7 +1965,7 @@
     "src/dashboard/state/explorer-wiring-adapter.ts": 2,
     "src/dashboard/state/inbox-wiring-adapter.ts": 1,
     "src/dashboard/state/intake-wiring-adapter.ts": 1,
-    "src/dashboard/state/review-wiring-adapter.ts": 5,
+    "src/dashboard/state/review-wiring-adapter.ts": 3,
     "src/dashboard/state/run-wiring-adapter.ts": 4,
     "src/dashboard/state/search-wiring-adapter.ts": 2,
     "src/dashboard/state/spreadsheet-wiring-adapter.ts": 3,

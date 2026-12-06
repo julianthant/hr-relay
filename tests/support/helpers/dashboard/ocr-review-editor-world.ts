@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { createElement, useMemo, useState } from "react";
+import { act, createElement, useMemo, useState } from "react";
+import type { Root } from "react-dom/client";
+import { vi } from "vitest";
 import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import { createDashboardClient, createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -50,7 +52,7 @@ function hostedBinding(binding: DashboardCommandBinding, hosted: HostedWorld, re
 
 type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatched-result";
 type OcrReview = NonNullable<ReviewPage["ocr"]>;
-type WorldState = { runVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
+type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
   lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void> };
 
@@ -131,8 +133,8 @@ function worldBinding(state: WorldState, client: DashboardClient): DashboardComm
 
 function worldHarness(state: WorldState, client: DashboardClient, binding: DashboardCommandBinding) {
   return function Harness() {
-    const [revision, setRevision] = useState(state.runVersion);
-    state.refresh = () => setRevision(state.runVersion);
+    const [revision, setRevision] = useState(state.deliveredVersion);
+    state.refresh = () => { state.deliveredVersion = state.runVersion; setRevision(state.deliveredVersion); };
     const view = useMemo(() => state.hosted === undefined ? binding : hostedBinding(binding, state.hosted, revision), [revision]);
     const selected = state.hosted !== undefined && state.onParent ? state.hosted.parent : selection(revision);
     return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: view,
@@ -158,7 +160,7 @@ function externalChange(state: WorldState, values: Readonly<Record<string, strin
 }
 
 export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
-  const state: WorldState = { runVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
+  const state: WorldState = { runVersion: 1, deliveredVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
     recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(),
     loseReply: unknownOnce, lookup: "recorded", refresh: () => undefined, refreshPaused: false, dayRefreshes: 0 };
   const initial = state.page.ocr; assert.ok(initial);
@@ -169,4 +171,32 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
     page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
     showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; state.refresh(); },
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
+}
+
+export function stubEditorGlobals() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+}
+
+export async function mountEditorHost(h: ReturnType<typeof editorWorld>, attach: (host: HTMLElement) => Root) {
+  if (!vi.isFakeTimers()) vi.useFakeTimers();
+  const host = document.createElement("div"); document.body.append(host);
+  const root = attach(host);
+  await act(async () => root.render(createElement(h.Harness)));
+  await vi.waitFor(() => assert.ok(host.querySelector<HTMLInputElement>('input[name="contact.name"]')));
+  return host;
+}
+
+export function changeInput(host: HTMLElement, key: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(`input[name="${key}"]`); assert.ok(input);
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"); assert.ok(descriptor !== undefined && typeof descriptor.set === "function");
+  descriptor.set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+export async function saveEdits() { await act(async () => { await vi.advanceTimersByTimeAsync(450); await vi.advanceTimersByTimeAsync(10); }); }
+
+export function button(host: HTMLElement, label: string) {
+  const target = [...host.querySelectorAll("button")].find(candidate => candidate.textContent === label); assert.ok(target); return target;
 }
