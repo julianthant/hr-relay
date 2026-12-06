@@ -40,7 +40,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you"]);
   const { rows, workbooks, messageKinds, notices } = await seedAndRead(name);
   if (name === "empty") {
-    expect({ rows, workbooks, messageKinds }).toEqual({ rows: [], workbooks: [], messageKinds: [] });
+    expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
   } else if (name === "everyday") {
     for (const workflowId of servedWorkflows) {
       const workflowRows = rows.filter(row => row.workflowId === workflowId);
