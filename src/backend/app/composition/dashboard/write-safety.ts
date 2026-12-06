@@ -1,6 +1,6 @@
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { createIntakeParser } from "../../../processing/spreadsheet/intake-parser.js";
-import { type WriteResolutionExecutor } from "../../../runs/commands/write-resolution-command.js";
+import type { WorkflowDescriptorResolver } from "../../../runs/commands/run-command-context.js";
 import { runContinuationPort } from "../../../runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../runtime/writes/write-recovery.js";
 import { createContentAddressedArtifactWriter } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
@@ -16,12 +16,12 @@ import type { RunRecordService } from "../../../runs/lifecycle/run-record-servic
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 
-export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "admission" | "lifecycle" | "descriptors" | "ids">) {
-  const { admission, lifecycle, descriptors, ids } = input;
+export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "admission" | "lifecycle" | "ids"> & { readableDescriptors: WorkflowDescriptorResolver }) {
+  const { admission, lifecycle, readableDescriptors, ids } = input;
 
-  const writeResolution: WriteResolutionExecutor = createWriteResolutionExecutor({
+  const writeResolution = createWriteResolutionExecutor({
     continuation: runContinuationPort(lifecycle),
-    descriptors,
+    descriptors: readableDescriptors,
     ids,
   });
 
@@ -32,9 +32,7 @@ export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
 }
 
 export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
-  /** Seam for the run detail, logs and run panel lane reads. */
   readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
-  /** Main-thread run detail's timeline: task spans and notes live only in timeline.db. */
   timeline?: RunDetailQueryDeps["timeline"] }) {
   const { database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });

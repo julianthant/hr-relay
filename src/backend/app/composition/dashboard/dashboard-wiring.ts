@@ -175,7 +175,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     } finally { await stopLogWriter(); }
   });
   custody.closeWorkerControl = stopWorkerControl;
-  const { writeResolution, artifacts } = prepareWriteSafety({ database, admission, lifecycle, descriptors, ids });
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
+  const { writeResolution, artifacts } = prepareWriteSafety({ admission, lifecycle, readableDescriptors, ids });
   await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({
     admission,
@@ -192,7 +193,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
-  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const applicationLifecycle = createApplicationLifecycle({ database,
     workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
     requestQuit: input.requestApplicationQuit ?? resolveQuit,

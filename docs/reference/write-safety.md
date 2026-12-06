@@ -286,6 +286,10 @@ An UNKNOWN submission never authorizes generic retry, another occurrence, cancel
 
 ## 4.1 Parked-write resolution
 
+Dashboard composition uses the readable workflow registry for `recheck-write`,
+`resolve-write-absent`, and `fail-read-back` on stored runs, including child-only workflows.
+Direct Start planning uses `SERVER_REGISTRY`.
+
 The command kernel accepts `recheck-write` and `resolve-write-absent` only for the current `parked-write` run and `parked` intent. Both bind run version, intent ID, generation, original attempt ID, binding digest, and `occurrenceKeyDigest`. A stale request or mismatched target changes nothing. No command accepts operator-supplied completion proof.
 The dashboard's `check-parked-write` command uses an existing idle worker's control journal and session owner for a registered target-system read. Admission binds the installation, profile, operator, worker lifetime and control revision, run version, original intent generation and attempt, node, binding and occurrence digest. The service rechecks retained write authority after reading and closes its sessions before acknowledging. A deadline or unproved closure retains uncertainty. All results leave the run and intent parked, and absence never invokes the confirmed-absent or recovery path.
 
