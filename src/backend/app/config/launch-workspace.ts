@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { readPreviewRuntime, windowsLocalApplicationData } from "../../../models/config/secrets.js";
@@ -57,14 +57,21 @@ function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFa
   });
 }
 
-const PREVIEW_VITE_CACHE_PREFIX = "relay-preview-vite-";
+/** The marker file each folder a preview owns carries, by kind. A marked disposable workspace carries its own. */
+export const PREVIEW_FOLDER_MARKERS = Object.freeze({
+  store: ".relay-preview-store", cache: ".relay-preview-vite-cache", reservation: ".relay-preview-reservation",
+} as const);
+const OWNED_FOLDER_MARKERS: readonly string[] = [...Object.values(PREVIEW_FOLDER_MARKERS), DISPOSABLE_PROFILE_CLONE_MARKER];
 
-// A launch removes its Vite cache on stop, and a marked workspace is a staging or development copy's store.
-function overlapsAnotherTemporaryOwner(workspace: string, temporary: string): string | undefined {
-  for (let path = workspace; path !== temporary; path = dirname(path)) {
-    if (dirname(path) === temporary && relative(temporary, path).startsWith(PREVIEW_VITE_CACHE_PREFIX)) return "preview-store-overlaps-preview-vite-cache";
-    if (lstatSync(join(path, DISPOSABLE_PROFILE_CLONE_MARKER), { throwIfNoEntry: false }) !== undefined) return "preview-store-overlaps-disposable-profile";
+// No ancestor up to the filesystem root may be an owned folder, wherever this process's temporary directory is.
+// The store itself must be empty or a preview store.
+function storeAdmissionRefusal(workspace: string): string | undefined {
+  for (let path = dirname(workspace), last = workspace; path !== last; last = path, path = dirname(path)) {
+    if (OWNED_FOLDER_MARKERS.some(marker => lstatSync(join(path, marker), { throwIfNoEntry: false }) !== undefined)) return "preview-store-inside-an-owned-folder";
   }
+  const entries = readdirSync(workspace);
+  if (entries.some(entry => entry !== PREVIEW_FOLDER_MARKERS.store && OWNED_FOLDER_MARKERS.includes(entry))) return "preview-store-is-another-owned-folder";
+  if (entries.length > 0 && !entries.includes(PREVIEW_FOLDER_MARKERS.store)) return "preview-store-holds-unmarked-content";
   return undefined;
 }
 
@@ -77,8 +84,8 @@ export function validatePreviewRuntime(launch: PreviewRuntime, host: Application
       throw new Error("preview-store-must-be-a-canonical-temporary-directory");
     }
     if (overlapsInstalledProfile(workspace, host)) throw new Error("preview-store-overlaps-installed-profile");
-    const owner = overlapsAnotherTemporaryOwner(workspace, temporary);
-    if (owner !== undefined) throw new Error(owner);
+    const refusal = storeAdmissionRefusal(workspace);
+    if (refusal !== undefined) throw new Error(refusal);
   } catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }
@@ -95,7 +102,39 @@ export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
   return validatePreviewRuntime(definePreviewRuntime(input));
 }
 
+function launchOwner(launchNonce: string): string {
+  return createHash("sha256").update(launchNonce).digest("hex");
+}
+
 export function previewViteCacheDirectory(launchNonce: string): string {
-  const name = createHash("sha256").update(launchNonce).digest("hex");
-  return join(realpathSync(tmpdir()), `${PREVIEW_VITE_CACHE_PREFIX}${name}`);
+  return join(realpathSync(tmpdir()), `relay-preview-vite-${launchOwner(launchNonce)}`);
+}
+
+// Creates a folder marked with its kind and this launch. The release removes it only while that marker still names this launch.
+function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: string): () => void {
+  const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
+  mkdirSync(path, { mode: 0o700 });
+  writeFileSync(marker, owner, { mode: 0o600, flag: "wx" });
+  return () => {
+    if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true && readFileSync(marker, "utf8") === owner) rmSync(path, { recursive: true });
+  };
+}
+
+/** Reserves an admitted store for one launch and creates its Vite cache, both outside the store. Returns their release. */
+export function reservePreviewFolders(preview: PreviewRuntime, launchNonce: string): () => void {
+  const owner = launchOwner(launchNonce), reservation = `${preview.storeDirectory}.preview-running`;
+  let releaseReservation: () => void;
+  try { releaseReservation = createOwnedFolder(reservation, "reservation", owner); }
+  catch (cause) {
+    throw new PreviewRuntimeRefusedError("storeDirectory",
+      `requires a store no other preview is serving; if none is running, remove the folder a stopped preview left at ${reservation}`, { cause });
+  }
+  try {
+    writeFileSync(join(preview.storeDirectory, PREVIEW_FOLDER_MARKERS.store), "", { mode: 0o600 });
+    const releaseCache = createOwnedFolder(previewViteCacheDirectory(launchNonce), "cache", owner);
+    return () => { try { releaseCache(); } finally { releaseReservation(); } };
+  } catch (cause) {
+    releaseReservation();
+    throw new PreviewRuntimeRefusedError("launch", "could not mark the store or create a private Vite cache", { cause });
+  }
 }

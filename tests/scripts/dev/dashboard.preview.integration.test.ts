@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -89,12 +89,13 @@ it("serves two previews on their own ports and stores without credentials, brows
 
     assert.deepEqual(await Promise.all(running.map(preview => preview.stop())), [0, 0]);
     for (const store of stores) {
-      assert.equal(existsSync(join(store, ".preview-running")), false);
+      assert.equal(existsSync(`${store}.preview-running`), false);
+      assert.deepEqual(readdirSync(store), [".relay-preview-store"]);
       assert.equal(existsSync(join(store, ".tracker")), false, "a preview creates no credential or profile state");
     }
   } finally {
     await Promise.all(running.map(preview => preview.stop()));
-    for (const store of stores) rmSync(store, { recursive: true, force: true });
+    for (const store of stores) for (const path of [store, `${store}.preview-running`]) rmSync(path, { recursive: true, force: true });
   }
 }, 60_000);
 
@@ -112,6 +113,10 @@ it("keeps a preview's store reserved until its frontend has closed", async () =>
   let stopped: Promise<number> | undefined;
   try {
     await first.ready();
+    // The reservation sits beside the store and is never admitted as a store itself.
+    const held = `${store}.preview-running`;
+    assert.throws(() => startPreview(held, ports.slice(3)), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    assert.deepEqual([readdirSync(held), existsSync(`${held}.preview-running`)], [[".relay-preview-reservation"], false]);
     stopped = first.stop();
     await vi.waitFor(() => assert.rejects(fetch(first.backend + profileState)), { timeout: 3_000 });
     assert.throws(() => startPreview(store, ports.slice(3)), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
@@ -121,6 +126,6 @@ it("keeps a preview's store reserved until its frontend has closed", async () =>
     finally { assert.equal(await second.stop(), 0); }
   } finally {
     await (stopped ?? first.stop());
-    rmSync(store, { recursive: true, force: true });
+    for (const path of [store, `${store}.preview-running`]) rmSync(path, { recursive: true, force: true });
   }
 });

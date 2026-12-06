@@ -482,21 +482,30 @@ npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
 
 The launcher passes the validated binding to the backend and Vite through the private
 `RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
-backend, lifetime lock, and frontend. The store must be a canonical absolute path and cannot
-overlap an installed profile's application data, a marked disposable profile workspace or another
-preview's Vite cache. Installed profile ports are reserved.
+backend, lifetime lock, and frontend. Installed profile ports are reserved.
+
+Every folder a preview owns carries a marker file naming its kind: `.relay-preview-store` in the
+store, `.relay-preview-vite-cache` in its Vite cache and `.relay-preview-reservation` in its
+reservation. A disposable profile workspace carries `.relay-disposable-profile`. One check admits
+a store before the launcher reserves it or starts a process. The store must be a canonical
+absolute path under the temporary directory and cannot overlap an installed profile's application
+data. No ancestor up to the filesystem root may hold any of the four markers, wherever the
+temporary directory of the launch is. The store itself must be empty or carry the store marker. A
+store with another marker or with unmarked content is refused.
 The launcher refuses the port and store options unless the profile is `preview`.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
 It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
 route, so it cannot read a credential, start a browser or start a run. It constructs no credential
 store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts` checks for
-construction in the root and in helpers reached during startup. A store serves one preview at a
-time: the launcher holds a
-`.preview-running` folder in the store until both the backend and Vite have closed, and a launcher
-that was killed leaves that folder behind for the next launch to name. Each preview gets a private
-Vite optimizer cache beside the store hierarchy in the OS temporary directory. The launcher
-removes the cache after both processes close. Stop the preview before removing its store directory.
+construction in the root and in helpers reached during startup.
+
+A store serves one preview at a time. The launcher holds the reservation folder
+`<store>.preview-running` beside the store until both the backend and Vite have closed. A launcher
+that was killed leaves that folder behind, and the next launch names it in its refusal. Each
+preview gets a private Vite optimizer cache in the OS temporary directory. Neither folder is
+inside the store. On stop the launcher removes each of the two only while its marker still names
+that launch. Stop the preview before removing its store directory.
 
 ### Environment and private test inputs
 
