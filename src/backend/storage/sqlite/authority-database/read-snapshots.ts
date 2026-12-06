@@ -53,39 +53,40 @@ export type ReadSnapshotConnection = Readonly<{
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 type ErrorMode = "search-rebuild" | "original";
 
-function validateObservedSources(
-  database: DatabaseSync, observed: number, reader: ChangeLogReader | undefined, searchValidation: SearchValidation,
+function validatePeerStore(
+  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, errorMode: ErrorMode, searchValidation: SearchValidation,
 ): void {
-  if (reader === undefined) validateAuthorityStore(database, searchValidation);
-  else admitChanges(database, reader, searchValidation, observed);
-}
-
-export function validateExternalQuerySources(
-  connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
-): void {
-  const { state, transactions } = connection;
-  if (transactions.mode === "authority" || transactions.mode === "projection") return;
-  const owner = connection.historyOwner();
-  if (owner !== undefined) {
-    owner.withAuthorityReadSnapshot(() => {
-      validateExternalQuerySources(owner, errorMode, searchValidation);
-      if (owner.authorityGeneration() !== connection.authorityGeneration()) throw new AuthoritySnapshotChangedError();
-    });
-    return;
-  }
+  const { state } = connection;
   const database = connection.database();
   const observed = readIntPragma(database, "data_version");
   const reader = connection.changeReader();
   if (observed === state.validatedExternalDataVersion && observed === state.snapshotExternalDataVersion && reader?.failed === undefined) return;
   state.validatedExternalDataVersion = undefined;
   try {
-    validateObservedSources(database, observed, reader, searchValidation);
+    if (reader === undefined) validateAuthorityStore(database, searchValidation);
+    else admitChanges(database, reader, searchValidation, observed);
   } catch (error) {
     if (errorMode === "original") throw error;
     throw new Error("run-search-index-rebuild-required", { cause: error });
   }
   const stable = observed === state.snapshotExternalDataVersion && readIntPragma(database, "data_version") === observed;
   if (stable && (reader === undefined ? searchValidation !== "none" : searchValidation === "all")) state.validatedExternalDataVersion = observed;
+}
+
+export function validateExternalQuerySources(
+  connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
+): void {
+  const { transactions } = connection;
+  if (transactions.mode === "authority" || transactions.mode === "projection") return;
+  const owner = connection.historyOwner();
+  if (owner === undefined) {
+    validatePeerStore(connection, errorMode, searchValidation);
+    return;
+  }
+  owner.withAuthorityReadSnapshot(() => {
+    validateExternalQuerySources(owner, errorMode, searchValidation);
+    if (owner.authorityGeneration() !== connection.authorityGeneration()) throw new AuthoritySnapshotChangedError();
+  });
 }
 
 export function prepareChangeLogCommit(
