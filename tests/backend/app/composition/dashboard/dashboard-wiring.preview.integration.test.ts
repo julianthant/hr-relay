@@ -5,15 +5,25 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
+import { everydayHistory } from "../../../../../scripts/seeds/everyday.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { withOperationProof } from "../../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import { seedPreviewHistory } from "../../../../../src/backend/storage/maintenance/isolated-history-import.js";
+import { historyArchivePath } from "../../../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { ActivityPopulationSelectionSchema, ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
+import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
 import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
-import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { TimelineAppendSchema } from "../../../../../src/models/events/timeline.js";
 import { PreflightReadinessWireSchema } from "../../../../../src/models/preflight/preflight-contract.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { capturedInstantClock } from "../../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -27,6 +37,22 @@ async function previewPorts() {
     assert.ok(backend && lifetime && frontend);
     return { backendPort: backend.port, lockPort: lifetime.port, frontendPort: frontend.port };
   } finally { await Promise.all(locks.map(lock => lock.close())); }
+}
+
+function seedTimelineNote(fixture: Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>, "path" | "stateRoot">,
+  { runId, workflow, attempt, traceId, enqueuedAt }: ReturnType<typeof runRecordOf>["envelope"], message: string): void {
+  const log = openLogDatabases(fixture.path, fixture.stateRoot);
+  try {
+    const notes = createNoteTimelineWriter({ clock: capturedInstantClock(enqueuedAt), repository: {
+      append(input) {
+        const applied = log.apply([{ kind: "append", record: TimelineAppendSchema.parse(input) }]);
+        const note = applied.notes[0];
+        assert.ok(note);
+        return { state: "inserted", record: note };
+      },
+    } });
+    notes.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message });
+  } finally { log.close(); }
 }
 
 it("serves seeded profile, queue, run detail, shell and notices without making Start eligible", async () => {
@@ -47,10 +73,24 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
         title: "Fixture notice", summary: "Fixture timeline gap", links: [], count: 1, version: 1,
         lastSeenAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() });
     } finally { database.close(); }
-    const profileId = fixture.admission.profileBinding.profileId;
-    await fixture.closeController();
+    const nativeNote = "Preview fixture retained note";
+    seedTimelineNote(fixture, run.envelope, nativeNote);
+    const { profileId } = fixture.admission.profileBinding;
     writeFileSync(join(fixture.workspace, ".relay-preview-store"), "", { mode: 0o600 });
-    const before = readFileSync(fixture.path);
+    const earlier = new Date(now.getTime() - 86_400_000);
+    const scenario = everydayHistory(earlier, profileId);
+    const archiveNoticeId = uuidOf(4281);
+    const plan = scenario.build([]);
+    const sample = plan.runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded" && row.run.sessionId === undefined);
+    const notice = plan.notifications[0];
+    assert.ok(sample && notice);
+    await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
+      build: () => ({ runs: [sample], batches: [], sessions: [], notifications: [{ ...notice, notificationId: archiveNoticeId, links: [] }] }) }));
+    const archiveId = sample.run.envelope.runId;
+    const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
+    await fixture.closeController();
+    const paths = [fixture.path, join(fixture.stateRoot, "timeline.db"), historyArchivePath(fixture.stateRoot)];
+    const before = paths.map(path => readFileSync(path));
     const ports = await previewPorts();
     stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
       webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
@@ -71,12 +111,27 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.deepEqual(queue.queueSurfaces.map(row => row.runId), [runId]);
     const detail = RunDetailWireSchema.parse(await read(`/runs/${runId}`));
     assert.equal(detail.runId, runId);
-    z.looseObject({ section: z.literal("logs"), payload: z.looseObject({ notes: z.array(z.unknown()) }) }).parse(await read(`/runs/${runId}/logs`));
+    const archivedQueue = DashboardDayWireSchema.parse(await read(`/dashboard?day=${archiveDay}`));
+    assert.ok(archivedQueue.queueSurfaces.some(row => row.runId === archiveId));
+    const archivedDetail = RunDetailWireSchema.parse(await read(`/runs/${archiveId}`));
+    assert.equal(archivedDetail.runId, archiveId);
+    const archivedLogs = RunDetailSectionResponseSchema.parse(await read(`/runs/${archiveId}/logs`));
+    assert.equal(archivedLogs.section, "logs");
+    assert.ok(archivedLogs.payload.rows?.some(row => row.kind === "observed"));
+    const logs = RunDetailSectionResponseSchema.parse(await read(`/runs/${runId}/logs`));
+    assert.equal(logs.section, "logs");
+    assert.deepEqual(logs.payload.notes.map(note => note.message), [nativeNote]);
+    const noteSearch = RunLogSearchResponseSchema.parse(await read(`/runs/${runId}/log-search?q=retained%20note`));
+    assert.deepEqual(noteSearch.matchedNoteIds, logs.payload.notes.map(note => note.noteId));
+    const search = CrossDateSearchPageSchema.parse(await read(`/search?q=${archiveId}&scope=run`));
+    assert.ok(search.results.some(row => row.runId === archiveId));
+    const calendar = CalendarWireSchema.parse(await read(`/calendar?month=${archiveDay.slice(0, 7)}&day=${archiveDay}`));
+    assert.ok(calendar.monthCounts.some(row => row.day === archiveDay));
     const day = searchPartitionDay(now);
     ActivityReportSelectionSchema.parse(await read(`/reports/activity?from=${day}&to=${day}`));
     ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${day}&to=${day}`));
     const notifications = z.array(NotificationWireSchema).parse(await read("/notifications"));
-    assert.deepEqual(notifications.map(notice => notice.notificationId), [notificationId]);
+    assert.deepEqual(new Set(notifications.map(notice => notice.notificationId)), new Set([archiveNoticeId, notificationId]));
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));
     const preflight = PreflightReadinessWireSchema.parse(await read(`/preflight?selection=${selection}`));
     assert.equal(preflight.state, "present");
@@ -86,7 +141,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     }
     signals.emit("SIGTERM");
     assert.equal(await stopped, 0);
-    assert.deepEqual(readFileSync(fixture.path), before);
+    assert.deepEqual(paths.map(path => readFileSync(path)), before);
   } finally {
     signals.emit("SIGTERM");
     await stopped;
