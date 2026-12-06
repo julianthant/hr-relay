@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -89,6 +89,40 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     assert.deepEqual(readdirSync(directory), [name]);
   });
 
+  it.each([
+    { suffix: "", change: "timestamp", accepted: false },
+    { suffix: "-wal", change: "timestamp", accepted: false },
+    { suffix: "-shm", change: "timestamp", accepted: true },
+    { suffix: "", change: "identity", accepted: false },
+    { suffix: "-wal", change: "identity", accepted: false },
+    { suffix: "-shm", change: "identity", accepted: false },
+  ])("judges a $change change to the preserved '$suffix' file during inspection", async ({ suffix, change, accepted }) => {
+    const f = await fixture();
+    const { path } = migrateSuspect(f, CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+    writeFileSync(`${path}-wal`, "", { mode: 0o600 });
+    writeFileSync(`${path}-shm`, Buffer.alloc(32 * 1024), { mode: 0o600 });
+    const target = `${path}${suffix}`;
+    const inspect = AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly;
+    const read = vi.spyOn(AuthorityDatabase.stopped, "inspectPreservedRecoveryEvidenceReadOnly").mockImplementation((...args) => {
+      const evidence = inspect(...args);
+      if (change === "timestamp") utimesSync(target, new Date("2001-01-01"), new Date("2001-01-01"));
+      else {
+        const replacement = join(f.root, "replacement");
+        copyFileSync(target, replacement);
+        renameSync(replacement, target);
+      }
+      return evidence;
+    });
+    try {
+      const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
+      assert.equal(read.mock.calls.length, 1);
+      if (accepted) assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
+      else assert.deepEqual(report.spanAuthority, { state: "unavailable", cause: {
+        code: "span-stream-invalid", summary: "preserved authority file changed during inspection",
+      } });
+    } finally { read.mockRestore(); }
+  });
+
   it("refuses an unsupported schema and a damaged suspect with the existing reader errors", async () => {
     const f = await fixture();
     const version = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
@@ -105,6 +139,25 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
 
     changeSuspect(`PRAGMA user_version=${version}; DROP TABLE run_search`);
     assert.throws(inspect, new TimelineRecordError(`preserved authority tables do not match schema ${version}`));
+  });
+
+  it("reports authored corpus diagnostics and withholds path-bearing error messages", async () => {
+    const f = await fixture();
+    const { directory, path } = migrateSuspect(f, CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+    const read = vi.spyOn(AuthorityDatabase.stopped, "inspectPreservedRecoveryEvidenceReadOnly");
+    try {
+      read.mockImplementationOnce(() => { throw new TimelineRecordError("preserved authority is not the HR authority store"); });
+      read.mockImplementationOnce(() => { throw Object.assign(new Error(`read failed for ${path}`), { code: "EACCES" }); });
+      for (const summary of ["preserved authority is not the HR authority store", "span corpus spans could not be safely inspected (EACCES)"]) {
+        const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
+        assert.deepEqual(report.spanAuthority, { state: "unavailable", cause: { code: "span-stream-invalid", summary } });
+      }
+    } finally { read.mockRestore(); }
+    writeFileSync(join(directory, "synthetic-private-filename"), "");
+    const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
+    assert.deepEqual(report.spanAuthority, { state: "unavailable", cause: {
+      code: "span-stream-invalid", summary: "preserved authority directory contains an unexpected entry",
+    } });
   });
 
   it.each([20, 21] as const)("reconciles span authority and keeps authority.health healthy for a schema-%i suspect", async (schema) => {
@@ -136,11 +189,15 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
   it("still reports a schema-21 suspect run the current store neither retains nor tombstones", async () => {
     const f = await fixture();
     const runId = randomUUID();
+    const before = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     preserveSuspect(f, 21, runId);
     const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
     if (report.spanAuthority.state !== "degraded") return;
     assert.ok(report.spanAuthority.problems.some(problem => problem.state === "missing" && problem.runId === runId), JSON.stringify(report.spanAuthority.problems));
+    assert.equal(f.database.authority.runs.get(runId), undefined);
+    assert.equal(report.authority.state, "healthy");
+    assert.deepEqual({ authority: report.authority, counts: report.counts }, { authority: before.authority, counts: before.counts });
     for (const observation of await readiness(f)) assert.equal(observation.state, "unhealthy", observation.summary);
   });
 
