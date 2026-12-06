@@ -42,7 +42,7 @@ const retained = new Set<object>();
 export async function runStoppedUpgradeRetentionCase(input: { entry: "service" | "command"; workspace: string }): Promise<void> {
   const f = await createBoundProfileFixture({ pending: "storage", workspace: input.workspace });
   retained.add(f);
-  AuthorityDatabase.initializeProfile(f.admission, systemClock);
+  AuthorityDatabase.stopped.initializeProfile(f.admission, systemClock);
   const processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
   const before = fs.readFileSync(f.path);
   const injected = new Error("upgrade-snapshot-remove-refused");
@@ -56,9 +56,9 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (this === f.lifetime) captured.operation = issued;
     return issued;
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value;
+  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectStoppedUpgrade.value;
   assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  AuthorityDatabase.stopped.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
     inspecting = true;
     try { return inspect.apply(this, args); }
     finally { inspecting = false; }
@@ -161,8 +161,8 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
     }
     retain.call(this, error);
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value; assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectStoppedUpgrade.value; assert.ok(inspect);
+  AuthorityDatabase.stopped.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
     phase = "service-inspection";
     try { return inspect.apply(this, args); }
     catch (error) {
@@ -170,8 +170,8 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
       throw error;
     } finally { phase = undefined; }
   };
-  const inspectBinding = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectRegisteredPersonAtStartup.value; assert.ok(inspectBinding);
-  AuthorityDatabase.inspectRegisteredPersonAtStartup = function (this: typeof AuthorityDatabase, ...args) {
+  const inspectBinding = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectRegisteredPersonAtStartup.value; assert.ok(inspectBinding);
+  AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup = function (this: typeof AuthorityDatabase, ...args) {
     phase = "binding-inspection";
     try { return inspectBinding.apply(this, args); } finally { phase = undefined; }
   };

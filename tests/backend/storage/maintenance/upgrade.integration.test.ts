@@ -156,7 +156,7 @@ describe("stopped native upgrade admission",()=>{
  }
  it.each([3,4] as const)("upgrades retained schema %s plans without workers while preserving fields, workbook content, and the predecessor backup",async version=>{
   const f=await retainedPlan(version);
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
+  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
   assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
   const before=readFileSync(f.path);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:version,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
@@ -232,7 +232,7 @@ describe("stopped native upgrade admission",()=>{
  }
  it("upgrades schema 3 only after verifying its exact backup and retains every unrelated source table",async()=>{
   const f=await baselineFixture(3),before=readFileSync(f.path);
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
+  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
   const raw=new DatabaseSync(f.path,{readOnly:true});
   let retained:Record<string,Record<string,unknown>[]>;
   try {retained=Object.fromEntries(source.tables.filter(table=>table.name!=="database_states"&&table.name!=="database_upgrades"&&table.name!=="explorer_overrides"&&!isWorkerCustodyDroppedTable(table.name))
@@ -242,8 +242,8 @@ describe("stopped native upgrade admission",()=>{
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:3,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.deepEqual(readFileSync(f.path),before);
   assert.equal(existsSync(join(f.root,"backups")),false);
-  const migrate=AuthorityDatabase.upgradeStopped.bind(AuthorityDatabase);
-  vi.spyOn(AuthorityDatabase,"upgradeStopped").mockImplementation((...args)=>{
+  const migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
+  vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
    assert.deepEqual(readFileSync(f.path),before);
    assert.ok(args[5]);
    assert.equal(args[5].manifest.schemaVersion,3);
@@ -262,8 +262,8 @@ describe("stopped native upgrade admission",()=>{
   }finally{upgraded.close();}
  });
  it.each([3,4] as const)("refuses a schema %s backup mismatch before migration effects",async version=>{
-  const f=await baselineFixture(version),before=readFileSync(f.path),migrate=AuthorityDatabase.upgradeStopped.bind(AuthorityDatabase);
-  vi.spyOn(AuthorityDatabase,"upgradeStopped").mockImplementation((...args)=>{
+  const f=await baselineFixture(version),before=readFileSync(f.path),migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
+  vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
    const backup=args[5];assert.ok(backup);
    return migrate(args[0],args[1],args[2],args[3],args[4],
     {...backup,manifest:{...backup.manifest,authorityGeneration:backup.manifest.authorityGeneration+1}},args[6]);
@@ -331,9 +331,9 @@ describe("stopped native upgrade admission",()=>{
  it("verifies a schema 1 backup before converting the source",async()=>{
   const f=await baselineFixture(),bytes=readFileSync(f.path);
   const directory=join(f.root,"backups","authority");
-  const migrate=AuthorityDatabase.upgradeStopped.bind(AuthorityDatabase);
+  const migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
   let observedManifestPath:string|undefined;
-  vi.spyOn(AuthorityDatabase,"upgradeStopped").mockImplementation((...args)=>{
+  vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
    assert.deepEqual(readFileSync(f.path),bytes);
    assert.ok(existsSync(directory),"verified backup directory exists before conversion");
    const manifests=readdirSync(directory).filter(name=>name.endsWith(".manifest.json"));
@@ -374,7 +374,7 @@ describe("stopped native upgrade admission",()=>{
  });
  it("settles the forward record with the exact verified backup manifest",async()=>{
   const f=await baselineFixture();
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
+  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
   assert.equal((await f.run()).state,"upgraded");
   const raw=new DatabaseSync(f.path,{readOnly:true});
   let record:ReturnType<typeof AuthorityUpgradeRecordSchema.parse>;
@@ -472,9 +472,9 @@ describe("stopped native upgrade admission",()=>{
  });
  it("rechecks the source after restore admission before converting it",async()=>{
   const f=await baselineFixture();
-  const inspect = AuthorityDatabase.inspectStoppedUpgrade.bind(AuthorityDatabase);
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase);
   let inspections = 0;
-  const observed = vi.spyOn(AuthorityDatabase, "inspectStoppedUpgrade").mockImplementation((...args) => {
+  const observed = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((...args) => {
    const result = inspect(...args);
    if (++inspections === 1) {
     const changed = new DatabaseSync(f.path);
@@ -493,9 +493,9 @@ describe("stopped native upgrade admission",()=>{
   }finally{raw.close();}
  });
  it("refuses a source change after the verified backup and before migration",async()=>{
-  const f=await baselineFixture(),migrate=AuthorityDatabase.upgradeStopped.bind(AuthorityDatabase);
+  const f=await baselineFixture(),migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
   let changedBytes:Buffer|undefined;
-  vi.spyOn(AuthorityDatabase,"upgradeStopped").mockImplementation((...args)=>{
+  vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
    assert.ok(args[5],"verified backup evidence reaches migration");
    const raw=new DatabaseSync(f.path);
    try{raw.prepare("UPDATE database_states SET updated_at=?").run("2026-10-01T12:01:00.000Z");}finally{raw.close();}
@@ -516,7 +516,7 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture();
   const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
-  const source=AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock);
+  const source=AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock);
   const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
     .then(closure=>backupStoppedAuthority(closure,stopped,f.root,clock,f.input.processLockRoot,operation, "schema-migration"));
   const manifest=report.manifests[0];assert.ok(manifest);
@@ -532,7 +532,7 @@ describe("stopped native upgrade admission",()=>{
     Reflect.apply(exec,this,["DELETE FROM settings"]);
    }
   });
-  assert.throws(()=>AuthorityDatabase.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock,source.authorityContentFingerprint,backup,verifyStoppedBackupManifestAtPath),/settings/u);
+  assert.throws(()=>AuthorityDatabase.stopped.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock,source.authorityContentFingerprint,backup,verifyStoppedBackupManifestAtPath),/settings/u);
   assert.equal(reachedCurrentSchema,true);
   const raw=new DatabaseSync(f.path,{readOnly:true});
   try {
@@ -613,8 +613,8 @@ describe("stopped native upgrade admission",()=>{
  it("refuses an old-build process record before backup or upgrade effects",async()=>{
   const f=await liveFixture();initialize(f);plantOldBuildArtifact(f.input.processLockRoot);
   const before=storageTree(f.root);for(const plan of [true,false])await assert.rejects(f.run(plan),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
-   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
-   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
    await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, clock, f.input.processLockRoot, operation, "schema-migration"))),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });assert.deepEqual(storageTree(f.root),before);
  });
  it("verifies an explicit native backup without changing authority or credentials",async()=>{

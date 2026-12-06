@@ -491,7 +491,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     let machine: RuntimeAdmission | undefined;
     let runtime: ReturnType<typeof composeProfileRuntime> | undefined;
     const target = move ? realpathSync(mkdtempSync(join(tmpdir(), "startup-logout-layout-"))) : undefined;
-    const convert = vi.spyOn(AuthorityDatabase, "convertStartupUpgradeLogout");
+    const convert = vi.spyOn(AuthorityDatabase.stopped, "convertStartupUpgradeLogout");
     try {
       const active = session.signIn({ ...login, at: new Date().toISOString() }); assert.ok(active.state === "active");
       sourceAdmission = f.machine.profiles.admitProfile(profileId);

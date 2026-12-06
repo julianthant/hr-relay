@@ -58,7 +58,7 @@ function assertWorkbookSchema(path: string): void {
 it("creates the workbook tables and triggers when initializing an empty profile", async () => {
   const profile = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(profile.admission, systemClock);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission, systemClock);
     assertWorkbookSchema(profile.path);
   } finally { await profile.close(); }
 });

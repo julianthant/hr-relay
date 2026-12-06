@@ -41,7 +41,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "readonly-snapshot-test" },
       undefined, undefined, undefined, undefined, credentials);
     database.close();
-    const baseline = AuthorityDatabase.inspectExistingReadOnly(admission, path).authorityGeneration;
+    const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration;
     if (liveWal) {
       writer = new DatabaseSync(path);
       writer.exec("PRAGMA wal_autocheckpoint=0; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
@@ -52,10 +52,10 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     }
     const before = inventory(admission.stateRoot);
     const expectedGeneration = baseline + (liveWal ? 1 : 0);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
     assert.equal(inspectAuthorityBackupReadOnly(admission, path).authorityGeneration, expectedGeneration);
     await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
       authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials);

@@ -333,7 +333,7 @@ it("refuses unfiltered diagnostics for a deleted run while its sidecar purge is 
     try {
       logs.reconcile();
       logs.apply(pending.splice(0));
-      const read = () => AuthorityDatabase.inspectTimelinePageReadOnly(admission, path, { limit: 10 }).records;
+      const read = () => AuthorityDatabase.stopped.inspectTimelinePageReadOnly(admission, path, { limit: 10 }).records;
       assert.deepEqual(read().map(row => row.eventId), [record.eventId]);
 
       database.authority.commands.insert({ commandId: UUID_7, requestedAt: now, requestedBy: "local-operator", source: "queue",

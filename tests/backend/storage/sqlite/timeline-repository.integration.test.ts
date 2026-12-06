@@ -233,7 +233,7 @@ const probe = String.raw`
   try {
     f.clock.setWall(new Date(instant));
     assert.equal(localDatePart(f.clock.now()), localDay, 'timezone control');
-    AuthorityDatabase.inspectExistingReadOnly(f.path);
+    AuthorityDatabase.stopped.inspectExistingReadOnly(f.path);
     const command = resolutionCommand({ requestedAt: instant });
     assert.equal(f.kernel.execute(command).state, 'applied');
     const resolution = f.db.authority.timelineEvents.page({}).find(row => row.payload.kind === 'failure-resolution');
@@ -260,7 +260,7 @@ const probe = String.raw`
     assert.equal(f.kernel.execute(command).state, 'already-applied');
     assert.equal(state(), afterPrune, 'replay changes no authority after a prune');
     assert.equal(f.db.authority.failureResolution.read(f.record.runId, f.record.failureId)?.resolution.status, 'resolved');
-    AuthorityDatabase.inspectExistingReadOnly(f.path);
+    AuthorityDatabase.stopped.inspectExistingReadOnly(f.path);
     const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: 'retention-reopen' }, f.clock);
     try { assert.deepEqual(other.authority.timelineEvents.page({}), f.db.authority.timelineEvents.page({})); }
     finally { other.close(); }

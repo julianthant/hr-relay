@@ -106,23 +106,23 @@ describe("offline missing run.queued recovery", () => {
     const options = { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-opening-test" };
     try {
       assert.throws(() => AuthorityDatabase.open(stopped, options, f.clock), /profile-bound-authority-required/u);
-      assert.throws(() => AuthorityDatabase.openStoppedSpanRootRepair(stopped, options, { ...operation }, f.clock));
-      assert.throws(() => AuthorityDatabase.openStoppedSpanRootRepair(stopped, { ...options, path: join(f.stateRoot, "other.db") }, operation, f.clock), /profile-span-root-repair-path-refused/u);
-      assert.throws(() => AuthorityDatabase.openStoppedSpanRootRepair(stopped, { ...options, openMode: "storage-doctor-read-only-no-migrate" }, operation, f.clock), /profile-span-root-repair-path-refused/u);
-      const database = AuthorityDatabase.openStoppedSpanRootRepair(stopped, options, operation, f.clock);
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, { ...operation }, f.clock));
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, { ...options, path: join(f.stateRoot, "other.db") }, operation, f.clock), /profile-span-root-repair-path-refused/u);
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, { ...options, openMode: "storage-doctor-read-only-no-migrate" }, operation, f.clock), /profile-span-root-repair-path-refused/u);
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, operation, f.clock);
       try { assert.equal(database.getMeta().profileId, f.admission.profileBinding.profileId); }
       finally { database.close(); }
       operation.release();
-      assert.throws(() => AuthorityDatabase.openStoppedSpanRootRepair(stopped, options, operation, f.clock));
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, operation, f.clock));
     } finally { stopped.release(); operation.release(); }
   });
 
   it("retains the exact stopped operation and database after an unproved close", async () => {
     const f = await fixture(), operation = f.operation;
-    const open = AuthorityDatabase.openStoppedSpanRootRepair.bind(AuthorityDatabase);
+    const open = AuthorityDatabase.stopped.openStoppedSpanRootRepair.bind(AuthorityDatabase);
     const failure = new Error("repair-database-close-unproved");
     let database: AuthorityDatabase | undefined, close: (() => void) | undefined;
-    const opening = vi.spyOn(AuthorityDatabase, "openStoppedSpanRootRepair").mockImplementation((...args) => {
+    const opening = vi.spyOn(AuthorityDatabase.stopped, "openStoppedSpanRootRepair").mockImplementation((...args) => {
       database = open(...args);
       close = database.close.bind(database);
       database.close = () => { throw failure; };

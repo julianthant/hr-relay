@@ -73,7 +73,7 @@ function corruptTerminalRun(
 
 function inspectionCause(path: string): StorageHealthCause {
   let failure: { error: unknown } | undefined;
-  try { AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path); } catch (error) { failure = { error }; }
+  try { AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path); } catch (error) { failure = { error }; }
   if (failure === undefined) throw new Error(`expected ${path} to fail read-only inspection`);
   return storageHealthCauseOf(failure.error);
 }
@@ -178,7 +178,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       restoreMissingTriggers(raw,triggers);
       raw.close();
       assert.throws(
-        () => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path),
+        () => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path),
         fixture.violation,
         fixture.name,
       );
@@ -227,9 +227,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       assert.ok(originalRun);
       database.close();
       corruptTerminalRun(path, arm.runId, originalRun);
-      const baseline = AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path);
+      const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path);
       const assertBaseline = (): void => {
-        const current = AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path);
+        const current = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path);
         assert.equal(current.authorityGeneration, baseline.authorityGeneration);
         assert.equal(current.authorityContentFingerprint, baseline.authorityContentFingerprint);
         assert.deepEqual(current.counts, baseline.counts);
@@ -239,7 +239,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
         assertBaseline();
         corruptTerminalRun(path, arm.runId, mutate);
         assert.throws(
-          () => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path),
+          () => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path),
           /completion|strict|schema|native record validation/,
           `${arm.name}/${name}`,
         );
@@ -276,7 +276,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
           raw.prepare("UPDATE run_failures SET payload_json=json_set(payload_json,'$.summary','Changed summary') WHERE id=?").run(seeded.failure.failureId);
         }
       } finally { restoreMissingTriggers(raw,triggers); raw.close(); }
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path), /run-completion|native record validation|strict|schema/);
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path), /run-completion|native record validation|strict|schema/);
     }
     const path = join(await testRoot(), "state.db"); const database = openDatabase(path); database.close();
     const raw = new DatabaseSync(path);

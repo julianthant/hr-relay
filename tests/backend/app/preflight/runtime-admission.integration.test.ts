@@ -989,8 +989,8 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     assert.equal(await openOutcome, reachedBrowser);
     assert.equal(opens, 2);
     gateSession = false;
-    const readSpans = StoreDatabase.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
-    const spans = vi.spyOn(StoreDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
+    const readSpans = StoreDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
+    const spans = vi.spyOn(StoreDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
       const snapshot = readSpans(...args);
       h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "wal-growth", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
       return snapshot;

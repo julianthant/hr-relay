@@ -403,7 +403,7 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
-  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();
@@ -449,7 +449,7 @@ function displacedAuthorityProblems(admission: RuntimeAdmission, current: Return
     const deleted = new Map(currentEvidence.deleted.map((run) => [run.runId, run]));
     const findings = new Map<string, { state: "missing" | "restore-loss"; runId: string; possibleExternalWrite?: true }>();
     for (const name of databases) {
-      const source = AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs);
+      const source = AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs);
       for (const run of source.runs) {
         const tombstone = deleted.get(run.runId);
         if (tombstone !== undefined) {
@@ -535,9 +535,9 @@ function reconcileSpanAuthority(
   }
 
   if (displaced === undefined) throw new Error("restore-evidence-inspection-missing");
-  let snapshot: ReturnType<typeof AuthorityDatabase.inspectSpanRunAuthorityReadOnly>;
+  let snapshot: ReturnType<typeof AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
   try {
-    snapshot = AuthorityDatabase.inspectSpanRunAuthorityReadOnly(
+    snapshot = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(
       admission,
       authorityPath,
       corpus.roots,
@@ -632,7 +632,7 @@ function inspectAuthorityIdentity(
     return {
       state: "available",
       identity: authorityIdentityOf(
-        AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, busyTimeoutMs),
+        AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, busyTimeoutMs),
       ),
     };
   } catch (error) {
@@ -818,11 +818,11 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       || backupDirectory !== join(stateRoot, "backups", "authority")) {
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
-    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
     let authorityInspection: AuthorityCopyInspection | undefined;
     let authorityCause: StorageHealthCause | undefined;
     try {
-      authorityInspection = AuthorityDatabase.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness);
+      authorityInspection = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness);
     } catch (error) {
       authorityCause = storageHealthCauseOf(error);
       if (isAuthoritySourceChanged(error) || authorityCause.code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });

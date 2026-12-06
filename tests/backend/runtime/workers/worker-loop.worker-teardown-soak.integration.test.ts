@@ -343,7 +343,7 @@ describe("bounded multi-worker soak over one authority database", () => {
     }
 
 
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(authority.path);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(authority.path);
     assert.equal(inspection.invariants.state, "valid");
     assert.deepEqual(inspection.invariants.violations, []);
     assert.equal(inspection.quickCheck, "ok");

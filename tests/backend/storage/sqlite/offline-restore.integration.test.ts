@@ -62,7 +62,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       assert.ok(manifest.manifestVersion === 4 && manifest.logFiles !== undefined);
       const backupLogs = backupLogPaths(join(f.root, "backups", "authority", manifest.backupFileName));
       let tamperDuringStaging = false;
-      const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot: f.input.processLockRoot}, async (stagedPath, restoreAdmission) => { const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission); try { const staged = AuthorityDatabase.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "notification-projection-proof" }, f.clock); staged.close(); } finally { stagedAdmission.release(); } }, f.clock, {
+      const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot: f.input.processLockRoot}, async (stagedPath, restoreAdmission) => { const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission); try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "notification-projection-proof" }, f.clock); staged.close(); } finally { stagedAdmission.release(); } }, f.clock, {
         copyFile(source, target) {
           copyFileSync(source, target);
           if (tamperDuringStaging && target.endsWith(".sqlite.tmp")) writeFileSync(backupLogs[0], "damaged during staging");
@@ -172,7 +172,7 @@ describe("assistant history through backup and restore", () => {
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: profile.path, suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }, async (stagedPath, restoreAdmission) => {
         const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission);
-        try { AuthorityDatabase.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "assistant-history-projection-proof" }, clock).close(); }
+        try { AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "assistant-history-projection-proof" }, clock).close(); }
         finally { stagedAdmission.release(); }
       }, clock, undefined, boundProfileCredentials(admission));
       if (kind === "explicit") await restore.restore({ manifestPath }, operation);

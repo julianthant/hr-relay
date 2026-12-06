@@ -484,7 +484,7 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
   const source = admission.readStoppedControlCredentialInventorySource(claim);
   if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
   source.assertHeld(); source.lifetime.assertSourceCustody();
-  const custody = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+  const custody = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
   assertCredentialCopyResourcesClosed(custody);
   const settings = custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;

@@ -27,7 +27,7 @@ describe("verified native online backups", () => {
     );
     assert.equal(verified.manifest.sha256.length, 64);
     assert.equal(verified.manifest.byteSize > 0, true);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(verified.backupPath), verified.backupPath).authorityGeneration, baselineGeneration(root) + 1);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(verified.backupPath), verified.backupPath).authorityGeneration, baselineGeneration(root) + 1);
 
     database.authority.notifications.create(NOTIFICATION);
     assert.equal(database.getMeta().authorityGeneration, baselineGeneration(root) + 2);

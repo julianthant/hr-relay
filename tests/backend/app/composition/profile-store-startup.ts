@@ -156,15 +156,15 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   const { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } =
     await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { systemClock } = await import("../../../../src/rules/time/clock.js");
-  const inspect = AuthorityDatabase.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
-  const recoverOpen = AuthorityDatabase.openStoppedStartupRecovery.bind(AuthorityDatabase);
-  const inspectEvidence = AuthorityDatabase.inspectEvidenceSchemaUpgrade.bind(AuthorityDatabase);
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
+  const recoverOpen = AuthorityDatabase.stopped.openStoppedStartupRecovery.bind(AuthorityDatabase);
+  const inspectEvidence = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade.bind(AuthorityDatabase);
   const open = AuthorityDatabase.open.bind(AuthorityDatabase);
   const probeBrowsers = profileBrowserClosure.probeClosed.bind(profileBrowserClosure);
   let recoveryOpens = 0;
-  AuthorityDatabase.inspectRegisteredPersonAtStartup = (...args) => timed("registered inspection", () => inspect(...args));
-  AuthorityDatabase.inspectEvidenceSchemaUpgrade = (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args));
-  AuthorityDatabase.openStoppedStartupRecovery = (...args) => timed("recovery authority open", () => {
+  AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup = (...args) => timed("registered inspection", () => inspect(...args));
+  AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade = (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args));
+  AuthorityDatabase.stopped.openStoppedStartupRecovery = (...args) => timed("recovery authority open", () => {
     const database = recoverOpen(...args);
     recoveryOpens++;
     return database;

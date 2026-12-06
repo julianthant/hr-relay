@@ -26,7 +26,7 @@ type SearchDocumentDependencies = Parameters<typeof collectSearchDocument>[0];
 
 function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, read: (deps: SearchDocumentDependencies) => Result, exportSelection = false): Result {
   const { history, nowMs } = context;
-  const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: context.start.binding });
+  const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: context.start.binding });
   const search = createAuthorityCrossDateSearchService({ database: history, sourceIdentity, clock: { now: () => new Date(nowMs) },
     cursorSigningKey: Buffer.from(signingKey, "hex"), descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(history, runId), ...(exportSelection ? { exportPageSize: 8 } : {}) });

@@ -292,7 +292,7 @@ it("grants a ready predecessor's stopped upgrade, migration and authority backup
     assert.equal(ready.assertReadyStoppedProfileUpgradeOwner(fixture.machine), "manual");
     assert.throws(() => ready.assertReadyStoppedProfileLayoutOwner(fixture.machine), { message: stoppedUpgradeOwnerRequired });
     assert.equal(ready.profileMaintenanceSchemaVersion(), 8);
-    const source = AuthorityDatabase.inspectStoppedUpgrade(ready, fixture.path, fixture.processLockRoot, systemClock);
+    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(ready, fixture.path, fixture.processLockRoot, systemClock);
     assert.equal(ready.assertProfileMigration(fixture.path, 8, source.authorityContentFingerprint), "ready");
     ready.assertStoppedProfileUpgrade(fixture.path, fixture.processLockRoot);
     ready.assertStoppedAuthorityBackup(fixture.path, fixture.processLockRoot);

@@ -14,8 +14,8 @@ const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
   openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
   openSidecar: ["src/backend/storage/sqlite/log-database-maintenance.ts"],
-  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database.ts"],
-  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database.ts"],
+  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"],
+  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"],
   copyStoppedSpanRoot: ["src/backend/runs/recovery/span-root-repair.ts"],
 };
 

@@ -25,8 +25,8 @@ afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.spl
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 
 function writeDuringPass(write: () => void) {
-  const read = AuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
-  vi.spyOn(AuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => { const snapshot = read(...args); write(); return snapshot; });
+  const read = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
+  vi.spyOn(AuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => { const snapshot = read(...args); write(); return snapshot; });
 }
 
 function notify(f: Awaited<ReturnType<typeof fixture>>) {
@@ -61,15 +61,15 @@ it("maps only the real doctor observation race into the preflight refusal type",
 
 for (const method of ["inspectExistingReadOnly", "inspectSpanRunAuthorityReadOnly"] as const) it(`treats a transient SQLite lock in ${method} as changed observation`, async () => {
   const f = await fixture();
-  vi.spyOn(AuthorityDatabase, method).mockImplementationOnce(() => { throw new Error("database is locked"); });
+  vi.spyOn(AuthorityDatabase.stopped, method).mockImplementationOnce(() => { throw new Error("database is locked"); });
   await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore).run(context), PreflightObservationChangedError);
   assert.equal((await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore)).authority.state, "healthy");
 });
 
 it("rejects split corpus/run read snapshots as changed observation", async () => {
   const f = await fixture();
-  const inspect = AuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
-  vi.spyOn(AuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
+  const inspect = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
+  vi.spyOn(AuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
     const snapshot = inspect(...args);
     return { ...snapshot, authorityGeneration: snapshot.authorityGeneration + 1 };
   });

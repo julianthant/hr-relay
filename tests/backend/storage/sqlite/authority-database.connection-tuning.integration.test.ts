@@ -31,7 +31,7 @@ describe("authority connection tuning", () => {
   it("persists planner statistics on a fresh store's first close", async () => {
     const bound = await createBoundProfileFixture({ pending: "storage" });
     cleanups.push(() => bound.close());
-    AuthorityDatabase.initializeProfile(bound.admission);
+    AuthorityDatabase.stopped.initializeProfile(bound.admission);
 
     using reader = new DatabaseSync(bound.path, { readOnly: true });
     expect(reader.prepare("SELECT count(*) AS count FROM sqlite_stat1").get()?.count).toBeGreaterThan(0);

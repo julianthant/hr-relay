@@ -211,8 +211,8 @@ it("commits cold logout settlement before publishing completion and releasing st
     const runtime = runtimeFor(machine, effects);
     try {
       recordAuthorityCommits(effects);
-      const resume = AuthorityDatabase.resumePendingLogout.bind(AuthorityDatabase);
-      vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockImplementation(async (...args) => {
+      const resume = AuthorityDatabase.stopped.resumePendingLogout.bind(AuthorityDatabase);
+      vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockImplementation(async (...args) => {
         effects.push("cold settlement started");
         return recordStoppedLogout(await resume(...args), effects);
       });

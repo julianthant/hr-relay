@@ -373,7 +373,7 @@ afterEach(_afterEachFixture0);
         } finally { raw.close(); }
     }
     if ("code" in testCase) {
-      vi.spyOn(AuthorityDatabase_m2, "inspectTimelineReadOnly").mockImplementation(() => {
+      vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
         throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code: testCase.code });
       });
       syncBuiltinESMExports();

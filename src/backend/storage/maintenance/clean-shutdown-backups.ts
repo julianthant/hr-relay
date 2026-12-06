@@ -40,7 +40,7 @@ type CheckedShutdownBackup = VerifiedBackup & { files: ReturnType<typeof invento
 async function checkedShutdownBackup(admission: RuntimeAdmission, manifestPath: string): Promise<VerifiedBackup> {
   const manifest = parseBackupManifestFile(manifestPath), binding = admission.profileBinding;
   if (manifest.installationId !== binding.installationId || manifest.profileId !== binding.profileId
-    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
+    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
@@ -88,7 +88,7 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
     const binding = admission.profileBinding;
     if (basename(path) !== `${manifest.backupFileName}.manifest.json${Retiring}` || manifest.installationId !== binding.installationId
-      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())
+      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())
       || !hasThreeNewerBackups(current, manifest)) throw new Error("shutdown-backup-retirement-unproved");
     const backupPath = join(directory, manifest.backupFileName);
     if (manifest.logFiles !== undefined) {

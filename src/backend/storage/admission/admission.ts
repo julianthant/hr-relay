@@ -215,12 +215,12 @@ export class RuntimeAdmission {
     try {
       const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
       assertUnpublishedSource();
-      const before = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
+      const before = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
       const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../maintenance/profile-inventory.js");
       assertUnpublishedSource();
       await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
       (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: this, admission, clock, hostFacts, browserClosure });
-      const after = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
+      const after = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
       if (before.schemaVersion !== observed.schemaVersion || before.authorityGeneration !== after.authorityGeneration
         || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
       qualification.current = { kind: "qualified", sourceFingerprint: before.authorityContentFingerprint };
@@ -306,7 +306,7 @@ export class RuntimeAdmission {
     if (operation?.settlement === undefined || upgrade?.purpose !== "startup") return;
     assertMaintenanceCustodyAvailable("schema-upgrade");
     const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-    const conversion = await AuthorityDatabase.prepareStartupLogoutConversion(this, operation);
+    const conversion = await AuthorityDatabase.stopped.prepareStartupLogoutConversion(this, operation);
     if (conversion !== undefined) upgrade.capture.settleLogout(conversion);
   }
   assertProfileMigration(path: string, sourceVersion: number, sourceFingerprint?: string): "ready" | "setup" {
@@ -665,7 +665,7 @@ export class RuntimeAdmission {
       this.machine.assertOfflineMaintenance(operation);
       assertStoppedBackupClosure(closure, this, operation);
       const backup = verifyStoppedBackupManifestAtPath(this, backupManifestPath).manifest;
-      const source = AuthorityDatabase.inspectStoppedUpgrade(this, join(this.#r.stateRoot, "state.db"), processLockRoot, clock);
+      const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(this, join(this.#r.stateRoot, "state.db"), processLockRoot, clock);
       if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
         || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
       return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };
@@ -1042,7 +1042,7 @@ export class RuntimeAdmission {
       { sourcePath: path, processLockRoot });
     try {
       const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-      if (!lease.flatStoreMigrationPending()) AuthorityDatabase.readFlatArchiveInventory(path, restore);
+      if (!lease.flatStoreMigrationPending()) AuthorityDatabase.stopped.readFlatArchiveInventory(path, restore);
       return child;
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: child });
@@ -1092,7 +1092,7 @@ export class RuntimeAdmission {
     if (lease.resumeIncompleteProfileDraft(profileId, restore)) return;
     const admission = this.forStoppedIncompleteProfileInventory(profileId);
     try {
-      if (!AuthorityDatabase.readIncompleteOnboardingInventory(admission).empty) throw new Error("profile-incomplete-activity-present");
+      if (!AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty) throw new Error("profile-incomplete-activity-present");
       lease.reclassifyIncompleteProfile(admission);
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) { this.retainSourceClosure(error); admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { owner: this, admission } }); throw error; }

@@ -242,7 +242,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal(body.code, "INTERNAL_FAILURE");
     assert.equal(body.message, ERROR_CATALOG.INTERNAL_FAILURE.text);
     assert.equal("people" in body, false);
-    assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(join(h.stateRoot, "state.db")), /invariant validation failed: run-completion-consequences/u);
+    assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(join(h.stateRoot, "state.db")), /invariant validation failed: run-completion-consequences/u);
     assert.equal(h.database.authority.runResults.get(missing.envelope.runId), undefined);
   });
 

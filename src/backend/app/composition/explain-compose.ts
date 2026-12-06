@@ -91,11 +91,11 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
     }
     const selected = captureSelectedProfileStorage(admission);
     const person = admission.profiles.admitProfile(selected.profileId);
-    let stored: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>;
+    let stored: ReturnType<typeof AuthorityDatabase.stopped.inspectTimelinePageReadOnly>;
     try {
       selected.assertCurrent();
       person.assertProfileRuntime();
-      stored = AuthorityDatabase.inspectTimelinePageReadOnly(person, selected.authorityPath, options.request, options.pages);
+      stored = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(person, selected.authorityPath, options.request, options.pages);
       selected.assertCurrent();
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) {

@@ -386,9 +386,9 @@ describe("explain run", () => {
     const output = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--limit", "2", "--json"] });
     assert.match(output, /nextCursor/u);
     let after = 0; const categories = new Set<string>();
-    const pages: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>[] = [];
+    const pages: ReturnType<typeof AuthorityDatabase.stopped.inspectTimelinePageReadOnly>[] = [];
     for (;;) {
-      const page = AuthorityDatabase.inspectTimelinePageReadOnly(admission, path, { after, limit: 2 });
+      const page = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(admission, path, { after, limit: 2 });
       pages.push(page);
       assert.ok(page.records.length <= 2);
       const rendered = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation,
@@ -515,7 +515,7 @@ describe("explain run", () => {
     const profile = heldProfiles.at(-1); assert.ok(profile);
     const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), build: "fixture" });
     writer.emit({ category: "http", phase: "failed", correlationId: "run-scoped" }, { kind: "run", runId: RunIdSchema.parse(EXIT_RUN_ID) }, WorkflowIdSchema.parse("person-lookup"));
-    const expected = AuthorityDatabase.inspectTimelinePageReadOnly(profile.admission, profile.path, { runId: RunIdSchema.parse(EXIT_RUN_ID), after: 0, limit: 100 });
+    const expected = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(profile.admission, profile.path, { runId: RunIdSchema.parse(EXIT_RUN_ID), after: 0, limit: 100 });
     assert.ok(expected.records.length > 0);
     const generation = database.getMeta().authorityGeneration;
     const before = readFileSync(profile.path);
@@ -574,8 +574,8 @@ describe("explain run", () => {
     const registry = createProfileRegistry(profile.machine);
     const selected = registry.read().activeProfileId; assert.ok(selected);
     const admitted: RuntimeAdmission[] = [];
-    const real = ProductionAuthorityDatabase.inspectTimelinePageReadOnly.bind(ProductionAuthorityDatabase);
-    vi.spyOn(ProductionAuthorityDatabase, "inspectTimelinePageReadOnly").mockImplementation((...args) => {
+    const real = ProductionAuthorityDatabase.stopped.inspectTimelinePageReadOnly.bind(ProductionAuthorityDatabase);
+    vi.spyOn(ProductionAuthorityDatabase.stopped, "inspectTimelinePageReadOnly").mockImplementation((...args) => {
       admitted.push(args[0]); const page = real(...args); registry.advanceSession(selected); return page;
     });
     const run = () => composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--run", EXIT_RUN_ID, "--json"] });

@@ -203,7 +203,7 @@ export function createProfileSession(input: {
     let capability = storageAdmissions.get(profileId)?.ordinary;
     if (capability === undefined) {
       capability = admission.profiles.admitProfile(profileId);
-      if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
+      if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.stopped.initializeProfile(capability);
       storageAdmissions.set(profileId, { ...storageAdmissions.get(profileId), ordinary: capability });
     }
     if (capability.stateRoot !== registry.profileRoot(profileId)) throw new Error("profile root differs from admission");
@@ -598,7 +598,7 @@ export function createProfileSession(input: {
 
   function onboardingTimeline(profileId: string, clock: Clock, write: (repository: TimelineRepository) => void): void {
     const capability = admittedProfile(profileId);
-    if (capability.checks.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
+    if (capability.checks.isProfileInitialization()) AuthorityDatabase.stopped.withProfileOnboardingTimeline(capability, clock, write);
   }
 
   const onboarding = createProfileOnboarding({

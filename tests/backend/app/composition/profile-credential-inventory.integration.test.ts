@@ -384,7 +384,7 @@ it("reads the upgrade authority a fixed number of times per stopped enumeration 
     await f.context.account.close(); f.context.database.close(); f.admission.release();
     restore = f.machine.machine.acquireOfflineMaintenance();
     stopped = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, profileId, restore, f.clock, { primaryDisplay: null });
-    const admission = stopped, facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+    const admission = stopped, facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
     const keychainReads = () => {
       const spy = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
       try { const { identities } = enumerateProfileCredentialMembership(admission, facts, join(f.stateRoot, "browsers"), profileBrowserClosure); return { reads: spy.mock.calls.length, paths: identities.length }; }

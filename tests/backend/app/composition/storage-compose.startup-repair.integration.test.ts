@@ -128,10 +128,10 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
     const startBytes = readFileSync(f.path);
     writeFileSync(join(directory, "invalid-newer.manifest.json"), "invalid manifest", { mode: 0o600 });
     f.admission.release(); f.machine.release(); clock.advanceWall(1000);
-    const classify = state === "damaged" ? vi.spyOn(AuthorityDatabase, "classifyStartupFailure").mockReturnValueOnce({ kind: "damaged" })
-      : state === "projection-missing-attachment" || state === "attachment-bytes-changed" ? vi.spyOn(AuthorityDatabase, "classifyStartupFailure") : undefined;
+    const classify = state === "damaged" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure").mockReturnValueOnce({ kind: "damaged" })
+      : state === "projection-missing-attachment" || state === "attachment-bytes-changed" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure") : undefined;
     const recovery = state === "recovery-refusal"
-      ? vi.spyOn(AuthorityDatabase, "openStoppedStartupRecovery").mockImplementationOnce(() => { throw new Error("injected-recovery-admission-refusal"); }) : undefined;
+      ? vi.spyOn(AuthorityDatabase.stopped, "openStoppedStartupRecovery").mockImplementationOnce(() => { throw new Error("injected-recovery-admission-refusal"); }) : undefined;
     try {
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       if (state === "projection-missing-attachment" || state === "attachment-bytes-changed") {
@@ -193,7 +193,7 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
         if (damage === "not-a-database") bytes.fill(0x5a, 0, 100);
         else bytes.fill(0xff, 4096);
         writeFileSync(f.path, bytes);
-        assert.deepEqual(AuthorityDatabase.classifyStartupFailure(machine, profileId), { kind: "damaged" });
+        assert.deepEqual(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId), { kind: "damaged" });
       }
     } finally { writeFileSync(f.path, original); machine.release(); }
   } finally { await f.close(); }
@@ -266,7 +266,7 @@ it("reads the restore-candidate inventory of a schema-20 copy", async () => {
       const stopped = f.admission.forStoppedMaintenance(operation);
       try {
         const copy = stopped.verifiedReadOnlyCopy(candidate, sha256);
-        try { assert.ok(AuthorityDatabase.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
+        try { assert.ok(AuthorityDatabase.stopped.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
       } finally { if (stopped !== f.admission) stopped.release(); }
     });
   } finally { await f.close(); }

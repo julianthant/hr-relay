@@ -915,12 +915,12 @@ async function runLogout(): Promise<void> {
       .parse(JSON.parse(fs.readFileSync(join(workspace, `.logout-source-${nonce}.json`), "utf8")));
     assert.equal(source.nonce, nonce); assert.ok(source.intent);
     const owner = machine.profiles.admitProfileSettlement(operation.operationId);
-    const facts = AuthorityDatabase.readProfileMaintenanceInventory(owner);
+    const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(owner);
     assert.deepEqual(facts.writeIntents.find(intent => "runId" in intent && intent.runId === source.runId), source.intent);
     assert.equal(facts.runs.find(run => run.envelope.runId === source.runId)?.lifecycle.state, "parked-write");
     const operationBytes = fs.readFileSync(operationPath());
     assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "cancelling");
-    assert.deepEqual(AuthorityDatabase.readProfileMaintenanceInventory(owner), facts);
+    assert.deepEqual(AuthorityDatabase.stopped.readProfileMaintenanceInventory(owner), facts);
     assert.deepEqual(fs.readFileSync(operationPath()), operationBytes);
     assert.equal(retainedRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");
     owner.release(); process.send?.({ scenario, assertionsComplete: true }); return;

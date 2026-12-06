@@ -63,7 +63,7 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
     const logRevision = timing?.activityTimingRevision();
     let held = lanePopulations.get(history);
     if (held?.signingKey !== signingKey || held.logRevision !== logRevision) {
-      const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
+      const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
       const clock = { nowMs };
       const service = createActivityPopulationService({ database: history, ...(timing === undefined ? {} : { timing }),
         clock: { now: () => new Date(clock.nowMs), nowMs: () => clock.nowMs }, sourceIdentity,

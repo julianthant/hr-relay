@@ -212,7 +212,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
   const { withStoppedMachineStorage } = dependencies;
   lifetime.assertHeld();
   assertMaintenanceCustodyAvailable("restore");
-  const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.classifyStartupFailure(machine, profileId));
+  const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
   if (classification.kind === "version-skew") throw classification.error;
   if (classification.kind === "intact") throw inspection;
   if (classification.kind === "missing-run-search-projection") {
@@ -220,9 +220,9 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
         const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
         owned.push(admission);
-        AuthorityDatabase.repairMissingRunSearchProjection(admission, operation, clock);
+        AuthorityDatabase.stopped.repairMissingRunSearchProjection(admission, operation, clock);
       });
-      await withStoppedMachineStorage(workspace, lifetime, async machine => { AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); });
+      await withStoppedMachineStorage(workspace, lifetime, async machine => { AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); });
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
       throw new StartupProjectionRepairError(error);
@@ -267,7 +267,7 @@ async function recoverRegisteredPersonCrash(dependencies: StartupPersonStoreDepe
 
 async function upgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
   hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
-  return AuthorityDatabase.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
+  return AuthorityDatabase.stopped.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
 }
 
 function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string): void {
@@ -294,8 +294,8 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
-        let inspection: ReturnType<typeof AuthorityDatabase.inspectRegisteredPersonAtStartup> | undefined;
-        try { inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); }
+        let inspection: ReturnType<typeof AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup> | undefined;
+        try { inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
         catch (error) { hold(profileId, error, "upgrade-inspection"); }
         if (inspection === undefined) return [];
         return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !inspection.requiresContinuation ? [] : [profileId];
@@ -313,7 +313,7 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
       } catch (error) { hold(profileId, error, "upgrade"); continue; }
       try {
         await withStoppedMachineStorage(workspace, lifetime, async machine => {
-          const inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+          const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
           if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || inspection.requiresContinuation) throw new Error("profile-startup-readback-unproved");
         });
       } catch (error) { hold(profileId, error, "upgrade-readback"); continue; }
@@ -341,7 +341,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
@@ -486,7 +486,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
 
 async function initializeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
   hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
-  await AuthorityDatabase.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(
+  await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(
     () => initializePersonStores(dependencies, workspace, lifetime, hostFacts, clock)));
 }
 

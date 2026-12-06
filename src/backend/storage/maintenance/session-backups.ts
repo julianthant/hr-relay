@@ -119,7 +119,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
 
   const classify = async (only?: RegExp, forRetirement = false): Promise<SessionPlan & { newest: VerifiedManifest | undefined }> => {
     if (!existsSync(directory)) return { newest: undefined, keep: [], retire: [] };
-    const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()), listed = readdirSync(directory);
+    const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()), listed = readdirSync(directory);
     const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
     const candidates: Array<VerifiedManifest & { pair: FileProof[]; backup: AuthorityBackupManifest }> = [];
     for (const name of listed.filter(entry => entry.endsWith(ManifestSuffix) && (only === undefined || only.test(entry)))) {

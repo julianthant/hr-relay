@@ -126,7 +126,7 @@ describe("permanent system-scoped write keys", () => {
     const first = database.authority.writeIntents.recordObservedPresent(observed);
     assert.equal(first.state, "recorded-observed-present");
     const generation = database.getMeta().authorityGeneration;
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(path);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(path);
     assert.equal(inspection.counts.unresolvedWriteIntents, 0);
     assert.equal("durableOutbox" in inspection.counts, false);
     assert.equal(database.authority.writeAttempts.get(UUID_4), undefined);

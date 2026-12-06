@@ -367,7 +367,7 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
         admission.machine.assertOfflineMaintenance(operation);
       };
       assertHeld();
-      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.readProfileMaintenanceInventory(admission).upgrades);
+      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission).upgrades);
     },
   };
 }

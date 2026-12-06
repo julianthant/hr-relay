@@ -36,7 +36,7 @@ export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission
   const identities:string[]=[sourceIdentity];
   try {
     requireDatabaseSourcePath(join(stateRoot,"state.db"));
-    if(sourceIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()))throw new Error("recovery-source-identity-mismatch");
+    if(sourceIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()))throw new Error("recovery-source-identity-mismatch");
     const context = admission.readInstallationContext?.(), journalPath = context === undefined ? undefined : join(context.workspace, ".tracker", "control", "journal.json");
     const journalFile = journalPath === undefined ? undefined : readPrivateFile(journalPath, { label: "lock", maxBytes: 16 * 1024 * 1024 });
     const pending = journalFile === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(journalFile.bytes)));

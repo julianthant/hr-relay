@@ -79,8 +79,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       assert.equal(conversions(f.path).length, 0); return;
     }
     if (interrupted) {
-      const convert = AuthorityDatabase.convertEvidenceSchemas.bind(AuthorityDatabase);
-      const fault = vi.spyOn(AuthorityDatabase, "convertEvidenceSchemas").mockImplementation((...args) => {
+      const convert = AuthorityDatabase.stopped.convertEvidenceSchemas.bind(AuthorityDatabase);
+      const fault = vi.spyOn(AuthorityDatabase.stopped, "convertEvidenceSchemas").mockImplementation((...args) => {
         convert(...args); throw new Error("synthetic-interruption-after-closed-evidence-conversion");
       });
       restoreFault = () => fault.mockRestore();

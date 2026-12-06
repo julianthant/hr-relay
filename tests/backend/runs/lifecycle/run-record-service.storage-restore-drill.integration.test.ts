@@ -105,13 +105,13 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   useDatabase(live, () => {
     const service = new RunRecordService({ database: live, clock: CLOCK, ids: { uuid: randomUUID },
       publishQueued: () => { throw new Error("test must not enqueue"); } });
-    const fingerprint = AuthorityDatabase.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint;
+    const fingerprint = AuthorityDatabase.stopped.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint;
     const metadata = live.getMeta();
     assert.deepEqual(service.renewClaim({ commandId: randomUUID(), runId: committed.runId,
       claim: { workerId: WorkerIdSchema.parse(committed.workerId), claimGeneration: committed.claimGeneration } }),
     { state: "refused", refusal: { reason: "lost" } });
     assert.deepEqual(live.getMeta(), metadata);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint, fingerprint);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint, fingerprint);
     assert.deepEqual(inspect(p.authorityPath), recovered);
   });
   const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], CLOCK, p.repoRoot);

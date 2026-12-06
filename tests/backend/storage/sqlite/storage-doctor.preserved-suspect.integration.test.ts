@@ -94,7 +94,7 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
       const database = new DatabaseSync(path);
       try { database.exec(statement); } finally { database.close(); }
     };
-    const inspect = () => AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly(f.admission, path);
+    const inspect = () => AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly(f.admission, path);
 
     changeSuspect(`PRAGMA user_version=${futureVersion}`);
     assert.throws(inspect, new TimelineRecordError(`preserved authority schema ${futureVersion} is not openable`));

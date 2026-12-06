@@ -384,7 +384,7 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
       const backup = await verifyBackupManifestAtPath(admission, manifestPath);
       if (backup.manifest.sha256 !== plan.backupSha256 || backup.manifest.authorityGeneration !== plan.preAuthorityGeneration
         || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-backup-changed");
-      AuthorityDatabase.publishFixedLayoutActivation(admission);
+      AuthorityDatabase.stopped.publishFixedLayoutActivation(admission);
       assertFixedLayoutConfiguring(intent); proveProfileRootsUnused([admission.stateRoot]);
       completed.set(admission.stateRoot, profileAuthorityFileWitnesses(admission.stateRoot));
     } catch (error) {

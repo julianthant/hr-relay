@@ -75,7 +75,7 @@ afterEach(cleanup);
       finally { raw.exec(trigger.sql); }
       try {
         await assert.rejects(executeClaimedRun(deps, { ...claimed, signal: SIGNAL }), /FOREIGN KEY constraint failed/u);
-        assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(harness.authority.path), /foreign-key validation failed/u);
+        assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(harness.authority.path), /foreign-key validation failed/u);
         assert.equal(raw.prepare("SELECT state FROM runs WHERE id=?").get(claimed.run.envelope.runId)?.state, "claimed");
         assert.equal(adapter.calls().length, 0);
       } finally {
