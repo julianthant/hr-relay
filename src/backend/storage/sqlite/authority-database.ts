@@ -1,3 +1,9 @@
+import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
+import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
+import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
+import { classifyStartupFailure, inspectRegisteredPersonAtStartup, matchesStartupCheckpoint, repairMissingRunSearchProjection } from "./authority-database/registered-person-startup.js";
+import { compactStopped, consumeStartupLogoutConversion, convertStartupUpgradeLogout, inspectStoppedUpgrade, prepareStartupLogoutConversion,
+  readUpgradePhases, reclaimStoppedDiagnostics, upgradeStopped } from "./authority-database/stopped-upgrades.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
 import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
 import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
@@ -32,8 +38,7 @@ import type { LogMutation } from "../events/log-mutations.js";
 import type { FileIdentitySchema } from "../../../models/storage/file-identity.js";
 import { createWorkerSlotRepository } from "./worker-slots.js";
 import { stoppedProfileOwnsCredentialCommand } from "../configuration/protected-settings-upgrade.js";
-import { collectEvidenceSchemaAdmissions } from "./evidence-schema-upgrade.js";
-import { evidenceSchemaSourceDigest, type EvidenceSchemaConversion, type EvidenceSchemaOwner } from "../../../models/storage/evidence-schema-admission.js";
+import type { EvidenceSchemaOwner } from "../../../models/storage/evidence-schema-admission.js";
 import { deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
@@ -43,16 +48,15 @@ import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
-import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
-import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journal.js";
+import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
-import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord } from "../../../models/config/snapshot.js";
+import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-index.js";
 import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
@@ -80,11 +84,11 @@ import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { inspectArtifactDeletionFile,pendingDiagnosticArtifacts,reclaimDiagnosticStages,removeArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
-import { fileIdentityObservation,sameDirectory,type DirectoryIdentity, clearOperationProofSlots,outermostOperationProof,readPrivateFile,revalidateOperationProof,withOperationProof } from "../configuration/credential-safe-file.js";
+import { inspectArtifactDeletionFile, pendingDiagnosticArtifacts, removeArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
+import { fileIdentityObservation, sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
 import { stoppedLogoutAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
-import { fixedLayoutOutputPaths,fixedLayoutSettingsUpdate,readFixedLayoutIntent,type FixedLayoutActivation } from "../maintenance/fixed-layout.js";
+import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import { historyArchivePath, attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
@@ -104,13 +108,12 @@ import { createImportedArtifactRepositories,importedArtifactFromRow } from "./im
 import { initialFailureColumns, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
 import { deletionArtifactValues } from "./native-run-deletion.js";
 import { createNotificationMetadataRepositories,validateNotificationMetadata } from "./notification-publications.js";
-import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
+import { type createReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordFromRow, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
 import { runStateFactFromRow } from "./run-state-facts.js";
-import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { RunHeartbeatRequestSchema, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
@@ -141,21 +144,21 @@ import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository }
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
 import { createAssistantChainRepository } from "./assistant-chains.js";
 import { createAssistantRunWatchRepository } from "./assistant-run-watches.js";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, deriveAuthorityUpgradePlanDigest, isCurrentAuthoritySchemaVersion, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, tableClassification } from "./migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, isCurrentAuthoritySchemaVersion, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
 import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
-import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
-import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
+import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
+import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, startupImageDigest, inspectStoppedTransaction, inspectOpenDatabase, checkInspectionPragmas } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
-import { inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
+import { readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 import { readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot } from "./authority-doctor-reads.js";
-import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
+import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries } from "./authority-stored-rows.js";
-import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
+import { fixedLayoutAppSettings, type StartupLogoutConversion, assertAuthorityUpgradeAppend, readAuthorityUpgradeRecords } from "./authority-upgrades.js";
 
 type ProjectionRowReads = {
   admissions: Map<number, RunAdmission>;
@@ -186,11 +189,6 @@ function checkpointsFor(admission: RuntimeAdmission) {
     startupCheckpoints.set(lifetime, checkpoints);
   }
   return checkpoints;
-}
-
-function matchesStartupCheckpoint(prior: StartupCheckpoint | undefined, file: StartupFile | undefined,
-  digest: string | undefined): prior is StartupCheckpoint {
-  return prior !== undefined && file !== undefined && prior.digest === digest && sameStartupFile(prior.file, file);
 }
 
 function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "proved" | "unproved" {
@@ -603,47 +601,15 @@ export class AuthorityDatabase implements Disposable {
       undefined, undefined, undefined, undefined, "stopped-layout-source", slowOperation);
   }
 
-  static publishFixedLayoutActivation(admission: RuntimeAdmission): Readonly<{ state: "activated" | "already-activated"; configSnapshotId: string }> {
-    const intent = admission.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
-    const clock = capturedInstantClock(intent.snapshot.capturedAt);
-    admission.assertFixedLayoutDatabase(path);
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target" }, clock,
-      undefined, undefined, undefined, undefined, "stopped-layout-target");
-    let primary: { error: unknown } | undefined;
-    let result: Readonly<{ state: "activated" | "already-activated"; configSnapshotId: string }> | undefined;
-    try {
-      const backupPath = join(admission.stateRoot, "backups", "authority", intent.backupFileName);
-      const prior = database.classifyFixedLayoutActivation(intent, backupPath);
-      if (prior === "prestate") {
-        database.withAuthorityTransaction(repositories => {
-          admission.assertFixedLayoutDatabase(path);
-          {
-            const app = fixedLayoutAppSettings(database.#database);
-            if (app === null) {
-              if (intent.settingsInitialization === undefined || intent.priorActive !== null) throw new Error("fixed-layout-settings-missing");
-              repositories.runtimeConfig.initialize(intent.snapshot, intent.settingsInitialization);
-            } else {
-            const update = intent.settingsUpdate === undefined ? undefined : fixedLayoutSettingsUpdate(intent, app.saved?.settings ?? app.initialization.settings.settings);
-            if (update !== undefined) repositories.commands.insert(update.request);
-            repositories.configSnapshots.insert(intent.snapshot);
-            repositories.runtimeConfig.activate({ settingsRevision: intent.snapshot.revision, settingsFingerprint: update?.current.settingsFingerprint ?? intent.settingsFingerprint,
-              configSnapshotId: intent.snapshot.configSnapshotId, configFingerprint: intent.snapshot.fingerprint, activatedAt: intent.snapshot.capturedAt });
-            if (update !== undefined) {
-              repositories.commandAudits.insert(update.audit);
-              repositories.settingsCurrent.advance(update.current);
-            }
-            }
-          }
-        });
-      }
-      if (database.classifyFixedLayoutActivation(intent, backupPath) !== "committed") throw new Error("fixed-layout-activation-unproved");
-      result = { state: prior === "prestate" ? "activated" : "already-activated", configSnapshotId: intent.snapshot.configSnapshotId };
-    } catch (error) { primary = { error }; }
-    try { database.close(); }
-    catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database, admission }); }
-    if (primary !== undefined) throw primary.error;
-    if (result === undefined) throw new Error("fixed-layout-activation-result-missing");
-    return result;
+  static publishFixedLayoutActivation(admission: RuntimeAdmission) {
+    return publishFixedLayoutActivation(admission, (path, clock) => {
+      const resource = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target" }, clock,
+        undefined, undefined, undefined, undefined, "stopped-layout-target");
+      return {
+        resource, close: () => resource.close(), classify: (intent, backupPath) => resource.classifyFixedLayoutActivation(intent, backupPath),
+        readApp: () => fixedLayoutAppSettings(resource.#database), withPublication: work => resource.withAuthorityTransaction(work),
+      };
+    });
   }
 
   static openStoppedRestoreProjection(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, slowOperation?: SlowOperationHook): AuthorityDatabase {
@@ -691,348 +657,70 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  static #registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
-    machine.checks.assertExclusive(); machine.assertOfflineMaintenance(machine.maintenanceOperation());
-    const id = z.uuid().parse(profileId);
-    if (!machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
-    const path = join(machine.stateRoot, "profiles", id, "state.db");
-    machine.checks.assertStateRoot(path);
-    return path;
-  }
-
-  static #withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string, work: (database: DatabaseSync, version: number) => T): T {
-    try {
-      return withReadonlyAuthoritySnapshot(path, database => {
-        const version = readIntPragma(database, "user_version");
-        if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID) throw new Error("profile-startup-foreign-application");
-        assertPublishedAssistantNumbering(database);
-        if (version > CURRENT_AUTHORITY_SCHEMA_VERSION) throw new AuthorityFormatUnsupportedError("STORAGE_PROFILE_NEWER_VERSION", { cause: new AuthoritySchemaVersionError(version) });
-        if (!OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)) {
-          throw new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: new AuthoritySchemaVersionError(version) });
-        }
-        return work(database, version);
-      });
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); throw retainAuthoritySourceClosure([error], { admission: machine }); }
-      throw error;
-    }
-  }
-
-  /**
-   * Classifies a person database that failed startup inspection. Only SQLite's own damage verdict admits a restore;
-   * a missing run-search projection is rebuilt in place; strict-parse or layout failures over intact SQLite are version skew.
-   */
   static classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
-    const path = AuthorityDatabase.#registeredPersonPath(machine, profileId);
-    if (!existsSync(path)) throw new Error("profile-startup-database-missing");
-    try {
-      return AuthorityDatabase.#withRegisteredPersonSnapshot(machine, path, (database, version): StartupFailureClassification => {
-        const integrity = z.array(z.strictObject({ integrity_check: z.string() })).parse(database.prepare("PRAGMA integrity_check").all());
-        if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") return { kind: "damaged" };
-        const meta = readMetaRow(database);
-        if (meta.installation_id !== machine.locator.installationId || meta.profile_id !== profileId) throw new Error("profile-startup-foreign-binding");
-        const missingRunSearch = normalizedNativeSchema(database) === expectedNativeSchema(version, true);
-        try { inspectNativeAuthority(database, version, false, missingRunSearch); }
-        catch (error) {
-          if (hasUnprovedSourceClosure(error)) throw error;
-          return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
-        }
-        return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
-      });
-    } catch (error) {
-      if (isSqliteDamage(error)) return { kind: "damaged" };
-      throw error;
-    }
+    return classifyStartupFailure(machine, profileId);
   }
 
-  /** Recreates the exact source schema’s run_search table and rebuilds it in one stopped transaction; nothing else may change. */
   static repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
-    admission.assertStoppedProfile(operation);
-    const path = join(admission.stateRoot, "state.db");
-    requireDatabaseSourcePath(path);
-    const database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false, allowExtension: false,
-      timeout: 250, readBigInts: false, returnArrays: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
-    let open = false;
-    try {
-      database.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE"); open = true;
-      const version = readIntPragma(database, "user_version");
-      if (!OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version) || normalizedNativeSchema(database) !== expectedNativeSchema(version, true)) throw new Error("run-search-projection-repair-shape-changed");
-      const before = nonProjectionFingerprint(database);
-      for (const statement of runSearchDefinitions(version)) database.exec(statement);
-      database.exec("UPDATE database_states SET search_generation=NULL,search_state='invalid' WHERE id=1");
-      const index = createRunSearchIndex(database, predecessorRunSearchSources(database, version));
-      const generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
-      const readRun = inspectionRunReader(version);
-      index.installTracking();
-      let published = index.rebuild({ restart: true, limit: 500 }, generation, now, readRun);
-      while (published.state === "building") published = index.rebuild({ limit: 500 }, generation, now, readRun);
-      index.validateCoverage(readRun);
-      if (normalizedNativeSchema(database) !== expectedNativeSchema(version, false) || nonProjectionFingerprint(database) !== before
-        || readMetaRow(database).authority_generation !== generation) throw new Error("run-search-projection-repair-mutated-authority");
-      database.exec("COMMIT"); open = false;
-    } catch (error) {
-      if (open) database.exec("ROLLBACK");
-      throw error;
-    } finally { database.close(); }
+    repairMissingRunSearchProjection(admission, operation, clock);
   }
 
   static inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string) {
-    const id = z.uuid().parse(profileId);
-    const path = AuthorityDatabase.#registeredPersonPath(machine, id);
-    if (!existsSync(path)) throw new Error("profile-startup-database-missing");
-    const checkpoints = checkpointsFor(machine);
-    const prior = checkpoints.get(path);
-    let checkpoint: (StartupCheckpoint & { inspection: AuthorityCopyInspection }) | undefined;
-    let guarded: ReturnType<typeof readonlyAuthorityImage>;
-    const result = AuthorityDatabase.#withRegisteredPersonSnapshot(machine, path, (database, version) => {
-      const observation = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? observeReadonlyStartupFile(database, path) : undefined;
-      const source = observation?.state === "observed" ? observation.file : undefined;
-      const image = source === undefined ? undefined : startupImageDigest(database);
-      const digest = image?.state === "observed" ? image.digest : undefined;
-      const cached = matchesStartupCheckpoint(prior, source, digest) ? prior.inspection : undefined;
-      const inspection = cached === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached);
-      machine.assertOfflineMaintenance(machine.maintenanceOperation());
-      if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
-      const journal = readAuthorityUpgradeJournal(database);
-      const continuation = journal.journal === "settled" ? journal.latestForward?.startupLogout : undefined;
-      const file = continuation === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${continuation.operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-      const nativeContinuation = file !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) === canonicalJsonStringify(continuation?.operation);
-      const context = machine.readInstallationContext();
-      if (context === undefined) throw new Error("profile-startup-installation-required");
-      const layout = readFixedLayoutIntent(context.workspace);
-      const layoutLogout = layout?.phase === "complete" ? layout.profiles.find(plan => plan.profileId === id)?.logout : undefined;
-      const layoutFile = layoutLogout?.settlement === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${layoutLogout.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-      const layoutContinuation = layoutFile !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(layoutFile.bytes)))) === canonicalJsonStringify(layoutLogout);
-      if (source !== undefined && digest !== undefined) {
-        checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection) };
-        guarded = readonlyAuthorityImage(database);
-      }
-      return { ...inspection, requiresContinuation: nativeContinuation || layoutContinuation };
-    });
-    if (checkpoint !== undefined) {
-      checkpoints.set(path, checkpoint);
-      const scope = upgradeInspections.getStore();
-      if (scope?.active && guarded !== undefined) {
-        scope.images.set(guarded.path, { kind: "snapshot", marker: guarded.marker, digest: checkpoint.digest, source: checkpoint.file,
-          inspection: structuredClone(checkpoint.inspection) });
-      }
-    }
-    return result;
+    return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine));
   }
 
   static async prepareStartupLogoutConversion(admission: RuntimeAdmission, operation: LogoutOperation): Promise<StartupLogoutConversion | undefined> {
-    const { verifyStoppedBackupManifestAtPath } = await import("./backup-service.js");
-    const next = AuthorityDatabase.convertStartupUpgradeLogout(admission, operation, verifyStoppedBackupManifestAtPath);
-    if (next === undefined) return undefined;
-    const conversion: StartupLogoutConversion = Object.freeze({ [startupLogoutConversionBrand]: true });
-    startupLogoutConversions.set(conversion, { admission, operation, next, verifyBackup: verifyStoppedBackupManifestAtPath });
-    return conversion;
+    return prepareStartupLogoutConversion(admission, operation, (...args) => AuthorityDatabase.convertStartupUpgradeLogout(...args));
   }
 
   static consumeStartupLogoutConversion(conversion: StartupLogoutConversion, lease: InstallationLease) {
-    const source = startupLogoutConversions.get(conversion);
-    if (source === undefined) throw new Error("profile-startup-logout-conversion-unissued");
-    source.admission.assertStartupUpgradeLease(lease);
-    if (canonicalJsonStringify(AuthorityDatabase.convertStartupUpgradeLogout(source.admission, source.operation, source.verifyBackup)) !== canonicalJsonStringify(source.next)) throw new Error("profile-startup-logout-source-changed");
-    startupLogoutConversions.delete(conversion);
-    return { expected: source.operation, next: source.next };
+    return consumeStartupLogoutConversion(conversion, lease, (...args) => AuthorityDatabase.convertStartupUpgradeLogout(...args));
   }
 
   static convertStartupUpgradeLogout(admission: RuntimeAdmission, operation: LogoutOperation, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup): LogoutOperation | undefined {
-    if (canonicalJsonStringify(admission.stoppedUpgradeLogout()) !== canonicalJsonStringify(operation)) throw new Error("profile-startup-upgrade-required");
-    const context = admission.readInstallationContext();
-    if (context === undefined) throw new Error("profile-startup-installation-required");
-    const layout = readFixedLayoutIntent(context.workspace), plan = layout?.phase === "complete" ? layout.profiles.find(plan => plan.profileId === operation.profileId) : undefined;
-    if (plan?.logout?.settlement !== undefined && canonicalJsonStringify(plan.logout) === canonicalJsonStringify(operation)) {
-      const backupPath = join(admission.stateRoot, "backups", "authority", plan.backupFileName), manifestPath = `${backupPath}.manifest.json`;
-      const backup = verifyBackup(admission, manifestPath);
-      if (backup.manifest.sha256 !== plan.backupSha256 || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("profile-startup-layout-backup-changed");
-      const database = new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
-        migrationOwner: "startup-layout-continuation", openMode: "storage-doctor-read-only-no-migrate" }, systemClock,
+    return convertStartupUpgradeLogout(admission, operation, verifyBackup, (path, clock) => {
+      const resource = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250,
+        migrationOwner: "startup-layout-continuation", openMode: "storage-doctor-read-only-no-migrate" }, clock,
         undefined, undefined, undefined, undefined, "stopped-layout-source");
-      let result: LogoutOperation | undefined, primary: { error: unknown } | undefined;
-      try {
-        if (database.classifyFixedLayoutActivation(plan, backupPath, true) !== "committed") throw new Error("profile-startup-layout-uncommitted");
-        result = convertedLogoutOperation(operation, plan.preAuthorityContentFingerprint, inspectNativeAuthority(database.#database).authorityContentFingerprint);
-      } catch (error) { primary = { error }; }
-      try { database.close(); }
-      catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database, admission }); }
-      if (primary !== undefined) throw primary.error;
-      if (result === undefined) throw new Error("profile-startup-layout-result-missing");
-      return result;
-    }
-    return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
-      const inspection = inspectNativeAuthority(database), journal = readAuthorityUpgradeJournal(database);
-      const record = journal.journal === "settled" ? journal.latestForward : undefined;
-      if (record?.startupLogout === undefined
-        || canonicalJsonStringify(record.startupLogout.operation) !== canonicalJsonStringify(operation)) return undefined;
-      const settlement = operation.settlement;
-      if (record.toSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || !UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS.includes(record.fromSchemaVersion)
-        || settlement === undefined || record.startupLogout.postimage !== authorityContentFingerprint(database, record.recordKey)) throw new Error("profile-startup-logout-postimage-changed");
-      const backup = verifyBackup(admission, record.backup.manifestPath);
-      if (backup.manifest.sha256 !== record.backup.sha256 || backup.manifest.authorityContentFingerprint !== record.upgradeId
-        || record.planDigest !== deriveAuthorityUpgradePlanDigest(record.fromSchemaVersion, record.upgradeId)) throw new Error("profile-startup-logout-backup-changed");
-      return convertedLogoutOperation(operation, record.upgradeId, inspection.authorityContentFingerprint);
+      return {
+        resource, close: () => resource.close(), classify: (plan, backupPath) => resource.classifyFixedLayoutActivation(plan, backupPath, true),
+        fingerprint: () => inspectNativeAuthority(resource.#database).authorityContentFingerprint,
+      };
     });
   }
 
   static inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
-    admission.assertStoppedProtectedSettingsUpgrade();
-    return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
-      const inspection = inspectNativeAuthority(database);
-      const plan = collectEvidenceSchemaAdmissions({ descriptors,
-        runs: database.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow),
-        writes: database.prepare("SELECT * FROM write_intents ORDER BY id").all().map(row => WriteIntentRecordSchema.parse(nativeOrdinaryRecordFromRow("write_intents", row))),
-        results: database.prepare("SELECT * FROM run_results ORDER BY run_id").all().map(row => RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row))),
-        gates: database.prepare("SELECT * FROM gate_results ORDER BY run_id,node_id").all().map(row => GateResultRecordSchema.parse(nativeOrdinaryRecordFromRow("gate_results", row))),
-        delegations: database.prepare("SELECT * FROM run_delegations ORDER BY id").all().map(row => DelegationManifestSchema.parse(nativeOrdinaryRecordFromRow("run_delegations", row))),
-        checkpoints: database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().map(row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
-      const records = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
-      const pending: EvidenceSchemaConversion[] = [];
-      const recorded = (id: EvidenceSchemaConversion["id"], fresh: readonly unknown[], entries: (conversion: EvidenceSchemaConversion) => readonly unknown[]) => {
-        const record = records.get(id);
-        if (record === undefined) return fresh.length === 0;
-        const existing = entries(record.evidenceSchemas).map(entry => canonicalJsonStringify(entry));
-        if (fresh.some(entry => !existing.includes(canonicalJsonStringify(entry)))) throw new Error("evidence-schema-conversion-source-changed");
-        return true;
-      };
-      const binding = { installationId: admission.profileBinding.installationId, profileId: admission.profileBinding.profileId };
-      if (!recorded("profile-name-domain", plan.admissions, conversion => conversion.id === "profile-name-domain" ? conversion.admissions : []))
-        pending.push({ id: "profile-name-domain", ...binding, admissions: [...plan.admissions] });
-      if (!recorded("retired-input-generation", plan.retirements, conversion => conversion.id === "retired-input-generation" ? conversion.retirements : []))
-        pending.push({ id: "retired-input-generation", ...binding, retirements: [...plan.retirements] });
-      return { inspection, admissions: plan.admissions, retirements: plan.retirements, records: [...records.values()], pending };
-    });
+    return inspectEvidenceSchemaUpgrade(admission, descriptors);
   }
 
   static convertEvidenceSchemas(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string,
     clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup): void {
-    admission.assertStoppedProtectedSettingsUpgrade();
-    const path = join(admission.stateRoot, "state.db");
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-    const plan = AuthorityDatabase.inspectEvidenceSchemaUpgrade(admission, descriptors);
-    // One record per backed source: the journal keys a settled upgrade by its source fingerprint.
-    const conversion = plan.pending[0];
-    if (conversion === undefined || plan.inspection.authorityContentFingerprint !== expectedFingerprint)
-      throw new Error("evidence-schema-conversion-source-changed");
-    const verified = verifyBackup(admission, backup.manifestPath), binding = admission.profileBinding;
-    if (canonicalJsonStringify(verified) !== canonicalJsonStringify(backup) || verified.manifest.installationId !== binding.installationId
-      || verified.manifest.profileId !== binding.profileId || verified.manifest.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
-      || verified.manifest.authorityContentFingerprint !== expectedFingerprint || verified.manifest.authorityGeneration !== plan.inspection.authorityGeneration)
-      throw new Error("evidence-schema-conversion-backup-changed");
-    const statement = AuthorityEvidenceSchemaUpgradeRecordSchema.omit({ evidenceSchemaMac: true }).parse({ recordKey: randomUUID(), upgradeId: expectedFingerprint, phase: "settled",
-      fromSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION,
-      planDigest: evidenceSchemaPlanDigest(expectedFingerprint, conversion),
-      evidenceSchemas: conversion, backup: { manifestPath: `backups/authority/${backup.manifest.backupFileName}.manifest.json`, sha256: backup.manifest.sha256, authorityGeneration: plan.inspection.authorityGeneration },
-      by: LOCAL_OPERATOR_ACTOR_ID, recordedAt: clock.now().toISOString() });
-    const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse({ ...statement, evidenceSchemaMac: admission.sealStoppedEvidenceSchemaConversion(statement) });
-    const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
-    let primary: { error: unknown } | undefined;
-    try {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        admission.assertStoppedProtectedSettingsUpgrade();
-        if (inspectStoppedTransaction(database, path, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint !== expectedFingerprint)
-          throw new Error("evidence-schema-conversion-source-changed");
-        assertAuthorityUpgradeAppend(database, { type: "convert-evidence", id: conversion.id }, record.phase);
-        database.prepare("INSERT INTO database_upgrades(id,upgrade_id,phase,backup_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
-          .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
-        const inspection = inspectNativeAuthority(database);
-        admission.assertStoppedProtectedSettingsUpgrade();
-        commitVerifiedUpgrade(database, path, inspection);
-      } catch (error) {
-        try { database.exec("ROLLBACK"); }
-        catch (rollback) { throw retainAuthoritySourceClosure([error, rollback], { database, admission }); }
-        throw error;
-      }
-    } catch (error) { primary = { error }; }
-    try { database.close(); }
-    catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database, admission }); }
-    if (primary !== undefined) throw primary.error;
+    convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup,
+      inspect: (...args) => AuthorityDatabase.inspectEvidenceSchemaUpgrade(...args) });
   }
 
   evidenceSchemaHash(owner: EvidenceSchemaOwner, source: unknown, sourceSchemaHash: string, currentSchemaHash: string): string {
     this.#assertOpen();
     if (sourceSchemaHash === currentSchemaHash) return sourceSchemaHash;
-    return this.#withReadSnapshot(() => {
-      const records = verifiedEvidenceSchemaRecords(this.#database, this.#admission, this.#admission.profileBinding);
-      const retired = records.get("retired-input-generation")?.evidenceSchemas;
-      const retirement = retired?.id === "retired-input-generation"
-        ? retired.retirements.find(entry => canonicalJsonStringify(entry.owner) === canonicalJsonStringify(owner)) : undefined;
-      if (retirement !== undefined) {
-        if (retirement.sourceSchemaHash !== sourceSchemaHash || retirement.sourceDigest !== evidenceSchemaSourceDigest(owner, source))
-          throw new Error("evidence-schema-admission-source-changed");
-        return sourceSchemaHash;
-      }
-      const conversion = records.get("profile-name-domain")?.evidenceSchemas;
-      const certificate = conversion?.id === "profile-name-domain"
-        ? conversion.admissions.find(entry => canonicalJsonStringify(entry.owner) === canonicalJsonStringify(owner)) : undefined;
-      if (certificate === undefined) return sourceSchemaHash;
-      if (certificate.sourceSchemaHash !== sourceSchemaHash || certificate.currentSchemaHash !== currentSchemaHash
-        || certificate.sourceDigest !== evidenceSchemaSourceDigest(owner, source)) throw new Error("evidence-schema-admission-source-changed");
-      return certificate.currentSchemaHash;
-    });
+    return this.#withReadSnapshot(() => readEvidenceSchemaHash(this.#database, this.#admission, { owner, source, sourceSchemaHash, currentSchemaHash }));
   }
 
   static inspectStoppedUpgrade(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
     snapshotLifetime: "operation" | "reader" = "operation") {
-    return withDirectReaderAdmission(admission, () => withOperationProof(() => {
-      requireStoppedUpgradeSource(admission, path, processLockRoot, clock, true);
-      return withReadonlyAuthoritySnapshot(path, database => inspectNativeAuthority(database, readIntPragma(database, "user_version")), undefined, snapshotLifetime);
-    }));
+    return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
   }
 
   static upgradeStopped(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup) {
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-    const before = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
-    if (before.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return before;
-    const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
-    let result: ReturnType<typeof migrateStoppedAuthority> | undefined;
-    let primary: { error: unknown } | undefined;
-    try { result = migrateStoppedAuthority(database, clock, admission, path, expectedFingerprint, backup, verifyBackup); }
-    catch (error) { primary = { error }; }
-    const failures: unknown[] = [];
-    try { database.close(); } catch (error) { failures.push(error); }
-    if (failures.length !== 0) throw retainAuthoritySourceClosure(primary === undefined ? failures : [primary.error, ...failures], { database });
-    if (primary !== undefined) throw primary.error;
-    if (result === undefined) throw new Error("profile-stopped-upgrade-result-unavailable");
-    return result;
+    return upgradeStopped({ admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup },
+      (...args) => AuthorityDatabase.inspectStoppedUpgrade(...args));
   }
 
-  // Returns the pages a committed upgrade freed to the file system. A store with no free pages is left alone (undefined).
-  // A failed compaction leaves a larger file, not an unproved store, so it is reported and never retried.
   static compactStopped(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
     expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>): "compacted" | "failed" | undefined {
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-    const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
-    let outcome: "compacted" | "failed" | undefined;
-    let primary: { error: unknown } | undefined;
-    try {
-      if (readIntPragma(database, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("profile-stopped-compaction-version-refused");
-      if (readIntPragma(database, "freelist_count") > 0) {
-        try { database.exec("VACUUM"); outcome = "compacted"; } catch { outcome = "failed"; }
-      }
-    } catch (error) { primary = { error }; }
-    const failures: unknown[] = [];
-    try { database.close(); } catch (error) { failures.push(error); }
-    if (failures.length !== 0) throw retainAuthoritySourceClosure(primary === undefined ? failures : [primary.error, ...failures], { database });
-    if (primary !== undefined) throw primary.error;
-    if (outcome === undefined) return undefined;
-    const after = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
-    if (after.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.authorityGeneration !== expected.authorityGeneration
-      || after.authorityContentFingerprint !== expected.authorityContentFingerprint) throw new Error("profile-stopped-compaction-authority-changed");
-    return outcome;
+    return compactStopped({ admission, path, processLockRoot, clock, expected }, (...args) => AuthorityDatabase.inspectStoppedUpgrade(...args));
   }
 
-
-  readUpgradePhases() {
-    return this.withAuthorityReadSnapshot(() => {
-      const records = readAuthorityUpgradeRecords(this.#database);
-      if (authorityUpgradeJournalOf(records).journal === "empty") return { state: "absent" as const, reason: "journal-empty" as const };
-      const phases = records.map(({ phase, fromSchemaVersion, toSchemaVersion, recordedAt }) => ({ phase, fromSchemaVersion, toSchemaVersion, recordedAt }));
-      return { state: "available" as const, phases };
-    });
-  }
+  readUpgradePhases() { return this.withAuthorityReadSnapshot(() => readUpgradePhases(this.#database)); }
 
   static inspectAuthorityReadIdentityReadOnly(
     admission: RuntimeAdmission,
@@ -1959,13 +1647,7 @@ export class AuthorityDatabase implements Disposable {
 
   static reclaimStoppedDiagnostics(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
     operation: OfflineMaintenanceOperation): number {
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-    admission.assertOfflineMaintenance(operation);
-    return withAuthorityDatabaseReadOnly(admission, path, database => {
-      const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
-      if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
-      return reclaimDiagnosticStages(admission, ref => readManagedArtifactReferencesFromDatabase(database, admission.artifactRoot, ref).some(reference => reference.id === ref.id || reference.sha256 === ref.sha256), operation);
-    });
+    return reclaimStoppedDiagnostics({ admission, path, processLockRoot, clock, operation });
   }
 
   sweepOrdinaryDiagnostics(now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> {
@@ -2030,68 +1712,11 @@ export class AuthorityDatabase implements Disposable {
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
     this.#assertOpen();
-    if (startup) this.#admission.checks.assertReadOnlyAuthorityDatabase(this.#path); else this.#admission.assertFixedLayoutDatabase(this.#path);
-    if (this.#path !== intent.authorityPath || this.#path !== join(this.#admission.stateRoot, "state.db")
-      || verifiedBackupPath !== join(this.#admission.stateRoot, "backups", "authority", intent.backupFileName)) throw new Error("fixed-layout-activation-path-mismatch");
-    const copy = this.#admission.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
-    let retain = false;
-    try {
-      return withAuthorityDatabaseReadOnly(copy, verifiedBackupPath, baseline => {
-        inspectOpenDatabase(baseline, false);
-        return this.#withReadSnapshot(() => {
-          const before = readMetaRow(baseline), after = readMetaRow(this.#database);
-          if (before.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION
-            || before.authority_generation !== intent.preAuthorityGeneration
-            || authorityContentFingerprint(baseline) !== intent.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
-          const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
-          if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
-            || canonicalJsonStringify(baselineApp?.active ?? null) !== canonicalJsonStringify(intent.priorActive)) throw new Error("fixed-layout-activation-settings-changed");
-          let outputPaths: ReturnType<typeof fixedLayoutOutputPaths> = {};
-          if (intent.priorActive !== null) {
-            const priorSnapshotRow = baseline.prepare("SELECT payload_json FROM settings_snapshots WHERE id=?").get(intent.priorActive.configSnapshotId);
-            const priorSnapshot = ConfigSnapshotRecordSchema.parse(JSON.parse(z.strictObject({ payload_json: z.string() }).parse(priorSnapshotRow).payload_json));
-            if (priorSnapshot.fingerprint !== intent.priorActive.configFingerprint || priorSnapshot.config.paths.stateRoot !== intent.sourceRoot
-              || priorSnapshot.config.paths.artifactRoot !== join(intent.sourceRoot, "artifacts")) throw new Error("fixed-layout-source-snapshot-mismatch");
-            outputPaths = fixedLayoutOutputPaths(baselineSettings.settings, priorSnapshot.config.paths, intent.sourceRoot, dirname(intent.authorityPath));
-          } else if (baselineApp !== null || fixedLayoutSettingsSnapshots(baseline).length !== 0 || intent.settingsInitialization === undefined) throw new Error("fixed-layout-initialization-not-fresh");
-          if (canonicalJsonStringify(intent.settingsUpdate?.outputPaths ?? {}) !== canonicalJsonStringify(outputPaths)
-            || baselineSettings.settings.paths?.browserProfileRoot !== intent.settingsUpdate?.previousBrowserRoot) throw new Error("fixed-layout-output-defaults-changed");
-          if (authorityContentFingerprint(this.#database) === authorityContentFingerprint(baseline)) return "prestate";
-          assertFixedLayoutPublications(baseline, this.#database, before.authority_generation, intent.snapshot.capturedAt);
-          if (fixedLayoutUnchangedAuthorityFingerprint(this.#database, intent) !== fixedLayoutUnchangedAuthorityFingerprint(baseline, intent)) {
-            throw new Error(`fixed-layout-unrelated-authority-changed: ${fixedLayoutChangedAuthorityTables(baseline, this.#database).join(",")}`);
-          }
-          const snapshots = fixedLayoutSettingsSnapshots(this.#database), prior = fixedLayoutSettingsSnapshots(baseline);
-          const expectedSnapshots = new Map<string, ConfigSnapshotRecord>([intent.snapshot].map(snapshot => [snapshot.configSnapshotId, snapshot]));
-          const added = snapshots.filter(row => expectedSnapshots.has(FixedLayoutSettingsSnapshotRowSchema.parse(JSON.parse(row)).id));
-          if (added.length !== expectedSnapshots.size || snapshots.length !== prior.length + expectedSnapshots.size
-            || canonicalJsonStringify(snapshots.filter(row => !added.includes(row))) !== canonicalJsonStringify(prior)) throw new Error("fixed-layout-snapshot-history-changed");
-          for (const row of added) {
-            const parsed = FixedLayoutSettingsSnapshotRowSchema.parse(JSON.parse(row));
-            if (canonicalJsonStringify(ConfigSnapshotRecordSchema.parse(JSON.parse(parsed.payload_json))) !== canonicalJsonStringify(expectedSnapshots.get(parsed.id))) throw new Error("fixed-layout-snapshot-mismatch");
-          }
-          const app = fixedLayoutAppSettings(this.#database);
-          const update = intent.settingsUpdate === undefined ? undefined : fixedLayoutSettingsUpdate(intent, baselineSettings.settings);
-          if (update !== undefined && (canonicalJsonStringify(this.#readRecord("commands", update.request.commandId, CommandRequestSchema)) !== canonicalJsonStringify(update.request)
-            || canonicalJsonStringify(this.#readRecord("command_audits", update.audit.auditId, CommandAuditRecordSchema)) !== canonicalJsonStringify(update.audit))) throw new Error("fixed-layout-settings-journal-changed");
-          const expected = { generation: (intent.priorActive?.generation ?? 0) + 1, settingsRevision: intent.snapshot.revision,
-            settingsFingerprint: update?.current.settingsFingerprint ?? intent.settingsFingerprint, configSnapshotId: intent.snapshot.configSnapshotId,
-            configFingerprint: intent.snapshot.fingerprint, activatedAt: intent.snapshot.capturedAt };
-          if (app === null || canonicalJsonStringify(app.saved) !== canonicalJsonStringify(update?.current ?? baselineApp?.saved ?? null)
-            || canonicalJsonStringify(app.initialization) !== canonicalJsonStringify(intent.settingsInitialization === undefined ? baselineApp?.initialization : {
-              ...intent.settingsInitialization, configSnapshotId: intent.snapshot.configSnapshotId, configFingerprint: intent.snapshot.fingerprint,
-              initializedAt: intent.snapshot.capturedAt, settings: initialSettingsFileRecord(),
-            })
-            || canonicalJsonStringify(app.active) !== canonicalJsonStringify(expected)
-            || after.authority_generation !== before.authority_generation + 1 || after.updated_at !== intent.snapshot.capturedAt) throw new Error("fixed-layout-activation-state-mismatch");
-          return "committed";
-        });
-      });
-    } catch (error) {
-      retain = hasUnprovedSourceClosure(error);
-      if (retain) throw retainAuthoritySourceClosure([error], { admission: copy });
-      throw error;
-    } finally { if (!retain) copy.release(); }
+    return classifyFixedLayoutActivation({
+      admission: this.#admission, database: this.#database, path: this.#path, readSnapshot: work => this.#withReadSnapshot(work),
+      readCommand: id => this.#readRecord("commands", id, CommandRequestSchema),
+      readCommandAudit: id => this.#readRecord("command_audits", id, CommandAuditRecordSchema),
+    }, intent, verifiedBackupPath, startup);
   }
 
   inspectSchema(): z.infer<typeof AuthoritySchemaInspectionSchema> {

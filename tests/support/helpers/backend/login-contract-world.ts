@@ -53,7 +53,9 @@ export function createLoginContractTestWorld() {
     let opens = 0;
     let closes = 0;
     const discards: unknown[] = [];
-    const page = { url: () => "https://app.example/" } as unknown as Page;
+    // The stub sign-in page shows its form at once, so the recipe goes straight to the scripted ceremony.
+    const page = { url: () => "https://app.example/", on: () => undefined, off: () => undefined, mainFrame: () => undefined,
+      locator: () => ({ count: async () => 1 }) } as unknown as Page;
     const factory: WorkerBrowserSessionFactory = {
       probeProfile: async () => undefined,
       async open(input) {

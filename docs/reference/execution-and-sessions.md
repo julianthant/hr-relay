@@ -8,7 +8,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 ## 0. Execution model
 
 `src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
-Separate workers provide parallelism and own separate browser resources.
+Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
 reclaim as ordinary delegation. A read-only child returns ordinary observations. A preview child
@@ -24,7 +24,7 @@ owns preview eligibility, accounting and receipts.
 | Worker slot | `WorkerSlotRecord` in `src/models/run/worker-slot.ts`; `worker_slots` stores its workflow, global `ordinal`, `poolIndex`, and `membershipRevision`. |
 | Worker lifetime | `WorkerMemberView` in `src/backend/runtime/workers/worker-pool.ts` tracks the supervised child’s lifetime ID, version, process, directive, and observed exit. |
 | Browser session | A resource's `sessionId`; `WorkerSessionManager` owns the context-backed driver, and `browser_sessions` stores observed identity and health. |
-| Profile | `<browserProfileRoot>/w<ordinal>/<system>`; `workerProfileDirectory` in `src/backend/runtime/browser/browser-session-factory.ts` derives the path from an admitted slot. |
+| Workflow browser profile | `<browserProfileRoot>/workflow-host`, registered under the active profile. The dashboard owns the Chromium process and workers lease individual tabs. |
 | Driver lease | Callback access through `WorkerSessionManager.withDriver` or the write sequencer's `withTransactionDriver`. |
 | Workflow batch | `RunSessionRecord.sessionId` in `src/models/run/session.ts`; `run_batches` stores the grouping, and member run rows carry `batch_id`. |
 | Duo lease | One credential-keyed row in `auth_leases`, exposed through `authority.duoCeremonyLeases`. |
@@ -357,19 +357,64 @@ transaction check is separate from authentication and browser reuse.
 
 ### 6.2 Observed closure
 
-`PlaywrightWorkerSessionFactory` launches full bundled Chromium with `channel: "chromium"` in a
-persistent context. The configured Duo extension needs that browser and context combination.
-`assertFastDuoReady` checks the workflow extension manifest and admitted signing source before launch
-when `features.duoWebAuthn` is enabled.
+The dashboard starts bundled Chromium on demand in a persistent workflow profile. A worker attaches
+over its parent IPC channel and receives CDP access to its system's tab. Before a tab opens or the
+workflow profile is discarded, the dashboard checks that the worker is running and holds a claimed
+run or a browser control the dashboard sent it and still awaits. The workflow, with its delegated
+children, must open the system. Chromium launches with the settings the claimed run retained; a
+control uses the active settings. After waiting for a busy tab the dashboard checks the same claim
+again and refuses the tab when it changed. A request whose launch settings, profile-wide sign-in
+(credentials and Duo identity, checked before any tab of any system) or `browserSignInFingerprint`
+differ retires the running Chromium: it opens no new tab, other workers keep theirs, and it stops once
+they detach. The next launch then deletes a profile whose stored sign-in changed. With
+`features.duoWebAuthn=false` the host loads no extension and starts no broker, so the manual Duo
+prompt runs in the tab. A second UCPath attachment waits for the current one to settle. Other
+systems open another tab for each concurrent run. A waiting open reports itself every five seconds, or
+every half of its acquisition budget when that is shorter, and the worker extends its acquisition
+deadline each time. A worker never waits on a tab it holds
+itself; that request is refused. A failed tab open retires the Chromium instead of closing it. The Fast Duo
+broker checks the durable ceremony lease against the attached worker, system and generation, and
+accepts Duo requests only from the native tab the host identified when it opened that tab. A Duo
+request that arrives before its ceremony, including one from another tab while a ceremony is open, is
+refused and recorded for its own tab. The broker keeps the 20 newest records. Installing a ceremony reloads only that tab so Duo asks again
+inside the scope. A failed reload revokes the ceremony before installation fails and keeps the retry
+record. The broker signs nothing until the worker reports an admitted Duo landing on the tab; until
+then requests stay queued, so a Duo page reached any other way is never answered. Installation is
+bounded by the navigation budget. An installation abandoned at that deadline, or whose lease left
+right after it, is revoked and never delays tab or Chromium closure. Stopping a broker is bounded
+by `browser.closeProofMs`; a stop that misses it is refused as an unproved closure. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
+needs no reply; the host then proves closure through the native process. Each worker installs the UCSD sign-in form guard on its own
+attachment, so the guard keys stay in the worker that submits credentials. A worker's page CDP
+sessions use browser sessions filtered to its tab; the shared Chromium exposes no browser-wide
+endpoint. Page sessions cannot run context-wide cookie or cache commands, and cookie reads return
+only the tab's host cookies. The dashboard's own Playwright session receives no network, fetch, log,
+audit, console or exception events from any tab, so its protocol diagnostics print no request,
+header, cookie or body. Stored sign-in credentials are read when a recipe submits the sign-in form
+and never on a Duo-first sign-in.
 
-The factory's `#closeWithProof` bounds page and context closure by `browser.closeProofMs`, whose
-default is 15,000 ms. It checks that every captured page is closed, no open replacement page
-remains, and the context emitted its close event before releasing the in-process profile reservation.
-It does not inspect browser PIDs or Chromium markers. Before claim, the manager retains a matching
-owned context or probes native profile availability through the same launcher and verifies closure.
-The probe reads no HR credentials, provisions no Duo state and performs no authentication or task
-callback. Chromium profile-in-use refusal reports `BROWSER_PROFILE_STILL_CLOSING`; the selected run
-remains unclaimed. Selection and version are checked again after asynchronous preparation.
+Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
+arrives after a refusal is closed. Shutdown and logout close the shared Chromium after the worker pool drains and before profile
+closure checks every browser launch. The close runs even when worker settlement fails, and both
+failures are reported.
+
+Run settlement detaches the worker after its browser operations settle. For a healthy tab the
+host preserves its authenticated state. An OnBase release also proves page closure before releasing
+the durable identity lease. A worker's exit settles only after the host detaches and closes its tabs;
+an unproved closure fails the settlement and holds the worker's leases. When Chromium is lost while
+a tab detaches, the tab settles on that Chromium's native close proof and stays held when the proof
+fails. A Chromium disconnect
+invalidates its attachments and interrupts the owning workers so the existing claim recovery can
+settle the interrupted work.
+
+A login recipe records every main-frame navigation it makes, including each HTTP redirect hop. A Duo
+landing counts only when its last non-Duo hop is an origin of the system's configured routes or the
+pinned UCSD SSO origin. Before a ceremony, the recipe waits within the navigation budget for the
+authenticated application, an admitted Duo landing or a visible sign-in form. An idle page, on any
+origin, ends none of these waits.
+
+The host closes Chromium after five minutes without an attachment. Process exit and the page/context
+close proof must both settle before releasing the profile reservation. The durable root is included
+in backup, restore and profile closure. Direct native contexts still use their page/context close proof.
 
 `WorkerSessionManager.closeAll` throws `WorkerSessionClosureUnprovedError`, an `AggregateError`
 retaining cleanup failures, when closure cannot be proved. `runWorkerLoop` returns accumulated
@@ -523,6 +568,12 @@ controls, the session manager proves
 closure, calls the factory's `discardProfile` for the admitted profile, and attempts authentication
 once more under that same gate. A second refusal fails with the profile named; a factory without
 `discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
+
+With the shared Chromium, `discardProfile` deletes the workflow profile only when no tab is attached.
+While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
+ceremony lease, so no attached tab is inside a ceremony. The removal reads and expires cookies over
+the CDP pipe's private request channel, so the dashboard's protocol diagnostics never carry a
+cookie. A removal Chromium does not answer within `browser.closeProofMs` is refused as unproved.
 
 `PlaywrightWorkerSessionFactory.discardProfile` delegates removal of the admitted directory to
 the browser-root owner, which verifies native exclusion before cleanup.

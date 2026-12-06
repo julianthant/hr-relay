@@ -141,18 +141,16 @@ const TABLE_OWNERS: Owners = {
 };
 
 const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
+  [`${SQLITE}authority-database/evidence-schema-conversion.ts`]: { "commitEvidenceSchemaConversion: BEGIN EXCLUSIVE": "Appends the sealed conversion after rechecking the stopped source." },
   [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { "cancelInTransaction: BEGIN IMMEDIATE": "Cancels the captured queued runs and writes their terminal evidence atomically under stopped custody." },
-  [`${SQLITE}authority-dashboard-snapshot.ts`]: {
-    "ownSnapshot: BEGIN": "Pins the dashboard fallback read to one authority version.",
-  },
+  [`${SQLITE}authority-database/registered-person-startup.ts`]: { "repairMissingRunSearchProjection: BEGIN IMMEDIATE": "Repairs only the missing search projection under stopped custody." },
+  [`${SQLITE}authority-dashboard-snapshot.ts`]: { "ownSnapshot: BEGIN": "Pins the dashboard fallback read to one authority version." },
   [`${SQLITE}authority-stopped-reads.ts`]: {
     "inspectExistingDatabaseReadOnly: BEGIN": "Attests the isolated stopped database in one read snapshot.",
     "inspectAuthorityReadIdentityReadOnly: BEGIN": "Reads the stopped authority identity and metadata consistently.",
     "inspectSpanRunAuthorityReadOnly: BEGIN": "Authenticates span roots against one stopped authority snapshot.",
   },
-  [`${SQLITE}authority-upgrades.ts`]: {
-    "migrateStoppedAuthority: BEGIN EXCLUSIVE": "Applies stopped schema changes under exclusive custody.",
-  },
+  [`${SQLITE}authority-upgrades.ts`]: { "migrateStoppedAuthority: BEGIN EXCLUSIVE": "Applies stopped schema changes under exclusive custody." },
   [`${SQLITE}backup-inspection.ts`]: {
     "withUpgradedBackupCopy: BEGIN EXCLUSIVE": "Upgrades an isolated scratch backup for compatibility inspection.",
   },
