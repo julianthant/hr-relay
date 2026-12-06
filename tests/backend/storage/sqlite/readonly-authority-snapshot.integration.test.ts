@@ -229,7 +229,7 @@ it("reads a closed incomplete profile inventory without changing source database
   const f = await createHistoricalIncompleteProfileFixture();
   await using _fixture = { async [Symbol.asyncDispose]() { await f.close(); } };
   await convertHistoricalIncompleteProfileFixture(f);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
   const admission = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
   using _admission = { [Symbol.dispose]() { admission.release(); } };
@@ -259,7 +259,7 @@ it("withdraws a genuine incomplete profile while preserving safe SQLite 0644 cus
       modified: String(value.mtimeNs), changed: String(value.ctimeNs), digest: digest(path) }) };
   });
   const before = capture(), key = digest(f.keyPath), protectedDocument = digest(f.protectedPath);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
   await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
   assert.equal(machine.readProfileRegistry().profiles.length, 0);

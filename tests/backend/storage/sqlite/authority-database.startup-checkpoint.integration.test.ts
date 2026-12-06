@@ -175,7 +175,7 @@ it("carries the registered startup inspection through the second startup pass an
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   cleanups.push(() => lifetime.close());
   const inspect = () => {
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
     try { return AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
     finally { machine.release(); }
   };
@@ -198,7 +198,7 @@ it("reuses a verified stopped image across a fresh copy of the same source bytes
   await f.profile.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   cleanups.push(() => lifetime.close());
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
   try {
     await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(async () => {
       const first = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);

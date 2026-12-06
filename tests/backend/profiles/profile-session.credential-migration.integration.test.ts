@@ -46,7 +46,7 @@ for (const format of [2, 3] as const) {
     const f = await createHistoricalIncompleteProfileFixture({ protectedFormat: format });
     let maintenance: RuntimeAdmission | undefined;
     try {
-      maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+      maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
       const before = storageTree(f.workspace), keys = keySnapshot();
       await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock,
         composeStoppedControlCredentialInventory, createNativeBrowserProbe), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
@@ -61,7 +61,7 @@ it("holds an explicitly unsupported historical wiped row before publishing a can
   let maintenance: RuntimeAdmission | undefined;
   try {
     const before = storageTree(f.workspace), keys = keySnapshot();
-    maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock,
       composeStoppedControlCredentialInventory, createNativeBrowserProbe), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
     assert.deepEqual(storageTree(f.workspace), before); assert.equal(keySnapshot(), keys);

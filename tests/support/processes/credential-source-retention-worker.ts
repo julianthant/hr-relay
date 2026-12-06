@@ -249,7 +249,7 @@ async function runStoppedSnapshot() {
   process.send?.({ ownedWorkspace: f.workspace });
   writeStoppedProfileControlPredecessor(f, 1);
   const sources = [f.databasePath, f.controlPath].map(path => ({ path, bytes: fs.readFileSync(path) }));
-  const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime), restore = maintenance.machine.maintenanceOperation(); assert.ok(restore);
+  const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime), restore = maintenance.machine.maintenanceOperation(); assert.ok(restore);
   const control = maintenance.machine.beginStoppedMachineControlUpgrade(restore), id = control.registeredProfileIds()[0]; assert.ok(id);
   control.profileInventory(id);
   const remove = fs.rmSync; let snapshotDirectory: string | undefined, disposals = 0;
@@ -264,7 +264,7 @@ async function runStoppedSnapshot() {
   const snapshotPath = join(snapshotDirectory, "authority.sqlite"), snapshotBytes = fs.readFileSync(snapshotPath), snapshotIdentity = fs.lstatSync(snapshotPath);
   assert.equal(isOfflineMaintenanceOperationActive(restore), true);
   assert.throws(() => restore.assertHeld(), error => contains(error, source)); f.lifetime.assertHeld();
-  assert.throws(() => maintenance.machine.beginOfflineMaintenance()); assert.throws(() => RuntimeAdmission.acquireMachine(f.workspace, "shared", f.lifetime));
+  assert.throws(() => maintenance.machine.beginOfflineMaintenance()); assert.throws(() => RuntimeAdmission.issue.acquireMachine(f.workspace, "shared", f.lifetime));
   const repeated = caught(() => releaseStoppedMachineControlUpgrade(control, restore, true));
   assert.equal(hasUnprovedSourceClosure(repeated), true); assert.ok(contains(repeated, source));
   assert.equal(disposals, 1); assert.deepEqual(fs.readFileSync(snapshotPath), snapshotBytes); assert.equal(fs.lstatSync(snapshotPath).ino, snapshotIdentity.ino);
@@ -860,7 +860,7 @@ async function runLogout(): Promise<void> {
       await assert.rejects(runtime.logout.close(), error => hasUnprovedSourceClosure(error) && contains(error, injected));
       assert.throws(() => machine.release(), error => hasUnprovedSourceClosure(error) && contains(error, injected));
       assert.throws(() => machine.machine.beginOfflineMaintenance(), error => hasUnprovedSourceClosure(error) && contains(error, injected));
-        assert.throws(() => RuntimeAdmission.acquireMachine(workspace, "shared", controller), error => hasUnprovedSourceClosure(error) && contains(error, injected));
+        assert.throws(() => RuntimeAdmission.issue.acquireMachine(workspace, "shared", controller), error => hasUnprovedSourceClosure(error) && contains(error, injected));
       await assert.rejects(controller.close(), error => hasUnprovedSourceClosure(error) && contains(error, injected)); controller.assertHeld();
       const { RuntimeAlreadyRunningError } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
       await assert.rejects(async () => { const successor = await RuntimeLifetimeLock.acquire(controller.port); retainedSetupOwners.add(successor); }, RuntimeAlreadyRunningError);

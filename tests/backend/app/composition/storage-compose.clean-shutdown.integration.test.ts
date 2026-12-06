@@ -44,7 +44,7 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
     assert.deepEqual(readFileSync(join(directory, `${manifest.backupFileName}.manifest.json`)), originalManifest);
     assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credentialsPath), credentials);
     assert.deepEqual(readFileSync(retainedFile), retainedBytes);
-    const machine = (await import("../../../../src/backend/storage/admission/admission.js")).RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = (await import("../../../../src/backend/storage/admission/admission.js")).RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
     try { for (const name of names) await verifyBackupManifestAtPath(owner, join(directory, name)); }
     finally { owner.release(); machine.release(); }

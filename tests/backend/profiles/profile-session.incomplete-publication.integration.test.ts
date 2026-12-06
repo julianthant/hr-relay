@@ -49,7 +49,7 @@ async function historicalPrematureFixture() {
 
 for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
   it.skipIf(process.platform !== "linux")(`replays a prior numeric-timestamp withdrawal journal with ${change} membership`, async () => {
-    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), rename = nativeFs.renameSync;
     nativeFs.utimesSync(f.protectedPath, 1793779534.583591, 1793779534.583591);
     let interrupted = false;
@@ -81,14 +81,14 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
       ? nativeFs.fstatSync(fd, { bigint: true }) : descriptor(fd));
     try {
       if (change === "unchanged") {
-        const recovered = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+        const recovered = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
         try {
           await recovered.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
           assert.equal(recovered.readProfileRegistry().profiles.length, 0); assert.equal(existsSync(intentPath), false);
         }
         finally { recovered.release(); }
       } else {
-        assert.throws(() => RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-copy-membership-changed/u);
+        assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-copy-membership-changed/u);
         assert.deepEqual(readFileSync(intentPath), journal);
         assert.deepEqual(readFileSync(f.registryPath), registry); assert.deepEqual(readFileSync(f.verifierPath), verifiers);
       }
@@ -99,7 +99,7 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
 }
 
 it("withdraws historical publication but retains the draft when browser cleanup is unbound", async () => {
-  const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+  const f = await historicalPrematureFixture(), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   const readonly = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
   const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(readonly);
   assert.equal(inventory.empty, true);
@@ -129,7 +129,7 @@ it("withdraws historical publication but retains the draft when browser cleanup 
 
 for (const boundary of ["intent", "operation", "verifier", "registry", "continuity", "unlink"] as const) {
   it(`recovers exact historical withdrawal across ${boundary} without replacing the database or key`, async () => {
-    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), rename = nativeFs.renameSync, unlink = nativeFs.unlinkSync;
     let fired = false;
     const renameSpy = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {
@@ -146,7 +146,7 @@ for (const boundary of ["intent", "operation", "verifier", "registry", "continui
     try { await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId)); }
     finally { renameSpy.mockRestore(); unlinkSpy.mockRestore(); syncBuiltinESMExports(); }
     assert.equal(fired, true); machine.release();
-    const recovered = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+    const recovered = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     await recovered.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
     assert.equal(recovered.readProfileRegistry().profiles.length, 0); assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(f.verifierPath, "utf8"))).profiles.length, 0);
     assert.equal(SignUpOperationSchema.parse(JSON.parse(readFileSync(f.operationPath, "utf8"))).profileId, f.profileId);
@@ -157,7 +157,7 @@ for (const boundary of ["intent", "operation", "verifier", "registry", "continui
 
 for (const boundary of ["operation", "verifier", "registry"] as const) {
   it(`holds changed credential source after the ${boundary} withdrawal prefix`, async () => {
-    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+    const f = await historicalPrematureFixture(), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), rename = nativeFs.renameSync;
     const target = boundary === "operation" ? f.operationPath : boundary === "verifier" ? f.verifierPath : f.registryPath;
     let fired = false;
@@ -173,7 +173,7 @@ for (const boundary of ["operation", "verifier", "registry"] as const) {
     const savedSource = join(f.root, "owned-protected-source.saved");
     renameSync(f.protectedPath, savedSource);
     writeFileSync(f.protectedPath, f.protectedBytes, { mode: 0o600, flag: "wx" });
-    assert.throws(() => RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-(?:copy-membership|source)-changed/u);
+    assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-(?:copy-membership|source)-changed/u);
     assert.deepEqual(readFileSync(f.registryPath), registry); assert.deepEqual(readFileSync(f.verifierPath), verifiers);
     assert.deepEqual(readFileSync(intentPath), intent); assert.deepEqual(readFileSync(f.protectedPath), f.protectedBytes);
     assert.deepEqual(readFileSync(savedSource), f.protectedBytes); assert.deepEqual(readFileSync(f.keyPath), f.keyBytes);
@@ -185,7 +185,7 @@ for (const boundary of ["operation", "verifier", "registry"] as const) {
 it("refuses an unowned credential copy before historical publication changes", async () => {
   const f = await historicalPrematureFixture(), scratch = join(f.profileRoot, "scratch"); mkdirSync(scratch, { mode: 0o700 });
   copyFileSync(f.protectedPath, join(scratch, "foreign-protected-copy.json"));
-  const registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+  const registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-incomplete-copy-membership-unproved/u);
   assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(readFileSync(f.verifierPath).equals(verifiers), true);
   assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true); assert.equal(existsSync(f.operationPath), false);
@@ -200,7 +200,7 @@ it("refuses a foreign physical database binding without withdrawing publication"
     else if (existsSync(target)) unlinkSync(target);
   }
   const registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath), database = readFileSync(f.databasePath);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-database-binding-mismatch/u);
   assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(readFileSync(f.verifierPath).equals(verifiers), true);
   assert.equal(readFileSync(f.databasePath).equals(database), true); assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true);
@@ -209,7 +209,7 @@ it("refuses a foreign physical database binding without withdrawing publication"
 });
 
 it("holds a tampered withdrawal intent and recovers only its exact sealed original", async () => {
-  const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
+  const f = await historicalPrematureFixture(), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath);
   const rename = nativeFs.renameSync; let fired = false;
   const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {
@@ -298,7 +298,7 @@ for (const history of ["deleted", "unknown"] as const) {
   it(`refuses valid same-profile ${history} historical activity before withdrawal without retrying a write`, async () => {
     const f = await historicalPrematureFixture(); seedClosedHistoricalActivity(f, history);
     const registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath), database = readFileSync(f.databasePath);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), readonly = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), readonly = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
     const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(readonly); assert.equal(inventory.empty, false);
     if (history === "deleted") { assert.equal(inventory.counts.find(row => row.table === "runs")?.count, 0); assert.equal(inventory.counts.find(row => row.table === "deleted_runs")?.count, 1); }
     else { assert.equal(inventory.counts.find(row => row.table === "write_attempts")?.count, 1); assert.equal(inventory.counts.find(row => row.table === "write_intents")?.count, 1); }
