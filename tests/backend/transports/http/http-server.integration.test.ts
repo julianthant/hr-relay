@@ -328,6 +328,7 @@ describe("dashboard HTTP request ownership", () => {
     client.once("close", clientClosed.resolve);
     client.end();
 
+    let closeSettled = false;
     let cleanup: Promise<unknown> | undefined;
     try {
       await pullStarted.promise;
@@ -335,7 +336,6 @@ describe("dashboard HTTP request ownership", () => {
       await clientClosed.promise;
       releasePull.resolve();
       await new Promise<void>((resolve) => setImmediate(resolve));
-      let closeSettled = false;
       const closing = closeServer(server).then(() => {
         closeSettled = true;
       });
@@ -348,7 +348,7 @@ describe("dashboard HTTP request ownership", () => {
     } finally {
       releasePull.resolve();
       client.destroy();
-      await cleanup;
+      if (closeSettled) await cleanup;
     }
   });
 
