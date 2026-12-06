@@ -41,6 +41,11 @@ sole reviewer, allows self-review, and admits tags matching `v*` with no branch 
 approval. Dry-run tags use an ephemeral signing key and upload verification artifacts to the
 workflow run without requiring production approval.
 
+`Development` builds the Mac packages on `task/**` pushes that change packaging paths. Its
+`macOS update pair (arm64)` job uploads `mac-update-pair-arm64` for 14 days: two arm64 builds that
+trust a key generated in that run, and build 2's manifest signed with it. The key's private half
+never leaves the run, and the release trust key is untouched.
+
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
 eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
