@@ -692,7 +692,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     assert.equal(problem?.state, "malformed");
     if (problem?.state !== "malformed") throw new Error("expected malformed task-root diagnosis");
     assert.equal(problem.table, "span_stream");
-    assert.match(problem.summary, /span\.started.*traceId.*does not match root/);
+    assert.match(problem.summary, /span\.started at sha256:(?:[0-9a-f]{4}-){15}[0-9a-f]{4}:\d+ .*traceId.*does not match root/);
     assert.match(problem.summary, /spanPath is not beneath the run root spanPath/);
     assert.match(problem.summary, /parentSpanPath is outside the run root spanPath/);
   });
