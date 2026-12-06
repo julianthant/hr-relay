@@ -1,5 +1,3 @@
-/** The selected day's server state, and nothing else.
- * One subscription per day (ref frontend-backend-integration: one global stream, not a connection */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationArrival } from "../../models/dashboard/subscription.js";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
@@ -11,32 +9,40 @@ import { noteRunData } from "./run-data-changes.js";
 
 export interface DashboardDayState {
   readonly request: object;
-  /** A new object each time this request's stream opens again after a reset; a read under an older one is pre-reset. */
   readonly stream?: object;
   readonly day: AsyncResource<DashboardDayWire>;
   readonly connection: SubscriptionState;
-  /** The whole read-model values the stream carries for the open run. */
   readonly rows: RowStore;
   readonly subscribePublications: (listener: (arrival: NotificationArrival) => void) => () => void;
+  readonly queueRowRevision: (runId: string) => number | undefined;
+  readonly subscribeQueueRows: (listener: () => void) => () => void;
   readonly refresh: () => void;
 }
 
-/** How many days' last frames a page keeps for an instant return. */
+export function createQueueRowRevisions() {
+  let latest: DashboardDayWire | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    deliver: (frame: DashboardDayWire): void => { latest = frame; for (const listener of listeners) listener(); },
+    read: {
+      queueRowRevision: (runId: string): number | undefined => latest?.queueSurfaces.find(surface => surface.runId === runId)?.rowRevision,
+      subscribeQueueRows: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    },
+  };
+}
+
 export const KEPT_DAYS_LIMIT = 8;
 const keptDays = createKeptResults<DashboardDayWire>(KEPT_DAYS_LIMIT);
 
-/** The last frame this page kept for the day under this authority, if any. */
 export function keptDayFrame(client: object, authorityEpoch: object | undefined, actorId: string | undefined, day: string): DashboardDayWire | undefined {
   return keptDays.get(client, [authorityEpoch, actorId], day)?.value;
 }
 
-/** `run` is the run whose panel rides the stream; changing it reopens the stream once and keeps the day. */
 export function useDashboardDay(day: string | undefined, authorityEpoch?: object, actorId?: string, run?: string): DashboardDayState {
   const client = useDashboardClient();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  // A new object per request, including A → B → A; the render guard runs before effects. The kept frame is
-  // read here, during render, so the frame that switches the day already shows that day's kept copy.
+  const [queueRows] = useState(createQueueRowRevisions);
   const request = useMemo(() => {
     const listeners = new Set<(arrival: NotificationArrival) => void>();
     const kept = day === undefined ? undefined : keptDays.get(client, [authorityEpoch, actorId], day);
@@ -57,15 +63,13 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
     let active = true;
     let shown = request.kept;
     let stream = {};
-    let value: DashboardDayState = { request, stream, day: loadingWith(shown), connection: { state: "connecting" }, rows, refresh, subscribePublications };
-    // Whether this stream has served a frame or reported itself up; connecting again after either is a reset.
+    let value: DashboardDayState = { request, stream, day: loadingWith(shown), connection: { state: "connecting" }, rows, refresh, subscribePublications, ...queueRows.read };
     let opened = false;
     const owns = (): boolean => active && activeRequest.current === request;
     const publish = (): void => { if (active) setResult({ request, value }); };
     publish();
     if (day === undefined) return () => { active = false; };
     let subscription: { close: () => void } | undefined;
-    // Subscribe once the mount has settled: a mount cancelled in the same tick opens no stream.
     queueMicrotask(() => { if (!active) return; subscription = subscriptionRef.current = client.subscribeDay({
       day, rows, ...(selectedRun.current === undefined ? {} : { run: selectedRun.current }),
       ...(actorId === undefined ? {} : { publications: { actorId, onPublication: (arrival: NotificationArrival) => {
@@ -76,22 +80,21 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         if (!active) return;
         if (next.day !== day) {
           const error = protocolError("day-request-identity-mismatch");
-          value = { request, stream, day: failed(error), connection: { state: "stopped", error }, rows, refresh, subscribePublications };
+          value = { request, stream, day: failed(error), connection: { state: "stopped", error }, rows, refresh, subscribePublications, ...queueRows.read };
         } else {
           opened = true;
-          // A superseded stream can still deliver between the next render and this effect's cleanup; it keeps nothing.
           if (owns()) {
             const previous = keptDayFrame(client, authorityEpoch, actorId, day);
             keptDays.keep(client, [authorityEpoch, actorId], day, { value: next, at: cursor });
             noteRunData(client, next, previous);
           }
           value = { ...value, day: loaded(next) };
+          queueRows.deliver(next);
         }
         publish();
       },
       onState: (connection) => {
         if (!active) return;
-        // A stream reset, even before this request's first frame: nothing kept from before it may show.
         if (connection.state === "connecting" && opened) {
           opened = false;
           shown = undefined;
@@ -100,13 +103,13 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         }
         if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
         value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
-          ? failed(connection.error) : connection.state === "connecting" ? loadingWith(shown) : value.day, connection, rows, refresh, subscribePublications };
+          ? failed(connection.error) : connection.state === "connecting" ? loadingWith(shown) : value.day, connection, rows, refresh, subscribePublications, ...queueRows.read };
         publish();
       },
     }); });
     return () => { active = false; subscription?.close(); subscriptionRef.current = undefined; };
-  }, [client, day, actorId, authorityEpoch, request, refresh, subscribePublications, rows]);
+  }, [client, day, actorId, authorityEpoch, request, refresh, subscribePublications, rows, queueRows]);
   useEffect(() => { subscriptionRef.current?.select(run); }, [run]);
-  const current = result?.request === request ? result.value : { request, day: loadingWith(request.kept), connection: { state: "connecting" as const }, rows, refresh, subscribePublications };
+  const current = result?.request === request ? result.value : { request, day: loadingWith(request.kept), connection: { state: "connecting" as const }, rows, refresh, subscribePublications, ...queueRows.read };
   return current;
 }
