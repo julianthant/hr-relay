@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,13 +22,49 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchRespon
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { TimelineAppendSchema } from "../../../../../src/models/events/timeline.js";
+import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
 import { PreflightReadinessWireSchema } from "../../../../../src/models/preflight/preflight-contract.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { capturedInstantClock } from "../../../../../src/rules/time/clock.js";
+import { NotificationIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+
+vi.mock("node:child_process", async importOriginal => {
+  const child = await importOriginal<typeof import("node:child_process")>();
+  const probe = `
+    import assert from "node:assert/strict";
+    import { syncBuiltinESMExports } from "node:module";
+    import { basename } from "node:path";
+    import sqlite from "node:sqlite";
+    import { fileURLToPath } from "node:url";
+    const tracked = new Set(["state.db", "timeline.db", "imported-history.sqlite"]);
+    const opened = new Set();
+    sqlite.DatabaseSync = new Proxy(sqlite.DatabaseSync, { construct(database, args) {
+      const [source, options] = args;
+      const name = basename(source instanceof URL ? fileURLToPath(source) : source);
+      if (tracked.has(name)) {
+        assert.equal(options?.readOnly, true, name);
+        opened.add(name);
+      }
+      return Reflect.construct(database, args);
+    } });
+    const run = sqlite.StatementSync.prototype.run;
+    sqlite.StatementSync.prototype.run = function (...args) {
+      if (/^ATTACH DATABASE/iu.test(this.sourceSQL) && String(args[0]).includes("imported-history.sqlite")) {
+        assert.equal(new URL(args[0]).searchParams.get("mode"), "ro");
+      }
+      return run.apply(this, args);
+    };
+    syncBuiltinESMExports();
+    process.once("exit", code => { if (code === 0) assert.deepEqual(opened, tracked); });`;
+  const url = `data:text/javascript,${encodeURIComponent(probe)}`;
+  return { ...child, spawn(command: string, args: readonly string[], options?: SpawnOptions) {
+    return child.spawn(command, args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args, options);
+  } };
+});
 
 async function previewPorts() {
   const locks: RuntimeLifetimeLock[] = [];
@@ -64,14 +101,15 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const run = runRecordOf({ seed: 4279, descriptor: personLookupDescriptor, enqueuedAt: now.toISOString() });
     const { runId } = run.envelope;
     const notificationId = uuidOf(4280);
+    const fixtureNotice = NotificationRecordSchema.parse({ notificationId, actorId: "local-operator", dedupeFingerprint: "e".repeat(64),
+      trigger: "backfill-gap", channel: "ping", status: "unread", snooze: { state: "not-snoozed" },
+      title: "Fixture notice", summary: "Fixture timeline gap", links: [], count: 1, version: 1,
+      lastSeenAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() });
     const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" });
     try {
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       database.authority.runs.enqueue(run);
-      database.authority.notifications.create({ notificationId, actorId: "local-operator", dedupeFingerprint: "e".repeat(64),
-        trigger: "backfill-gap", channel: "ping", status: "unread", snooze: { state: "not-snoozed" },
-        title: "Fixture notice", summary: "Fixture timeline gap", links: [], count: 1, version: 1,
-        lastSeenAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() });
+      database.authority.notifications.create(fixtureNotice);
     } finally { database.close(); }
     const nativeNote = "Preview fixture retained note";
     seedTimelineNote(fixture, run.envelope, nativeNote);
@@ -79,13 +117,14 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     writeFileSync(join(fixture.workspace, ".relay-preview-store"), "", { mode: 0o600 });
     const earlier = new Date(now.getTime() - 86_400_000);
     const scenario = everydayHistory(earlier, profileId);
-    const archiveNoticeId = uuidOf(4281);
+    const archiveNoticeId = NotificationIdSchema.parse(uuidOf(4281));
     const plan = scenario.build([]);
-    const sample = plan.runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded" && row.run.sessionId === undefined);
-    const notice = plan.notifications[0];
-    assert.ok(sample && notice);
+    const sample = plan.runs.find(({ run }) => run.envelope.workflow === "person-lookup" && run.lifecycle.state === "terminal"
+      && run.lifecycle.outcome === "done" && run.sessionId === undefined);
+    assert.ok(sample);
     await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
-      build: () => ({ runs: [sample], batches: [], sessions: [], notifications: [{ ...notice, notificationId: archiveNoticeId, links: [] }] }) }));
+      build: () => ({ runs: [sample], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
+        notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: "f".repeat(64) }] }) }));
     const archiveId = sample.run.envelope.runId;
     const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
     await fixture.closeController();
