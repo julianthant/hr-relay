@@ -1,0 +1,45 @@
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { mockQueueSurface } from "../../fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
+import { initialMockDraft } from "../../fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
+import { RunDetailWireSchema, NativeRunEventWireSchema, IdentityGateDetailWireSchema, NotePageSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { createIdentityCeremonyFixtures } from "./identity-ceremony-fixtures.js";
+import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
+
+export const RUN = "00000000-0000-4000-8000-000000000001";
+export const OTHER = "00000000-0000-4000-8000-000000000002";
+export const GATE_NODE = "identity-approval";
+export const NOTE = "00000000-0000-4000-8000-000000000003";
+export const AT = "2026-08-03T12:00:00.000Z";
+export const selection = (runId = RUN): LogSelection => ({ row: { ...mockQueueSurface({ id: runId, workflowId: "person-lookup", title: "Served subject", subject: "Served subject", draft: initialMockDraft("person-lookup"), approved: true, seeded: true }, "2026-08-03T16:10:00.000Z"), runId: RunIdSchema.parse(runId) }, workflowLabel: "Person lookup" });
+export function detail(selected = selection()) {
+  const row = selected.row;
+  return RunDetailWireSchema.parse({ runId: row.runId, rowRevision: row.rowRevision, panelKind: "run",
+    header: { runId: row.runId, workflowId: row.workflowId, traceId: row.traceId, title: row.title, status: row.status, attempt: row.attempt },
+    timeline: { steps: ["first", "identity-approval", "second-gate", "cross-verify"].map(nodeId => ({
+      key: nodeId, label: nodeId, state: "done", members: [{ nodeId, categoryKey: nodeId, label: nodeId, state: "done" }],
+    })), events: [] }, gate: { state: "absent", reason: "No gate" }, outcome: { state: "absent", reason: "Not complete" },
+    context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, captures: { state: "absent", reason: "not-captured" }, availableSections: ["logs"] });
+}
+export function page(runId = RUN, sequence = 0, cursor?: string) {
+  const noteId = sequence === 0 ? NOTE : OTHER;
+  const native = nativeOf(runId, sequence + 1);
+  const note = { native, noteId, runId, sequence, at: AT, level: "info", message: `Authoritative note ${sequence}` };
+  return NotePageSchema.parse({ runId, rows: [{ kind: "note", native, logId: noteId, sequence, note }], notes: [note],
+    nextCursor: cursor === undefined ? { state: "absent", reason: "end-of-page" } : { state: "present", value: cursor } });
+}
+export function nativeOf(runId = RUN, order = 1, nodeId = "first") {
+  return NativeRunEventWireSchema.parse({ eventId: `10000000-0000-4000-8000-${String(order).padStart(12, "0")}`,
+    order, runId: RunIdSchema.parse(runId), attempt: 1, traceId: selection(runId).row.traceId,
+    nodeId, spanPath: "first/span" });
+}
+export function identityFixtures(...args: Parameters<typeof createIdentityCeremonyFixtures>) {
+  const fixture = createIdentityCeremonyFixtures(...args);
+  return { ...fixture, gateDetail: (...input: Parameters<typeof fixture.gateDetail>) => {
+    const gate = fixture.gateDetail(...input);
+    return IdentityGateDetailWireSchema.parse({ ...gate, order: 50 });
+  } };
+}
+export function clientFor(read: (path: string, signal?: AbortSignal | null) => unknown) {
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => Response.json(await read(new URL(String(input)).pathname, init?.signal)) });
+}

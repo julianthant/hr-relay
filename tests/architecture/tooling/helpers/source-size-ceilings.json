@@ -344,7 +344,6 @@
     "tests/dashboard/state/activity-wiring-adapter.test.ts": 594,
     "tests/dashboard/state/inbox-wiring-adapter.test.ts": 732,
     "tests/dashboard/state/review-wiring-adapter.test.ts": 463,
-    "tests/dashboard/state/run-wiring-adapter.test.ts": 1011,
     "tests/dashboard/state/spreadsheet-wiring-adapter.test.ts": 428,
     "tests/dashboard/state/use-dashboard-day.test.ts": 434,
     "tests/dashboard/surfaces/intake/intake-model.test.ts": 559,
