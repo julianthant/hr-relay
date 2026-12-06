@@ -213,7 +213,7 @@ function fakeTab(): FakeTab {
   const tab: FakeTab = { closed: false, isClosed: () => tab.closed, close: async () => { tab.closed = true; } };
   return tab;
 }
-const open = (system: "onbase" | "crm"): BrowserHostOperation => ({ type: "open", system, browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: PROFILE });
+const open = (system: "onbase" | "crm" | "ucpath"): BrowserHostOperation => ({ type: "open", system, browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: PROFILE });
 const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
 const settleAll = async () => { for (let turn = 0; turn < 10; turn++) await settle(); };
 
@@ -225,15 +225,15 @@ function fakeHost() {
   const duo: { scope: DuoCeremonyScope; stops: number }[] = [];
   const config = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
   const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
-    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; discards: number } = {
-    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 };
+    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; discards: number } = {
+    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase", "ucpath"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 };
   const chrome: WorkflowBrowserChromium<FakeTab> = {
     profileDirectory: PROFILE,
     async launch() {
       let lost: () => void = () => undefined;
       const browser = { closed: false, crash() { lost(); } };
       launches.push(browser);
-      return { openTab: async () => fakeTab(),
+      return { openTab: async () => fakeTab(), async clearDuoState() {},
         async close() { await control.closeBrowser?.(); browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
@@ -247,7 +247,7 @@ function fakeHost() {
       const entry = { scope, stops: 0 };
       duo.push(entry);
       await control.install?.();
-      return { async stop() { entry.stops++; } };
+      return { async stop() { entry.stops++; await control.stopDuo?.(); } };
     },
     async discard() { control.discards++; },
     closeTab: tab => control.closeTab(tab),
@@ -257,7 +257,7 @@ function fakeHost() {
     scheduler: { schedule(at, run) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } },
     leases: { get: () => control.lease }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
     authorize(workerId, system) {
-      if (workerId !== "worker-one" || control.identity === undefined || (system !== undefined && !control.scope.has(system))) throw new Error("Shared browser effect is outside the worker's authority");
+      if (!["worker-one", "worker-two"].includes(workerId) || control.identity === undefined || (system !== undefined && !control.scope.has(system))) throw new Error("Shared browser effect is outside the worker's authority");
       return { config, identity: control.identity };
     } });
   const expire = (ms: number) => {
@@ -268,7 +268,7 @@ function fakeHost() {
 }
 
 /** One worker's IPC pair: frames are serialized and delivered on a later turn, as child.send does. */
-function workerPipe(server: ReturnType<typeof fakeHost>["server"]) {
+function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
   const listeners = { parent: new Set<(message: unknown, handle: unknown) => void>(), child: new Set<(message: unknown, handle: unknown) => void>() };
   const endpoint = (side: keyof typeof listeners): IpcEndpoint => ({
     on: (_event, listener) => listeners[side].add(listener), off: (_event, listener) => listeners[side].delete(listener), disconnect() {} });
@@ -279,7 +279,7 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"]) {
   const closeListeners: (() => void)[] = [], failures: unknown[] = [], responses: BrowserHostResponse[] = [];
   const child = { connected: true, send(message: BrowserHostResponse, callback: (error: Error | null) => void) { deliver("child", message); callback(null); return true; },
     once(_event: "close", listener: () => void) { closeListeners.push(listener); } };
-  const release = connectWorkflowBrowserChild(server, child, "worker-one",
+  const release = connectWorkflowBrowserChild(server, child, workerId,
     { router: createIpcRouter(endpoint("parent"), error => { failures.push(error); }), fail: error => { failures.push(error); } });
   const workerRouter = createIpcRouter(endpoint("child"), error => { failures.push(error); });
   return {
@@ -524,13 +524,15 @@ it("abandons a stalled Duo installation at its deadline and revokes one whose le
 it("refuses a tab whose claim changed during the wait and a profile discard without a claim or admitted control", async () => {
   const host = fakeHost(), worker = workerPipe(host.server);
   worker.raw();
-  host.control.attach = async () => undefined;
   const first = await worker.request(open("crm"));
   assert.ok(first.kind === "workflow-browser-response");
+  const closing = Promise.withResolvers<void>();
+  host.control.closeBrowser = () => closing.promise;
+  host.launches[0]?.crash();
   const waiting = worker.request(open("crm"));
   await settleAll();
   host.control.identity = "claim-two";
-  assert.equal((await worker.request({ type: "release", attachment: first.id, closeTab: false })).kind, "workflow-browser-done");
+  closing.resolve();
   assert.equal((await waiting).kind, "workflow-browser-refused", "the tab was granted to a claim that no longer holds");
   assert.equal(host.control.attachCalls, 1, "the stale claim never attaches");
   host.control.identity = undefined;
@@ -540,4 +542,36 @@ it("refuses a tab whose claim changed during the wait and a profile discard with
   assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE })).kind, "workflow-browser-done");
   assert.equal(host.control.discards, 1);
   await host.server.close();
+});
+
+it("refuses a hung Duo broker stop as unproved at the close-proof deadline", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  host.control.lease = lease();
+  const opened = await worker.request(open("crm"));
+  assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-done");
+  host.control.stopDuo = () => new Promise(() => {});
+  const stopping = worker.request({ type: "stop-duo", attachment: opened.id });
+  while (host.duo[0]?.stops === 0) await settle();
+  host.expire(1_000);
+  const refused = await stopping;
+  assert.ok(refused.kind === "workflow-browser-refused" && refused.reason === "closing-unproved");
+});
+
+it("keeps a second worker's UCPath open waiting past its acquisition deadline while the first worker holds the tab", async () => {
+  const host = fakeHost(), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  first.raw();
+  const held = await first.request(open("ucpath"));
+  assert.ok(held.kind === "workflow-browser-response");
+  let extensions = 0;
+  const opening = second.client(() => undefined).open({ system: "ucpath", fingerprint: FINGERPRINT, browserMode: "headless", profileDirectory: PROFILE,
+    signal: new AbortController().signal, timeoutMs: 1_000, waiting: () => { extensions++; } });
+  for (let beat = 0; beat < 3; beat++) { await settleAll(); host.expire(5_000); }
+  await settleAll();
+  assert.ok(extensions >= 3, "each heartbeat extends the waiting worker's acquisition deadline");
+  assert.equal(host.control.attachCalls, 1);
+  assert.equal((await first.request({ type: "release", attachment: held.id, closeTab: false })).kind, "workflow-browser-done");
+  while (host.control.attachCalls < 2) await settle();
+  void opening.catch(() => undefined);
 });

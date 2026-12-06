@@ -77,7 +77,10 @@ export function createWorkflowWorker(api) {
       // A tab outside the open ceremony keeps its own retry record for the ceremony that will be scoped to it.
       if (message?.type === 'DUO_AUTOPILOT_SIGN' && (!active || (active.tabId !== undefined && sender?.tab?.id !== active.tabId))) {
         requireDuoSender(sender, undefined);
-        if (early.size < 20) early.add(sender.tab.id);
+        // Closed tabs never install, and Chrome never reuses their ids: the cap drops the oldest record instead of refusing new ones.
+        early.delete(sender.tab.id);
+        early.add(sender.tab.id);
+        if (early.size > 20) early.delete(early.values().next().value);
         throw new Error('DUO_SESSION_UNAVAILABLE');
       }
       const ceremony = current();

@@ -12,27 +12,29 @@ function fakeTab(): FakeTab {
 function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => fakeTab()) {
   const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
   const deadlines = new Map<number, () => void>();
-  const processes: { crash(): void; closed: boolean }[] = [], launched: boolean[] = [];
+  const processes: { crash(): void; closed: boolean; duoCleared: number }[] = [], launched: boolean[] = [];
   const host = createSharedBrowserHost({
     clock,
     scheduler: { schedule(deadline, callback) {
       deadlines.set(deadline, callback);
       return { cancel() { deadlines.delete(deadline); } };
     } },
+    singleTab: system => system === "ucpath",
     async launch(_mode, config) {
       launched.push(config.features.duoWebAuthn);
       let disconnect = () => {};
-      const process = { closed: false, crash() { this.closed = true; disconnect(); } };
+      const process = { closed: false, duoCleared: 0, crash() { this.closed = true; disconnect(); } };
       processes.push(process);
       return {
         openTab,
+        async clearDuoState() { process.duoCleared++; },
         async close() { process.crash(); },
         onDisconnect(callback) { disconnect = callback; },
       };
     },
   });
   const signal = new AbortController().signal;
-  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity",
+  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity", owner: "worker-one",
     config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "extension" } } } as const };
 }
 
@@ -60,7 +62,8 @@ it("admits one UCPath attachment at a time and relaunches after the process is l
   try {
     const first = await host.acquire({ ...request, system: "ucpath" });
     const wait = new AbortController();
-    const second = host.acquire({ ...request, system: "ucpath", signal: wait.signal });
+    await assert.rejects(host.acquire({ ...request, system: "ucpath" }), /own attachment/u, "a worker never waits on its own tab");
+    const second = host.acquire({ ...request, owner: "worker-two", system: "ucpath", signal: wait.signal });
     wait.abort(new Error("waiting run cancelled"));
     await assert.rejects(second, /waiting run cancelled/u);
     assert.equal(processes.length, 1);
@@ -119,5 +122,84 @@ it("relaunches with a new run's settings after a settings activation turns the D
     assert.equal(processes[0]?.closed, true);
     assert.notEqual(after.tab, before.tab);
     await after.release({ closeTab: false });
+  } finally { await host.close(); }
+});
+
+it("serves concurrent runs of one system from separate tabs, while a second UCPath run waits and keeps reporting it", async () => {
+  const { host, processes, deadlines, clock, request } = browserSessionInterface();
+  try {
+    const [first, second] = await Promise.all([host.acquire({ ...request, system: "kuali" }), host.acquire({ ...request, owner: "worker-two", system: "kuali" })]);
+    assert.notEqual(first.tab, second.tab);
+    assert.equal(processes.length, 1);
+    const ucpath = await host.acquire({ ...request, system: "ucpath" });
+    let heartbeats = 0;
+    const waiting = host.acquire({ ...request, owner: "worker-two", system: "ucpath", waiting: () => { heartbeats++; } });
+    await new Promise(resolve => setImmediate(resolve));
+    for (let beat = 0; beat < 3; beat++) {
+      deadlines.get(clock.monotonicMs() + 5_000)?.();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.ok(heartbeats >= 3, "the queued run extends its acquisition deadline while it waits");
+    await ucpath.release({ closeTab: false });
+    const next = await waiting;
+    assert.equal(next.tab, ucpath.tab);
+    await Promise.all([next, first, second].map(lease => lease.release({ closeTab: false })));
+  } finally { await host.close(); }
+});
+
+it("relaunches after a changed sign-in only once the other workers' tabs drain", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  try {
+    const held = await host.acquire({ ...request, system: "crm" });
+    const old = await host.acquire({ ...request, owner: "worker-two", system: "ucpath" });
+    await old.release({ closeTab: false });
+    await assert.rejects(host.acquire({ ...request, fingerprint: "new-identity", system: "ucpath" }), /own attachment/u);
+    let queued = false;
+    const changed = host.acquire({ ...request, owner: "worker-two", fingerprint: "new-identity", system: "ucpath", waiting: () => { queued = true; } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(queued, true, "the changed sign-in waits instead of reusing the old account's cookies");
+    held.assertCurrent();
+    assert.equal(processes[0]?.closed, false, "the other worker keeps its tab");
+    await held.release({ closeTab: false });
+    const fresh = await changed;
+    assert.equal(processes[0]?.closed, true);
+    assert.equal(processes.length, 2, "the new sign-in starts a new launch, which resets a profile whose stored sign-in changed");
+    assert.notEqual(fresh.tab, old.tab);
+    await fresh.release({ closeTab: false });
+  } finally { await host.close(); }
+});
+
+it("keeps other workers' tabs when one tab open fails, and relaunches once they drain", async () => {
+  let opens = 0;
+  const { host, processes, request } = browserSessionInterface(async () => {
+    opens++;
+    if (opens === 2) throw new Error("synthetic tab open failure");
+    return fakeTab();
+  });
+  try {
+    const held = await host.acquire({ ...request, system: "ucpath" });
+    await assert.rejects(host.acquire({ ...request, owner: "worker-two", system: "crm" }), /synthetic tab open failure/u);
+    held.assertCurrent();
+    assert.equal(processes[0]?.closed, false, "the healthy worker keeps its live session");
+    await held.release({ closeTab: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(processes[0]?.closed, true);
+    const next = await host.acquire({ ...request, owner: "worker-two", system: "crm" });
+    assert.equal(processes.length, 2);
+    await next.release({ closeTab: false });
+  } finally { await host.close(); }
+});
+
+it("clears only Duo's state for a fresh-profile recovery while another worker holds a tab", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  let discarded = 0;
+  try {
+    const held = await host.acquire({ ...request, owner: "worker-two", system: "crm" });
+    await host.discard(async () => { discarded++; });
+    assert.deepEqual([discarded, processes[0]?.duoCleared], [0, 1]);
+    held.assertCurrent();
+    await held.release({ closeTab: false });
+    await host.discard(async () => { discarded++; });
+    assert.deepEqual([discarded, processes[0]?.closed], [1, true], "an unused profile is deleted whole");
   } finally { await host.close(); }
 });

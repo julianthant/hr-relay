@@ -73,6 +73,14 @@ describe("credential-free workflow broker", () => {
     w.worker.stop();
   });
 
+  it("still retries a new Duo-first tab after more than twenty early tabs closed without a ceremony", async () => {
+    const w = world();
+    for (let id = 100; id <= 120; id += 1) await assert.rejects(w.worker.receive(sign(), { ...sender, tab: { id } }), /DUO_SESSION_UNAVAILABLE/u);
+    await w.worker.install(120);
+    assert.deepEqual(w.reloads, [120], "the newest landing keeps its retry record");
+    w.worker.stop();
+  });
+
   it("keeps a second system's early request while the first holds the ceremony and retries it in its own scope", async () => {
     const w = world(), second = { ...sender, tab: { id: 9 } };
     await w.worker.install(sender.tab.id);

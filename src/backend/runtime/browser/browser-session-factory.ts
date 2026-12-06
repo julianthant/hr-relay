@@ -348,7 +348,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       } else {
         if (input.acceptDownloads) throw new Error("Shared browser attachment cannot accept downloads");
         hosted = await host.open({ system, browserMode, profileDirectory, fingerprint: signInFingerprint,
-          signal: input.signal, timeoutMs: config.timeouts.sessionAcquireMs });
+          signal: input.signal, timeoutMs: config.timeouts.sessionAcquireMs, ...(input.extendAcquisition === undefined ? {} : { waiting: input.extendAcquisition }) });
         context = hosted.page.context();
       }
     } catch (error) {

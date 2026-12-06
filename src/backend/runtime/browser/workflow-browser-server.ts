@@ -41,7 +41,7 @@ interface TabConnection {
 /** The shared Chromium the server hands tabs from; `workflowChromium` in production. */
 export interface WorkflowBrowserChromium<Tab extends HostTab> {
   readonly profileDirectory: string;
-  launch(mode: BrowserPresentationMode, config: Config): Promise<Readonly<{ openTab(): Promise<Tab>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
+  launch(mode: BrowserPresentationMode, config: Config): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
   attach(tab: Tab, input: Readonly<{ deliver(message: object): void; disconnected(): void }>): Promise<TabConnection>;
   startDuo(tab: Tab, config: Config, scope: DuoCeremonyScope): Promise<Readonly<{ stop(): Promise<void> }>>;
   discard(): Promise<void>;
@@ -85,7 +85,8 @@ export function createWorkflowBrowserServer(options: Parameters<typeof workflowC
 export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>) {
   const { chrome } = options;
   const host: Host<Tab> = createSharedBrowserHost<Tab, Config>({ clock: options.clock, scheduler: options.scheduler, onFault: options.onFault,
-    launch: (mode, config) => chrome.launch(mode, config), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain) });
+    launch: (mode, config) => chrome.launch(mode, config), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain),
+    singleTab: system => system === "ucpath" }); // One UCPath session per profile; a second UCPath run waits for the tab.
   const peers = new Set<() => Promise<void>>();
   const failures: unknown[] = [];
   let closing: Promise<void> | undefined;
@@ -179,7 +180,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     this.#assertProfile(operation.profileDirectory);
     const { authorize } = this.#services.options, workerId = this.#services.peer.workerId;
     const { config, identity } = authorize(workerId, operation.system);
-    const lease = await this.#services.host.acquire({ ...operation, config, signal });
+    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId,
+      waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
     try {
       signal.throwIfAborted();
       // The wait for a busy tab can outlast the claim that asked for it.
@@ -213,7 +215,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       if (entry.closing !== undefined) throw new Error("Shared browser attachment is closing");
       if (operation.type === "start-duo") await startCeremony(this.#services, entry, operation.generation, signal);
       else if (operation.type === "admit-duo") admitCeremony(entry);
-      else await stopCeremony(entry);
+      else await withinCloseProof(this.#services.options, stopCeremony(entry));
     }
     return { kind: "workflow-browser-done", id };
   }

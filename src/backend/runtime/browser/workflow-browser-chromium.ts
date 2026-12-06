@@ -166,6 +166,7 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
       tabs.set(page, config.features.duoWebAuthn ? { ...native, tabId: await workflowExtensionTabId(context, page, config) } : native);
       return page;
     },
+    clearDuoState: () => context.clearCookies({ domain: /(^|\.)(duosecurity\.com|duo\.ucsd\.edu)$/u }),
     onDisconnect(callback: () => void) { context.on("close", callback); },
     async close() {
       try {

@@ -360,19 +360,24 @@ workflow profile is discarded, the dashboard checks that the worker is running a
 run or a browser control the dashboard sent it and still awaits. The workflow, with its delegated
 children, must open the system. Chromium launches with the settings the claimed run retained; a
 control uses the active settings. After waiting for a busy tab the dashboard checks the same claim
-again and refuses the tab when it changed. A request whose launch settings differ waits for the host to
-relaunch. With `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the
-manual Duo prompt runs in the tab. A second UCPath attachment
-waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
+again and refuses the tab when it changed. A request whose launch settings or `browserSignInFingerprint`
+differ retires the running Chromium: it opens no new tab, other workers keep theirs, and it stops once
+they detach. The next launch then deletes a profile whose stored sign-in changed. With
+`features.duoWebAuthn=false` the host loads no extension and starts no broker, so the manual Duo
+prompt runs in the tab. A second UCPath attachment waits for the current one to settle. Other
+systems open another tab for each concurrent run. A waiting open reports itself every five seconds,
+and the worker extends its acquisition deadline each time. A worker never waits on a tab it holds
+itself; that request is refused. A failed tab open retires the Chromium instead of closing it. The Fast Duo
 broker checks the durable ceremony lease against the attached worker, system and generation, and
 accepts Duo requests only from the native tab the host identified when it opened that tab. A Duo
 request that arrives before its ceremony, including one from another tab while a ceremony is open, is
-refused and recorded for its own tab. Installing a ceremony reloads only that tab so Duo asks again
+refused and recorded for its own tab. The broker keeps the 20 newest records. Installing a ceremony reloads only that tab so Duo asks again
 inside the scope. A failed reload revokes the ceremony before installation fails and keeps the retry
 record. The broker signs nothing until the worker reports an admitted Duo landing on the tab; until
 then requests stay queued, so a Duo page reached any other way is never answered. Installation is
 bounded by the navigation budget. An installation abandoned at that deadline, or whose lease left
-right after it, is revoked and never delays tab or Chromium closure. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
+right after it, is revoked and never delays tab or Chromium closure. Stopping a broker is bounded
+by `browser.closeProofMs`; a stop that misses it is refused as an unproved closure. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
 needs no reply; the host then proves closure through the native process. Each worker installs the UCSD sign-in form guard on its own
 attachment, so the guard keys stay in the worker that submits credentials. A worker's page CDP
 sessions use browser sessions filtered to its tab; the shared Chromium exposes no browser-wide
@@ -558,6 +563,10 @@ controls, the session manager proves
 closure, calls the factory's `discardProfile` for the admitted profile, and attempts authentication
 once more under that same gate. A second refusal fails with the profile named; a factory without
 `discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
+
+With the shared Chromium, `discardProfile` deletes the workflow profile only when no tab is attached.
+While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
+ceremony lease, so no attached tab is inside a ceremony.
 
 `PlaywrightWorkerSessionFactory.discardProfile` delegates removal of the admitted directory to
 the browser-root owner, which verifies native exclusion before cleanup.

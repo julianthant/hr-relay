@@ -15,7 +15,7 @@ type Receipt = Extract<BrowserHostResponse, { kind: "workflow-browser-done" | "w
 class WorkflowBrowserConnection {
   #transmit: ((value: BrowserHostRequest) => void) | undefined;
   #lost: (() => void) | undefined;
-  readonly #pending = new Map<string, { resolve(receipt: Receipt): void; reject(error: unknown): void }>();
+  readonly #pending = new Map<string, { resolve(receipt: Receipt): void; reject(error: unknown): void; waiting?: () => void }>();
   readonly #attachments = new Map<string, ConnectOverCDPTransport>();
 
   #send(value: BrowserHostRequest): void {
@@ -33,16 +33,17 @@ class WorkflowBrowserConnection {
     }
     const request = this.#pending.get(response.id);
     if (request === undefined) throw new Error("Unexpected shared browser response");
+    if (response.kind === "workflow-browser-waiting") { request.waiting?.(); return; }
     this.#pending.delete(response.id);
     if (response.kind === "workflow-browser-refused") request.reject(responseError(response.reason));
     else request.resolve(response);
   }
 
-  #request(operation: BrowserHostOperation, id = randomUUID(), signal?: AbortSignal): Promise<Receipt> {
+  #request(operation: BrowserHostOperation, id = randomUUID(), signal?: AbortSignal, waiting?: () => void): Promise<Receipt> {
     signal?.throwIfAborted();
     const abort = () => { if (this.#pending.has(id)) this.#send({ kind: "workflow-browser-cancel", id }); };
     return new Promise<Receipt>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      this.#pending.set(id, { resolve, reject, ...(waiting === undefined ? {} : { waiting }) });
       try { this.#send({ kind: "workflow-browser-request", id, operation }); }
       catch (error) {
         this.#pending.delete(id);
@@ -77,15 +78,15 @@ class WorkflowBrowserConnection {
     });
   }
   async open(input: Readonly<{ system: BrowserSystemId; fingerprint: Fingerprint; browserMode: BrowserPresentationMode;
-    profileDirectory: string; signal: AbortSignal; timeoutMs: number }>) {
+    profileDirectory: string; signal: AbortSignal; timeoutMs: number; waiting?: () => void }>) {
     const id = randomUUID();
-    const { signal, timeoutMs, ...data } = input;
+    const { signal, timeoutMs, waiting, ...data } = input;
     const transport: ConnectOverCDPTransport = {
       send: command => this.#send({ kind: "workflow-browser-send", attachment: id, command: workerCdpCommand(command) }),
       close: () => { if (this.#attachments.delete(id)) transport.onclose?.(); },
     };
     this.#attachments.set(id, transport);
-    return await attachBrowser({ id, signal, timeoutMs, transport, request: this.#request.bind(this), data });
+    return await attachBrowser({ id, signal, timeoutMs, transport, request: this.#request.bind(this), data, ...(waiting === undefined ? {} : { waiting }) });
   }
 }
 
@@ -103,13 +104,15 @@ async function attachBrowser(input: Readonly<{
   signal: AbortSignal;
   timeoutMs: number;
   transport: ConnectOverCDPTransport;
-  request: (operation: BrowserHostOperation, id?: ReturnType<typeof randomUUID>, signal?: AbortSignal) => Promise<Receipt>;
+  request: (operation: BrowserHostOperation, id?: ReturnType<typeof randomUUID>, signal?: AbortSignal, waiting?: () => void) => Promise<Receipt>;
+  /** Extends the worker's acquisition deadline while the tab waits behind another worker. */
+  waiting?: () => void;
   data: Readonly<{ system: BrowserSystemId; fingerprint: Fingerprint; browserMode: BrowserPresentationMode; profileDirectory: string }>;
 }>) {
   const { id, signal, timeoutMs, transport, request } = input;
   let opened = false;
   try {
-    const receipt = await request({ type: "open", ...input.data }, id, signal);
+    const receipt = await request({ type: "open", ...input.data }, id, signal, input.waiting);
     if (receipt.kind !== "workflow-browser-response") throw new Error("Shared browser missing attachment receipt");
     opened = true;
     signal.throwIfAborted();
