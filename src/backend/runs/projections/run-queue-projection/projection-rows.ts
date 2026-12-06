@@ -130,7 +130,9 @@ function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["paren
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
-  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)) };
+  const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
+  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
+    ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 
 function memberPreview(read: QueueRowRead, members: readonly RunRecord[]): { state: "present"; value: string } | { state: "absent"; reason: string } {
@@ -247,11 +249,13 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read, deps } = input;
   const { state, descriptor, receipt, displayName, status, operatorWait, warningVerdict, reviewAvailable, delegationWait } = row;
+  const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
+    && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
   return {
     title: read.title(run, receipt),
     displayName,
     subtitle: rowSubtitle(run, row),
-    outcome: projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
+    outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectDetailFacts({ run, descriptor, status, receipt, lookup: id => read.findRun(id) }),
     status,
     operatorWait,
@@ -288,7 +292,8 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: deps.authority.batchMemberRetryAvailable?.(run) === true,
-    aggregateMemberRetryAvailable: deps.authority.aggregateMemberRetryAvailable?.(run) === true,
+    aggregateMemberRetryAvailable: run.envelope.parent?.edgeId !== "onbase-filing"
+      && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
   });
 }
 

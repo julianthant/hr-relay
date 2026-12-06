@@ -549,7 +549,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
     publication = await withDefaultLayoutSource(sourceWorkspace, lifetime, async () => {
       await resumePendingAutomaticRestore(dependencies, sourceWorkspace, lifetime);
       await withStoppedMachineStorage(sourceWorkspace, lifetime, async convert => {
-        if (convert.machine.requiresFlatStoreMigration()) await convert.startCleanFlatStore(profileBrowserClosure);
+        if (convert.machine.requiresFlatStoreMigration()) await convert.stopped.startCleanFlatStore(profileBrowserClosure);
       });
       await withStoppedMachineStorage(sourceWorkspace, lifetime, control => upgradeStoppedControl(control, hostFacts, clock));
       await prepareRegisteredPersonStores(dependencies, sourceWorkspace, lifetime, hostFacts, clock);

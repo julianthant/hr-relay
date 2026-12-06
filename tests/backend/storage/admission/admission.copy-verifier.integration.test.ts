@@ -22,7 +22,7 @@ afterEach(() => {
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "admission-copy-")));
   roots.push(root);
-  const owner = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
+  const owner = RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"));
   owners.push(owner);
   const path = join(root, "copy.db");
   fs.writeFileSync(path, "abc", { mode: 0o600 });

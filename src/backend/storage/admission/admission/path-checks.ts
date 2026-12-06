@@ -26,6 +26,7 @@ export interface AdmissionChecks {
   assertStateRoot(path: string): void;
   withStatePaths<T>(walk: (assertPath: (path: string) => void) => T): T;
   assertArtifactRoot(path: string): void;
+  observeDashboardReadCustody(path: string): (() => boolean) | undefined;
 }
 
 export function createChecks(self: RuntimeAdmission): AdmissionChecks {
@@ -44,8 +45,26 @@ export function createChecks(self: RuntimeAdmission): AdmissionChecks {
     assertStateRoot: path => { assertStateRoot(self, path); },
     withStatePaths: walk => withStatePaths(self, walk),
     assertArtifactRoot: path => { assertArtifactRoot(self, path); },
+    observeDashboardReadCustody: path => observeDashboardReadCustody(self, path),
   };
   return Object.freeze(recordOf(self).scope === "read-lane" ? readLaneFacet(checks) : checks);
+}
+
+function observeDashboardReadCustody(self: RuntimeAdmission, path: string): (() => boolean) | undefined {
+  const record = recordOf(self);
+  if (record.scope !== "profile" || path !== join(record.stateRoot, "state.db")) throw new Error("profile-database-open-source-changed");
+  if (process.platform === "win32") return undefined;
+  const parent = record.profileParent;
+  if (parent === undefined) return undefined;
+  const unchanged = record.authority.observeDashboardReadCustody?.(path);
+  if (unchanged === undefined) return undefined;
+  const lifetime = parent.lifetime;
+  const parentRecord = recordOf(parent);
+  return () => {
+    if (record.released || parentRecord.released) throw new Error("runtime-admission: missing or released admission");
+    lifetime.assertRuntimeAvailable();
+    return unchanged();
+  };
 }
 
 export function assertSyntheticDirectory(path: string): void {

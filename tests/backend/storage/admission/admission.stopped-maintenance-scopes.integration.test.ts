@@ -94,13 +94,13 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     "profiles.assertStoppedStartupRecoveryDatabase": [path],
     "stopped.readStoppedControlCredentialInventorySource": [{ profileId }],
     "machine.beginStoppedMachineControlUpgrade": [null],
-    forStoppedIncompleteProfileInventory: [profileId],
-    upgradeBrowserRoots: [null, null],
-    startCleanFlatStore: [null],
-    forStoppedFlatBackup: [],
-    readIncompleteProfileRegistration: [null],
-    reclassifyIncompleteProfileAsDraft: [profileId],
-    assertStoppedIncompleteProfileInventory: [],
+    "stopped.forStoppedIncompleteProfileInventory": [profileId],
+    "stopped.upgradeBrowserRoots": [null, null],
+    "stopped.startCleanFlatStore": [null],
+    "stopped.forStoppedFlatBackup": [],
+    "stopped.readIncompleteProfileRegistration": [null],
+    "stopped.reclassifyIncompleteProfileAsDraft": [profileId],
+    "stopped.assertStoppedIncompleteProfileInventory": [],
     "machine.requiresFlatStoreMigration": [],
   } satisfies Partial<Record<AdmissionCallKey, readonly unknown[]>>;
 }
@@ -151,13 +151,13 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     "profiles.assertStoppedStartupRecoveryDatabase": refused(startupRecoveryRequired),
     "stopped.readStoppedControlCredentialInventorySource": refused("stopped-control-inventory-unissued"),
     "machine.beginStoppedMachineControlUpgrade": shared ? exclusive : offline,
-    forStoppedIncompleteProfileInventory: shared ? exclusive : stopped,
-    upgradeBrowserRoots: shared ? exclusive : stopped,
-    startCleanFlatStore: shared ? exclusive : stopped,
-    forStoppedFlatBackup: shared ? exclusive : stopped,
-    readIncompleteProfileRegistration: incomplete,
-    reclassifyIncompleteProfileAsDraft: shared ? exclusive : stopped,
-    assertStoppedIncompleteProfileInventory: incomplete,
+    "stopped.forStoppedIncompleteProfileInventory": shared ? exclusive : stopped,
+    "stopped.upgradeBrowserRoots": shared ? exclusive : stopped,
+    "stopped.startCleanFlatStore": shared ? exclusive : stopped,
+    "stopped.forStoppedFlatBackup": shared ? exclusive : stopped,
+    "stopped.readIncompleteProfileRegistration": incomplete,
+    "stopped.reclassifyIncompleteProfileAsDraft": shared ? exclusive : stopped,
+    "stopped.assertStoppedIncompleteProfileInventory": incomplete,
     "machine.requiresFlatStoreMigration": [flat],
   } satisfies Record<OrdinaryMethod, Outcome>;
 }
@@ -182,7 +182,7 @@ function adoptFlatStore(workspace: string, lifetime: RuntimeLifetimeLock) {
   mkdirSync(join(root, "artifacts"), { recursive: true, mode: 0o700 });
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   plantSchemaSix(path);
-  return RuntimeAdmission.acquireInitial(workspace, lifetime, (pair, inspection) => {
+  return RuntimeAdmission.issue.acquireInitial(workspace, lifetime, (pair, inspection) => {
     const observed = withAuthorityDatabaseReadOnly(inspection, path, db => inspectNativeAuthority(db, 6));
     return { kind: "verified-existing", pair, authorityGeneration: observed.authorityGeneration, databaseIdentity: observed.authorityContentFingerprint };
   }, () => assert.fail("existing fixture must be adopted"));
@@ -212,7 +212,7 @@ async function workerCalls(workspace: string, lifetime: RuntimeLifetimeLock, cal
     import { RuntimeAdmission } from ${source("admission")};
     import { WorkerRuntimeLifetimeLock } from ${source("lifetime-lock")};
     const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[1]), () => process.exit(1));
-    const admission = RuntimeAdmission.acquireWorker(process.argv[2], lifetime);
+    const admission = RuntimeAdmission.issue.acquireWorker(process.argv[2], lifetime);
     const observeCalls = ${observeCalls.toString()};
     try {
       const result = await observeCalls(admission, JSON.parse(process.argv[3]));
@@ -234,10 +234,10 @@ it.each(["dashboard", "worker", "machine", "initial", "read-lane"] as const)("pi
     const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
     const calls = Object.entries(ordinaryCalls(root, processLockRoot, profileId));
     if (scope === "worker") {
-      RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime).release();
+      RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime).release();
       assert.deepEqual(await workerCalls(workspace, lifetime, calls), expectedOrdinaryCalls("shared", false));
     } else if (scope === "read-lane") {
-      admission = RuntimeAdmission.forReadLane({ stateRoot: root, path: join(root, "state.db"), binding: { installationId: randomUUID(), profileId }, assertSource: () => {}, checkpoint: false });
+      admission = RuntimeAdmission.issue.forReadLane({ stateRoot: root, path: join(root, "state.db"), binding: { installationId: randomUUID(), profileId }, assertSource: () => {}, checkpoint: false });
       const lane = admission;
       for (const [method, args] of calls) {
         const [facet, member] = method.includes(".") ? method.split(".") : [undefined, method];
@@ -252,8 +252,8 @@ it.each(["dashboard", "worker", "machine", "initial", "read-lane"] as const)("pi
       }
     } else {
       admission = scope === "initial" ? adoptFlatStore(workspace, lifetime)
-        : scope === "dashboard" ? RuntimeAdmission.acquireDashboard(workspace, "shared", lifetime)
-        : RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime);
+        : scope === "dashboard" ? RuntimeAdmission.issue.acquireDashboard(workspace, "shared", lifetime)
+        : RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime);
       assert.deepEqual(await observeCalls(admission, calls), expectedOrdinaryCalls(scope === "dashboard" ? "shared" : "exclusive", scope === "initial"));
     }
   } finally {
@@ -310,7 +310,7 @@ it("grants startup and layout owners their own stopped profile purposes", async 
   fixture.admission.release();
   fixture.machine.release();
   const lease = acquireInstallation(fixture.workspace, "exclusive", fixture.lifetime);
-  const machine = RuntimeAdmission.fromInstallationLease(lease);
+  const machine = RuntimeAdmission.issue.fromInstallationLease(lease);
   try {
     await withOfflineMaintenance(machine, async operation => {
       const startup = await machine.upgrade.forStartupProfileUpgrade(browserClosure, id, operation, systemClock, hostFacts);
@@ -385,12 +385,12 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
   try {
     const initial = adoptFlatStore(workspace, lifetime);
     initial.release();
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
-      assert.throws(() => RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime),
+      assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime),
         { message: "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-busy)" });
       assert.equal(machine.machine.requiresFlatStoreMigration(), true);
-      const flat = await machine.forStoppedFlatBackup();
+      const flat = await machine.stopped.forStoppedFlatBackup();
       try {
         const path = join(flat.stateRoot, "state.db");
         assert.equal(flat.checks.isFlatBackup(), true);
@@ -405,9 +405,9 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
         assert.throws(() => flat.machine.requiresFlatStoreMigration(), { message: "profile-machine-authority-required" });
       } finally { flat.release(); }
     } finally { machine.release(); }
-    const clean = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    const clean = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     const proveUnused = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(() => {});
-    try { await clean.startCleanFlatStore(browserClosure); }
+    try { await clean.stopped.startCleanFlatStore(browserClosure); }
     finally { proveUnused.mockRestore(); clean.release(); }
     assert.equal(existsSync(join(workspace, rebuildRuntimeIsolation.stateRoot, "state.db")), false);
   } finally { await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }
@@ -417,14 +417,14 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
   const fixture = await createHistoricalIncompleteProfileFixture();
   try {
     writeStoppedProfileControlPredecessor(fixture, 1);
-    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
     try {
       const operation = stopped.machine.maintenanceOperation();
       const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
       try {
         const claim = control.profileInventory(fixture.profileId);
-        assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ ...claim }), { message: "runtime-control: profile-control-upgrade-inventory-unissued" });
-        const inventory = RuntimeAdmission.forStoppedControlInventory(claim);
+        assert.throws(() => RuntimeAdmission.issue.forStoppedControlInventory({ ...claim }), { message: "runtime-control: profile-control-upgrade-inventory-unissued" });
+        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
         try {
           const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
           assert.equal(source.binding.profileId, fixture.profileId);
@@ -434,13 +434,13 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
       } finally { releaseStoppedMachineControlUpgrade(control, operation, false, { admission: stopped }); }
     } finally { stopped.release(); }
     await convertHistoricalIncompleteProfileFixture(fixture);
-    const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
+    const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
     try {
-      assert.equal(await maintenance.upgradeBrowserRoots(browserProbe, systemClock), "current");
-      const inventory = maintenance.forStoppedIncompleteProfileInventory(fixture.profileId);
-      try { inventory.assertStoppedIncompleteProfileInventory(); }
+      assert.equal(await maintenance.stopped.upgradeBrowserRoots(browserProbe, systemClock), "current");
+      const inventory = maintenance.stopped.forStoppedIncompleteProfileInventory(fixture.profileId);
+      try { inventory.stopped.assertStoppedIncompleteProfileInventory(); }
       finally { inventory.release(); }
-      await maintenance.reclassifyIncompleteProfileAsDraft(fixture.profileId);
+      await maintenance.stopped.reclassifyIncompleteProfileAsDraft(fixture.profileId);
       assert.equal(maintenance.readProfileRegistry().profiles.length, 0);
     } finally { maintenance.release(); }
   } finally { await fixture.close(); }

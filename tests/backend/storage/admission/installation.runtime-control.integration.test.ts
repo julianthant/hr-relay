@@ -41,7 +41,7 @@ it("freezes issued leases and binds authority to the exact live root and unrelea
   const first = adoptSynthetic(workspace, pair, lifetime);
   expect(Object.isFrozen(first)).toBe(true);
   expect(Reflect.set(first, "assertHeld", () => {})).toBe(false);
-  const firstAdmission = RuntimeAdmission.fromInstallationLease(first);
+  const firstAdmission = RuntimeAdmission.issue.fromInstallationLease(first);
   const lockRoot = join(workspace, ".tracker/data", "locks");
   expect(statSync(lockRoot).isDirectory()).toBe(true);
   firstAdmission.machine.assertFixedProcessLockRoot(workspace, lockRoot);
@@ -58,7 +58,7 @@ it("freezes issued leases and binds authority to the exact live root and unrelea
   expect(Object.isFrozen(shared)).toBe(true);
   expect(Reflect.set(shared, "mode", "exclusive")).toBe(false);
   expect(Reflect.set(shared, "assertHeld", () => {})).toBe(false);
-  const admission = RuntimeAdmission.fromInstallationLease(shared);
+  const admission = RuntimeAdmission.issue.fromInstallationLease(shared);
   expect(admission.lifetime).toBe(lifetime);
   expect(() => admission.checks.assertExclusive()).toThrow(/exclusive offline admission required/u);
   expect(existsSync(join(workspace, ".tracker/control", "leases"))).toBe(false);
