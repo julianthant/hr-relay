@@ -43,20 +43,27 @@ export function withCorruptedAuthority(
   for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name).replaceAll('"', '""')}"`);
   corrupt(raw);
   raw.exec("COMMIT");
+  const restore = () => {
+    raw.exec("BEGIN");
+    const update = raw.prepare(`UPDATE ${table} SET ${column}=? WHERE rowid=?`);
+    for (const row of original) update.run(row.bytes, row.row_key);
+    for (const trigger of triggers) raw.exec(String(trigger.sql));
+    raw.exec("COMMIT");
+  };
   let checked = false;
   try {
     check();
     checked = true;
   } finally {
-    try {
-      raw.exec("BEGIN");
-      const restore = raw.prepare(`UPDATE ${table} SET ${column}=? WHERE rowid=?`);
-      for (const row of original) restore.run(row.bytes, row.row_key);
-      for (const trigger of triggers) raw.exec(String(trigger.sql));
-      raw.exec("COMMIT");
-    } catch (error) {
-      if (checked) throw error;
-    }
+    restoreAfterCheck(restore, checked);
+  }
+}
+
+function restoreAfterCheck(restore: () => void, checked: boolean): void {
+  try {
+    restore();
+  } catch (error) {
+    if (checked) throw error;
   }
 }
 
