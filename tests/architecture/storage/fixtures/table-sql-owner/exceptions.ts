@@ -38,8 +38,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}assistant-effort-migration.ts`]: {
     reason: "Rewrites retained assistant model-effort settings and command evidence in a forward conversion.",
     tables: { assistant_model_preference: 1, command_audits: 1, commands: 1 },
-    dynamic: "8682568506e8c4d1554276da3f035e110053b2482378d287fbaf6145e0625e96",
-  },
+    dynamic: "8682568506e8c4d1554276da3f035e110053b2482378d287fbaf6145e0625e96" },
   [`${SQLITE}assistant-grant-retirement.ts`]: {
     reason: "Proves retired assistant grants and their command evidence are safe to remove on upgrade.",
     tables: {
