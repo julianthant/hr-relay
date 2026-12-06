@@ -15,8 +15,12 @@ import { scenarioProbePath } from "./scenario-probe.js";
 const run = promisify(execFile);
 const workflowSources = WorkflowSourcePolicySchema.parse(sources);
 const servedWorkflows = WORKFLOW_MODULES.map(({ descriptor }) => descriptor.id).filter(id => servesWorkflowRuns(workflowSources[id]));
+const DisplayNameSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("present"), value: z.string() }),
+  z.strictObject({ state: z.literal("absent"), reason: z.string() }),
+]);
 const ReadbackSchema = z.strictObject({
-  rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: z.string().nullable() })),
+  rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
 });
 
@@ -42,7 +46,13 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
       const workflowRows = rows.filter(row => row.workflowId === workflowId);
       expect(workflowRows.map(row => row.status), workflowId)
         .toEqual(expect.arrayContaining(["queued", "running", "cancelling", "done", "failed", "cancelled"]));
-      expect(workflowRows.every(row => /^Synthetic [A-Z][a-z]+$/u.test(row.displayName ?? "")), workflowId).toBe(true);
+      const names = workflowRows.map(row => row.displayName);
+      if (workflowId === "separations") {
+        const withheld = { state: "absent", reason: "the operator's display name is withheld because this run carries protected input" };
+        expect(names).toEqual(names.map(() => withheld));
+      } else {
+        expect(names.every(name => name.state === "present" && /^Synthetic [A-Z][a-z]+$/u.test(name.value)), workflowId).toBe(true);
+      }
     }
     expect(workbooks).toHaveLength(7);
     expect(messageKinds).toEqual(["turn", "answer", "turn", "proposal"]);

@@ -60,9 +60,7 @@ if (isDirectExecution(import.meta.url)) {
   await seed(directory, now);
   const { rows, workbooks, messages, notices } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
-    rows: rows.map(({ runId, workflowId, status, displayName }) => ({
-      runId, workflowId, status, displayName: displayName.state === "present" ? displayName.value : null,
-    })),
+    rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
     notices,
