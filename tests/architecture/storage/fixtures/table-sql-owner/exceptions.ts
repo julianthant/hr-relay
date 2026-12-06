@@ -1,3 +1,5 @@
+import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
+
 const SQLITE = "src/backend/storage/sqlite/";
 
 /** SQLite adapters admitted by the native-handle and recovery guards. */
@@ -7,7 +9,8 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/flat-archive-inventory.ts",
   "authority-database/flat-queued-run-cancellation.ts", "authority-database/flat-queued-run-settlement.ts",
-  "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/registered-person-startup.ts",
+  "authority-database/read-only-inspections.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/stopped-upgrades.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -85,16 +88,13 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 13, command_audits: 2, commands: 5, database_states: 6, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
-      diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
-      run_references: 2, run_results: 4, run_search: 1, run_state_facts: 1, runs: 18, settings_snapshots: 2, write_attempts: 2, write_intents: 3,
+      auth_leases: 5, authority_changes: 13, command_audits: 2, commands: 5, database_states: 5, database_upgrades: 1, deleted_runs: 4, diagnostic_files: 1,
+      diagnostic_snapshots: 3, exclusive_session_leases: 1, run_checkpoints: 3, run_failures: 2, run_receipts: 2,
+      run_references: 2, run_results: 3, run_search: 1, run_state_facts: 1, runs: 16, settings_snapshots: 1, write_intents: 2,
     },
-    dynamic: "4775391eb9e343cd2beb4fa472616e12b570b335da37f07e835761421b0d28b9",
+    dynamic: "0d0065e229e34c0c19e19e827c0b8ecea4b807e5eb082b3eb1fec7f23900133a",
   },
-  [`${SQLITE}authority-database/flat-archive-inventory.ts`]: { reason: "Verifies the saved settings and fixed paths in a flat archive.", tables: { settings_snapshots: 1 } },
-  [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { reason: "Invalidates the stopped native6 search projection after cancellation.", tables: { database_states: 1 } },
-  [`${SQLITE}authority-database/flat-queued-run-settlement.ts`]: { reason: "Commits the cancellation and terminal evidence for each captured flat native6 run.", tables: { command_audits: 1, run_results: 1, runs: 1 } },
-  [`${SQLITE}authority-database/stopped-inventories.ts`]: { reason: "Counts a stopped profile's rows and reads its initialization records.", tables: { command_audits: 1, commands: 1, settings_snapshots: 1 }, dynamic: "956da86a6b88733aa0b4a2b88e2cbdf8232df061424fc49208a4d67cd1e783a1" },
+  ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {

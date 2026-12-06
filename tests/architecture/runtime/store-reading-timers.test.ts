@@ -25,6 +25,7 @@ const reviewed = new Map([
   ["src/backend/runtime/workers/worker-pool.ts#escalate (timeouts.sigtermMs)", "Bounds the SIGTERM window before the final worker stop escalation."],
   ["src/backend/runtime/workers/worker-sessions.ts#handle", "Bounds closure of each pending browser acquisition during worker shutdown."],
   ["src/backend/runtime/browser/browser-session-factory.ts#timer", "Spaces exclusive-session lease acquisition attempts."],
+  ["src/backend/runtime/browser/shared-browser-host.ts#timer", "heartbeat at most five seconds apart, within half the acquisition budget, only while waiting for another worker; no storage reads"],
   ["src/backend/runtime/gates/duo-ceremony-gate.ts#handle", "Spaces acquisition attempts for a held Duo ceremony lease."],
   ["src/backend/transports/http/subscriptions/stream-sync-rows.ts#cancel", "Retries synchronous row reads while subscribers are owed a value."],
   ["src/backend/transports/http/subscriptions/stream-run-panel.ts#cancelTimer", "Retries run-panel reads after a retryable failure."],
@@ -43,16 +44,14 @@ const reviewed = new Map([
   ["src/backend/runtime/browser/onboarding-duo-provider.ts#waitForManualUcsdSignIn", "Waits for the Duo sign-in page within its deadline."],
   ["src/backend/runtime/browser/onboarding-duo-provider.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
   ["src/backend/systems/browser-shared/ucsd-sso.ts#observeDuoTerminalRefusal", "Watches browser frames during the admitted Duo wait."],
+  ["src/backend/systems/browser-shared/authenticated-application.ts#timer", "Bounds each settle step while a login waits for a proved landing."],
   ["src/backend/systems/kuali/driver/interpreter.ts#lookupActionList", "Waits for the Kuali Action List to render the filtered links."],
   ["src/backend/systems/new-kronos/driver/interpreter.ts#tick", "Spaces bounded New Kronos UI probes."],
   ["src/backend/systems/new-kronos/session.ts#verifyNewKronosAuthenticatedApplication", "Waits for evidence that the New Kronos landing is complete."],
 ]);
-
 type TimerKind = "setInterval" | "setTimeout";
 
-function timerName(name: string | undefined): TimerKind | undefined {
-  return name === "setInterval" || name === "setTimeout" ? name : undefined;
-}
+function timerName(name: string | undefined): TimerKind | undefined { return name === "setInterval" || name === "setTimeout" ? name : undefined; }
 
 function timersModule(node: ts.Expression): boolean {
   return ts.isStringLiteral(node) && /^(?:node:)?timers(?:\/promises)?$/u.test(node.text);

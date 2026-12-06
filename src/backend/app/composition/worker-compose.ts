@@ -1,5 +1,6 @@
 import { composeWorkerArtifactProjector } from "./worker/artifact-output.js";
 import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.js";
+import { createWorkflowBrowserClient } from "../../runtime/browser/workflow-browser-client.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../../storage/configuration/duo-credential-store.js";
 import { DuoSetupRefusal } from "../../storage/configuration/duo-signing.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
@@ -354,14 +355,14 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
+  const browserHost = input.lifetimeLock instanceof WorkerRuntimeLifetimeLock ? createWorkflowBrowserClient() : undefined;
   let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
   slowOperations.attach(debugEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
-  const executionDescriptor = resolveDescriptor;
   const runRecordService = new RunRecordService({ database, clock, ids,
-    resolveDescriptor: executionDescriptor,
+    resolveDescriptor,
     publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("queued run is missing its publication context");
       emitter.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -371,7 +372,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     ...(logChannel === undefined ? {} : { diagnostics: { flush: logChannel.flush, log } }),
     admission: { admitAndRelease: (context, plan) => runRecordService.admitDelegation(context, plan) },
     resolveTarget: id => {
-      const target = executionDescriptor(id);
+      const target = resolveDescriptor(id);
       if (target === undefined) throw new Error("delegation-target-descriptor-unavailable");
       return target;
     },
@@ -458,6 +459,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }),
     ...(input.sessionFactory === undefined ? {} : {sessionFactory:input.sessionFactory}),
     ...(input.createSessionFactory === undefined ? {} : {createSessionFactory:input.createSessionFactory}),
+    ...(browserHost === undefined ? {} : { browserHost }),
     ...(input.duoCeremony === undefined ? {} : {duoCeremony:input.duoCeremony})});
   const ownedResources = resources;
   const baselineResources = (() => {
@@ -485,7 +487,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   process.once("SIGINT", onSigint);
   process.once("SIGTERM", onSigterm);
-
   removeStopListeners = () => {
     if (externalStop !== undefined) externalStop.removeEventListener("abort", onExternalStop);
     process.removeListener("SIGINT", onSigint);
@@ -522,13 +523,13 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     const send = process.send?.bind(process);
     if (launch !== undefined) {
       if (send === undefined || !process.connected || process.disconnect === undefined) throw new Error("runtime-parent-channel-required");
-      const disconnect = process.disconnect.bind(process);
-      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); stopController.abort(error); };
+      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); browserHost?.disconnect(error); stopController.abort(error); };
       router = createIpcRouter({ on: (event, listener) => process.on(event, listener), off: (event, listener) => process.off(event, listener),
-        disconnect }, fail);
-      const routed = router;
-      workerNominatim?.attach(routed);
-      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(routed, (message, done) => { send(message, undefined, undefined, done); });
+        disconnect: process.disconnect.bind(process) }, fail);
+      browserHost?.bind(router, message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); },
+        { browserLost: () => stopController.abort(new Error("Shared Chromium disconnected")), fault: fail });
+      workerNominatim?.attach(router);
+      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(router, (message, done) => { send(message, undefined, undefined, done); });
       const opened = createWorkerChildChannel({ send: message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); }, clock,
         handlers: createWorkerChildControls({
           sessions: () => { if (boundSessions === undefined) throw new WorkerControlRefusal("worker-sessions-unavailable"); return boundSessions; },
@@ -537,7 +538,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
             const owner = database.getMeta();
             if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
               || owner.installationId !== request.target.installationId || owner.profileId !== request.target.profileId) throw new WorkerControlRefusal("parked-check-profile-changed");
-            const target = executionDescriptor(request.target.workflowId);
+            const target = resolveDescriptor(request.target.workflowId);
             const { run } = requireParkedWriteCheckTarget(database.authority, request.target, target);
             const stores = await execution.prepareStores(run.envelope.workflow);
             return await checkParkedWrite({ repositories: database.authority, descriptor: target,
@@ -551,7 +552,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         }),
         onStop: () => { stopRequested = true; } });
       channel = opened;
-      routed.register(WORKER_MESSAGE_PREFIX, message => {
+      router.register(WORKER_MESSAGE_PREFIX, message => {
         try {
           if (message.kind === "worker-log-enabled") {
             WorkerLogEnableSchema.parse(message);
@@ -577,7 +578,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         stores: execution.initialStores,
         childRuns,
         resolveExecution: run => {
-          const target = executionDescriptor(run.envelope.workflow);
+          const target = resolveDescriptor(run.envelope.workflow);
           return target === undefined ? undefined : { descriptor: target, stores: execution.storesForExecution(target.id) };
         },
         authority: database,
@@ -627,7 +628,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           onObservationChanged: attempt => { log.warn("preflight observation changed during claim; re-preparing", { workerId, attempt }); },
           candidateCurrent: run => database.authority.runs.get(run.envelope.runId)?.version === run.version,
           prepareRun: async (run, signal) => {
-            const target = executionDescriptor(run.envelope.workflow);
+            const target = resolveDescriptor(run.envelope.workflow);
             if (target === undefined) throw new Error("worker-execution-descriptor-unavailable");
             const stores = await execution.prepareStores(target.id);
             await sessions.parkForExecution(run.envelope.workflow, stores);
@@ -726,6 +727,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }
   }
   removeLogPublisher?.();
+  browserHost?.disconnect(new Error("Worker browser IPC closed"));
   router?.close();
   let databaseClosureProven = false;
   try {
