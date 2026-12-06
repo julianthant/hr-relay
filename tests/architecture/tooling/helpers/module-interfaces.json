@@ -609,6 +609,7 @@
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
+        "src/backend/runs/lifecycle/queued-cancellation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/lifecycle/run-terminalization.ts"
       ],
