@@ -13,7 +13,7 @@ import { projectReceiptForOperator } from "../../../../src/models/trust/evidence
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { failureRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 

@@ -20,7 +20,7 @@ import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/wri
 import { JsonValueSchema, type JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { HASH_A, NOW, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { PRE_INITIALS_CANONICAL_INPUT_HASH, PRE_INITIALS_TIMEKEEPER_INITIALS, preInitialsSeparationsRun, preInitialsSignedComment } from "../../../support/fixtures/storage/pre-initials-separations.js";
