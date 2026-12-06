@@ -68,8 +68,6 @@ export function prepareRunPlan(
   if (envelope.continuation !== undefined && continuationAuthority === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
   const memberRetry = continuationAuthority === undefined ? undefined : deps.lifecycle.delegationRetryExecution({ runId, claim });
   const boundAt = (consumer: RunCheckpointRecord) => (source: RunRecord, dependency: NodeId) => originalCheckpoint(deps.authority.authority, source, String(dependency), consumer.claimGeneration);
-  // `pick` names the one row the consumer was bound from; nothing is searched by time or taken as latest.
-  // `conditions` is false where the record already holds every dependency's value, so none was skipped by its `when`.
   const sourceScopeFor = (sourceRunId: string, dependsOn: readonly NodeId[], pick: (source: RunRecord, dependency: NodeId) => RunCheckpointRecord | undefined, conditions = true, reader?: NodeId): RuntimeScope => {
     const source = sourceRunId === runId ? getRun() : continuationSources.find(row => row.envelope.runId === sourceRunId);
     if (source === undefined) throw new RunContinuationRefusedError("run-continuation-input-source-unavailable");
@@ -87,7 +85,6 @@ export function prepareRunPlan(
           ? JsonValueSchema.parse(projectTransactionOutcome(dependencyNode.commit.uses, checkpoint.output.value, "Continuation source scope", { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
       }
       else if (gate !== undefined) values[String(dependency)] = gate.result.value;
-      // A step done by hand left no checkpoint; a reader that only waits on it binds nothing from it.
       else if (reader !== undefined && orderOnlyOmission(descriptor.stepOmissions, source.envelope.stepOmissions, String(reader), String(dependency))) continue;
       else {
         if (dependencyNode?.kind === "child-run") {
@@ -102,7 +99,6 @@ export function prepareRunPlan(
       ...(asserted.length === 0 ? {} : { asserted }),
       protectedInputBindings: retainedRunProtectedBindings(source) };
   };
-  // Mirrors sourceScopeFor's walk: a child reached directly or through a conditional dependency is authenticated only there.
   const reachesChild = (dependsOn: readonly NodeId[]): boolean => dependsOn.some(id => {
     const dependency = nodes.find(candidate => candidate.id === id);
     return dependency?.kind === "child-run" || (dependency?.kind === "task" || dependency?.kind === "gate" && dependency.resolvedBy === "operator")
@@ -121,7 +117,6 @@ export function prepareRunPlan(
 
   const startNode = startIndex === undefined ? undefined : nodes[startIndex];
   const startsAtPayPath = startNode?.kind === "transaction" && startNode.commit.uses.id === "ucpath/submit-paypath-work-study";
-  // A Saved recheck needs the original fenced target. Fresh reads could bind it to another position.
   const payPathRecheckInputs = !startsAtPayPath ? undefined : deps.authority.withAuthorityTransaction?.(repositories => {
     const request = requestedParkedWriteRecheck(repositories, initial, startNode);
     if (request?.command.type !== "recheck-write") return undefined;
@@ -129,7 +124,6 @@ export function prepareRunPlan(
     const ancestors = new Set(nodes.slice(0, startIndex).filter(node => node.kind === "task").map(node => node.id));
     const checkpoints = new Map<string, RunCheckpointRecord>();
     const fencedAt = Date.parse(intent.fencedAt);
-    // Native replay records retain the source checkpoint, even when it belongs to another run.
     for (let after = 0; ;) {
       const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
       for (const { eventId, source, payload, occurredAt } of page) {
@@ -161,7 +155,6 @@ export function prepareRunPlan(
     : undefined;
   const ownGateResume = resolvedResumeGate?.runId === runId;
   const reviewComparison = ownGateResume && resolvedResumeGate !== undefined ? referenceComparisonForGate(resolvedResumeGate.nodeId) : undefined;
-  // A review after filing resumes from checkpoints bound to the claim that observed the difference.
   const postWriteReview = reviewComparison !== undefined && !envelope.dryRun
     && nodes.slice(0, startIndex).some(node => node.kind === "transaction")
     ? originalCheckpoint(deps.authority.authority, initial, reviewComparison, Number(claim.claimGeneration) - 1) : undefined;
@@ -196,7 +189,6 @@ export function prepareRunPlan(
       || envelope.continuation?.checkpoints.some(row => row.nodeId === node.id) === true);
   const pendingCommits = nodes.filter(node => node.kind === "transaction" && !retainedTransaction(node)
     && !omissionPlan.omitted.has(String(node.id)) && !omissionPlan.manual.has(String(node.id)) && !omissionPlan.asserted.has(String(node.id))).map(node => node.id);
-  // An explicit start node requires every ancestor to resolve without executing it.
   let ancestorRegionOpen = canonicalInput !== undefined;
   const publicationRegion = new Set<string>();
   if (envelope.dryRun) for (const node of nodes) {
@@ -218,7 +210,6 @@ export function prepareRunPlan(
       continue;
     }
     if (omissionPlan.asserted.has(String(node.id))) {
-      // A typed value stands for a reading that would have run: a node this input never runs stays skipped.
       if (node.kind === "task" && node.when?.of.from === "input" && !evaluateNodeCondition(node.when, scopeFor(node.dependsOn))) {
         plan.set(String(node.id), { mode: "skipped-condition" });
         continue;
@@ -232,11 +223,9 @@ export function prepareRunPlan(
         ? ownRecord
         : undefined;
       plan.set(String(node.id), replay === undefined ? { mode: "asserted" } : { mode: "asserted", replay });
-      // This run's own assertion row is its output; later conditions read it as known.
       if (replay !== undefined) outputs[String(node.id)] = JsonValueSchema.parse(replay.output.value);
       continue;
     }
-    // A dry run re-derives a publication boundary and everything behind it; stored state never stands in.
     if (publicationRegion.has(String(node.id))) {
       plan.set(String(node.id), { mode: "execute" });
       continue;
@@ -265,7 +254,6 @@ export function prepareRunPlan(
     const recheckAncestor = payPathRecheckInputs !== undefined && index < (startIndex ?? 0);
     if (node.kind === "task") {
       if (!recheckAncestor && postWriteReview === undefined && node.replay === "always-rerun" && (envelope.continuation === undefined || retainedAccounting || memberRetry !== undefined)) {
-        // NEVER consult loadCheckpoint for an always-rerun node (§5.3).
         plan.set(String(node.id), { mode: "execute" });
         continue;
       }
@@ -313,7 +301,6 @@ export function prepareRunPlan(
         node.uses.output,
       );
       if (retainedAccounting && !load.found) throw new RunContinuationRefusedError("delegation-accounting-upstream-checkpoint-unavailable");
-      // `stored` is the repository's strict parse already; a found load has a row.
       const storedRecord = load.found ? requireStoredCheckpoint(stored, String(node.id)) : undefined;
       const storedAssertion = storedRecord?.assertion;
       if (storedAssertion !== undefined) {
@@ -331,10 +318,7 @@ export function prepareRunPlan(
       }
       if (load.found) {
         const record = requireStoredCheckpoint(stored, String(node.id));
-        // A stale always-rerun fact is read again, and so is a stale ancestor of a plain Start;
-        // only an explicit start node or a continuation refuses a stale checkpoint.
         const implicitAncestor = !explicit && envelope.continuation === undefined && !retainedAccounting;
-        // A receipt review must resolve the filed branch before checking freshness for any remaining commits.
         if (!recheckAncestor && postWriteReview === undefined && (node.replay === "always-rerun" || implicitAncestor) && auditCheckpointFreshness({ workflowId: descriptor.id, runId, startAt: startAt ?? node.id, nodes,
           replayed: [{ nodeId: node.id, taskId: node.uses.id, freshness: node.uses.freshness, provenance: record.provenance }],
           scheduled: pendingCommits, now: clock.now(), attempt: envelope.attempt,
@@ -456,7 +440,6 @@ export function prepareRunPlan(
           if (key !== selected) for (const target of targets) reviewSkippedBranches.add(target);
         }
       }
-      // Pure control nodes re-derive deterministically from validated data.
       plan.set(String(node.id), { mode: "execute" });
       continue;
     }

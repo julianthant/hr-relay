@@ -29,21 +29,18 @@ import type { RunProviderWiring } from "./run-execution-task.js";
 import type { RunExecutionOutcome } from "./run-execution-outcome.js";
 import type { WriteSequencer } from "./run-execution-write.js";
 
-/** The authority surface a run execution needs; `AuthorityDatabase` satisfies it. */
 export interface RunExecutionAuthority {
   readonly runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
   readonly authority: Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "artifactOutbox" | "timelineEvents" | "runResults" | "runStateFacts">
     & { readonly runs: Pick<AuthorityRepositories["runs"], "get"> }
     & Partial<Pick<AuthorityRepositories, "configSnapshots">>;
   afterAuthorityCommit(publish: () => void): void;
-  // Injected diagnostic capture requires row authority and failure identity, never an orphan bundle.
   withAuthorityTransaction?<Result>(work: (repositories: AuthorityRepositories) => Result): Result;
 }
 
 export type ChildRunRuntimeNode = Extract<RuntimeFlowNode, { kind: "child-run" }>;
 export type TaskRuntimeNode = Extract<RuntimeFlowNode, { kind: "task" }>;
 
-/** Ref workflow-model's delegation seam: atomic fan-out enqueue, park, and typed join. */
 export interface ChildRunContext {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly node: ChildRunRuntimeNode;
@@ -62,7 +59,6 @@ export interface ChildRunExecutor {
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }
 export interface RunArtifactProjector {
-  /** For a nonempty batch, settle its authority state inside the final acknowledgement transaction. */
   projectOutbox(outboxIds: readonly string[], settleBatch?: () => void): Promise<Readonly<{ projected: number }>>;
 }
 
@@ -79,23 +75,18 @@ export interface RunExecutorDependencies {
   readonly clock: Clock;
   readonly ids: IdFactory;
   readonly scheduler: MonotonicDeadlineScheduler;
-  /** Immutable per-invocation task bound (ref execution-and-sessions ); no default, no opt-out. */
   readonly taskDeadlineMs: number;
   readonly log: TaskLogger;
-  /** Optional production sink for task messages and browser actions. */
   readonly taskNotes?: Pick<NoteTimelineWriter, "emitRunLog" | "emitRunAction">;
   readonly retainCallback?: (identity: Readonly<{ runId: string; claimGeneration: number; attempt: number }>, operation: Promise<unknown>) => void;
   readonly writeSequencer?: WriteSequencer;
   readonly childRuns?: ChildRunExecutor;
-  /** Registered workflow/external source ports for non-operator gates. */
   readonly gateSources?: GateSourceRuntime;
-  /** Ref operator-trust. Absent means no automatic bundle, never a silent empty one. */
   readonly diagnostics?: RunDiagnosticCapture;
 
   readonly providers?: RunProviderWiring;
 
   readonly artifacts?: ContentAddressedArtifactWriter;
-  // Absent artifact projection fails tasks declaring durable artifacts instead of silently losing output.
   readonly artifactProjector?: RunArtifactProjector;
 }
 

@@ -48,7 +48,6 @@ function requireRecoveryIdentity(intent:WriteIntentRecord|undefined) {
   return intent;
 }
 
-// Bundle settlement commits the intent, checkpoint, outboxes and run transition atomically or leaves all unsettled.
 export function executeSequencedWriteCommit(
   authority: WriteSequencerAuthority,
   input: unknown,
@@ -140,7 +139,6 @@ export function executeSequencedWriteCommit(
   });
 }
 
-/* ── outbox / checkpoint builders (shared with recovery + resolution) ────── */
 
 export interface CommitSettlementIdentity {
   readonly descriptor: AnyWorkflowDescriptor;

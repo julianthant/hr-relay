@@ -39,7 +39,6 @@ export interface StartPlanServiceDeps {
   readonly prepareOcrProvider?: (signal: AbortSignal) => Promise<void>;
   readonly recovery?: RunRecoveryMode;
   readonly protectedSecrets?: ProtectedSecretSource;
-  /** Internal test admission only; never accepted by the public ingress schema. */
   readonly protectedSubmissionBindings?: readonly ProtectedInputBinding[];
   readonly admitTestSubject?: (ingress: StartPlanIngress, signal: AbortSignal) => Promise<Readonly<{
     ingress: StartPlanIngress;
@@ -133,9 +132,6 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     }
 
     if (ingress.stepOmissions?.some(({ facts }) => Object.keys(facts).length > 0) === true && ingress.submissions.length !== 1) {
-      // Typed facts (a last day worked, a transaction number) describe ONE
-      // subject; a plan that fans out to several would assert them for all.
-      // A step done by hand carries none, so it may be off for every subject.
       throw new StartStepOmissionRefusedError(
         "single-subject-only",
         `${descriptor.id} typed step values require exactly one submission; this plan carries ${String(ingress.submissions.length)}`,

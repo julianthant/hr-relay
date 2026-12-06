@@ -68,11 +68,8 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   });
 }
 
-// Fresh facts must address the exact settled permanent intent and proof before checkpoint replay can reuse a write.
 function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): WriteIntentRecord {
   const { context, commitContract, stored, system, key, keyDigest } = input;
-  // Drift first: a checkpoint from another descriptor/impl is reported as
-  // drift, never dressed up as a fresh-fact mismatch.
   assertNoCheckpointDrift(context, commitContract, stored);
   const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
@@ -110,7 +107,6 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
   return durable;
 }
 
-/** A transaction checkpoint never replays across descriptor/impl/schema drift and never re-clicks. */
 function assertNoCheckpointDrift(
   context: WriteSequencerContext,
   commitContract: AnyCommitTaskContract,
@@ -127,7 +123,6 @@ function assertNoCheckpointDrift(
   }
 }
 
-/** Validate and replay this node's existing durable transaction checkpoint. */
 function replayCheckpoint(
   deps: ReuseDeps,
   context: WriteSequencerContext,

@@ -38,18 +38,15 @@ import { RunAbandonedError, type RunExecutionOutcome } from "./run-execution-out
 
 export interface RunProviderWiring {
   readonly adapters: ProviderAdapterRegistry;
-  /** `AuthorityRepositories["configSnapshots"]` satisfies this. */
   readonly configSnapshots: Readonly<{ get(snapshotId: string): unknown }>;
   readonly idFactory: ProviderRequestIdFactory;
 }
 
-/** The per-node slice of `RunProviderWiring` plus the run's exact stored snapshot. */
 type ProviderInvocationContext = Readonly<{
   wiring: RunProviderWiring;
   storedSnapshot: unknown;
 }>;
 
-/** What `executeTaskNode` proved present before invocation may attach it to ctx. */
 type TaskCapabilityWiring = Readonly<{
   providers?: ProviderInvocationContext;
   artifacts?: ContentAddressedArtifactWriter;
@@ -80,7 +77,6 @@ function observeRaceLoser(error: unknown): void {
   void error;
 }
 
-// Race non-cooperative tasks against abort so cancellation cannot hold the worker indefinitely.
 async function raceAbortable<Result>(
   operation: Promise<Result>,
   signal: AbortSignal,
@@ -88,7 +84,6 @@ async function raceAbortable<Result>(
   retain?: (operation: Promise<unknown>) => void,
 ): Promise<Result> {
   retain?.(operation);
-  // Observe the race loser to prevent a late rejection becoming unhandled.
   operation.catch(observeRaceLoser);
   if (signal.aborted) {
     throw signal.reason instanceof Error ? signal.reason : new Error(`${label} was aborted before it started`);
@@ -338,7 +333,6 @@ export function createTaskExecution(
             + "executeTaskNode must refuse before invoking",
           );
         }
-        // Mint one provider client per capability and invocation; it is not reusable authority.
         const clients: Record<string, ProviderClient<ProviderCapabilityId>> = {};
         for (const declared of declaredProviders) {
           const capability = ProviderCapabilityIdSchema.parse(declared);
@@ -445,7 +439,6 @@ export function createTaskExecution(
                       } });
                     } catch (taskFailure) {
                       stopped = { error: taskFailure };
-                      // The page the step stopped on, while its lease still holds it; a refusal is evidence, never the failure.
                       if (captureFailure === undefined || captureFailure.error !== taskFailure) {
                         const earlierRefusals = captureRefusals.length;
                         try { await captureScreenshot(); }
@@ -473,7 +466,6 @@ export function createTaskExecution(
             },
           );
         } catch (error) {
-          // A deadline or lease fault after the task stopped is recorded beside the task's own failure, not in its place.
           if (stopped === undefined || error === stopped.error || error instanceof RunAbandonedError) throw error;
           if (failureCapture.state === "settled") failureCauses.push(followingFailureCause(error, "The browser lease failed after the task stopped"));
           else failureCaptureRefused({ reason: controller.signal.aborted ? "task-deadline" : "lease-ended" });
@@ -517,7 +509,6 @@ export function createTaskExecution(
   const dryRunProjectionRefusal = (node: TaskRuntimeNode) =>
     new Error(`node "${node.id}" declares a durable artifact projection, which a dry run must never reach`);
 
-  // Only the exact source checkpoint may acknowledge its retained output updates.
   const resumePendingProjections = async (
     node: TaskRuntimeNode,
     record: RunCheckpointRecord,

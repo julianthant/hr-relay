@@ -103,7 +103,6 @@ it("probes again after losing the fence to a committed contact Save", async () =
   const [winner] = f.database.authority.writeIntents.listByRun(f.run.envelope.runId);
   assert.ok(winner?.status === "committed");
 
-  // The loser's first lookup and page read precede the winner. Its real fence sees the committed row.
   const saved = f.persistence.snapshot();
   f.persistence.replacePersisted(UcpathContactPageSnapshotSchema.parse(fixture.page));
   publishWinner = () => f.persistence.replacePersisted(saved);

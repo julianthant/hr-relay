@@ -26,7 +26,6 @@ export const DelegationPendingSchema = z.strictObject({
   admissionCommandId: CommandIdSchema,
 });
 
-/** The canonical lifecycle owner atomically admits or replays the fan-out and releases an awaited parent with unresolved children. */
 export interface DelegationAdmission {
   admitAndRelease(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]): Readonly<{
     entries: readonly (Readonly<{ state: "admitted"; manifest: DelegationManifest; plan: DelegationPlan<AnyWorkflowRef> }> | Readonly<{ state: "reused"; evidence: DelegationTerminalEvidence }>)[];
@@ -72,7 +71,6 @@ export function resolveExecutableChildOutput(evidence: DelegationTerminalEvidenc
   return resolution;
 }
 
-/** A claim heartbeat changes only these fields, and it can land while the batch awaits its diagnostics flush. */
 function withoutHeartbeat(run: RunRecord): string {
   const { version: _version, updatedAt: _updatedAt, lifecycle, ...rest } = run;
   return canonicalJsonStringify({ ...rest, lifecycle: Object.fromEntries(Object.entries(lifecycle).filter(([key]) => key !== "heartbeatAt")) });
