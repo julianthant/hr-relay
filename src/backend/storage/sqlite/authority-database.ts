@@ -1,4 +1,4 @@
-import type { AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
+import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
 import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
 import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
 import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
@@ -8,6 +8,9 @@ import { createRunOutcomeRepositories } from "./authority-repositories/run-outco
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
 import { createWriteRepositories } from "./authority-repositories/write-intents.js";
+import { createRunAdmissionRepository } from "./authority-repositories/run-admission.js";
+import { createRunClaimRepository } from "./authority-repositories/run-claims.js";
+import { createRunRows } from "./authority-repositories/run-rows.js";
 import { createWriteIntentRows, isWorkerExecutionLost } from "./authority-repositories/write-intent-rows.js";
 import { createDelegationReadMemo } from "./authority-repositories/delegation-read-memo.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
@@ -30,7 +33,7 @@ import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availa
 import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementColumns } from "./run-settlement-row.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
-import { AuthenticatedRunContinuation, continuationDelegationGroups } from "./run-continuation-delegation.js";
+import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
@@ -57,7 +60,6 @@ import { completionFromAuthorization } from "../../../models/run/completion.js";
 import { RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
-import { RunSessionRecordSchema } from "../../../models/run/session.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema,RunClaimTokenSchema } from "../../../models/run/worker.js";
@@ -104,11 +106,11 @@ import { createNotificationMetadataRepositories,validateNotificationMetadata } f
 import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
-import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
+import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
-import { appendRunStateFact, runStateFactFromRow } from "./run-state-facts.js";
+import { runStateFactFromRow } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
-import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, type RunClaimOutcome, type RunUpdateOutcome, type RunAdmission } from "./run-store-contracts.js";
+import { RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
@@ -148,10 +150,10 @@ import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
-import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, CanonicalRunClaimOutcome, RunRepository } from "./authority-repositories.js";
+import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
 import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
-import { validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
+import { validateAuthorityRecordSchemas, invariantQueries } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
 
 type ProjectionRowReads = {
@@ -162,11 +164,6 @@ type ProjectionRowReads = {
   settlements: Map<string, NonNullable<ReturnType<AuthorityRepositories["runResults"]["getSettlement"]>>>;
 };
 
-const HeldRunRowSchema = z.strictObject({ run_id: z.string().nullable() });
-
-// SQL max over no rows is NULL, meaning the item has no run attempt.
-const MaxAttemptRowSchema = z.strictObject({ attempt: z.number().int().positive().nullable() });
-const MaxRunNumberRowSchema = z.strictObject({ run_number: z.number().int().positive().nullable() });
 
 type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
 type StartupCheckpoint = {
@@ -303,19 +300,41 @@ export class AuthorityDatabase implements Disposable {
   #transactionDepth = 0;
   #savepointSequence = 0;
   #transactionMode: "authority" | "projection" | "read" | undefined;
+  /** The row and transaction bindings every repository connection shares. */
+  readonly #rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
+    prepare: sql => this.#database.prepare(sql),
+    readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
+    parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
+    authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
+    withAuthorityTransaction: work => this.withAuthorityTransaction(work),
+    transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
+  };
   readonly #delegation = bindDelegationOperations(() => this.authority);
-  readonly #delegationReads = createDelegationReadMemo({ prepare: sql => this.#database.prepare(sql), delegation: this.#delegation,
-    transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode, savepointRollbacks: () => this.#savepointRollbacks });
+  readonly #delegationReads = createDelegationReadMemo({ ...this.#rowAccess, delegation: this.#delegation, savepointRollbacks: () => this.#savepointRollbacks });
+  readonly #runRows = createRunRows({ ...this.#rowAccess,
+    readProjected: (runId, read) => this.#readProjectionRecord(this.#projectionRowReads?.runs, runId, read),
+    updateRecord: record => updateRunRecord(this.#database, record), afterWrite: record => { this.#lifecycleHooks?.afterRunWrite?.(record); } });
+  readonly #claims: AuthorityClaimOperations = {
+    runAdmission: () => this.authority.runs.admission(),
+    matchesClaim: input => this.authority.runtimeConfig.matchesClaim(input),
+    matchesRun: (configFingerprint, runFingerprint) => this.authority.runtimeConfig.matchesRun(configFingerprint, runFingerprint),
+    authenticateDelegationRefresh: (...rest) => authenticateDelegationRefresh(this.authority, ...rest),
+    reconcileDependencies: (runId, now) => this.authority.dependencies.reconcile(runId, now),
+    dependencyReadiness: (runId, intent) => this.authority.dependencies.readiness(runId, intent),
+    afterClaimSelection: () => { this.#lifecycleHooks?.afterClaimSelection?.(); },
+    withTemporaryChanges: work => {
+      const before = this.#rawChangeKey().totalChanges;
+      try { return work(); } finally { this.#temporaryProjectionChanges += this.#rawChangeKey().totalChanges - before; }
+    },
+    changeReaderSchemaCookie: () => this.#changeReader?.schemaCookie,
+  };
   readonly #writeReads: AuthorityWriteReads = {
-    readRun: runId => this.#readRunRow(runId), workerSlot: workerId => this.authority.workerSlots.get(workerId),
+    readRun: runId => this.#runRows.read(runId), workerSlot: workerId => this.authority.workerSlots.get(workerId),
     authenticDescendantHome: (run, homeWorkflow) => authenticateDescendantHome(this.authority, run, homeWorkflow),
     assertCurrentExecution: (runId, claim) => { this.#assertCurrentExecution(runId, claim); },
     getCommand: commandId => this.authority.commands.get(commandId), getCommandAudit: auditId => this.authority.commandAudits.get(auditId),
   };
-  readonly #writeRows = createWriteIntentRows({ prepare: sql => this.#database.prepare(sql), writeReads: this.#writeReads,
-    readRecord: (table, key, schema) => this.#readRecord(table, key, schema), parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
-    authorityWrite: (table, operation) => this.#authorityWrite(table, operation), withAuthorityTransaction: work => this.withAuthorityTransaction(work),
-    markAuthorityDirty: () => { this.#authorityDirty = true; } });
+  readonly #writeRows = createWriteIntentRows({ ...this.#rowAccess, writeReads: this.#writeReads, markAuthorityDirty: () => { this.#authorityDirty = true; } });
   #savepointRollbacks = 0;
   #authorityDirty = false;
   #writeCommitHooks: AuthorityWriteCommitHooks | undefined;
@@ -468,18 +487,14 @@ export class AuthorityDatabase implements Disposable {
     }
     if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#validatedExternalDataVersion = admittedDataVersion;
     this.#repositoryConnection = {
+      ...this.#rowAccess,
       admission: this.#admission,
       nativeReads: bindNativeReads(this.#database, (table, row, schema) => this.#parseNativeRow(table, row, schema)),
       now: () => this.#clock.now(),
-      prepare: (sql) => this.#database.prepare(sql),
-      readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
       insertSimpleRecord: (table, { key, input, schema, createdAt }) => this.#insertSimpleRecord(table, key, input, schema, createdAt),
       withReadSnapshot: (read) => this.#withReadSnapshot(read),
       validateExternalQuerySources: () => { this.#validateExternalQuerySources(); },
       readProjectedSettlement: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.settlements, key, read),
-      parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
-      authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
-      withAuthorityTransaction: (work) => this.withAuthorityTransaction(work),
       readProjectedCommand: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.audits, key, read),
       projectedLifecycleRows: (key, index) => this.#lifecycleLookups.rows(key, index),
@@ -488,9 +503,13 @@ export class AuthorityDatabase implements Disposable {
       readDelegationWaitState: (run) => this.#delegationReads.waitState(run),
       delegationSnapshotMemo: () => this.#delegationReads.snapshotMemo(),
       delegation: this.#delegation,
-      writeReads: this.#writeReads, writeRows: this.#writeRows, markAuthorityDirty: () => { this.#authorityDirty = true; },
-      updateRunRow: (run) => { this.#writeRunRow(run, "update"); },
-      transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
+      writeReads: this.#writeReads, writeRows: this.#writeRows, runRows: this.#runRows, claims: this.#claims,
+      exec: (sql) => { this.#database.exec(sql); },
+      runtimeConfigGeneration: () => this.authority.runtimeConfig.get()?.generation,
+      readProjectedAdmission: (generation, read) => this.#readProjectionRecord(this.#projectionRowReads?.admissions, generation, read),
+      admissionHoldsIndexed: () => this.#transactionMode === "read" && this.#changeReader !== undefined && this.#snapshotExternalDataVersion !== undefined
+        && this.#validatedExternalDataVersion === this.#snapshotExternalDataVersion,
+      updateRunRow: (run) => { this.#runRows.write(run, "update"); },
       readCommandRow: (commandId) => this.#readCommandRow(commandId),
       ownsCredentialCommandId: (commandId) => this.#credentialCommandIds(commandId),
       assertCommandIdentity: (record, parentCommandId) => { assertCommandIdentity(this.#repositoryConnection, record, parentCommandId); },
@@ -2702,7 +2721,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   assertPristineQueuedRun(runId: string, expectedVersion: number): void {
-    const run = this.#readRunRow(RunIdSchema.parse(runId));
+    const run = this.#runRows.read(RunIdSchema.parse(runId));
     if (run === undefined || run.version !== expectedVersion || run.lifecycle.state !== "queued" || run.claimGeneration !== 0
       || this.#database.prepare("SELECT 1 FROM write_intents WHERE run_id=? LIMIT 1").get(runId) !== undefined
       || this.#database.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=? LIMIT 1").get(runId) !== undefined) throw new Error("startup-stale-queue-custody-unproved");
@@ -2741,7 +2760,7 @@ export class AuthorityDatabase implements Disposable {
   recoverCrashedRun(input: unknown, lock: RuntimeLifetimeLock): RunRecord {
     const request = CanonicalCrashRecoveryRequestSchema.parse(input);
     return this.withAuthorityTransaction(repositories => {
-      const current = this.#readRunRow(request.runId), claim = current === undefined ? undefined : runClaim(current);
+      const current = this.#runRows.read(request.runId), claim = current === undefined ? undefined : runClaim(current);
       if (current === undefined || current.version !== request.expectedVersion || claim?.workerId !== request.claim.workerId
         || claim.claimGeneration !== request.claim.claimGeneration || Date.parse(request.now) < Date.parse(current.envelope.enqueuedAt)) throw new Error("crash-recovery-claim-changed");
       if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
@@ -2755,7 +2774,7 @@ export class AuthorityDatabase implements Disposable {
         const parked = RunRecordSchema.parse({ ...current, version: current.version + 1, updatedAt: request.now,
           lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId, intentGeneration: unfinished.generation,
             parkedAt: request.now, code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } });
-        this.#writeRunRow(parked, "update");
+        this.#runRows.write(parked, "update");
         return parked;
       }
       const code = "RUN_INTERRUPTED_BY_CRASH", summary = ERROR_CATALOG[code].text;
@@ -2784,7 +2803,7 @@ export class AuthorityDatabase implements Disposable {
       this.#insertRunResult(createRunTerminalEvidenceResult(terminal, { kind: "failed-evidence", authorization,
         failureDigest: deriveTerminalFailureDigest(failure) }), terminal);
       this.#terminalizationHooks?.afterFailureStorageStep?.("result");
-      this.#writeRunRow(terminal, "update");
+      this.#runRows.write(terminal, "update");
       this.#terminalizationHooks?.afterFailureStorageStep?.("run");
       this.#assertTerminalAuthorizationConsequence(authorization, terminal);
       return terminal;
@@ -2794,7 +2813,7 @@ export class AuthorityDatabase implements Disposable {
   terminalizeFailure(descriptor: AnyWorkflowDescriptor, input: unknown): FailureTerminalizationReport {
     const request = FailureTerminalizationRequestSchema.parse(input);
     return this.withAuthorityTransaction(repositories => {
-      const current = this.#readRunRow(request.failure.runId);
+      const current = this.#runRows.read(request.failure.runId);
       if (current === undefined) throw new Error(`run ${request.failure.runId} does not exist`);
       this.#assertTerminalAuthorizationMatchesRun(request.authorization, current);
       const existingAuthorization = this.#completionAuthorization(current);
@@ -2891,7 +2910,7 @@ export class AuthorityDatabase implements Disposable {
       });
       this.#insertRunResult(result, terminal);
       this.#terminalizationHooks?.afterFailureStorageStep?.("result");
-      this.#writeRunRow(terminal, "update");
+      this.#runRows.write(terminal, "update");
       this.#terminalizationHooks?.afterFailureStorageStep?.("run");
       return FailureTerminalizationReportSchema.parse({
         state: "applied",
@@ -2908,7 +2927,7 @@ export class AuthorityDatabase implements Disposable {
       const command = RunLifecycleCommandRecordSchema.parse(repositories.lifecycleJournal.getCommand(commandId));
       const audit = RunLifecycleCommandAuditRecordSchema.parse(this.#readRecord("command_audits", commandId, RunLifecycleCommandAuditRecordSchema));
       if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command) || audit.result.kind !== "run") throw new Error("terminal-evidence-command-audit-mismatch");
-      const run = this.#readRunRow(audit.result.runId);
+      const run = this.#runRows.read(audit.result.runId);
       if (run === undefined) throw new Error("terminal-evidence-run-missing");
       if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome === "done" || run.lifecycle.outcome === "failed" || run.lifecycle.outcome === "interrupted") return;
       if (run.version !== audit.result.appliedVersion) throw new Error("terminal-evidence-run-version-mismatch");
@@ -2929,7 +2948,7 @@ export class AuthorityDatabase implements Disposable {
   terminalizeSuccess(input: unknown, factoryAuthorization?: object): SuccessTerminalizationReport {
     const request = SuccessTerminalizationRequestSchema.parse(input);
     return this.withAuthorityTransaction(() => {
-      const current = this.#readRunRow(request.result.runId);
+      const current = this.#runRows.read(request.result.runId);
       if (current === undefined) throw new Error(`run ${request.result.runId} does not exist`);
       this.#assertResultMatchesRun(request.result, current);
       this.#assertTerminalAuthorizationMatchesRun(request.authorization, current);
@@ -2987,7 +3006,7 @@ export class AuthorityDatabase implements Disposable {
 
       this.#insertRunResult(request.result, terminal);
       this.#terminalizationHooks?.afterSuccessStorageStep?.("result");
-      this.#writeRunRow(terminal, "update");
+      this.#runRows.write(terminal, "update");
       this.#terminalizationHooks?.afterSuccessStorageStep?.("run");
       return SuccessTerminalizationReportSchema.parse({
         state: "applied",
@@ -3067,7 +3086,7 @@ export class AuthorityDatabase implements Disposable {
       const { intent: currentIntent, attempt: currentAttempt } = next;
       WriteFenceRecordsSchema.parse({ intent: currentIntent, attempt: currentAttempt });
       this.#assertAtomicCommitMatchesIntent(parsed, currentIntent);
-      const run=this.#readRunRow(currentIntent.runId);
+      const run=this.#runRows.read(currentIntent.runId);
       if(run===undefined || checkpoint.runId!==currentIntent.runId || checkpoint.workflowId!==currentIntent.workflowId
         || checkpoint.itemId!==currentIntent.itemId || checkpoint.attempt!==currentIntent.runAttempt
         || run.envelope.workflow!==checkpoint.workflowId || run.envelope.itemId!==checkpoint.itemId
@@ -3128,7 +3147,7 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityTransaction(()=>{
       const next = this.#writeRows.transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
       const {intent:current,attempt} = next;
-      const run = this.#readRunRow(current.runId);
+      const run = this.#runRows.read(current.runId);
       if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
         || run.envelope.attempt !== current.runAttempt || commit.outcome.proofSource !== "recovery-probe") throw new Error("parked-write-recheck-run-mismatch");
       this.#assertCurrentExecution(current.runId, request.claim);
@@ -3167,7 +3186,7 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityTransaction(()=>{
       const next = this.#writeRows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
       const {intent:current,attempt} = next;
-      const run = this.#readRunRow(current.runId);
+      const run = this.#runRows.read(current.runId);
       if (current.status !== "parked" || run?.lifecycle.state !== "running" || run.cancelRequested === true || run.envelope.dryRun
         || run.envelope.attempt !== current.runAttempt || current.recheck?.commandId !== request.resolution.commandId
         || current.recheck.auditId !== request.resolution.auditId || current.recheck.nodeId !== run.envelope.startAt
@@ -3201,7 +3220,7 @@ export class AuthorityDatabase implements Disposable {
     const releaseDelegationReads = this.#delegationReads.holdSnapshot();
     try {
       this.#admission.assertProfileRuntime();
-      const run = this.#readRunRow(runId), held = run === undefined ? undefined : runClaim(run);
+      const run = this.#runRows.read(runId), held = run === undefined ? undefined : runClaim(run);
       const slot = this.authority.workerSlots.get(claim.workerId);
       if (run === undefined || held?.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration
         || slot === undefined || slot.retiredAt !== null
@@ -4055,370 +4074,10 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  #readRunRow(runId: string): RunRecord | undefined {
-    return this.#readProjectionRecord(this.#projectionRowReads?.runs, runId,
-      () => this.#readRecord("runs", runId, RunRecordSchema));
-  }
-
-
-  #nextItemAttempt(workflow: string, itemId: string): number {
-    const row = MaxAttemptRowSchema.parse(this.#database.prepare(`
-      SELECT max(attempt) AS attempt FROM (
-        SELECT attempt FROM runs WHERE workflow = ? AND item_id = ?
-        UNION ALL
-        SELECT attempt FROM deleted_runs WHERE workflow = ? AND item_id = ?
-      )
-    `).get(WorkflowIdSchema.parse(workflow), ItemIdSchema.parse(itemId), workflow, itemId));
-    const highest = row.attempt;
-    if (highest === null) return 1;
-    return highest + 1;
-  }
-
-
-  #nextWorkflowRunNumber(workflow: string): number {
-    const row = MaxRunNumberRowSchema.parse(this.#database.prepare(`
-      SELECT max(run_number) AS run_number FROM (
-        SELECT max(run_number) AS run_number FROM runs WHERE workflow = ?
-        UNION ALL
-        SELECT max(run_number) FROM deleted_runs WHERE workflow = ?
-      )
-    `).get(WorkflowIdSchema.parse(workflow), workflow));
-    const highest = row.run_number;
-    if (highest === null) return 1;
-    return highest + 1;
-  }
-
-  /** The one run-row write; an update is refused unless the run transition table allows it from the stored row. */
-  #writeRunRow(record: RunRecord, mode: "insert" | "update"): void {
-    if (mode === "update") {
-      const current = this.#readRunRow(record.envelope.runId);
-      const violation = current === undefined ? undefined : runTransitionViolation(current.lifecycle, record.lifecycle, record);
-      if (violation !== undefined) throw new Error(`run ${record.envelope.runId}: ${violation}`);
-    }
-    const columns = runRecordColumns(record);
-    const entries = Object.entries(columns).filter(([key]) => mode === "insert" || key !== "id");
-    const keys = entries.map(([key]) => key);
-    const values = entries.map(([, value]) => value);
-    this.#authorityWrite("runs", () => {
-      const result = mode === "insert"
-        ? this.#database.prepare(`INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...values)
-        : { changes: updateRunRecord(this.#database, record) };
-      const changes = sqliteChanges(result.changes);
-      if (changes !== 1) throw new Error(`run ${record.envelope.runId} ${mode} affected ${String(changes)} rows`);
-      this.#lifecycleHooks?.afterRunWrite?.(record);
-      return { result: undefined, changes };
-    });
-  }
-
-
-  #mutateRun(
-    runId: string,
-    expectedVersion: number,
-    now: string,
-    claim: z.infer<typeof RunClaimTokenSchema> | undefined,
-    next: (current: RunRecord) => RunRecord,
-  ): RunUpdateOutcome {
-    return this.withAuthorityTransaction(() => {
-      const current = this.#readRunRow(runId);
-      if (current === undefined) throw new Error(`run ${runId} does not exist`);
-      if (current.version !== expectedVersion) {
-        return RunUpdateOutcomeSchema.parse({
-          state: "conflict",
-          currentVersion: current.version,
-          currentState: current.lifecycle.state,
-          message: `run ${runId} is at version ${String(current.version)}, not ${String(expectedVersion)}`,
-        });
-      }
-      if (claim !== undefined) {
-        const held = runClaim(current);
-        if (held === undefined
-          || held.workerId !== claim.workerId
-          || held.claimGeneration !== claim.claimGeneration) {
-          return RunUpdateOutcomeSchema.parse({
-            state: "conflict",
-            currentVersion: current.version,
-            currentState: current.lifecycle.state,
-            message: `run ${runId} is no longer claimed by ${claim.workerId} at generation ${String(claim.claimGeneration)}`,
-          });
-        }
-      }
-      const candidate = next(current);
-      const updated = transitionRunRecord(current, candidate, now);
-      this.#writeRunRow(updated, "update");
-      return RunUpdateOutcomeSchema.parse({ state: "applied", run: updated });
-    });
-  }
-
-  #refreshClaimRoutes(): void {
-    const database = this.#database;
-    database.exec(`CREATE TEMP TABLE IF NOT EXISTS claim_routes(run_id TEXT PRIMARY KEY,home TEXT);
-      CREATE INDEX IF NOT EXISTS temp.claim_routes_home_idx ON claim_routes(home);
-      CREATE TEMP TABLE IF NOT EXISTS claim_route_ancestors(ancestor_id TEXT NOT NULL,
-        run_id TEXT NOT NULL REFERENCES claim_routes(run_id) ON DELETE CASCADE,PRIMARY KEY(ancestor_id,run_id));
-      CREATE INDEX IF NOT EXISTS temp.claim_route_ancestors_run_idx ON claim_route_ancestors(run_id);
-      CREATE TEMP TABLE IF NOT EXISTS claim_route_state(id INTEGER PRIMARY KEY CHECK(id=1),schema_cookie INTEGER NOT NULL,cursor INTEGER NOT NULL);`);
-    const prior = z.strictObject({ schema_cookie: z.number(), cursor: z.number() }).optional()
-      .parse(database.prepare("SELECT schema_cookie,cursor FROM temp.claim_route_state WHERE id=1").get());
-    const schemaCookie = readIntPragma(database, "schema_version"), high = changeLogHighWater(database);
-    if (prior?.schema_cookie === schemaCookie && prior.cursor === high) return;
-    if ((prior?.schema_cookie ?? this.#changeReader?.schemaCookie) !== schemaCookie) assertNativeSchema(database);
-    const cursor = prior?.schema_cookie === schemaCookie ? prior.cursor : undefined;
-    const tail = cursor === undefined ? undefined : z.strictObject({ count: z.number(), newest: z.number().nullable() })
-      .parse(database.prepare(`SELECT count(*) AS count,max(seq) AS newest FROM ${CHANGE_LOG_TABLE} WHERE seq>?`).get(cursor));
-    const reset = cursor === undefined || tail?.count !== high - cursor || (tail.newest ?? cursor) !== high;
-    const before = this.#rawChangeKey().totalChanges;
-    try {
-      if (reset) database.exec("DELETE FROM temp.claim_routes");
-      const affected = reset
-        ? database.prepare(`SELECT id FROM runs INDEXED BY runs_owner_idx
-            WHERE owner_worker_id IS NULL AND state='queued' AND pause_state IS NULL`).all()
-        : database.prepare(`WITH changed(id) AS (
-            SELECT DISTINCT json_extract(row_key,'$[0]') FROM ${CHANGE_LOG_TABLE} WHERE seq>? AND table_name='runs'
-          ) SELECT id FROM changed UNION SELECT ancestor.run_id FROM changed
-            JOIN temp.claim_route_ancestors AS ancestor ON ancestor.ancestor_id=changed.id`).all(cursor);
-      const remove = database.prepare("DELETE FROM temp.claim_routes WHERE run_id=?");
-      const queued = database.prepare("SELECT * FROM runs WHERE id=? AND state='queued' AND pause_state IS NULL");
-      const parent = database.prepare("SELECT * FROM runs WHERE id=?");
-      const route = database.prepare("INSERT INTO temp.claim_routes VALUES(?,?)");
-      const link = database.prepare("INSERT INTO temp.claim_route_ancestors VALUES(?,?)");
-      for (const { id } of z.array(z.strictObject({ id: RunIdSchema })).parse(affected)) {
-        if (!reset) remove.run(id);
-        const anchor = queued.get(id);
-        if (anchor === undefined) continue;
-        const ancestors = new Set<string>();
-        let row: unknown = anchor, current: string | undefined = id, home: string | null = null;
-        while (current !== undefined && ancestors.size < 16 && !ancestors.has(current)) {
-          ancestors.add(current);
-          if (row === undefined) break;
-          let run: RunRecord;
-          try { run = runRecordFromRow(row); } catch { break; }
-          current = run.envelope.parent?.runId;
-          if (current === undefined) home = run.envelope.workflow;
-          else if (ancestors.size < 16 && !ancestors.has(current)) row = parent.get(current);
-        }
-        // Unknown routes stay in every home's ordered candidates and go through the original refusal checks.
-        route.run(id, home);
-        for (const ancestor of ancestors) link.run(ancestor, id);
-      }
-      database.prepare("INSERT OR REPLACE INTO temp.claim_route_state VALUES(1,?,?)").run(schemaCookie, high);
-    } finally { this.#temporaryProjectionChanges += this.#rawChangeKey().totalChanges - before; }
-  }
-
-  #claimNextRun(input: unknown, canonical: false): RunClaimOutcome;
-  #claimNextRun(input: unknown, canonical: true, admit?: (run: RunRecord) => void, eligible?: (run: RunRecord) => boolean): CanonicalRunClaimOutcome;
-  #claimNextRun(input: unknown, canonical: boolean, admit?: (run: RunRecord) => void, eligible?: (run: RunRecord) => boolean): CanonicalRunClaimOutcome {
-    const request = RunClaimRequestSchema.parse(input);
-    if (canonical && request.runtimeConfig === undefined) {
-      return { state: "refused", refusal: { reason: "runtime-stale" } };
-    }
-    return this.withAuthorityTransaction((): CanonicalRunClaimOutcome => {
-      if (this.#runAdmission().state !== "open") return { state: "idle" };
-      const slot = this.authority.workerSlots.get(request.workerId);
-      // A paused worker takes no run; the pause commit and this claim serialize in SQLite.
-      if (slot === undefined || slot.retiredAt !== null || slot.workflow !== request.workflow || slot.paused) {
-        if (canonical) return { state: "refused", refusal: { reason: "none-eligible" } };
-        throw new Error("worker-claim-membership-unavailable");
-      }
-      if (request.runtimeConfig !== undefined) {
-        if (!this.authority.runtimeConfig.matchesClaim(request.runtimeConfig)) {
-          if (canonical) return { state: "refused", refusal: { reason: "runtime-stale" } };
-          throw new Error("dashboard runtime settings are stale; restart activation is required");
-        }
-      }
-      const held = HeldRunRowSchema.parse(this.#database.prepare(`
-        SELECT id AS run_id FROM runs
-        WHERE owner_worker_id = ? AND state IN ('claimed', 'validating', 'running')
-        LIMIT 1
-      `).get(request.workerId) ?? { run_id: null });
-      if (held.run_id !== null) {
-        if (canonical) return { state: "refused", refusal: { reason: "worker-busy", runId: RunIdSchema.parse(held.run_id) } };
-        throw new Error(`worker ${request.workerId} already holds active run ${held.run_id}`);
-      }
-      if (eligible !== undefined) this.#refreshClaimRoutes();
-      const candidates = eligible === undefined
-        ? this.#database.prepare(`SELECT * FROM runs INDEXED BY runs_queued_idx WHERE workflow=? AND state='queued' AND pause_state IS NULL
-          ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,created_at,id`).all(request.workflow)
-        : this.#database.prepare(`SELECT run.* FROM temp.claim_routes AS route INDEXED BY claim_routes_home_idx
-          CROSS JOIN runs AS run ON run.id=route.run_id WHERE route.home=? OR route.home IS NULL
-          ORDER BY CASE run.priority WHEN 'interactive' THEN 0 ELSE 1 END,run.created_at,run.id`).all(slot.workflow);
-      let current: RunRecord | undefined;
-      let nextEligibleAt: string | undefined;
-      for (const row of candidates) {
-        const candidate = runRecordFromRow(row);
-        if (eligible !== undefined && (!authenticateDescendantHome(this.authority, candidate, slot.workflow) || !eligible(candidate))) continue;
-        if (candidate.envelope.continuation !== undefined && continuationDelegationGroups(this.authority, candidate.envelope)
-          .some(({ group }) => group.children.some(({ child }) => child.lifecycle.state !== "terminal"))) continue;
-        authenticateDelegationRefresh(this.authority, candidate);
-        this.authority.dependencies.reconcile(candidate.envelope.runId, request.now);
-        const reconciled = this.authority.runs.get(candidate.envelope.runId);
-        if (reconciled?.delegationRefresh?.phase === "waiting") continue;
-        if (this.authority.dependencies.readiness(candidate.envelope.runId, candidate.cancelRequested === true ? "cancel" : "join").state !== "ready") continue;
-        const notBefore = candidate.lifecycle.state === "queued" ? candidate.lifecycle.notBefore : undefined;
-        if (notBefore !== undefined && Date.parse(notBefore) > Date.parse(request.now)) {
-          if (nextEligibleAt === undefined || Date.parse(notBefore) < Date.parse(nextEligibleAt)) nextEligibleAt = notBefore;
-          continue;
-        }
-        current = reconciled ?? candidate;
-        break;
-      }
-      if (current === undefined) return RunClaimOutcomeSchema.parse(nextEligibleAt === undefined
-        ? { state: "idle" } : { state: "deferred", nextEligibleAt });
-      if (request.configFingerprint !== undefined) {
-        if (!this.authority.runtimeConfig.matchesRun(request.configFingerprint, current.envelope.configFingerprint)) {
-          if (canonical) return { state: "refused", refusal: { reason: "runtime-stale" } };
-          throw new Error(
-            `queued run ${current.envelope.runId} config fingerprint `
-            + `${current.envelope.configFingerprint} does not match worker boot `
-            + request.configFingerprint,
-          );
-        }
-        const snapshot = this.#readRecord(
-          "settings_snapshots",
-          current.envelope.configSnapshotId,
-          ConfigSnapshotRecordSchema,
-        );
-        if (snapshot === undefined
-          || snapshot.fingerprint !== current.envelope.configFingerprint) {
-          if (canonical) return { state: "refused", refusal: { reason: "runtime-stale" } };
-          throw new Error(
-            `queued run ${current.envelope.runId} does not bind an exact stored config snapshot `
-            + `${current.envelope.configSnapshotId}`,
-          );
-        }
-      }
-      if (canonical) this.#lifecycleHooks?.afterClaimSelection?.();
-      admit?.(current);
-      const selected = this.#readRunRow(current.envelope.runId);
-      if (this.#runAdmission().state !== "open" || selected?.version !== current.version
-        || interruptTransition(selected, { kind: "lifecycle", to: "claimed" }).state === "refused") {
-        return canonical ? { state: "refused", refusal: { reason: "none-eligible" } } : { state: "idle" };
-      }
-      const claimed = RunRecordSchema.parse({
-        ...current,
-        lifecycle: {
-          state: "claimed",
-          workerId: request.workerId,
-          claimedAt: request.now,
-          heartbeatAt: request.now,
-        },
-        claimGeneration: current.claimGeneration + 1,
-        version: current.version + 1,
-        updatedAt: request.now,
-      });
-      this.#writeRunRow(claimed, "update");
-      this.#authorityWrite("run_state_facts", () => ({ result: undefined,
-        changes: appendRunStateFact(this.#database, claimed.envelope.runId,
-          { kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now }) }));
-      return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
-    });
-  }
-
-  #runAdmission(): RunAdmission {
-    const generation = this.authority.runtimeConfig.get()?.generation ?? 0;
-    return this.#readProjectionRecord(this.#projectionRowReads?.admissions, generation, () => {
-      const indexed = this.#transactionMode === "read" && this.#changeReader !== undefined && this.#snapshotExternalDataVersion !== undefined
-        && this.#validatedExternalDataVersion === this.#snapshotExternalDataVersion;
-      const row = z.strictObject({ commandId: z.uuid(), hold: z.enum(["quit", "update", "shutdown", "logout"]) }).optional().parse(this.#database.prepare(`SELECT id AS commandId,
-        CASE family WHEN 'application' THEN 'quit' ELSE json_extract(request_json,'$.request.reason') END AS hold FROM commands held
-        WHERE state='succeeded' AND ((${unreleasedQuitHoldSql(indexed)}) OR (family='run-lifecycle'
-        ${indexed ? "AND json_extract(request_json,'$.family') IS NULL" : ""}
-        AND json_extract(request_json,'$.operation')='application-admission'
-        AND json_type(request_json,'$.request.reason')='text'
-        AND json_extract(request_json,'$.request.runtimeGeneration')=?)) ORDER BY created_at,id LIMIT 1`).get(generation, generation, generation));
-      return row === undefined ? { state: "open" } : { state: "draining", commandId: row.commandId, hold: row.hold };
-    });
-  }
-
-  #quitAdmission(): string | undefined {
-    const generation = this.authority.runtimeConfig.get()?.generation ?? 0;
-    return z.strictObject({ commandId: z.uuid() }).optional().parse(this.#database.prepare(`SELECT id AS commandId FROM commands held
-      WHERE state='succeeded' AND ${unreleasedQuitHoldSql()} ORDER BY created_at,id LIMIT 1`).get(generation, generation))?.commandId;
-  }
-
-  #insertAdmissionCommand(repositories: AuthorityRepositories, request: z.infer<typeof ApplicationAdmissionRequestSchema>): void {
-    const command = RunLifecycleCommandRecordSchema.parse({ kind: "run-lifecycle", operation: "application-admission",
-      commandId: request.commandId, request,
-      requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0application-admission\0${canonicalJsonStringify(request)}`),
-      fence: { kind: "none" }, recordedAt: this.#clock.now().toISOString() });
-    repositories.lifecycleJournal.insertCommand(command);
-    repositories.lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: request.commandId, request: command,
-      result: { kind: "application", runtimeGeneration: request.runtimeGeneration }, completedAt: command.recordedAt });
-  }
-
   #buildRunRepository(): RunRepository {
     return Object.freeze({
-      holdAdmission: (input: unknown) => this.withAuthorityTransaction(repositories => {
-        const request = ApplicationAdmissionHoldSchema.parse(input);
-        if (repositories.runtimeConfig.get()?.generation !== request.runtimeGeneration) throw new Error("application-runtime-stale");
-        const current = this.#runAdmission();
-        if (current.state !== "open" && current.commandId !== request.commandId) throw new Error("application-admission-held");
-        this.#insertAdmissionCommand(repositories, request);
-      }),
-      releaseQuitAdmission: (input: unknown) => this.withAuthorityTransaction(repositories => {
-        const request = ApplicationAdmissionReleaseSchema.parse(input);
-        if (repositories.runtimeConfig.get()?.generation !== request.runtimeGeneration) throw new Error("application-runtime-stale");
-        const current = this.#runAdmission();
-        if (current.state !== "draining" || current.hold !== "quit" || current.commandId !== request.releases) throw new Error("application-quit-admission-not-held");
-        this.#insertAdmissionCommand(repositories, request);
-      }),
-      admission: () => this.#runAdmission(),
-      quitAdmission: () => this.#quitAdmission(),
-      enqueue: (input: unknown) => {
-        const record = RunRecordSchema.parse(input);
-        if (record.lifecycle.state !== "queued") {
-          throw new Error(`run ${record.envelope.runId} must be enqueued in the queued state, not ${record.lifecycle.state}`);
-        }
-        const json = canonicalJsonStringify(record);
-        return this.withAuthorityTransaction(() => {
-          const existing = this.#readRunRow(record.envelope.runId);
-          if (existing !== undefined) {
-            if (canonicalJsonStringify(existing) !== json) {
-              throw new Error(`run id ${record.envelope.runId} already exists with different content`);
-            }
-            return Object.freeze({ state: "existing" as const, record: existing });
-          }
-          if (this.#runAdmission().state !== "open") throw new Error("application-admission-draining");
-          const next = this.#nextItemAttempt(record.envelope.workflow, record.envelope.itemId);
-          if (record.envelope.attempt < next) {
-            throw new Error(
-              `run ${record.envelope.runId} is enqueued for ${record.envelope.workflow} item `
-              + `${record.envelope.itemId} at attempt ${String(record.envelope.attempt)}, which that item has `
-              + `already spent (its next unspent attempt is ${String(next)}); an attempt is the item's, not `
-              + "the run's, and no two runs of one item may hold the same one",
-            );
-          }
-
-          if (record.sessionId !== undefined) {
-            const session = this.#readRecord("run_batches", record.sessionId, RunSessionRecordSchema);
-            if (session === undefined) {
-              throw new Error(
-                `run ${record.envelope.runId} names session ${record.sessionId}, which authority never wrote; `
-                + "a session row is inserted before its first member, never after",
-              );
-            }
-            if (session.workflow !== record.envelope.workflow) {
-              throw new Error(
-                `run ${record.envelope.runId} of ${record.envelope.workflow} names session ${record.sessionId}, `
-                + `which groups ${session.workflow}; a session groups runs of one workflow`,
-              );
-            }
-          }
-          if (record.runNumber !== undefined) {
-            const nextNumber = this.#nextWorkflowRunNumber(record.envelope.workflow);
-            if (record.runNumber < nextNumber) {
-              throw new Error(
-                `run ${record.envelope.runId} is enqueued for ${record.envelope.workflow} at run number `
-                + `#${String(record.runNumber)}, which that workflow has already spent (its next unspent `
-                + `number is #${String(nextNumber)}); an ordinal names one run of a workflow forever, so no `
-                + "two runs of one workflow may hold the same one",
-              );
-            }
-          }
-          this.#writeRunRow(record, "insert");
-          return Object.freeze({ state: "inserted" as const, record });
-        });
-      },
-      get: (runId: string) => this.#readRunRow(runId),
+      ...createRunAdmissionRepository(this.#repositoryConnection),
+      get: (runId: string) => this.#runRows.read(runId),
       search: (input: unknown) => this.withAuthorityReadSnapshot(() => {
         this.#validateExternalQuerySources();
         return createRunSearchIndex(this.#database).search(input, this.getMeta().authorityGeneration, this.#historyOwner !== undefined);
@@ -4500,9 +4159,9 @@ export class AuthorityDatabase implements Disposable {
       },
       nextItemAttempt: (input: unknown) => {
         const query = RunItemQuerySchema.parse(input);
-        return this.#nextItemAttempt(query.workflow, query.itemId);
+        return this.#runRows.nextItemAttempt(query.workflow, query.itemId);
       },
-      nextWorkflowRunNumber: (workflow: string) => this.#nextWorkflowRunNumber(workflow),
+      nextWorkflowRunNumber: (workflow: string) => this.#runRows.nextWorkflowRunNumber(workflow),
       listByWorker: (workerId: string) => {
         const rows = this.#database.prepare(`
           SELECT * FROM runs WHERE owner_worker_id = ? ORDER BY created_at, id
@@ -4530,14 +4189,14 @@ export class AuthorityDatabase implements Disposable {
       },
       assertDeletionAllowed: (input: unknown) => {
         const request = RunDeleteInputSchema.parse(input);
-        const run = this.#readRunRow(request.runId);
+        const run = this.#runRows.read(request.runId);
         if (run === undefined) throw new Error("run-deletion-owner-missing");
         prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref),"preflight");
       },
       delete: (input: unknown) => {
         const request = RunDeleteInputSchema.parse(input);
         return this.#authorityWrite("runs", () => {
-          const run = this.#readRunRow(request.runId);
+          const run = this.#runRows.read(request.runId);
           if (run === undefined) throw new Error("run-deletion-owner-missing");
           for (const { id } of this.#database.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) assertConfirmationPublication(this.#database, String(id));
           const prepared = prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref));
@@ -4553,34 +4212,7 @@ export class AuthorityDatabase implements Disposable {
         `).all(RunIdSchema.parse(parentRunId));
         return Object.freeze(rows.map((row) => runRecordFromRow(row)));
       },
-      claimNext: (input: unknown) => this.#claimNextRun(input, false),
-      claimEligible: (input: unknown, admit?: (run: RunRecord) => void, eligible?: (run: RunRecord) => boolean) => this.#claimNextRun(input, true, admit, eligible),
-      renewClaim: (input: unknown) => {
-        const request = RunHeartbeatRequestSchema.parse(input);
-        return this.withAuthorityTransaction(() => {
-          const current = this.#readRunRow(request.runId);
-          if (current === undefined) throw new Error(`run ${request.runId} does not exist`);
-          const held = runClaim(current);
-          if (held === undefined
-            || held.workerId !== request.claim.workerId
-            || held.claimGeneration !== request.claim.claimGeneration) {
-            return RunHeartbeatOutcomeSchema.parse({
-              state: "lost",
-              message: `run ${request.runId} is ${current.lifecycle.state} at claim generation `
-                + `${String(current.claimGeneration)}; ${request.claim.workerId} held generation `
-                + `${String(request.claim.claimGeneration)}`,
-            });
-          }
-          const renewed = RunRecordSchema.parse({
-            ...current,
-            lifecycle: { ...current.lifecycle, heartbeatAt: request.now },
-            version: current.version + 1,
-            updatedAt: request.now,
-          });
-          this.#writeRunRow(renewed, "update");
-          return RunHeartbeatOutcomeSchema.parse({ state: "renewed", run: renewed });
-        });
-      },
+      ...createRunClaimRepository(this.#repositoryConnection),
       transition: (input: unknown) => {
         const request = RunTransitionRequestSchema.parse(input);
         if (request.lifecycle.state === "terminal"
@@ -4589,22 +4221,12 @@ export class AuthorityDatabase implements Disposable {
             `run ${request.runId} outcome ${request.lifecycle.outcome} requires atomic terminal authority`,
           );
         }
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          request.claim,
-          (current) => RunRecordSchema.parse({ ...current, lifecycle: request.lifecycle }),
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, (current) => RunRecordSchema.parse({ ...current, lifecycle: request.lifecycle }),
         );
       },
       requeue: (input: unknown) => {
         const request = RunRequeueRequestSchema.parse(input);
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          request.claim,
-          (current) => RunRecordSchema.parse({
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, (current) => RunRecordSchema.parse({
             ...current,
             lifecycle: {
               state: "queued",
@@ -4616,12 +4238,7 @@ export class AuthorityDatabase implements Disposable {
       },
       resume: (input: unknown) => {
         const request = RunResumeRequestSchema.parse(input);
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          undefined,
-          (current) => {
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
             if (current.lifecycle.state !== "parked-gate" && current.lifecycle.state !== "parked-write") {
               throw new Error(`run ${request.runId} is ${current.lifecycle.state}; only a parked run resumes`);
             }
@@ -4633,9 +4250,7 @@ export class AuthorityDatabase implements Disposable {
           },
         );
       },
-      requestCancellation: ({ runId, expectedVersion, now, errorSummary, cancellationSource }) => this.#mutateRun(
-        RunIdSchema.parse(runId), z.number().int().positive().parse(expectedVersion), IsoInstantSchema.parse(now),
-        undefined, (current) => {
+      requestCancellation: ({ runId, expectedVersion, now, errorSummary, cancellationSource }) => this.#runRows.mutate({ runId: RunIdSchema.parse(runId), expectedVersion: z.number().int().positive().parse(expectedVersion), now: IsoInstantSchema.parse(now), claim: undefined }, (current) => {
           if (runClaim(current) === undefined) {
             if (current.lifecycle.state !== "queued" || cancellationSource === undefined
               || this.authority.delegationManifests.listByParentRun(runId).length === 0) throw new Error(`run ${runId} holds no claim for a cancel request`);
@@ -4645,18 +4260,11 @@ export class AuthorityDatabase implements Disposable {
           return RunRecordSchema.parse({ ...current, cancelRequested: true, ...(errorSummary !== undefined && { cancelSummary: errorSummary }) });
         },
       ),
-      advanceRevision: ({ runId, expectedVersion, now }) => this.#mutateRun(
-        RunIdSchema.parse(runId), z.number().int().positive().parse(expectedVersion), IsoInstantSchema.parse(now),
-        undefined, (current) => current,
+      advanceRevision: ({ runId, expectedVersion, now }) => this.#runRows.mutate({ runId: RunIdSchema.parse(runId), expectedVersion: z.number().int().positive().parse(expectedVersion), now: IsoInstantSchema.parse(now), claim: undefined }, (current) => current,
       ),
       updatePresentation: (input: unknown) => {
         const request = RunPresentationRequestSchema.parse(input);
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          undefined,
-          (current) => {
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
             const { displayName: _previous, ...rest } = current;
             return RunRecordSchema.parse(request.displayName === null ? rest : { ...rest, displayName: request.displayName });
           },
@@ -4667,7 +4275,7 @@ export class AuthorityDatabase implements Disposable {
           now: IsoInstantSchema, claim: RunClaimTokenSchema.optional(),
           pause: RunRecordSchema.shape.pause, continuation: RunRecordSchema.shape.envelope.shape.continuation, acknowledge: z.boolean().optional(),
         }).parse(input);
-        return this.#mutateRun(request.runId, request.expectedVersion, request.now, request.claim, current => {
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: request.claim }, current => {
           if (accountingAuthorization !== undefined && (workflowDelegationAccounting(accountingAuthorization, current) === undefined
             || request.continuation !== undefined || request.pause !== undefined || current.pause?.state !== "paused"))
             throw new Error("delegation-accounting-resume-envelope-change-refused");
@@ -4683,12 +4291,7 @@ export class AuthorityDatabase implements Disposable {
       },
       bumpPriority: (input: unknown) => {
         const request = RunPriorityBumpRequestSchema.parse(input);
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          undefined,
-          (current) => {
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
             if (current.lifecycle.state !== "queued") {
               throw new Error(
                 `run ${request.runId} is ${current.lifecycle.state}; only a queued run's claim order can be bumped`,
@@ -4703,12 +4306,7 @@ export class AuthorityDatabase implements Disposable {
       },
       injectCheckpointPatches: (input: unknown) => {
         const request = RunInjectPatchesRequestSchema.parse(input);
-        return this.#mutateRun(
-          request.runId,
-          request.expectedVersion,
-          request.now,
-          undefined,
-          (current) => {
+        return this.#runRows.mutate({ runId: request.runId, expectedVersion: request.expectedVersion, now: request.now, claim: undefined }, (current) => {
 
             if (runClaim(current) !== undefined) {
               throw new Error(
