@@ -49,7 +49,7 @@ import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
-import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
+import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -434,7 +434,7 @@ function reconcileSpanAuthority(
   try {
     snapshot = readRuns(corpus.roots);
   } catch (error) {
-    if (isAuthoritySourceChanged(error) || storageHealthCauseOf(error).code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
+    foldedCause(error);
     return {
       reconciliation: SpanAuthorityReconciliationSchema.parse({
         state: "unavailable",
@@ -506,10 +506,7 @@ function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityRead
 function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityIdentityRead {
   try {
     return { state: "available", identity: authorityIdentityOf(read()) };
-  } catch (error) {
-    if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
-    return { state: "unavailable", cause: storageHealthCauseOf(error) };
-  }
+  } catch (error) { return { state: "unavailable", cause: foldedCause(error, false) }; }
 }
 
 function authorityIdentityState(read: AuthorityIdentityRead): string {
@@ -682,19 +679,22 @@ function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: strin
 const StorageReadinessReportSchema = StorageDoctorReportSchema.pick({ authority: true, spanAuthority: true, protectedSettings: true, authorityUpgrades: true });
 export type StorageReadinessReport = z.infer<typeof StorageReadinessReportSchema>;
 
+/** An unproved closure or a changed observation never folds into a finding. */
+function foldedCause(error: unknown, lockedChangesObservation = true) {
+  if (hasUnprovedSourceClosure(error)) throw error;
+  const cause = storageHealthCauseOf(error);
+  if (isAuthoritySourceChanged(error) || (lockedChangesObservation && cause.code === "authority-locked")) throw new StorageDoctorObservationChangedError({ cause: error });
+  return cause;
+}
+
 function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
   try { return { authorityInspection: read(), authorityCause: undefined }; }
-  catch (error) {
-    const authorityCause = storageHealthCauseOf(error);
-    if (isAuthoritySourceChanged(error) || authorityCause.code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
-    return { authorityInspection: undefined, authorityCause };
-  }
+  catch (error) { return { authorityInspection: undefined, authorityCause: foldedCause(error) }; }
 }
 
 function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
   const fold = spanAuthorityFold();
-  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined,
-    ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
   const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
     candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
@@ -706,25 +706,20 @@ export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs }: Rea
     let inspectedImage: string | undefined;
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>
       inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false, location => { inspectedImage = location; }));
-    const fingerprint = authorityInspection === undefined ? undefined
-      : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
+    const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
     const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
-    const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity()
-      : { state: "available", identity: authorityIdentityOf(authorityInspection) };
+    const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
     const span = reconcileSpanAuthority("state.db", () => readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }, fingerprint),
       roots => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs, fingerprint));
-    const authority = authorityInspection === undefined ? { state: "degraded", cause: authorityCause }
-      : { state: "healthy", inspection: authorityInspection };
+    const authority = authorityInspection === undefined ? { state: "degraded", cause: authorityCause } : { state: "healthy", inspection: authorityInspection };
     return { initial, final: readIdentity(), authority, spanAuthority: span.reconciliation, spanIdentity: span.authorityIdentity };
   });
 }
 
 function spanSourceFailure(error: unknown) {
-  if (isAuthoritySourceChanged(error) || storageHealthCauseOf(error).code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
-  return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: {
-    code: "span-stream-invalid", summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message
-      : `span corpus spans could not be safely inspected (${errnoCode(error)})`,
-  } });
+  foldedCause(error);
+  return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: { code: "span-stream-invalid",
+    summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message : `span corpus spans could not be safely inspected (${errnoCode(error)})` } });
 }
 
 function preparePreservedImages(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>, snapshot: boolean) {
@@ -744,26 +739,37 @@ function preparePreservedImages(admission: RuntimeAdmission, options: z.infer<ty
 async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>,
   context: Readonly<{ clock: Clock; credentials: CredentialStore | undefined; signal?: AbortSignal }>) {
   const { authorityPath, stateRoot, busyTimeoutMs } = options;
-  const source = probeReadinessImage(() => {
+  const readImage = () => probeReadinessImage(() => {
     admission.checks.assertReadOnlyAuthorityDatabase(authorityPath);
     if (!existsSync(authorityPath) || statSync(authorityPath).size === 0) throw new Error("authority database state.db is missing or empty");
     return createReadonlyAuthoritySnapshot(authorityPath);
   });
+  const source = readImage();
   let preservedImages: ReturnType<typeof preparePreservedImages>, spanFailure: ReturnType<typeof spanSourceFailure> | undefined;
   try { preservedImages = preparePreservedImages(admission, options, true); } catch (error) { spanFailure = spanSourceFailure(error); }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
     path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path),
   }, context.signal) : undefined;
+  // The cheap reads come before the final custody checks, so every finding describes the same observation.
+  const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);
   if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
+  else assertSameUnavailableImage(source.cause, readImage());
   preservedImages?.value.forEach(image => image.assertUnchanged());
-  if (spanFailure === undefined && preparePreservedImages(admission, options, false)?.revision !== preservedImages?.revision)
-    throw new StorageDoctorObservationChangedError({ cause: new Error("preserved authority directory changed during inspection") });
+  if (spanFailure === undefined) assertSamePreservedDirectory(admission, options, preservedImages?.revision);
   if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);
-  return StorageReadinessReportSchema.parse({ ...liveReadinessFindings(source, report, spanFailure),
-    protectedSettings: inspectCredentialPresence(admission, stateRoot, context.credentials),
-    authorityUpgrades: inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock),
-  });
+  return StorageReadinessReportSchema.parse({ ...liveReadinessFindings(source, report, spanFailure), protectedSettings, authorityUpgrades });
+}
+
+function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSchema>, final: ReturnType<typeof probeReadinessImage>) {
+  if (final.state === "available" || final.cause.code !== initial.code || final.cause.summary !== initial.summary)
+    throw new StorageDoctorObservationChangedError({ cause: new Error("authority database availability changed during inspection") });
+}
+
+function assertSamePreservedDirectory(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>, revision: string | undefined) {
+  try { if (preparePreservedImages(admission, options, false)?.revision === revision) return; }
+  catch (error) { if (hasUnprovedSourceClosure(error)) throw error; throw new StorageDoctorObservationChangedError({ cause: error }); }
+  throw new StorageDoctorObservationChangedError({ cause: new Error("preserved authority directory changed during inspection") });
 }
 
 const liveReadinessFindings = (source: ReturnType<typeof probeReadinessImage>, report: Awaited<ReturnType<typeof readReadinessWorker>> | undefined,
@@ -774,21 +780,14 @@ const liveReadinessFindings = (source: ReturnType<typeof probeReadinessImage>, r
 
 function probeReadinessImage(read: () => ReturnType<typeof createReadonlyAuthoritySnapshot>) {
   try { return { state: "available" as const, image: read() }; }
-  catch (error) {
-    if (hasUnprovedSourceClosure(error) || isAuthoritySourceChanged(error)) throw error;
-    const cause = storageHealthCauseOf(error);
-    if (cause.code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
-    return { state: "unavailable" as const, cause };
-  }
+  catch (error) { return { state: "unavailable" as const, cause: foldedCause(error) }; }
 }
 
 async function readReadinessWorker(admission: RuntimeAdmission, request: ReadinessSnapshotRequest, signal?: AbortSignal) {
   const reply = await inspectDoctorOffThread(request, signal);
   if (reply.kind === "result") return reply.evidence;
   if (reply.kind === "changed") throw new StorageDoctorObservationChangedError({ cause: new Error("storage-doctor-worker-observation-changed") });
-  const failure = retainAuthoritySourceClosure([new Error("storage-doctor-worker-closure-unproved")], { admission });
-  admission.retainSourceClosure(failure);
-  throw failure;
+  throw retainAuthoritySourceClosure([new Error("storage-doctor-worker-closure-unproved")], { admission });
 }
 
 /** A readiness pass skips backup verification and workbook payload decode; it reports only what it inspected. */
@@ -836,8 +835,9 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       || backupDirectory !== join(stateRoot, "backups", "authority")) {
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
-    if (offThread !== undefined) return inspectLiveReadiness(admission,
-      { ...options, authorityPath, stateRoot, stateRootTrustAnchor }, { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) });
+    // An unproved closure anywhere in the live pass stays on the admission, which then refuses release.
+    if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
+      { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
     const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
     const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>

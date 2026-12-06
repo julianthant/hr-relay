@@ -124,7 +124,7 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     const inspection = inspectOpenDatabase(database, false, workbookPayloads);
     database.exec("COMMIT");
     transactionOpen = false;
-    onInspectedImage?.(snapshotCopy.path);
+    const location = database.location(); if (location !== null) onInspectedImage?.(location);
     return inspection;
   } finally {
     try {
