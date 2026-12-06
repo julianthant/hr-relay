@@ -15,7 +15,7 @@ import {
 
 async function artifactFixture() {
   const root = await mkdtemp(join(tmpdir(), "relay-artifact-envelope-"));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   const writer = createContentAddressedArtifactWriter({ admission });
   return {
     admission,
