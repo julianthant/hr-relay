@@ -114,7 +114,7 @@ function retire(admission: RuntimeAdmission, directory: string, plan: SessionPla
   for (const proof of retireOrder) {
     if (proof.identity === "missing") continue;
     assertUnchanged(proof);
-    admission.assertAuthorityBackupWrite(directory);
+    admission.upgrade.assertAuthorityBackupWrite(directory);
     removeBackupEntry(proof.path); fsyncPath(directory);
   }
 }
@@ -135,7 +135,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
    */
   const classify = async (only?: RegExp, forRetirement = false): Promise<SessionPlan & { newest: VerifiedManifest | undefined }> => {
     if (!existsSync(directory)) return { newest: undefined, keep: [], retire: [] };
-    const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()), listed = readdirSync(directory);
+    const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()), listed = readdirSync(directory);
     const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
     const candidates: Array<VerifiedManifest & { pair: FileProof[]; backup: AuthorityBackupManifest }> = [];
     for (const name of listed.filter(entry => entry.endsWith(ManifestSuffix) && (only === undefined || only.test(entry)))) {

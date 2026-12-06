@@ -834,7 +834,7 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       || backupDirectory !== join(stateRoot, "backups", "authority")) {
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
-    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     let authorityInspection: AuthorityCopyInspection | undefined;
     let authorityCause: StorageHealthCause | undefined;
     try {

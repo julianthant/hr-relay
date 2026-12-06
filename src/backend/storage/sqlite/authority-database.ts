@@ -440,7 +440,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   static openFixedLayoutSource(machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {
-    admission.assertReadyStoppedProfileLayoutOwner(machine);
+    admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
     return new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
       migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, clock,
       undefined, undefined, undefined, undefined, "stopped-layout-source", slowOperation);

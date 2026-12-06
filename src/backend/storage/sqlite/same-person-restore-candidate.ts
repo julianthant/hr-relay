@@ -25,7 +25,7 @@ export function validateSamePersonRestoreCandidate(input: Readonly<{
     throw error;
   }
   if (input.verifiedBackup.manifest.installationId !== binding.installationId || input.verifiedBackup.manifest.profileId !== binding.profileId) refuse("backup profile binding differs from issued profile");
-  if (input.verifiedBackup.manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) refuse("logical authority identity differs from issued profile");
+  if (input.verifiedBackup.manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) refuse("logical authority identity differs from issued profile");
 }
 
 export function assertRestoreRuntimePaths(input: Readonly<{ stateRoot: string; artifactRoot: string;

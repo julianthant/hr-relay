@@ -82,7 +82,7 @@ export function assertNativeAdmissionLive(connection: Pick<NativeClosure, "state
 
 export function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" | "admission">): string {
   connection.assertOpen();
-  return authoritySourceDatabaseIdentity(connection.admission().authorityBackupExpectedSource());
+  return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
 export function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity">):

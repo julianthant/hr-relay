@@ -289,7 +289,7 @@ export function createWorkerCompositionTestWorld() {
         const codes = [...diagnosticCodes[index] ?? []].join(", ");
         assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}`);
         assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
-        assert.equal(value.databaseIdentity, AuthorityDatabase.sourceDatabaseIdentity(fixture.admission.authorityBackupExpectedSource()));
+        assert.equal(value.databaseIdentity, AuthorityDatabase.sourceDatabaseIdentity(fixture.admission.upgrade.authorityBackupExpectedSource()));
         assert.equal(value.device, expected.dev); assert.equal(value.inode, expected.ino);
         assert.equal(value.configFingerprint, active.configFingerprint); assert.equal(value.settingsRevision, settingsRevision);
         return value;

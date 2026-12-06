@@ -517,7 +517,7 @@ describe("stopped native upgrade admission",()=>{
  });
  it("atomically rolls back the real migration when current validation rejects",async()=>{
   const f=await baselineFixture();
-  const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const source=AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock);
   const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
@@ -549,7 +549,7 @@ describe("stopped native upgrade admission",()=>{
  it("refuses restoration of a verified schema 1 backup without changing current authority",async()=>{
   const f=await baselineFixture();
   const report=await withOfflineMaintenance(f.admission,async operation=>{
-   const stopped=f.admission.forStoppedProfileUpgrade();
+   const stopped=f.admission.upgrade.forStoppedProfileUpgrade();
    try{
     const produced=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
      .then(closure=>backupStoppedAuthority(closure,stopped,f.root,clock,f.input.processLockRoot,operation, "schema-migration"));
@@ -637,7 +637,7 @@ describe("stopped native upgrade admission",()=>{
 });
 
 for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files unchanged when native browser closure is ${failure}`,async()=>{
-  const f=await baselineFixture(),operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  const f=await baselineFixture(),operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const error=failure==="busy"?new BrowserProfileStillClosingError(new Error("synthetic native busy")):new NativeBrowserClosureUnprovedError([new Error("synthetic unproved close")]);
   const probe=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(error);
@@ -652,15 +652,15 @@ for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files
 
 it("binds legacy conversion issuance and expiry to the same actual maintenance operation", async () => {
   const f=await baselineFixture();
-  assert.throws(()=>f.admission.forStoppedProfileUpgrade(), /offline-maintenance/u);
-  const first=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  assert.throws(()=>f.admission.upgrade.forStoppedProfileUpgrade(), /offline-maintenance/u);
+  const first=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   try {
     stopped.checks.assertReadOnlyAuthorityDatabase(f.path);
     first.release();
     const second=f.admission.machine.acquireOfflineMaintenance();
     try {
       assert.throws(()=>stopped.checks.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
-      const current=f.admission.forStoppedProfileUpgrade();
+      const current=f.admission.upgrade.forStoppedProfileUpgrade();
       try { current.checks.assertReadOnlyAuthorityDatabase(f.path); } finally { current.release(); }
     } finally { second.release(); }
   } finally { stopped.release(); first.release(); }

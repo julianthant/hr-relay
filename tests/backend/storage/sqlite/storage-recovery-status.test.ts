@@ -26,7 +26,7 @@ function fixture(ownedOperation = false) {
   const admission=RuntimeAdmission.syntheticFixture(join(root,"state.db"));
   const source = { kind: "profile" as const, binding: {installationId,profileId} };
   const locator={schemaVersion:3 as const,installationId,generation:0 as const,stateRoot:machineRoot,artifactRoot:join(machineRoot,"artifacts")};
-  const observer = { stateRoot: admission.stateRoot, assertLive: () => admission.assertLive(), authorityBackupExpectedSource: () => source,
+  const observer = { stateRoot: admission.stateRoot, assertLive: () => admission.assertLive(), upgrade: { authorityBackupExpectedSource: () => source },
     readInstallationContext:()=>({workspace,locator}) };
   const identity=AuthorityDatabase.sourceDatabaseIdentity(source),staged=join(root,`.restore-${operationId}.sqlite.tmp`),digest="a".repeat(64),file={byteSize:1,sha256:digest};
   if(ownedOperation){

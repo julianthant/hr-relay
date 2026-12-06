@@ -42,7 +42,7 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
     if (manifest === undefined) throw new Error("evidence-schema-conversion-backup-missing");
     const backup = verifyStoppedBackupManifestAtPath(admission, join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     assertStoppedBackupClosure(closure, admission, operation);
-    await admission.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot, backupManifestPath: backup.manifestPath });
+    await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot, backupManifestPath: backup.manifestPath });
     AuthorityDatabase.convertEvidenceSchemas(admission, descriptors, processLockRoot, clock, plan.inspection.authorityContentFingerprint, backup, verifyStoppedBackupManifestAtPath);
     assertStoppedBackupClosure(closure, admission, operation);
     plan = AuthorityDatabase.inspectEvidenceSchemaUpgrade(admission, descriptors);

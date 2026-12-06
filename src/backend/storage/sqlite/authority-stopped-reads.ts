@@ -86,8 +86,8 @@ export function flatQueuedRunCancellationInventory(database: DatabaseSync, artif
 }
 
 export function requireStoppedUpgradeSource(admission: RuntimeAdmission, path: string, processLockRoot: string, _clock: Clock, backup = false): void {
-  if (backup) requireRuntimeAdmission(admission).assertStoppedAuthorityBackup(path, processLockRoot);
-  else requireRuntimeAdmission(admission).assertStoppedProfileUpgrade(path, processLockRoot);
+  if (backup) requireRuntimeAdmission(admission).upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
+  else requireRuntimeAdmission(admission).upgrade.assertStoppedProfileUpgrade(path, processLockRoot);
   requireDatabaseSourcePath(path);
   const operation = admission.machine.maintenanceOperation();
   admission.machine.assertOfflineMaintenance(operation);
