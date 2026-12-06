@@ -174,7 +174,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
 
   const report = (): void => {
     try { debugEvents?.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "session-backup", reason: "session-backup-failed" }); }
-    catch {   }
+    catch { return; }
   };
 
   const take = async (previous: SessionPlan): Promise<SessionBackupCheck> => {
@@ -198,7 +198,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
       const idle = backupThreadIdle();
       void idle.then(() => {
         lingeringThread = false;
-        if (controller.signal.aborted && !closureUnproved && closureFailure === undefined) for (const copy of copies) { try { removeBackupFiles(copy); } catch {   } }
+        if (controller.signal.aborted && !closureUnproved && closureFailure === undefined) for (const copy of copies) { try { removeBackupFiles(copy); } catch { continue; } }
       });
     }
   };
@@ -221,7 +221,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
     if (hasUnprovedSourceClosure(error)) {
       closureFailure ??= { error };
       stopScheduler();
-      try { admission.retainSourceClosure(error); } catch {   }
+      try { admission.retainSourceClosure(error); } catch (error) { void error; }
       return "failed";
     }
     if (controller.signal.aborted) return "stopped";

@@ -296,7 +296,7 @@ it("captures at least 50 owner images while another process commits paired updat
     assert.ok(commits > captures, `writer commits ${String(commits)} did not exceed ${String(captures)} captures`);
   } finally {
     if (writer.exitCode === null) writer.kill();
-    try { owner.close(); } catch {   }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -390,8 +390,8 @@ it("still rejects a backup that changes during its read inside an owner scope", 
     assert.equal(changed, true);
   } finally {
     vi.restoreAllMocks();
-    try { owner.close(); } catch {   }
-    try { copy.close(); } catch {   }
+    try { owner.close(); } catch (error) { void error; }
+    try { copy.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -414,8 +414,8 @@ it("sees later commits on an active-authority read outside the owner scope", asy
     writer.exec("BEGIN IMMEDIATE; UPDATE a SET g=g+1; UPDATE b SET g=g+1; COMMIT");
     assert.equal(read(), 1);
   } finally {
-    try { writer.close(); } catch {   }
-    try { owner.close(); } catch {   }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -438,8 +438,8 @@ it("keeps nested owner scopes on their own images", async () => {
       assert.equal(read(), outer);
     });
   } finally {
-    try { writer.close(); } catch {   }
-    try { owner.close(); } catch {   }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -470,8 +470,8 @@ it("removes the owner image directory when the scope exits and a later proof rea
       try { assert.equal(readPair(later.path).a, pinned + 3); } finally { later.dispose(); }
     });
   } finally {
-    try { writer.close(); } catch {   }
-    try { owner.close(); } catch {   }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -532,7 +532,7 @@ it("rejects with both failures when the owner-scope body throws and image dispos
     assert.equal(existsSync(imageDirectory), true);
   } finally {
     remove.mockRestore(); syncBuiltinESMExports();
-    try { owner.close(); } catch {   }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -555,8 +555,8 @@ it("a nested scope without an owner sees a later commit while the outer image st
       assert.equal(read(), outer);
     });
   } finally {
-    try { writer.close(); } catch {   }
-    try { owner.close(); } catch {   }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });

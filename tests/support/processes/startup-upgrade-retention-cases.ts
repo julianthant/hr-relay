@@ -56,13 +56,12 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (this === f.lifetime) captured.operation = issued;
     return issued;
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectStoppedUpgrade.value;
-  assert.ok(inspect);
-  AuthorityDatabase.stopped.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: (...args: Parameters<typeof inspect>) => {
     inspecting = true;
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     finally { inspecting = false; }
-  };
+  } });
   fs.rmSync = (path, options) => {
     if (inspecting && typeof path === "string" && path.includes(`${sep}relay-readonly-authority-`)
       && (directory === undefined || directory === path)) {
@@ -161,20 +160,21 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
     }
     retain.call(this, error);
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectStoppedUpgrade.value; assert.ok(inspect);
-  AuthorityDatabase.stopped.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  const observeInspection: typeof inspect = (...args) => {
     phase = "service-inspection";
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     catch (error) {
       if (chain(error).has(injected)) retainedAdmissions.add(args[0]);
       throw error;
     } finally { phase = undefined; }
   };
-  const inspectBinding = Object.getOwnPropertyDescriptors(AuthorityDatabase).stopped.inspectRegisteredPersonAtStartup.value; assert.ok(inspectBinding);
-  AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup = function (this: typeof AuthorityDatabase, ...args) {
+  const inspectBinding = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup; assert.ok(inspectBinding);
+  const observeBinding: typeof inspectBinding = (...args) => {
     phase = "binding-inspection";
-    try { return inspectBinding.apply(this, args); } finally { phase = undefined; }
+    try { return inspectBinding(...args); } finally { phase = undefined; }
   };
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: observeInspection, inspectRegisteredPersonAtStartup: observeBinding });
   const begin = Object.getOwnPropertyDescriptors(RuntimeLifetimeLock.prototype).beginOfflineMaintenance.value; assert.ok(begin);
   RuntimeLifetimeLock.prototype.beginOfflineMaintenance = function (this: RuntimeLifetimeLock, path) {
     const result = begin.call(this, path); if (this === lifetime) operation = result; return result;

@@ -35,7 +35,7 @@ function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock):
   try {
     const token = reason();
     appendEmergencyFault({ stateRoot, build: buildVersion(), code: "RUNTIME_CUSTODY_UNCERTAIN", now: clock.now(), area: "profile-work-drain", reason: token });
-  } catch {   }
+  } catch { return; }
 }
 
 export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): ProfileBusyCounts {

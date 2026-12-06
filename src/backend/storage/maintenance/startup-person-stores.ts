@@ -169,7 +169,7 @@ function logRefusalReason(dependencies: StartupPersonStoreDependencies, stateRoo
     for (const cause of serializeErrorCauses(refusal.cause)) {
       appendEmergencyFault({ stateRoot, build, code: cause.code, cause, now, area, reason: cause.reason });
     }
-  } catch {   }
+  } catch { return; }
 }
 
 function hasStringCode(refusal: Error): refusal is Error & { code: string } {
@@ -274,7 +274,7 @@ function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string):
   try {
     appendLocalDebug({ stateRoot: join(workspace, rebuildRuntimeIsolation.stateRoot), build: buildVersion(), now: clock.now(),
       event: { category: "boot", phase: "started", area: "profile-startup-upgrade", reason: stage, pinned: false } });
-  } catch {   }
+  } catch { return; }
 }
 
 async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock): Promise<void> {
@@ -367,7 +367,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
       appendLocalDebug({ stateRoot, build: buildVersion(), now: clock.now(),
         event: { category: "boot", phase: "settled", area: "profile-startup-repair", reason: "unfinished-store-stages-cleared",
           message: "Cleared unfinished storage files.", pinned: false } });
-    } catch {   }
+    } catch (error) { void error; }
   }
   const registered = profiles.filter(profileId => !isStartupHeld(standings, profileId));
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {

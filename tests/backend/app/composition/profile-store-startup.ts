@@ -156,19 +156,21 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   const { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } =
     await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { systemClock } = await import("../../../../src/rules/time/clock.js");
-  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
-  const recoverOpen = AuthorityDatabase.stopped.openStoppedStartupRecovery.bind(AuthorityDatabase);
-  const inspectEvidence = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade.bind(AuthorityDatabase);
+  const { stopped } = AuthorityDatabase;
+  const { inspectRegisteredPersonAtStartup: inspect, openStoppedStartupRecovery: recoverOpen, inspectEvidenceSchemaUpgrade: inspectEvidence } = stopped;
   const open = AuthorityDatabase.open.bind(AuthorityDatabase);
   const probeBrowsers = profileBrowserClosure.probeClosed.bind(profileBrowserClosure);
   let recoveryOpens = 0;
-  AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup = (...args) => timed("registered inspection", () => inspect(...args));
-  AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade = (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args));
-  AuthorityDatabase.stopped.openStoppedStartupRecovery = (...args) => timed("recovery authority open", () => {
-    const database = recoverOpen(...args);
-    recoveryOpens++;
-    return database;
-  });
+  const observers: Pick<typeof stopped, "inspectRegisteredPersonAtStartup" | "inspectEvidenceSchemaUpgrade" | "openStoppedStartupRecovery"> = {
+    inspectRegisteredPersonAtStartup: (...args) => timed("registered inspection", () => inspect(...args)),
+    inspectEvidenceSchemaUpgrade: (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args)),
+    openStoppedStartupRecovery: (...args) => timed("recovery authority open", () => {
+      const database = recoverOpen(...args);
+      recoveryOpens++;
+      return database;
+    }),
+  };
+  Object.assign(stopped, observers);
   profileBrowserClosure.probeClosed = (...args) => timedAsync("retained browser closure", () => probeBrowsers(...args));
   AuthorityDatabase.open = (...args) => {
     const database = timed("profile authority open", () => open(...args));
