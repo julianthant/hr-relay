@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import { describe, it } from "vitest";
 import { createPreflightAuthority, PreflightRerunCommandRequestSchema, PreflightRerunCommandResultSchema, requiredPreflightChecks, type PreflightDeadlineScheduler } from "../../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS, PreflightCheckIdSchema } from "../../../src/models/runtime/runtime-dependencies.js";
@@ -314,5 +315,62 @@ describe("preflight rerun commands", () => {
 
     assert.deepEqual(await replay, await first);
     assert.equal(calls, selected.length);
+  });
+
+  it("rejects a distinct rerun at full active capacity while coalescing an admitted replay", async () => {
+    const activeLimit = 256;
+    const check = PreflightCheckIdSchema.parse("provider.census");
+    const detector = PREFLIGHT_CHECKS.find(({ id }) => id === check);
+    assert.ok(detector);
+    const began = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let executions = 0;
+    const authority = createPreflightAuthority({
+      configFingerprint: CONFIG_FINGERPRINT,
+      requestedCapabilities: ["provider.census"],
+      runners: [{
+        check,
+        kind: detector.runner,
+        async run() {
+          executions += 1;
+          began.resolve();
+          await release.promise;
+          return { check, state: "healthy", summary: "provider healthy" };
+        },
+      }],
+      clock: CLOCK,
+      scheduler: NEVER_DEADLINE_SCHEDULER,
+    });
+    const { signal } = new AbortController();
+    const execute = (index: number) => authority.execute({
+      commandId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      requestedAt: "2026-08-10T19:00:00.000Z",
+      requestedBy: "local-operator",
+      source: "settings-surface",
+      type: "rerun-preflight",
+      target: { expectedConfigFingerprint: CONFIG_FINGERPRINT },
+    }, signal);
+    const first = execute(0);
+    const pending = [first];
+    try {
+      await Promise.race([began.promise, first]);
+      for (let index = 1; index < activeLimit; index += 1) pending.push(execute(index));
+      const overflow = execute(activeLimit);
+      const replay = execute(0);
+      pending.push(overflow, replay);
+      const settlements = Promise.allSettled(pending);
+      const refusal = await Promise.race([overflow.then(undefined, (error: unknown) => error), setImmediate()]);
+      assert.ok(refusal instanceof Error);
+      assert.equal(refusal.message, "preflight command capacity is occupied by active reruns");
+      assert.equal(executions, 1);
+
+      release.resolve();
+      assert.deepEqual(await replay, await first);
+      assert.equal((await settlements).filter(({ status }) => status === "fulfilled").length, activeLimit + 1);
+      assert.equal(executions, activeLimit);
+    } finally {
+      release.resolve();
+      await Promise.allSettled(pending);
+    }
   });
 });
