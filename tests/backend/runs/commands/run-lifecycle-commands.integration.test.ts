@@ -14,8 +14,11 @@ import { READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registrie
 import { createOcrApprovedSnapshotAdapter } from "../../../../src/backend/processing/providers/ocr-approved-snapshot-adapter.js";
 import type { createCommandKernel, CommandKernelDependencies } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
+import { aggregateMemberRetryAvailable } from "../../../../src/backend/runs/queries/run-retry.js";
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
+import { assertDelegationRefreshEligible } from "../../../../src/backend/storage/sqlite/delegation-refresh.js";
+import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
@@ -40,7 +43,7 @@ import { PreflightAdmissionRefusal } from "../../../../src/rules/preflight/prefl
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { authorizeWorkflowDelegationRefresh, descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { z } from "zod";
 import { READING_ID, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -89,11 +92,11 @@ function resolveReadable(workflowId: string) {
   return READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
 }
 
-function retryCommand(run: RunRecord, clock: TestClock) {
+function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel" = "retry") {
   return {
     commandId: randomUUID(),
     family: "run" as const,
-    type: "retry" as const,
+    type,
     source: "run-detail" as const,
     requestedBy: "local-operator",
     requestedAt: clock.now().toISOString(),
@@ -366,6 +369,22 @@ async function assertRetriedChildClaimPreflight(env: Awaited<ReturnType<typeof o
   return claimed.run;
 }
 
+function assertMemberRetryHeldBehindFiling(env: Awaited<ReturnType<typeof openComposedDashboard>>,
+  { root, failedMember, retriedFiling }: Readonly<{ root: RunRecord; failedMember: RunRecord; retriedFiling: RunRecord }>) {
+  const { context: { database }, clock, kernel, kernelDeps } = env;
+  const rootBefore = database.authority.runs.get(root.envelope.runId); assert.ok(rootBefore);
+  const membersBefore = database.authority.runs.listChildren(root.envelope.runId).length;
+  assert.equal(aggregateMemberRetryAvailable(database.authority, kernelDeps.lifecycle, failedMember, resolveReadable), false);
+  const refused = kernel.execute(retryCommand(failedMember, clock));
+  assert.equal(refused.state, "rejected", JSON.stringify(refused));
+  const owner = resolveReadable(rootBefore.envelope.workflow); assert.ok(owner);
+  assert.throws(() => assertDelegationRefreshEligible(database.authority, rootBefore, authorizeWorkflowDelegationRefresh(owner, rootBefore)),
+    (error: unknown) => error instanceof RunContinuationRefusedError && error.message === "delegation-refresh-owner-ineligible");
+  assert.equal(database.authority.runs.get(root.envelope.runId)?.version, rootBefore.version);
+  assert.equal(database.authority.runs.listChildren(root.envelope.runId).length, membersBefore);
+  assert.notEqual(database.authority.runs.get(retriedFiling.envelope.runId)?.lifecycle.state, "terminal");
+}
+
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
   for (const held of claimedRuns.splice(0)) {
     const claim = runClaim(held);
@@ -399,7 +418,16 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.ok(retriedFiling);
     assert.equal(retriedFiling.envelope.workflow, "onbase");
     assert.equal(retriedFiling.lifecycle.state, "queued");
+    assertMemberRetryHeldBehindFiling(env, { root, failedMember, retriedFiling });
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedFiling, 1));
+    releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
+    assertMemberRetryHeldBehindFiling(env, { root, failedMember, retriedFiling });
+    const queuedFiling = database.authority.runs.get(retriedFiling.envelope.runId); assert.ok(queuedFiling);
+    const stopped = kernel.execute(retryCommand(queuedFiling, clock, "cancel"));
+    assert.equal(stopped.state, "applied", JSON.stringify(stopped));
+    const settledFiling = database.authority.runs.get(retriedFiling.envelope.runId);
+    assert.ok(settledFiling?.lifecycle.state === "terminal" && settledFiling.lifecycle.outcome === "cancelled", JSON.stringify(settledFiling?.lifecycle));
+    assert.equal(aggregateMemberRetryAvailable(database.authority, kernelDeps.lifecycle, failedMember, resolveReadable), true);
 
     const memberRetry = retryCommand(failedMember, clock);
     const memberApplied = kernel.execute(memberRetry);
