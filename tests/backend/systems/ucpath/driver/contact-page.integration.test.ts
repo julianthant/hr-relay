@@ -150,7 +150,7 @@ describe("production UCPath contact driver on a synthetic browser page", () => {
     const h = await browserFixture({ backgroundOnSearchFill: true });
     try {
       h.page.setDefaultTimeout(3_000);
-      const read = await h.driver.readContactsWithOtherPhones(input);
+      const read = await h.driver.readEmergencyContacts(input);
       assert.equal(read.observation, "persisted");
       assert.equal(await h.page.locator("#fixture-background").count(), 0);
       assert.equal((await events(h.page)).saves, 0);
