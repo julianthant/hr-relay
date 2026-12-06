@@ -29,7 +29,7 @@ export type QueueDayReadConnection = Readonly<{
   readCounts(from: string, to: string): ReadonlyMap<string, number>;
   runDayIndex(): string;
   readParents: AuthorityRepositories["dependencies"]["parents"];
-  snapshotMemo(): DelegationAuthenticationMemo | undefined;
+  snapshotMemo(): Pick<DelegationAuthenticationMemo, "parents"> | undefined;
   changeReaderAvailable(): boolean;
   capturedPosition(): QueueChangePosition;
 }>;
