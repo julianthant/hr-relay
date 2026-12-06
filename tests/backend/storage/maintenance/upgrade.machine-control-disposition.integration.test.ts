@@ -576,7 +576,7 @@ let closeCanonicalSeed: (() => Promise<void>) | undefined;
 afterAll(async () => { await closeCanonicalSeed?.(); });
 async function createCanonicalSeed() {
   const seed = await priorFormatFixture(4);
-  closeCanonicalSeed = seed.close;
+  closeCanonicalSeed = () => seed.close();
   const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(seed.workspace, seed.lifetime);
   const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe)
     .finally(() => maintenance.release());
