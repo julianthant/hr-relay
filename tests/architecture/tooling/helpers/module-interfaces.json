@@ -621,7 +621,9 @@
       "private": ["src/backend/storage/admission/admission/**"],
       "privateImporters": [
         "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/liveness-scope.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
         "src/backend/storage/admission/admission/path-checks.ts"
       ],
       "frozenImports": []
@@ -630,7 +632,26 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/admission/liveness-scope.ts"],
-      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/path-checks.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
+        "src/backend/storage/admission/admission/path-checks.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/machine-lease.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/browser-registry.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/browser-registry.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {

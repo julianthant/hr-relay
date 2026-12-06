@@ -81,7 +81,7 @@ credentials: unchanged`, exitCode: 0 });
     const plan = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, { ...input, plan: true }, clock, operation));
     assert.equal(plan.state, "planned"); assert.equal(plan.diagnostics, undefined);
     assert.deepEqual(readdirSync(artifactRoot).sort(), before); assert.deepEqual(readFileSync(databasePath), databaseBytes);
-    const live = admission.acquireOfflineMaintenance(); live.consume();
+    const live = admission.machine.acquireOfflineMaintenance(); live.consume();
     try { await assert.rejects(upgradeStorage(profileBrowserClosure, admission, input, clock, live), /offline-maintenance-already-consumed/u); assert.deepEqual(readdirSync(artifactRoot).sort(), before); }
     finally { live.release(); }
     const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, input, clock, operation));

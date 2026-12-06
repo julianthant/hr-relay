@@ -44,7 +44,7 @@ async function registeredReenrolRoot(lifetime: RuntimeLifetimeLock) {
   const profileId = f.admission.profileBinding.profileId;
   const operation = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId,
     createdAt: systemClock.now().toISOString(), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
-  f.machine.publishProfileOperation(operation);
+  f.machine.machine.publishProfileOperation(operation);
   const launch = createBrowserRoots(f.machine).beginSignupLaunch({ profileId, profileRoot: join(f.machine.stateRoot, "browsers", "onboarding"),
     credentialFingerprint: null, owner: { kind: "signup", operationId: operation.operationId, accountId: operation.draft.accountId, providerGeneration: operation.draft.generation } });
   mkdirSync(launch.input.profileDirectory, { recursive: true, mode: 0o700 }); launch.opened();

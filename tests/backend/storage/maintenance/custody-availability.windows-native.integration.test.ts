@@ -146,7 +146,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     const registry = f.machine.readProfileRegistry(), key = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
     const keyBytes = readFileSync(key), source = readFileSync(f.path);
     try {
-      assert.throws(() => f.machine.deleteProfileAccount(profileId, epoch), StorageMaintenanceCustodyUnavailableError);
+      assert.throws(() => f.machine.machine.deleteProfileAccount(profileId, epoch), StorageMaintenanceCustodyUnavailableError);
       assert.deepEqual(f.machine.readProfileRegistry(), registry);
       assert.deepEqual(readFileSync(key), keyBytes); assert.deepEqual(readFileSync(f.path), source);
     } finally { await f.close(); }
@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
         authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot),
       }, async () => { assert.fail("Windows refusal must precede projection rebuild"); }, clock, undefined, boundProfileCredentials(f.admission));
-      operation = f.admission.acquireOfflineMaintenance();
+      operation = f.admission.machine.acquireOfflineMaintenance();
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([candidate.path, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`)]);
@@ -256,7 +256,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
 
   it("refuses a held profile layout migration before profile or credential capture", async () => {
     const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
-    const operation = f.machine.acquireOfflineMaintenance(); operation.consume();
+    const operation = f.machine.machine.acquireOfflineMaintenance(); operation.consume();
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       const before = workspaceSnapshot(f.workspace);

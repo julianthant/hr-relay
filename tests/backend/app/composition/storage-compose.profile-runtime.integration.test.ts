@@ -257,7 +257,7 @@ it("requires the same actual profile credential owner for canonical offline rest
     try { assert.throws(() => create(boundProfileCredentials(foreign.admission))); } finally { await foreign.close(); }
     const before = f.machine.readProfileRegistry(), recordBefore = credentials.read();
     const credentialPath = join(f.stateRoot, "credentials", "protected.json"), bytesBefore = credentialSnapshot(credentialPath);
-    const restored = await create(credentials).restoreNewest(f.admission.acquireOfflineMaintenance());
+    const restored = await create(credentials).restoreNewest(f.admission.machine.acquireOfflineMaintenance());
     assert.equal(restored.state, "restored");
     assert.equal(f.machine.readProfileRegistry().activeProfileId, before.activeProfileId);
     assert.equal(f.machine.readProfileRegistry().activeProfileId, profileId);
@@ -282,7 +282,7 @@ it("admits only the exact held stopped projection capability before opening stag
   await context.account.close(); context.database.close();
   const stagedPath = join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`);
   copyFileSync(f.path, stagedPath);
-  const restore = f.admission.acquireOfflineMaintenance();
+  const restore = f.admission.machine.acquireOfflineMaintenance();
   let capability: ReturnType<typeof f.admission.stoppedRestoreProjection> | undefined;
   try {
     const before = readFileSync(stagedPath);

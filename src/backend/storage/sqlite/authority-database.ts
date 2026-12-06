@@ -373,7 +373,7 @@ export class AuthorityDatabase implements Disposable {
       : purpose === "ordinary" ? () => this.#admission.assertWritable()
       : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => this.#admission.checks.assertProfileInitialization()
       : purpose === "stopped-restore-projection" ? () => this.#admission.assertStoppedRestoreProjection(options.path)
-      : purpose === "stopped-span-root-repair" ? () => this.#admission.assertStoppedProfile(this.#admission.maintenanceOperation())
+      : purpose === "stopped-span-root-repair" ? () => this.#admission.assertStoppedProfile(this.#admission.machine.maintenanceOperation())
       : purpose === "stopped-logout-settlement" ? () => { this.#admission.assertPendingLogoutSettlementDatabase(options.path); }
       : () => { throw new Error("profile-logout-inspection-read-only-required"); };
     if (purpose === "stopped-startup-recovery") this.#admission.assertStoppedStartupRecoveryDatabase(options.path);
@@ -633,7 +633,7 @@ export class AuthorityDatabase implements Disposable {
       owner.assertStoppedProfile(restore);
       const context = owner.readInstallationContext();
       if (context === undefined) throw new Error("profile-restore-context-required");
-      owner.assertFixedProcessLockRoot(context.workspace, processLockRoot);
+      owner.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
       assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
     };
     assertHeld();
@@ -892,9 +892,9 @@ export class AuthorityDatabase implements Disposable {
   }
 
   static #registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
-    machine.checks.assertExclusive(); machine.assertOfflineMaintenance(machine.maintenanceOperation());
+    machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     const id = z.uuid().parse(profileId);
-    if (!machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
+    if (!machine.machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
     const path = join(machine.stateRoot, "profiles", id, "state.db");
     machine.checks.assertStateRoot(path);
     return path;
@@ -991,7 +991,7 @@ export class AuthorityDatabase implements Disposable {
       const digest = image?.state === "observed" ? image.digest : undefined;
       const cached = matchesStartupCheckpoint(prior, source, digest) ? prior.inspection : undefined;
       const inspection = cached === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached);
-      machine.assertOfflineMaintenance(machine.maintenanceOperation());
+      machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
       if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
       const journal = readAuthorityUpgradeJournal(database);
       const continuation = journal.journal === "settled" ? journal.latestForward?.startupLogout : undefined;
@@ -1501,9 +1501,9 @@ export class AuthorityDatabase implements Disposable {
 
   static async resumePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock: Clock = systemClock) {
     const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime;
-    machine.assertColdPendingLogout(operation);
+    machine.machine.assertColdPendingLogout(operation);
     if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-cold-controller-required");
-    await lifetime.awaitOwnedChildrenClosed(); machine.assertColdPendingLogout(operation);
+    await lifetime.awaitOwnedChildrenClosed(); machine.machine.assertColdPendingLogout(operation);
     const context = machine.readInstallationContext();
     if (context === undefined) throw new Error("profile-logout-cold-controller-required");
     const restore = lifetime.beginOfflineMaintenance(context.workspace);
@@ -1511,7 +1511,7 @@ export class AuthorityDatabase implements Disposable {
     let snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined;
     let inspection: ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]> | undefined;
     try {
-      machine.assertColdPendingLogout(operation);
+      machine.machine.assertColdPendingLogout(operation);
       owner = machine.admitProfileSettlement(operation.operationId);
       admission = machine.forStoppedLogoutSettlement(owner, operation, restore);
       const path = join(admission.stateRoot, "state.db");
@@ -1537,7 +1537,7 @@ export class AuthorityDatabase implements Disposable {
     try {
       if (cold === undefined) this.#admission.assertPendingLogoutNativeClose(machine, operation);
       else if (cold.machine !== machine || cold.operationId !== operation.operationId) throw new Error("profile-logout-cold-owner-changed");
-      else machine.assertColdPendingLogout(operation);
+      else machine.machine.assertColdPendingLogout(operation);
     }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) { this.#admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: this.#admission, database: this }); }
@@ -2262,7 +2262,7 @@ export class AuthorityDatabase implements Disposable {
   static reclaimStoppedDiagnostics(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
     operation: OfflineMaintenanceOperation): number {
     requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-    admission.assertOfflineMaintenance(operation);
+    admission.machine.assertOfflineMaintenance(operation);
     return withAuthorityDatabaseReadOnly(admission, path, database => {
       const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
       if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");

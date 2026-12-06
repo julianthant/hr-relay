@@ -166,7 +166,7 @@ describe("profile session", () => {
     const machine = machineAdmissions.get(root);
     assert.ok(machine);
     for (const changed of [withoutRelay, { ...operation, relay: { ...relay, passwordVerifier: "0".repeat(64) } }]) {
-      assert.throws(() => machine.publishProfileOperation(changed), /profile-signup-intent-changed/u);
+      assert.throws(() => machine.machine.publishProfileOperation(changed), /profile-signup-intent-changed/u);
       assert.deepEqual(readFileSync(path), bytes);
     }
     assert.deepEqual(await session.cancelOnboarding(signup.token, signup.operationId), { state: "signed-out" });
@@ -570,7 +570,7 @@ describe("profile session", () => {
     assert.equal(sam.state, "active");
     if (alex.state !== "active" || sam.state !== "active") return;
     const operationId = "77777777-7777-4777-8777-777777777777";
-    machine.publishProfileOperation({ schemaVersion: 3, kind: "logout", operationId, profileId: alex.profileId, sessionGeneration: originalEpoch, source: originalSource,
+    machine.machine.publishProfileOperation({ schemaVersion: 3, kind: "logout", operationId, profileId: alex.profileId, sessionGeneration: originalEpoch, source: originalSource,
       at: IsoInstantSchema.parse("2026-09-06T12:06:00.000Z"), phase: "admitted" });
     const restarted = createProfileSession({ machineRoot: root });
     const blocked = restarted.signIn({ email: "sam@ucsd.edu", password: "secret-two", at: "2026-09-06T12:07:00.000Z" });
@@ -619,8 +619,8 @@ describe("profile session", () => {
       throw new Error("credential receipt is missing");
     }
     const machine = machineAdmissions.get(root); assert.ok(machine);
-    const prior = machine.readProfileRegistry(); machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
-    assert.throws(() => machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);
+    const prior = machine.readProfileRegistry(); machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
+    assert.throws(() => machine.machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);
     const restarted = createProfileSession({ machineRoot: root });
     const refused = restarted.signIn({
       email: "alex@ucsd.edu", password: "secret-two", at: "2026-09-06T12:00:00.000Z",
@@ -1015,12 +1015,12 @@ it("checks independently changed durable selection, generation and lifecycle bef
     const credentials = readFileSync(protectedPath);
     const machine = machineAdmissions.get(root); assert.ok(machine);
     const prior = ProfileRegistryDocumentSchema.parse(JSON.parse(before.toString()));
-    machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, mutate(prior)));
+    machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, mutate(prior)));
     const stale = session.readFile(active.token, "absent");
     assert.equal("state" in stale && stale.state === "refused" && stale.code, "PROFILE_SESSION_STALE");
     assert.deepEqual(readFileSync(protectedPath), credentials);
     const changed = machine.readProfileRegistry();
-    machine.publishProfileRegistry(changed, advanceProfileRegistryDocument(changed, { ...prior, sessionGeneration: changed.sessionGeneration }));
+    machine.machine.publishProfileRegistry(changed, advanceProfileRegistryDocument(changed, { ...prior, sessionGeneration: changed.sessionGeneration }));
   }
 });
 

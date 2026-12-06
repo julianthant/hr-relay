@@ -133,7 +133,7 @@ afterEach(_afterEachFixture0);
 
   it("leaves a fresh root untouched when exclusive restore admission fails and permits exact rerun", async () => {
     const f = await fresh(); const before = storageTree(f.root);
-    const expired = f.admission.acquireOfflineMaintenance(); expired.release();
+    const expired = f.admission.machine.acquireOfflineMaintenance(); expired.release();
     await assert.rejects(upgradeStorage(profileBrowserClosure, f.input, clock, expired), /offline-maintenance-unissued/u);
     assert.equal(existsSync(f.path), false);
     assert.deepEqual(storageTree(f.root), before);

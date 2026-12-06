@@ -94,7 +94,7 @@ afterEach(_afterEachFixture0);
     // Reads the closure the admission holds, then proves it so the fixture's lifetime can close.
     const takeCustody=async(primary:Error):Promise<void>=>{
       let held:unknown;
-      try{f.admission.assertBrowserRegistryCustody();}catch(error){held=error;}
+      try{f.admission.browserRegistry.assertBrowserRegistryCustody();}catch(error){held=error;}
       if(!(held instanceof AuthoritySourceClosureUnprovedError))throw new Error("rollback fault was not held in custody");
       expect(held.errors[0]).toBe(primary);expect(held.errors[1]).toBe(rollbackFault);
       recovery.retain(held);await recovery.prove(async()=>{});
