@@ -14,7 +14,8 @@ const CONSTRUCTORS = new Set([
 export type ReadSource = (path: string) => string | undefined;
 interface Effects { readonly loads: string[]; readonly calls: string[] }
 interface ModuleFacts { readonly blocks: Map<string, Effects>; readonly imports: Map<string, readonly [string, string]>;
-  readonly reexports: string[]; readonly related: string[]; readonly packages: Set<string>; readonly renamed: Map<string, readonly [string, string]> }
+  readonly reexports: string[]; readonly related: string[]; readonly packages: Set<string>; readonly renamed: Map<string, readonly [string, string]>;
+  readonly properties: Map<string, string[]> }
 const AT_LOAD = "";
 const MEMBER = ".";
 
@@ -38,6 +39,12 @@ function functionName(node: ts.Node): string | undefined {
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
   if (ts.isConstructorDeclaration(node) && ts.isClassLike(parent)) return parent.name?.text;
   return node.name !== undefined && (ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name)) ? node.name.text : undefined;
+}
+
+function propertyName(node: ts.Node): string | undefined {
+  const parent = node.parent;
+  if (!ts.isFunctionLike(node) || parent === undefined || !ts.isPropertyAssignment(parent) || parent.initializer !== node) return undefined;
+  return ts.isIdentifier(parent.name) || ts.isStringLiteral(parent.name) ? parent.name.text : undefined;
 }
 
 function effectsFor(blocks: Map<string, Effects>, owner: string): Effects {
@@ -195,14 +202,16 @@ function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFac
 }
 
 function moduleFacts(path: string, text: string | undefined): ModuleFacts {
-  const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [], packages: new Set(), renamed: new Map() };
+  const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [], packages: new Set(), renamed: new Map(), properties: new Map() };
   if (text === undefined) return facts;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const { blocks } = facts;
   const scope = moduleScope(source);
   scope.dynamic.forEach(([specifier, exported], local) => { relativeModule(path, specifier).forEach(target => { facts.imports.set(local, [target, exported]); }); });
   const visit = (node: ts.Node, enclosing: string): void => {
-    const owner = path === PREVIEW_ROOT ? AT_LOAD : functionName(node) ?? enclosing;
+    const property = path === PREVIEW_ROOT ? undefined : propertyName(node);
+    if (property !== undefined) facts.properties.set(property, [...facts.properties.get(property) ?? [], enclosing]);
+    const owner = path === PREVIEW_ROOT ? AT_LOAD : property ?? functionName(node) ?? enclosing;
     if (owner !== enclosing) effectsFor(blocks, owner);
     if (ts.isImportDeclaration(node)) recordImport(path, node, facts);
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) recordExport(path, node, facts);
@@ -236,7 +245,8 @@ function exportNames(modules: ReadonlyMap<string, ModuleFacts>, target: readonly
   return [name, ...(renamed[0] === path ? [renamed[1]] : exportNames(modules, renamed, seen))];
 }
 
-interface Walk { readonly modules: Map<string, ModuleFacts>; readonly reached: Set<string>; readonly globals: Set<string>; readonly violations: Set<string> }
+interface Walk { readonly modules: Map<string, ModuleFacts>; readonly reached: Set<string>; readonly globals: Set<string>; readonly members: Set<string>;
+  readonly violations: Set<string> }
 
 function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): void {
   const member = call.startsWith(MEMBER);
@@ -244,25 +254,36 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
   const imported = member ? undefined : facts.imports.get(name);
   const constructed = [name, ...(imported === undefined ? [] : exportNames(walk.modules, imported))].find(candidate => CONSTRUCTORS.has(candidate));
   if (constructed !== undefined) { walk.violations.add(`${path}: ${constructed}`); return; }
+  if (member) walk.members.add(`${name}#${path}`);
   if (imported !== undefined) reach(walk.modules, walk.reached, imported);
   else if (facts.blocks.has(name)) walk.reached.add(`${path}#${name}`);
   else if (!member && !facts.packages.has(name)) walk.globals.add(name);
   if (member) facts.related.forEach(next => { reach(walk.modules, walk.reached, [next, name]); });
 }
 
+function active(walk: Walk, path: string, facts: ModuleFacts, owner: string): boolean {
+  const key = `${path}#${owner}`;
+  if (walk.reached.has(key) || walk.globals.has(owner)) return true;
+  const built = facts.properties.get(owner)?.some(enclosing => walk.reached.has(`${path}#${enclosing}`) || walk.globals.has(enclosing)) === true;
+  if (!built || !facts.related.some(caller => walk.members.has(`${owner}#${caller}`))) return false;
+  walk.reached.add(key);
+  return true;
+}
+
 export function previewStartupViolations(read: ReadSource): string[] {
-  const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), violations: new Set() };
+  const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), members: new Set(), violations: new Set() };
   const load = (path: string): void => {
     if (walk.modules.has(path)) return;
     walk.modules.set(path, moduleFacts(path, read(path))); walk.reached.add(`${path}#${AT_LOAD}`);
   };
   load(PREVIEW_ROOT);
   let previousCount = 0;
-  while (previousCount !== walk.modules.size + walk.reached.size + walk.globals.size) {
-    previousCount = walk.modules.size + walk.reached.size + walk.globals.size;
+  const progress = (): number => walk.modules.size + walk.reached.size + walk.globals.size + walk.members.size;
+  while (previousCount !== progress()) {
+    previousCount = progress();
     for (const [path, facts] of [...walk.modules]) {
       facts.blocks.forEach((effects, owner) => {
-        if (!walk.reached.has(`${path}#${owner}`) && !walk.globals.has(owner)) return;
+        if (!active(walk, path, facts, owner)) return;
         effects.loads.forEach(load);
         effects.calls.forEach(call => { follow(walk, path, facts, call); });
       });
