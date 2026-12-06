@@ -12,8 +12,9 @@ import { sqliteChanges } from "../authority-connection.js";
 import { applyWriteTransition, PermanentWriteResolutionSchema, type PermanentWriteResolution } from "../write-commit-contracts.js";
 import type { AuthorityConnection, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
 
-type WriteRowConnection = Pick<AuthorityConnection, "authorityWrite" | "markAuthorityDirty" | "parseNativeRow" | "prepare" | "readRecord"
-  | "withAuthorityTransaction"> & Readonly<{
+type WriteRowConnection = Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
+  /** Marks the open authority transaction as having changed rows outside `authorityWrite`. */
+  markAuthorityDirty(): void;
   writeReads: Pick<AuthorityWriteReads, "assertCurrentExecution" | "authenticDescendantHome" | "readRun" | "workerSlot">;
 }>;
 type WriteExpectation = Readonly<{ generation?: number; version?: number }>;
