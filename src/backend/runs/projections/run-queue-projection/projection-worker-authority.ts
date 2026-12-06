@@ -1,5 +1,6 @@
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { BrowserSystemId, IsoInstant } from "../../../../rules/identity/ids.js";
+import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { DashboardBackgroundReadResult } from "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { listCanonicalRuns } from "../../queries/canonical-runs.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
@@ -10,11 +11,23 @@ export interface BackgroundWorkerFacts {
   leases: Map<string, { system: BrowserSystemId; since: IsoInstant }[]>;
 }
 
-type StoredBatches = readonly { sessionId: string; version: number }[];
-interface StoredFacts { readonly storeJson: string; readonly claimedIds: readonly string[]; readonly batches: StoredBatches }
+interface WorkerTables { readonly json: string; readonly batchVersions: ReadonlyMap<string, number> }
 
-/** The stored worker pools, batch revisions and live runs that a fingerprint covers. */
-function storedFacts(authority: QueueProjectionReadDeps["authority"], source: readonly RunRecord[]): StoredFacts {
+export interface LiveRunFacts { readonly sum: bigint; readonly claimedIds: readonly string[] }
+
+export function liveRunDigest(run: RunRecord): bigint {
+  const lifecycle = run.lifecycle.state === "claimed" || run.lifecycle.state === "validating" || run.lifecycle.state === "running"
+    ? { ...run.lifecycle, heartbeatAt: undefined } : run.lifecycle;
+  return BigInt(`0x${sha256Hex(JSON.stringify([run.envelope, run.displayName, run.runNumber, run.sessionId, run.appVersion,
+    lifecycle, run.cancelRequested, run.pause]))}`);
+}
+
+export function liveRunFactsOf(runs: readonly RunRecord[]): LiveRunFacts {
+  return { sum: runs.reduce((total, run) => total + liveRunDigest(run), 0n),
+    claimedIds: runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId).sort() };
+}
+
+function workerTables(authority: QueueProjectionReadDeps["authority"]): WorkerTables {
   const pools = authority.listWorkerPools().map((pool) => ({
     workflowId: pool.workflow,
     desiredWorkers: pool.desiredWorkers,
@@ -23,19 +36,27 @@ function storedFacts(authority: QueueProjectionReadDeps["authority"], source: re
     plannedAt: pool.plannedAt,
   }));
   const batches = authority.listRunBatches().map(({ sessionId, version }) => ({ sessionId, version })).sort((a, b) => a.sessionId.localeCompare(b.sessionId));
-  const runs = source.map((run) => ({
-    envelope: run.envelope, displayName: run.displayName, runNumber: run.runNumber,
-    sessionId: run.sessionId, appVersion: run.appVersion,
-    lifecycle: run.lifecycle.state === "claimed" || run.lifecycle.state === "validating" || run.lifecycle.state === "running"
-      ? { ...run.lifecycle, heartbeatAt: undefined } : run.lifecycle,
-    cancelRequested: run.cancelRequested,
-    // Served step interrupts change with the pause request and the write fence.
-    pause: run.pause,
-  }));
-  return { storeJson: JSON.stringify({ pools, batches, runs }), claimedIds: source.filter((run) => runClaim(run) !== undefined).map((run) => run.envelope.runId), batches };
+  return { json: JSON.stringify({ pools, batches }), batchVersions: new Map(batches.map(({ sessionId, version }) => [sessionId, version])) };
 }
 
-/** The live worker members, slots and write fences that a fingerprint covers. */
+interface StoredCache { runs?: { key: number; facts: LiveRunFacts }; tables?: { key: number } & WorkerTables }
+
+function cachedRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache): LiveRunFacts {
+  const key = deps.authority.changeKey?.();
+  if (key !== undefined && cache.runs?.key === key) return cache.runs.facts;
+  const facts = liveRunFactsOf(listCanonicalRuns(deps.reader, "live"));
+  if (key !== undefined) cache.runs = { key, facts };
+  return facts;
+}
+
+function cachedWorkerTables(authority: QueueProjectionReadDeps["authority"], cache: StoredCache): WorkerTables {
+  const key = authority.workerTablesKey?.();
+  if (key !== undefined && cache.tables?.key === key) return cache.tables;
+  const tables = workerTables(authority);
+  if (key !== undefined) cache.tables = { key, ...tables };
+  return tables;
+}
+
 function liveFacts(authority: QueueProjectionReadDeps["authority"], claimedIds: readonly string[]): string {
   const workers = authority.workerMembers?.().map(view => ({ workerId: view.member.workerId, lifetimeId: view.lifetimeId, version: view.version,
     duoLeases: authority.heldDuoLeases?.(view.member.workerId) }));
@@ -46,21 +67,19 @@ function liveFacts(authority: QueueProjectionReadDeps["authority"], claimedIds: 
   return JSON.stringify({ members, samples, workers, writeInFlight, startupPending });
 }
 
-/** The worker authority the Queue last published, and the background and foreground observations that move it. */
 export class QueueWorkerAuthority {
   readonly #deps: QueueProjectionReadDeps;
   #fingerprint: string;
   #background?: BackgroundWorkerFacts;
   #foreground?: { fingerprint: string };
   #publishedBatchVersions: ReadonlyMap<string, number> = new Map();
-  #storedCanonical: ({ key: number } & StoredFacts) | undefined;
+  readonly #stored: StoredCache = {};
 
   constructor(deps: QueueProjectionReadDeps) {
     this.#deps = deps;
     this.#fingerprint = this.#capture();
   }
 
-  /** Captures the fingerprint again and reports whether it moved. */
   changed(): boolean {
     const fingerprint = this.#capture();
     if (fingerprint === this.#fingerprint) return false;
@@ -76,14 +95,13 @@ export class QueueWorkerAuthority {
     return this.#publishedBatchVersions.get(sessionId) !== version;
   }
 
-  /** A published snapshot fixes the fingerprint at its runs, and the foreground identity the worker must match. */
-  recordSnapshot(runs: readonly RunRecord[]): void {
+  recordSnapshot(runs: LiveRunFacts): void {
     this.#fingerprint = this.#capture(runs);
-    this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#capture(runs, true) };
+    this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#captureStored(runs) };
   }
 
-  rebaseline(): void {
-    this.#fingerprint = this.#capture();
+  rebaseline(runs?: LiveRunFacts): void {
+    this.#fingerprint = this.#capture(runs);
   }
 
   clearForeground(): void {
@@ -98,7 +116,6 @@ export class QueueWorkerAuthority {
     this.#background = workers;
   }
 
-  /** Whether this poll's worker facts still match the foreground snapshot it began under. */
   observeBackground(readUnchanged: () => boolean): { readonly first: boolean; current(): boolean } {
     const foregroundAtRead = this.#foreground;
     return { first: this.#background === undefined,
@@ -109,33 +126,29 @@ export class QueueWorkerAuthority {
     this.#publishedBatchVersions = batches;
   }
 
-  /** Settles a live poll: the first rebaselines when startup facts match; a foreground snapshot the worker caught up to is adopted. */
-  settleBackground(first: boolean, startupUnchanged: () => boolean): void {
-    // The worker uses a different fingerprint format. Only rebaseline silently when the startup facts still match.
+  settleBackground(first: boolean, startupUnchanged: () => boolean, currentRunFacts: () => LiveRunFacts | undefined): void {
     if (first && startupUnchanged()) this.#fingerprint = this.#capture();
-    // Commands can publish the same authority before the worker catches up.
     const foreground = this.#foreground;
     this.#foreground = undefined;
     if (foreground === undefined) return;
     const fingerprint = this.#capture();
-    if (fingerprint !== this.#fingerprint && this.#deps.reader.withRunTreeSnapshot([], () =>
-      this.#capture(undefined, true)) === foreground.fingerprint) this.#fingerprint = fingerprint;
+    if (fingerprint === this.#fingerprint) return;
+    const current = this.#deps.reader.withRunTreeSnapshot([], () => {
+      const facts = currentRunFacts();
+      return facts === undefined ? undefined : this.#captureStored(facts, false);
+    });
+    if (current === foreground.fingerprint) this.#fingerprint = fingerprint;
   }
 
-  /** Capture shared authority at a snapshot/reconcile boundary, including the batch revisions row patches may expose. */
-  #capture(canonicalRuns?: readonly RunRecord[], foreground = false): string {
-    const facts = foreground ? undefined : this.#background;
-    if (facts !== undefined) return this.#captureBackground(facts);
-    const authority = this.#deps.authority;
-    const key = authority.changeKey?.();
-    let built: StoredFacts | undefined = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
-    if (built === undefined) {
-      built = storedFacts(authority, canonicalRuns ?? listCanonicalRuns(this.#deps.reader, "live"));
-      if (key !== undefined) this.#storedCanonical = { key, ...built };
-    }
-    const fingerprint = liveFacts(authority, built.claimedIds) + built.storeJson;
-    if (!foreground || canonicalRuns !== undefined) this.#publishedBatchVersions = new Map(built.batches.map(({ sessionId, version }) => [sessionId, version]));
-    return fingerprint;
+  #capture(canonicalRuns?: LiveRunFacts): string {
+    return this.#background === undefined ? this.#captureStored(canonicalRuns) : this.#captureBackground(this.#background);
+  }
+
+  #captureStored(canonicalRuns?: LiveRunFacts, publishBatches = true): string {
+    const runs = canonicalRuns ?? cachedRunFacts(this.#deps, this.#stored);
+    const tables = cachedWorkerTables(this.#deps.authority, this.#stored);
+    if (publishBatches) this.#publishedBatchVersions = tables.batchVersions;
+    return liveFacts(this.#deps.authority, runs.claimedIds) + tables.json + runs.sum.toString(16);
   }
 
   #captureBackground(facts: BackgroundWorkerFacts): string {
