@@ -21,6 +21,7 @@ import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 it.each(["queued", "terminal"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
@@ -54,7 +55,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
 
     let drop = false, dropped = 0, panelReads = 0;
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
-      runPanels: {
+      runPanels: { describeRefusal: failureStatus,
         read(id, signal) { panelReads++; return readRunPanel(detail, id, signal); },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {

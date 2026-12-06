@@ -71,9 +71,92 @@ function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<stri
   }
 }
 
+const DECLARATION_NAME = (node: ts.Identifier): boolean => {
+  const parent = node.parent;
+  if (ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isExportSpecifier(parent)) return true;
+  if (ts.isPropertyAccessExpression(parent) || ts.isQualifiedName(parent) || ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent)) return true;
+  return (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)
+    || ts.isClassDeclaration(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertyAssignment(parent)
+    || ts.isFunctionExpression(parent)) && parent.name === node;
+};
+
+// A function value flows somewhere it can run: a call argument, a return, an arrow body or an assignment, possibly inside an object or array.
+function flowsToRun(node: ts.Node): boolean {
+  let current = node;
+  while (ts.isObjectLiteralExpression(current.parent) || ts.isArrayLiteralExpression(current.parent) || ts.isPropertyAssignment(current.parent)
+    || ts.isShorthandPropertyAssignment(current.parent) || ts.isSpreadElement(current.parent) || ts.isParenthesizedExpression(current.parent)) current = current.parent;
+  const parent = current.parent;
+  if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== current) return true;
+  if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === current)) return true;
+  return ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === current;
+}
+
+function bindsName(name: ts.BindingName, text: string): boolean {
+  return ts.isIdentifier(name) ? name.text === text : name.elements.some(element => !ts.isOmittedExpression(element) && bindsName(element.name, text));
+}
+
+// A parameter of an enclosing function shadows any module function of the same name.
+function parameterShadows(node: ts.Identifier): boolean {
+  for (let current = node.parent; current !== undefined; current = current.parent) {
+    if (ts.isFunctionLike(current) && current.parameters.some(parameter => bindsName(parameter.name, node.text))) return true;
+  }
+  return false;
+}
+
+interface ModuleNames { readonly functions: Set<string>; readonly locals: Set<string>; readonly namespaces: Set<string>; readonly aliases: Map<string, ts.Expression> }
+
+function collectImport(clause: ts.ImportClause, names: ModuleNames): void {
+  if (clause.isTypeOnly) return;
+  if (clause.name !== undefined) names.functions.add(clause.name.text);
+  const bindings = clause.namedBindings;
+  if (bindings !== undefined && ts.isNamespaceImport(bindings)) names.namespaces.add(bindings.name.text);
+  for (const binding of bindings !== undefined && ts.isNamedImports(bindings) ? bindings.elements : []) {
+    if (!binding.isTypeOnly) names.functions.add(binding.name.text);
+  }
+}
+
+function collectVariable(name: ts.Identifier, value: ts.Expression | undefined, names: ModuleNames): void {
+  if (value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isClassExpression(value))) names.functions.add(name.text);
+  else if (value !== undefined && (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value))) names.aliases.set(name.text, value);
+  else names.locals.add(name.text);
+}
+
+// Destructuring a namespace import aliases its member; destructuring any other value binds a local.
+function collectBinding(node: ts.BindingElement, name: ts.Identifier, names: ModuleNames): void {
+  const declaration = node.parent.parent;
+  const source = ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  if (source === undefined || !ts.isIdentifier(source) || !names.namespaces.has(source.text)) {
+    if (!ts.isParameter(declaration)) names.locals.add(name.text);
+    return;
+  }
+  names.aliases.set(name.text, node.propertyName !== undefined && ts.isIdentifier(node.propertyName) ? node.propertyName : name);
+}
+
+// A bare name activates a function only when the module declares or imports it; a local bound to another value activates
+// nothing, and an undeclared global still matches by name. Aliases and namespace destructuring resolve to their source.
+function moduleScope(source: ts.SourceFile) {
+  const names: ModuleNames = { functions: new Set(), locals: new Set(), namespaces: new Set(), aliases: new Map() };
+  const collect = (node: ts.Node): void => {
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name !== undefined) names.functions.add(node.name.text);
+    else if (ts.isImportClause(node)) collectImport(node, names);
+    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) collectVariable(node.name, node.initializer, names);
+    else if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) collectBinding(node, node.name, names);
+    ts.forEachChild(node, collect);
+  };
+  collect(source);
+  const resolve = (name: string, seen: ReadonlySet<string> = new Set()): string | undefined => {
+    const alias = names.aliases.get(name);
+    if (alias !== undefined && !seen.has(name)) return ts.isIdentifier(alias) && alias.text !== name ? resolve(alias.text, new Set([...seen, name])) : calledName(alias);
+    if (names.functions.has(name)) return name;
+    return names.locals.has(name) ? undefined : name;
+  };
+  return { resolve, declares: (name: string) => names.functions.has(name) || names.aliases.has(name) };
+}
+
 function startupEffects(path: string, text: string): Map<string, Effects> {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const blocks = new Map<string, Effects>();
+  const scope = moduleScope(source);
   const visit = (node: ts.Node, enclosing: string): void => {
     const owner = path === PREVIEW_ROOT ? AT_LOAD : functionName(node) ?? enclosing;
     if (ts.isImportDeclaration(node)) recordImport(path, node, blocks);
@@ -83,8 +166,14 @@ function startupEffects(path: string, text: string): Map<string, Effects> {
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const effects = effectsFor(blocks, owner);
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) effects.loads.push(...relativeModule(path, node.arguments?.[0]));
-      const name = calledName(node.expression);
+      const bare = ts.isIdentifier(node.expression) ? node.expression : undefined;
+      const name = bare === undefined ? calledName(node.expression) : parameterShadows(bare) ? undefined : scope.resolve(bare.text);
       if (name !== undefined) effects.calls.push(name);
+    }
+    // A function handed on as a value (a callback, an assignment, a return) is reached with its owner.
+    if (ts.isIdentifier(node) && !DECLARATION_NAME(node) && scope.declares(node.text) && flowsToRun(node) && !parameterShadows(node)) {
+      const name = scope.resolve(node.text);
+      if (name !== undefined) effectsFor(blocks, owner).calls.push(name);
     }
     ts.forEachChild(node, child => { visit(child, owner); });
   };
@@ -151,6 +240,27 @@ describe("preview root isolation", () => {
       'import "./planted-owner.js";',
       { [owner]: "function startWorkers() { return createWorkerPool({}); }\nexport const workers = startWorkers();" },
     )), [`${owner}: createWorkerPool`]);
+  });
+
+  it("activates nothing through a parameter that shares a constructing function's name", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted('import { boot } from "./planted-owner.js";\nboot(() => 1);', {
+      [owner]: "export function boot(open: () => number) { return open(); }\nexport function open() { return createCredentialStore({}); }",
+    })), []);
+  });
+
+  it("rejects a constructing callback passed from startup", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted('import { boot, make } from "./planted-owner.js";\nboot(make);', {
+      [owner]: "export function boot(run: () => unknown) { return run(); }\nexport function make() { return createCredentialStore({}); }",
+    })), [`${owner}: createCredentialStore`]);
+  });
+
+  it("rejects an imported constructing function called from startup", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted('import { make } from "./planted-owner.js";\nmake();', {
+      [owner]: "export function make() { return createCredentialStore({}); }",
+    })), [`${owner}: createCredentialStore`]);
   });
 
   it("rejects a Node worker constructed in a #private method reached from startup", () => {

@@ -12,7 +12,7 @@ import type { RuntimeIsolation } from "../../../../models/config/define-runtime-
 import { type IdFactory } from "../../../../rules/identity/identifiers.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
-import { type WorkerCliLaunchSpec,type WorkerProcessSpawner,type WorkerSpawnRequest } from "./worker-process.js";
+import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } from "./worker-process.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";

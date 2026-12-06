@@ -62,7 +62,8 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
     preflightReport: preflight.dashboard,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
-    runPanels: { read: (runId, signal) => readRunPanel(runDetail, runId, signal) },
+    // The route failure mapper loads the browser owners the preview may not reach; a refused panel reads as failed.
+    runPanels: { read: (runId, signal) => readRunPanel(runDetail, runId, signal), describeRefusal: () => { throw new Error("preview-run-panel-refusal-undescribed"); } },
     backfillGaps: { detected: async input => ({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
   });
   cleanups.push(() => hub.close());

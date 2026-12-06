@@ -76,6 +76,7 @@ import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
+import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
   const workflowSources = parseDashboardWorkflowSources(configuredWorkflowSources, workflowId => DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true));
   const environment = prepareDashboardEnvironment(input, custody);
@@ -423,7 +424,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal),
+    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {
           try { listener(notes); }

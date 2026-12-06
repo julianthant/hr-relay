@@ -27,10 +27,10 @@ import {
   uuidOf,
   type DashboardWorld,
 } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
 const worlds: DashboardWorld[] = [];
 const hubs: DashboardStreamHub[] = [];
 const closers: (() => void)[] = [];
@@ -117,7 +117,7 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
   let noteListener: ((notes: readonly TimelineEventRecord[]) => void) | undefined;
   const hub = createDashboardStreamHub({
     projection: w.projection,
-    runPanels: { read: (runId, signal) => reader.read(runId, signal),
+    runPanels: { read: (runId, signal) => reader.read(runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe(listener) { noteListener = listener; return () => { noteListener = undefined; }; },
         project: (runId, records) => readCommittedRunNotes({ runReader: w.runReader,

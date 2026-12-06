@@ -8,7 +8,7 @@ import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
-import { failureStatus } from "../routes/failure-status.js";
+import type { failureStatus } from "../routes/failure-status.js";
 import type { RowRead, RunPanelRow, StreamOutbox as Subscriber, UnstampedChange } from "./stream-outbox.js";
 
 export const ROW_READ_DEADLINE_MS = 5_000;
@@ -30,6 +30,8 @@ interface RunPanelProjection {
 /** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
+  /** The HTTP failure mapper the run-detail routes answer with, so a refused panel matches its route. */
+  describeRefusal: typeof failureStatus;
   committedNotes?: {
     subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
     project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
@@ -44,10 +46,10 @@ function defaultSchedule(delayMs: number, task: () => void): () => void {
 
 /** The refusal its route would have answered; a server failure is read again, a refusal is a value.
  * An error with no text, or one the route's mapper cannot describe, is a failed read. */
-function refusedRow(key: RunId, error: unknown): { row: RunPanelRow; retry: boolean } {
+function refusedRow(key: RunId, error: unknown, describe: typeof failureStatus): { row: RunPanelRow; retry: boolean } {
   try {
     if (errorText(error) === "") return { row: failedRow(key), retry: true };
-    const { status, body } = failureStatus(error);
+    const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
     return { row: { model: "run-panel", key, value: { state: "refused", error: wire } }, retry: status >= 500 };
   } catch {
@@ -176,7 +178,7 @@ export class StreamRunPanels {
         read.row = parsed.data;
         read.retry = retry;
       } else {
-        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`));
+        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`), runPanels.describeRefusal);
         read.row = refused.row;
         read.retry = refused.retry;
       }
@@ -205,7 +207,7 @@ export class StreamRunPanels {
             timedOut();
             return;
           }
-          const refused = refusedRow(key, error);
+          const refused = refusedRow(key, error, runPanels.describeRefusal);
           finish(refused.row, refused.retry);
         },
       );
