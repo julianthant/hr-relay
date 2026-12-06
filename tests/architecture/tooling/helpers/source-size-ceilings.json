@@ -60,7 +60,7 @@
     "src/backend/runtime/workers/worker-sessions.ts": 1266,
     "src/backend/runtime/writes/receipt-derivation-binding.ts": 460,
     "src/backend/runtime/writes/write-resolution-binding.ts": 479,
-    "src/backend/storage/admission/admission.ts": 1013,
+    "src/backend/storage/admission/admission.ts": 1012,
     "src/backend/storage/admission/lifetime-lock.ts": 396,
     "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 663,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,

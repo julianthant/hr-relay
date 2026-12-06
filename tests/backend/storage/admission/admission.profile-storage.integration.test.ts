@@ -343,7 +343,7 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     const publicationStore = createCredentialStore({ admission: publication, stateRoot: publication.stateRoot });
     assert.throws(() => publicationStore.verifyReplay(request), /profile-setup-operation-not-current/u);
     const publish = () => f.machine.profiles.publishProfileRegistration(publication, operation);
-    assert.throws(() => Reflect.apply(f.machine.profiles.publishProfileRegistration.bind(f.machine), f.machine, [{ ...publication }, operation]), TypeError);
+    assert.throws(() => f.machine.profiles.publishProfileRegistration({ ...publication }, operation), /missing or released admission/u);
     assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, SignUpOperationSchema.parse({ ...operation, writeId: randomUUID() })));
     const protectedPath = join(publication.stateRoot, "credentials", "protected.json");
     const source = readFileSync(protectedPath), operationBefore = readFileSync(operationPath), registryBefore = f.registry.read();

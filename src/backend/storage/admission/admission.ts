@@ -21,7 +21,6 @@ import { requireFixedLayoutProfileClaim,type FixedLayoutActivation,type FixedLay
 import type { ProfileBrowserClosure,StoppedBackupClosure } from "../maintenance/profile-inventory.js";
 import { privatePathRejects } from "../private-path.js";
 import { assertSourceClosuresProved,AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly } from "../sqlite/backup-inspection.js";
 import type { AuthorityBackupExpectedSource } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
