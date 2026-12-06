@@ -50,7 +50,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck";
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
 
 async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -242,7 +242,7 @@ async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>
 }
 
 it("an idle Person Lookup worker claims and starts a task within two seconds of admission", async () => {
-  const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard();
+  const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
   const day = localDatePart(systemClock.now());
   const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { headers });
@@ -304,7 +304,6 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
     const idle = dashboard.prepare("SELECT count(DISTINCT worker_id) AS count FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle'");
     await until(() => idle.get()?.count === 2 || undefined, "both workers to finish their empty claims", diagnostics, 20_000);
   }
-  // Model a busy dashboard whose workers finish handling the terminal interrupt first.
   process.kill(child.pid, "SIGSTOP");
   try {
     process.kill(-child.pid, "SIGINT");

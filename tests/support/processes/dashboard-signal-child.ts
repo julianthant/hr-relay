@@ -9,6 +9,7 @@ import { initializeRegisteredPersonStores } from "../../../src/backend/app/compo
 import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
+import { QueueDayReads } from "../../../src/backend/runs/projections/run-queue-projection/projection-day-reads.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -17,9 +18,17 @@ import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
-// The dashboard entry as secure bootstrap runs it, on a fixture workspace with OS-assigned ports and fixture pool workers; it owns the real SIGINT/SIGTERM.
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "queue-day-get-overtaken") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the lane reader receiver.
+  const requestDay = QueueDayReads.prototype.requestDashboardDay;
+  mock.method(QueueDayReads.prototype, "requestDashboardDay", function (this: QueueDayReads, ...args: Parameters<typeof requestDay>) {
+    const read = requestDay.apply(this, args);
+    if (args[1].slot?.slot !== "queue-day") return read;
+    return Promise.resolve(read).then(answer => ({ ...answer, current: () => false }));
+  });
+}
 if (fault === "read-lane-stuck") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
   const postMessage = Worker.prototype.postMessage;
