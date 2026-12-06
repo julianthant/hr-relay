@@ -30,7 +30,7 @@ import { openStaticBundle,type StaticBundle } from "../../../transports/http/sta
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { createDashboardPreflight } from "../../preflight/dashboard-runners.js";
 import { composeRuntimePreflight,type RuntimePreflight } from "../../preflight/runtime-admission.js";
-import { DESCRIPTORS,SERVER_REGISTRY,descriptorSetHash } from "../../registries/workflow-registry.js";
+import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
 import { type composeSelectedProfileStorage } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { createTrustNotifications } from "./notifications.js";
@@ -74,7 +74,6 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   const appVersion = PackageVersionSchema.parse(
     JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")),
   ).version;
-  // Validate the production bundle before opening authority, locks or sockets.
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
   return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend };
 }
@@ -163,7 +162,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     return { view, assertPreferenceCurrent };
   });
 
-  // A failed startup is no logout: keep live runs for the next start, as a shutdown does.
   custody.revoke = () => profile.runtime.logout.beginClose("shutdown");
   databaseClosed = false;
   const prepareRuntimeClosure = (): Promise<void> => {
@@ -189,7 +187,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   const unbindLogPublisher = database.bindLogPublisher(logWriter.publish, "writer-thread");
   const stopLogWriter = () => { unbindLogPublisher(); return logWriter.close(); };
   startupCleanups.push(() => stopLogWriter().catch((error: unknown) => { if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error); throw error; }));
-  // Read lanes start while the writer reconciles the log files.
   const readLanes = (() => {
     try { return createComposedDashboardReadHost({ admission, database, clock }); }
     catch (error) {
@@ -269,11 +266,12 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   const descriptors = {
     resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor,
   };
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const setHash = descriptorSetHash(DESCRIPTORS.map((descriptor) => descriptor.contractFingerprint));
   const runtimePreflight = composeRuntimePreflight({ duo: createDuoCredentialStore(admission, clock), admission, credentials: context.credentials, database, clock, repoRoot, isolation: input.isolation,
-    descriptors, descriptorSetHash: setHash, protectedSecrets, environment: env,
+    descriptors, runDescriptors: readableDescriptors, descriptorSetHash: setHash, protectedSecrets, environment: env,
     ...(input.preflightRunnerFactory === undefined ? {} : { runnerFactory: input.preflightRunnerFactory }) });
-  const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: descriptors.resolve,
+  const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: readableDescriptors.resolve,
     admitQueuedRun: run => runtimePreflight.admission.assertReady(runtimePreflight.runScope(run.envelope)),
     publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("queued run is missing its publication context");
@@ -294,16 +292,12 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,
   });
   startupCleanups.push(requiredClosure(() => notificationObserver.stop()));
-
-  // Start only after startup acceptance; stop drains the exact owned observation.
-
   const { runners: dashboardPreflightRunners, authority: preflightAuthority } = createDashboardPreflight({
     repoRoot,
     config: resolved.config,
     stateRoot,
     artifactRoot,
     backendPort: input.applicationTransport?.listener.port ?? input.backendPortOverride ?? input.isolation.backendPort,
-    // The built bundle is served by the BFF itself; only a dev frontend reserves its own port.
     frontendPort: frontend === "built-bundle" ? 0 : input.frontendPortOverride ?? input.isolation.frontendPort,
     ...(env[DASHBOARD_LAUNCH_NONCE_ENV] === undefined
       ? {}
@@ -317,7 +311,5 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     descriptorFingerprint: setHash,
   });
   if (input.applicationTransport !== undefined) dashboardPreflightRunners.markBackendOwned(input.applicationTransport.listener.port);
-
-
   return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, appVersion, frontend, staticBundle, context, database, admission, readLanes, logWriter, stopLogWriter, bootImport, settingsProcesses, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, dashboardPreflightRunners, preflightAuthority };
 }

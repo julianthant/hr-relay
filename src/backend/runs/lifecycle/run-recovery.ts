@@ -283,7 +283,7 @@ function enqueueSuccessorAttempt(
     ...(appVersion === undefined ? {} : { appVersion }),
     version: 1, createdAt: now, updatedAt: now,
   });
-  dependencies.admitQueuedRun?.(next);
+  if (next.envelope.parent === undefined) dependencies.admitQueuedRun?.(next);
   port.enqueue(repositories, next);
   recordAdmission(repositories, next, publication);
   port.recordJournal(repositories, command, journalRun(next));
@@ -354,7 +354,6 @@ export function recordAdmission(repositories: AuthorityRepositories, run: RunRec
   });
 }
 
-/** A root run is approved under the current build; a delegated child carries its parent's approval. */
 export function approvalBuildId(repositories: AuthorityRepositories, parent: RunRecord["envelope"]["parent"]): Fingerprint {
   if (parent === undefined) return currentBuildId();
   const owner = repositories.runs.get(parent.runId);
