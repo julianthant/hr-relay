@@ -21,10 +21,10 @@ const LAUNCH_READERS: Readonly<Record<string, readonly string[]>> = {
 
 type ReadSource = (path: string) => string | undefined;
 interface Effects { readonly loads: string[]; readonly calls: string[] }
-// Owners by name, value imports by local name to [module, exported name], re-exported modules and every imported module.
+// Owners by name, value imports by local name to [module, exported name], re-exported and imported modules, package-imported names.
 interface ModuleFacts {
   readonly blocks: Map<string, Effects>; readonly imports: Map<string, readonly [string, string]>;
-  readonly reexports: string[]; readonly related: string[];
+  readonly reexports: string[]; readonly related: string[]; readonly packages: Set<string>;
 }
 const AT_LOAD = "";
 // A member call is recorded with a leading dot: `x.run()` is ".run".
@@ -67,6 +67,11 @@ function recordImport(path: string, node: ts.ImportDeclaration, facts: ModuleFac
   if (node.importClause?.isTypeOnly === true) return;
   const { blocks } = facts;
   if (source !== undefined) effectsFor(blocks, AT_LOAD).loads.push(source);
+  recordBindings(node, facts, source);
+}
+
+function recordBindings(node: ts.ImportDeclaration, facts: ModuleFacts, source: string | undefined): void {
+  const { blocks } = facts;
   const threads = ts.isStringLiteralLike(node.moduleSpecifier) && /^(?:node:)?worker_threads$/u.test(node.moduleSpecifier.text);
   const bindings = node.importClause?.namedBindings;
   if (bindings === undefined || !ts.isNamedImports(bindings)) {
@@ -76,7 +81,7 @@ function recordImport(path: string, node: ts.ImportDeclaration, facts: ModuleFac
   for (const binding of bindings.elements) {
     if (binding.isTypeOnly) continue;
     const imported = (binding.propertyName ?? binding.name).text;
-    if (source !== undefined) facts.imports.set(binding.name.text, [source, imported]);
+    if (source === undefined) facts.packages.add(binding.name.text); else facts.imports.set(binding.name.text, [source, imported]);
     if (threads && imported === "Worker") effectsFor(blocks, binding.name.text).calls.push(NODE_WORKER);
     else if (binding.propertyName !== undefined) effectsFor(blocks, binding.name.text).calls.push(imported);
   }
@@ -190,13 +195,15 @@ function recordFlow(node: ts.Identifier, scope: Scope, effects: () => Effects): 
 }
 
 function moduleFacts(path: string, text: string | undefined): ModuleFacts {
-  const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [] };
+  const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [], packages: new Set() };
   if (text === undefined) return facts;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const { blocks } = facts;
   const scope = moduleScope(source);
   const visit = (node: ts.Node, enclosing: string): void => {
     const owner = path === PREVIEW_ROOT ? AT_LOAD : functionName(node) ?? enclosing;
+    // Every declared function is an owner, even one that calls nothing, so its name never falls through to a global match.
+    if (owner !== enclosing) effectsFor(blocks, owner);
     if (ts.isImportDeclaration(node)) recordImport(path, node, facts);
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
       facts.reexports.push(...relativeModule(path, node.moduleSpecifier));
@@ -222,7 +229,7 @@ function reach(modules: ReadonlyMap<string, ModuleFacts>, reached: Set<string>, 
 
 interface Walk { readonly modules: Map<string, ModuleFacts>; readonly reached: Set<string>; readonly globals: Set<string>; readonly violations: Set<string> }
 
-// A bare call reaches the declaring or exporting module; a package import or undeclared global matches by name everywhere.
+// A bare call reaches the declaring or exporting module; a package import meets only the constructor check; an undeclared global matches everywhere.
 // shortcut: a member call reaches only its own and imported modules, so a method reached only through an injected dependency
 // whose module the caller does not import is not followed; upgrade to type-checker resolution if construction moves there.
 function follow(walk: Walk, path: string, call: string): void {
@@ -230,11 +237,12 @@ function follow(walk: Walk, path: string, call: string): void {
   if (facts === undefined) return;
   const member = call.startsWith(MEMBER);
   const name = member ? call.slice(MEMBER.length) : call;
-  if (CONSTRUCTORS.has(name)) walk.violations.add(`${path}: ${name}`);
+  // The violation is the constructing call itself; its body is not followed.
+  if (CONSTRUCTORS.has(name)) { walk.violations.add(`${path}: ${name}`); return; }
   const imported = member ? undefined : facts.imports.get(name);
   if (imported !== undefined) reach(walk.modules, walk.reached, imported);
   else if (facts.blocks.has(name)) walk.reached.add(`${path}#${name}`);
-  else if (!member) walk.globals.add(name);
+  else if (!member && !facts.packages.has(name)) walk.globals.add(name);
   if (member) facts.related.forEach(next => { reach(walk.modules, walk.reached, [next, name]); });
 }
 
