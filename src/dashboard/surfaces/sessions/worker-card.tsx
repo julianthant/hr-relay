@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { Button, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { BareButton, Button, dsFocus, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/utils.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -67,6 +67,16 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
           {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>}
     </span></footer>
   </article>;
+}
+
+/** Ended workers behind one toggle, so a crash chain leaves a single line in the strip. */
+export function EndedWorkers({ ended, disabled, operations, onControl }: { ended: readonly SessionWorker[]; disabled: boolean; operations: Readonly<Record<string, SessionPreviewOperation>>; onControl: (id: string, control: SessionControl) => void }) {
+  const [shown, setShown] = useState(false);
+  if (ended.length === 0) return null;
+  return <>
+    <BareButton type="button" disabled={disabled} aria-expanded={shown} className={cn("shrink-0 self-center px-3 text-body text-ui-muted", dsFocus)} onClick={() => setShown(value => !value)}>{shown ? "Hide" : "Show"} {ended.length} ended</BareButton>
+    {shown && ended.map(worker => <WorkerCard key={worker.id} worker={worker} operation={operations[worker.id]} disabled={disabled} onControl={onControl} />)}
+  </>;
 }
 
 /** An add in flight: a card of the strip's own shape until the worker is served. */

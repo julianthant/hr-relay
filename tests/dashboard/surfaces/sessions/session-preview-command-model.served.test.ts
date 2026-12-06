@@ -14,7 +14,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
-import { SessionPanel } from "../../../support/helpers/dashboard/sessions-host.js";
+import { SessionPanel, showEnded } from "../../../support/helpers/dashboard/sessions-host.js";
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -36,11 +36,6 @@ function SessionPanelWithToasts(props: ComponentProps<typeof SessionPanel>) {
 const catalog = SERVED_CATALOG;
 const now = FIXTURE_NOW;
 /** A worker is a card (`article`) or, while idle with nothing to show, a one-line row (`li`). */
-/** Ended workers sit behind a toggle; this opens it when there is one. */
-async function showEnded(): Promise<void> {
-  const toggle = [...document.querySelectorAll("button")].find(button => /^Show \d+ ended$/.test(button.textContent ?? ""));
-  if (toggle !== undefined) await act(async () => toggle.click());
-}
 const WORKER_ENTRY = 'article, li[aria-label*=" · "]';
 const LIFETIME = uuidOf(7001), NEXT_LIFETIME = uuidOf(7002);
 function basis(lifetimeId: string | null, version = 0) {

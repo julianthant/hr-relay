@@ -7,7 +7,7 @@ import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-command-model.js";
-import { StartingCard, WorkerCard } from "./worker-card.js";
+import { EndedWorkers, StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
 /** The bar's counts: one quiet summary line. */
@@ -47,7 +47,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const toggleRef = useRef<HTMLButtonElement>(null);
   const consoleRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [showEnded, setShowEnded] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
   const [limit, setLimit] = useState(DEFAULT_HEIGHT);
@@ -71,7 +70,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const all = data.state === "ready" ? data.workers : [];
   const live = all.filter(worker => worker.ended !== true);
   const ended = all.filter(worker => worker.ended === true);
-  const workers = live.concat(showEnded ? ended : []);
   const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
   const pendingAdd = operations.add?.state === "pending" && operations.add.request.action === "add" ? operations.add.request : undefined;
   const adding = pendingAdd !== undefined;
@@ -81,7 +79,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
   const announcement = [
     pendingAdd && `Starting ${pendingAdd.count > 1 ? `${String(pendingAdd.count)} workers` : "a worker"} for ${pendingAddLabel ?? ""}.`,
-    ...workers.filter(worker => operations[worker.id]?.state === "pending" && operations[worker.id]?.request.action === "remove").map(worker => `Removing ${worker.label}, ${worker.workflow}.`),
+    ...all.filter(worker => operations[worker.id]?.state === "pending" && operations[worker.id]?.request.action === "remove").map(worker => `Removing ${worker.label}, ${worker.workflow}.`),
   ].filter(Boolean).join(" ");
   if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only"><p role="status">{announcement}</p></section>;
   return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console ui-theme-scope font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
@@ -97,9 +95,8 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       <div className="session-body-cards">
       {data.state === "ready" ? all.length || pendingAdd ? <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
         {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
-        {workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
-        {ended.length > 0 && <BareButton type="button" aria-expanded={showEnded} className={cn("shrink-0 self-center px-3 text-body text-ui-muted", dsFocus)} onClick={() => setShowEnded(value => !value)}>
-          {showEnded ? "Hide" : "Show"} {ended.length} ended</BareButton>}
+        {live.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
+        <EndedWorkers ended={ended} disabled={!actionable} operations={operations} onControl={onWorkerControl} />
       </div> : <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div> : data.state === "loading" ? <SessionsSkeleton /> : <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{data.reason}</p></div>}
       </div>
     </div>}
