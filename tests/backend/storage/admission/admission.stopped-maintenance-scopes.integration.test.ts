@@ -42,7 +42,7 @@ const offlineRequired = "This offline operation is busy, expired or used. Your d
 
 type Call = readonly [method: string, args: readonly unknown[]];
 type AdmissionCallKey = keyof RuntimeAdmission | `checks.${keyof RuntimeAdmission["checks"]}` | `machine.${keyof RuntimeAdmission["machine"]}` | `profiles.${keyof RuntimeAdmission["profiles"]}`
-  | `upgrade.${keyof RuntimeAdmission["upgrade"]}`;
+  | `upgrade.${keyof RuntimeAdmission["upgrade"]}` | `stopped.${keyof RuntimeAdmission["stopped"]}`;
 type Outcome = Readonly<{ message: string }> | readonly [] | readonly [boolean | number | string];
 
 function conversionStatement(binding: { installationId: string; profileId: string }, sourceFingerprint: string,
@@ -92,7 +92,7 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     "profiles.admitStoppedProfileBackup": [profileId, null],
     "profiles.admitStoppedProfileRepair": [profileId, null],
     "profiles.assertStoppedStartupRecoveryDatabase": [path],
-    readStoppedControlCredentialInventorySource: [{ profileId }],
+    "stopped.readStoppedControlCredentialInventorySource": [{ profileId }],
     "machine.beginStoppedMachineControlUpgrade": [null],
     forStoppedIncompleteProfileInventory: [profileId],
     upgradeBrowserRoots: [null, null],
@@ -149,7 +149,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     "profiles.admitStoppedProfileBackup": shared ? exclusive : offline,
     "profiles.admitStoppedProfileRepair": shared ? exclusive : offline,
     "profiles.assertStoppedStartupRecoveryDatabase": refused(startupRecoveryRequired),
-    readStoppedControlCredentialInventorySource: refused("stopped-control-inventory-unissued"),
+    "stopped.readStoppedControlCredentialInventorySource": refused("stopped-control-inventory-unissued"),
     "machine.beginStoppedMachineControlUpgrade": shared ? exclusive : offline,
     forStoppedIncompleteProfileInventory: shared ? exclusive : stopped,
     upgradeBrowserRoots: shared ? exclusive : stopped,
@@ -426,9 +426,9 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
         assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ ...claim }), { message: "runtime-control: profile-control-upgrade-inventory-unissued" });
         const inventory = RuntimeAdmission.forStoppedControlInventory(claim);
         try {
-          const source = inventory.readStoppedControlCredentialInventorySource(claim);
+          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
           assert.equal(source.binding.profileId, fixture.profileId);
-          assert.throws(() => stopped.readStoppedControlCredentialInventorySource(claim), { message: "stopped-control-inventory-unissued" });
+          assert.throws(() => stopped.stopped.readStoppedControlCredentialInventorySource(claim), { message: "stopped-control-inventory-unissued" });
           inventory.upgrade.assertAuthorityBackupWrite(source.backupDirectory);
         } finally { inventory.release(); }
       } finally { releaseStoppedMachineControlUpgrade(control, operation, false, { admission: stopped }); }
