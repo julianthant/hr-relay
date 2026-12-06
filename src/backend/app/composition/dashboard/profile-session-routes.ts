@@ -6,6 +6,7 @@ import { z } from "zod";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles } from "../../../../models/config/define-runtime-isolation.js";
+import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import {
 CancelProfileOnboardingDuoRequestSchema,
@@ -181,9 +182,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   const selectedPath = (request: Request): boolean => {
     const path = new URL(request.url).pathname;
-    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/")) || path.startsWith("/events") || path.startsWith("/artifacts");
+    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
   };
-  /** The pending log out state of the session this request's credential belongs to, if any. */
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
     if (selection !== undefined && carries(request, selection.sessionId)) {
       const state = transitioning ? "logout-draining" : profileRuntime.logout.logoutHeld(selection.profileId) ? "logout-held" : undefined;
@@ -191,7 +191,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return pending !== undefined && transitioning && carries(request, pending.sessionId) ? { state: "logout-resuming", profileId: pending.profileId } : undefined;
   };
-  /** Refuses with the wait the lifecycle names for this request, carrying the profile's counts; returns when the request is served. */
   const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
     const held = pendingState(request);
     if (held === undefined) return;
@@ -276,6 +275,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     return c.json(state);
   };
   app.get("/api/v1/profile/state", c => readState(c));
+  app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
   app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
   app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
