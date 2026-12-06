@@ -192,6 +192,12 @@ describe("live readiness with an attached owner", () => {
 
   it("hands the worker only private copies that stay on disk until the worker replies", async () => {
     const f = await fixture();
+    const suspects = join(f.root, "backups", "suspects");
+    mkdirSync(suspects, { recursive: true, mode: 0o700 });
+    const suspect = join(suspects, `suspect-${"2".repeat(17)}-${UUID_1}.sqlite`);
+    const live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
+    try { live.exec(`VACUUM INTO '${suspect}'`); } finally { live.close(); }
+    chmodSync(suspect, 0o600);
     const seen: { path: string; atStart: boolean; atReply: boolean }[] = [];
     hooks.offThread = async run => {
       const request = hooks.requests.at(-1);
@@ -204,9 +210,9 @@ describe("live readiness with an attached owner", () => {
     };
     const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
     assert.equal(observation.state, "healthy", observation.summary);
-    assert.ok(seen.length > 0, "readiness handed the worker no image");
+    assert.equal(seen.length, 2, "readiness did not hand the worker the authority and suspect images");
     for (const image of seen) {
-      assert.notEqual(image.path, f.options.authorityPath);
+      assert.ok(![f.options.authorityPath, suspect].includes(image.path), image.path);
       assert.deepEqual({ atStart: image.atStart, atReply: image.atReply }, { atStart: true, atReply: true }, image.path);
     }
   });

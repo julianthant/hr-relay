@@ -203,7 +203,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const authorityPath = join(root, "state.db");
     const database = openDatabase(authorityPath);
     const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
-    // eslint-disable-next-line @typescript-eslint/unbound-method
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the original prepare with the connection under inspection.
     const nativePrepare = DatabaseSync.prototype.prepare;
     const observation = fixtureFor(root).machine.copies.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));
     const createSnapshot = readonlySnapshots.createReadonlyAuthoritySnapshot;
