@@ -243,24 +243,17 @@ async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>
 it("an idle Person Lookup worker claims and starts a task within two seconds of admission", async () => {
   const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
-  const day = localDatePart(systemClock.now());
   const connected = Promise.withResolvers<number>();
   let queue: DashboardDayWire | undefined;
   let streamFailure: Error | undefined;
+  let stream: { close(): void } | undefined;
   const fail = (error: Error) => { streamFailure = error; connected.reject(error); };
   const transport = createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers, async fetchImpl(url, init) {
     const response = await fetch(url, init);
     connected.resolve(response.status);
     return response;
   } });
-  const stream = subscribeDashboardDay({
-    day, transport,
-    onDay: value => { queue = value; },
-    onState: state => { if (state.state === "stopped" && state.error !== undefined) fail(state.error); },
-    schedule: () => { fail(new Error("Queue day stream requested a reconnect")); return () => undefined; },
-  });
   try {
-    assert.equal(await connected.promise, 200);
     using dashboard = new DatabaseSync(join(f.stateRoot, "dashboard.db"), { readOnly: true });
     using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
@@ -286,6 +279,14 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
       const instant = milestone.get(run.runId, kind, kind)?.instant;
       return typeof instant === "string" ? instant : undefined;
     };
+    const queuedAt = await until(() => at("run.queued"), "the queued run milestone", diagnostics, 40_000);
+    stream = subscribeDashboardDay({
+      day: localDatePart(new Date(queuedAt)), transport,
+      onDay: value => { queue = value; },
+      onState: state => { if (state.state === "stopped" && state.error !== undefined) fail(state.error); },
+      schedule: () => { fail(new Error("Queue day stream requested a reconnect")); return () => undefined; },
+    });
+    assert.equal(await connected.promise, 200);
     const status = () => queue?.queueSurfaces.find(row => row.runId === run.runId)?.status;
     const firstTask = await until(() => {
       if (streamFailure !== undefined) throw streamFailure;
@@ -301,7 +302,7 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     assert.equal(status(), "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
-    stream.close();
+    stream?.close();
     writeFileSync(join(barrier, "release"), "");
     child.kill("SIGINT");
     assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
