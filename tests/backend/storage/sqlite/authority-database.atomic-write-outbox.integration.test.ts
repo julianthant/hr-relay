@@ -129,7 +129,7 @@ describe("atomic write authority commit", () => {
     const database = open(await databasePath());
     fence(database);
     const sources = database.authority.confirmedTransactionSources;
-    const { system, runId, instance } = LEDGER_OUTBOX_RECORD.payload.entry;
+    const { system, runId, instance } = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT).transaction;
     const range = { from: "0001-01-01", to: "9999-12-31" };
     const selection = { ...range, system, runId };
     assert.deepEqual(sources.countActivityConfirmations(range.from, range.to), []);
