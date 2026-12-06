@@ -7,7 +7,22 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { startupImageDigest } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { createReadonlyAuthoritySnapshot, withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, createRestoreFenceIndex, withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+
+it("reads restore fence rows in JavaScript UTF-16 order across the BMP and supplementary planes", () => {
+  const index = createRestoreFenceIndex();
+  try {
+    index.append(1, "bmp", "\uE000");
+    index.append(1, "ascii", "A");
+    index.append(1, "supplementary", "\u{10000}");
+    index.seal();
+    assert.deepEqual([...index.orderedRows(1)], [
+      { key: "ascii", canonical: "A" },
+      { key: "supplementary", canonical: "\u{10000}" },
+      { key: "bmp", canonical: "\uE000" },
+    ]);
+  } finally { index.dispose(); }
+});
 
 for (const fault of ["writable", "hardlink", "foreign-owner"] as const) {
   it(`refuses a ${fault} snapshot source before starting its observer`, () => {
