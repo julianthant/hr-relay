@@ -353,7 +353,7 @@
       "rule": "subject-name",
       "sha256": "f748fd620e80414def5f9ce4ac3686727b3697e4930c48203425414824735b6c",
       "paths": [
-        "scripts/profiles/demo-store.ts",
+        "scripts/seeds/everyday.ts",
         "tests/scripts/profiles/generated-demo-history.txt"
       ]
     },

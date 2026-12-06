@@ -1,106 +1,17 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, lstatSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { docsDemoRegistryBinding } from "../../src/backend/app/composition/dashboard/runtime-contracts.js";
-import { docsDemo, docsDemoTemporaryRoot, docsDemoWorkspace, hasDocsDemoMarker } from "../../src/backend/app/config/demo-profile.js";
-import { useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { assistantProposalParts, dryRunStopStep } from "../../src/backend/assistant/typed-proposals.js";
-import type { ProfileOnboardingDuoProvider } from "../../src/backend/profiles/onboarding-duo.js";
-import { createProfileSession } from "../../src/backend/profiles/profile-session.js";
-import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
-import { acquireEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
-import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { noSymlinkAncestry, statDirectory, withOperationProof } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
-import { seedIsolatedHistory } from "../../src/backend/storage/maintenance/isolated-history-import.js";
-import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
-import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
-import { COPY_HISTORY_SEED_BUILD } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } from "../../src/models/config/protected-settings.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
+import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
 import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
-import { systemClock } from "../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { assertCopySigninFixture } from "./copy-signin.js";
-import { demoPeople, demoPersonName, demoPlan } from "./demo-runs.js";
-import { planCopySeed } from "./seed-copy.js";
-
-export const demoCopy = "development";
-export const demoPorts = runtimeProfiles[demoCopy];
-
-export { docsDemoWorkspace as demoWorkspace };
-
-function initializeWorkspace(workspace: string): void {
-  const parent = dirname(workspace);
-  if (lstatSync(parent, { throwIfNoEntry: false }) === undefined) mkdirSync(parent, { mode: 0o700 });
-  noSymlinkAncestry(parent, new Map());
-  statDirectory(parent, "docs demo", 0o700);
-  if (lstatSync(workspace, { throwIfNoEntry: false }) !== undefined) return;
-  mkdirSync(workspace, { mode: 0o700 });
-  writeFileSync(join(workspace, docsDemo.marker), docsDemo.markerValue, { mode: 0o600, flag: "wx" });
-}
-
-export function bindDemoWorkspace(workspace: string): void {
-  if (workspace !== docsDemoWorkspace()) throw new Error("docs-demo-workspace-refused");
-  noSymlinkAncestry(workspace, new Map());
-  statDirectory(workspace, "docs demo workspace", 0o700);
-  assertCopySigninFixture(demoCopy, workspace, docsDemoTemporaryRoot());
-  if (!hasDocsDemoMarker(workspace)) throw new Error("docs-demo-marker-missing");
-  useCopySigninFixtureWorkspace(workspace);
-}
-
-/** No browser or network participates in the local key ceremony. */
-export const demoDuo: ProfileOnboardingDuoProvider = {
-  async showBrowser(owner) { owner.assertCurrent(); },
-  async openPortal(owner) { owner.assertCurrent(); },
-  async closeBrowser() { return { state: "closed" }; },
-  async stop() {},
-  async cancel() { return { state: "closed" }; },
-  async start(_attempt, bind) {
-    const capability = await bind({ contextId: randomBytes(16).toString("hex"), tabId: 1,
-      origin: "https://fixture.duosecurity.com", rpId: "duosecurity.com" });
-    const credentialId = randomBytes(32).toString("base64url");
-    const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-    await capability.persistPending({ credentialId, createdAt: systemClock.now().toISOString(), transport: "usb", isResidentCredential: false,
-      privateKeyPkcs8: pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
-      publicKeySpki: pair.publicKey.export({ format: "der", type: "spki" }).toString("base64") });
-    await capability.recordCeremony({ credentialId, requestId: randomUUID() });
-  },
-};
-
-async function createDemoIdentity(machine: RuntimeAdmission, at: string): Promise<string> {
-  if (machine.readProfileRegistry().profiles.length > 0) {
-    const existing = docsDemoRegistryBinding(machine);
-    if (existing === undefined) throw new Error("docs-demo-profile-invalid");
-    return existing.profileId;
-  }
-  const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot,
-    onboardingDuo: demoDuo, activity: { hasUnquiescedWork: () => false } });
-  try {
-    await session.recoverOnboarding();
-    const fields = { firstName: docsDemo.firstName, lastName: docsDemo.lastName, email: docsDemo.email,
-      createdAt: at, password: randomUUID(), ucpathUsername: `relay-demo-${randomUUID()}@ucsd.edu`, ucpathPassword: randomUUID() };
-    const draft = session.signUp(fields);
-    if (draft.state !== "onboarding") throw new Error("docs-demo-signup-refused");
-    const started = await session.startOnboardingDuo(draft.token, draft.operationId, "key");
-    const attempt = started.methods.key.attemptId;
-    if (attempt === undefined) throw new Error("docs-demo-duo-attempt-missing");
-    session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attempt);
-    const active = await session.completeOnboarding(draft.token, draft.operationId);
-    if (active.state !== "active") throw new Error("docs-demo-signup-incomplete");
-    return active.profileId;
-  } finally {
-    await session.closeOnboarding();
-    session.close();
-  }
-}
+import { demoPeople, demoPersonName, demoPlan } from "./everyday-runs.js";
+import { planCopySeed } from "../profiles/seed-copy.js";
 
 export function demoRunInput(workflowId: string, state: string): unknown {
   if (workflowId === "person-lookup") return { name: demoPersonName(state) };
@@ -113,7 +24,7 @@ export function demoRunInput(workflowId: string, state: string): unknown {
 }
 
 type Authority = AuthorityDatabase["authority"];
-type Seed = Readonly<{ now: Date; profileId: string; epoch: number }>;
+type Seed = Readonly<{ now: Date; profileId: string }>;
 const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo", parts.join("/"));
 
 // Name, last column, its values by row, the operator's tags, pinned, and hours since the last save.
@@ -226,48 +137,10 @@ export function seedDemoContent(authority: Authority, seed: Seed): void {
   seedChat(authority, seed, seedWorkbooks(authority.workbooks, seed));
 }
 
-function seedLocalStore(admission: RuntimeAdmission, seed: Seed): void {
-  const at = seed.now.toISOString();
-  const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-  const current = credentials.read();
-  // Sign-up validates an institutional-format placeholder. The demo need not retain it after enrollment.
-  if (current.entries.ucpathUserId !== undefined || current.entries.ucpathPassword !== undefined) {
-    const result = credentials.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), updatedAt: at,
-      commandFingerprint: sha256Hex("docs-demo-clear-signup-placeholder"), expectedRevision: current.revision,
-      protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, entries: { ucpathUserId: { clear: true }, ucpathPassword: { clear: true } } }));
-    if (result.state !== "applied") throw new Error("docs-demo-fixture-login-clear-failed");
-  }
-  const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"),
-    busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, systemClock, undefined, undefined, undefined, credentials);
-  try {
-    database.bindAssistantEpoch(() => seed.epoch);
-    seedDemoContent(database.authority, seed);
-  } finally { database.close(); }
-}
-
-export async function seedDemoProfile(): Promise<void> {
-  const lifetime = await acquireRuntimeLifetimeLock(demoPorts.lockPort);
-  let retain = false;
-  try {
-    const workspace = docsDemoWorkspace();
-    initializeWorkspace(workspace);
-    bindDemoWorkspace(workspace);
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-    try {
-      const now = systemClock.now(), at = now.toISOString();
-      const profileId = await createDemoIdentity(machine, at);
-      const admission = machine.admitProfile(profileId);
-      try {
-        withOperationProof(() => seedLocalStore(admission, { now, profileId, epoch: machine.readProfileRegistry().sessionGeneration }));
-        await withOperationProof(() => seedIsolatedHistory(admission, demoCopy, {
-          fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
-          build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-            profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput })),
-        }));
-      } finally { admission.release(); }
-    } finally { machine.release(); }
-  } catch (error) {
-    retain = hasUnprovedSourceClosure(error);
-    throw error;
-  } finally { if (!retain) await lifetime.close(); }
+export function everydayHistory(now: Date, profileId: string): CopyHistorySeed {
+  return {
+    fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
+    build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+      profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput })),
+  };
 }

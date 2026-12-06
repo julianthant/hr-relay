@@ -137,6 +137,9 @@ affected integration shards (at most eight). Browser-facing Task pushes also sel
 The `development` result verifies the plan and fails for failed or cancelled dependencies.
 `PR metadata` checks names and the workflow allowlist on all development PRs and the closing
 line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
+The preview seeding integration test runs in the ordinary integration job. It seeds each registered
+scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
+stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
 `full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
 `checks.yml` with kind `full`.
