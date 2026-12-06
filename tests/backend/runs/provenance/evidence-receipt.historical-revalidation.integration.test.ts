@@ -27,7 +27,7 @@ import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/wri
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { registration as separations } from "../../../../src/workflows/separations/index.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import {
   absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID,
   WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify, writeFixtureSessions,

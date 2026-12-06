@@ -12,7 +12,7 @@ import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/wri
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SeparationsCanonicalInput, SeparationsInput } from "../../../../src/workflows/separations/workflow.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { compositionQueuedRun } from "../../../support/helpers/separations-composition-fixtures.js";
 import { separationsDescriptor, separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 
