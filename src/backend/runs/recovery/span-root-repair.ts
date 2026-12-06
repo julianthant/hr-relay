@@ -93,7 +93,7 @@ export class OfflineSpanRootRepairService {
     let outcome: { report: SpanRootRepairReport } | { error: unknown };
     let stopped: RuntimeAdmission | undefined;
     try {
-      stopped = this.#runtimeAdmission.forStoppedMaintenance(admission);
+      stopped = this.#runtimeAdmission.stopped.forStoppedMaintenance(admission);
       assertOfflineMaintenanceForProcessRoot(admission, this.#processLockRoot);
       const request = SpanRootRepairRequestSchema.parse(input);
       await probeStoppedProfileBrowsersClosed(stopped,this.#clock,this.#browserClosure);

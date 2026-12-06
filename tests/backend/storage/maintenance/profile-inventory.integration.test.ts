@@ -100,7 +100,7 @@ it("includes both workflow host profiles in backup, restore and profile closure 
     const membership = restoreBrowserMembershipDigest(fixture.admission);
     assert.notEqual(membership, emptyMembership);
     await withOfflineMaintenance(fixture.admission, async operation => {
-      const stopped = fixture.admission.forStoppedMaintenance(operation);
+      const stopped = fixture.admission.stopped.forStoppedMaintenance(operation);
       try {
         await probeStoppedProfileBrowsersClosed(stopped, clock, browserClosure, processLockRoot);
         const proof = await prepareStoppedBackupClosure(browserClosure, fixture.admission, operation, clock, processLockRoot);

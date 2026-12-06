@@ -72,7 +72,8 @@ describe("CI file selection", () => {
   });
 
   it("keeps serial proofs apart and balances measured time", () => {
-    const serialJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(job => selectCiFiles(integration, "integration", "serial", job, 8, durations).length);
+    const serialHeaviest = Object.fromEntries(integration.map(file => [file, SERIAL_FILES.includes(file) ? 200 : 1]));
+    const serialJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(job => selectCiFiles(integration, "integration", "serial", job, 8, serialHeaviest).length);
     expect(Math.max(...serialJobs)).toBe(1);
     expect(balance(["x", "y", "z", "w"], 2, file => ({ x: 4, y: 3, z: 2, w: 1 })[file]!)).toEqual([["w", "x"], ["y", "z"]]);
   });

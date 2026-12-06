@@ -61,9 +61,9 @@ function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: Acti
 }
 
 export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget) {
-  const intent = admission.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
+  const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
-  admission.assertFixedLayoutDatabase(path);
+  admission.stopped.assertFixedLayoutDatabase(path);
   const database = openTarget(path, clock);
   let primary: { error: unknown } | undefined;
   let result: Readonly<{ state: "activated" | "already-activated"; configSnapshotId: string }> | undefined;
@@ -72,7 +72,7 @@ export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTa
     const prior = database.classify(intent, backupPath);
     if (prior === "prestate") {
       database.withPublication(repositories => {
-        admission.assertFixedLayoutDatabase(path);
+        admission.stopped.assertFixedLayoutDatabase(path);
         writeFixedLayoutActivation(intent, database.readApp, repositories);
       });
     }
@@ -161,10 +161,10 @@ function assertCommittedFixedLayout(connection: ActivationConnection, layout: Co
 function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
   startup: boolean): ActivationResult {
   const { admission, path, database, readSnapshot } = connection;
-  if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.assertFixedLayoutDatabase(path);
+  if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.stopped.assertFixedLayoutDatabase(path);
   if (path !== intent.authorityPath || path !== join(admission.stateRoot, "state.db")
     || verifiedBackupPath !== join(admission.stateRoot, "backups", "authority", intent.backupFileName)) throw new Error("fixed-layout-activation-path-mismatch");
-  const copy = admission.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
+  const copy = admission.copies.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
   let retain = false;
   try {
     return withAuthorityDatabaseReadOnly(copy, verifiedBackupPath, baseline => {

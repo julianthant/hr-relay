@@ -208,7 +208,7 @@ describe("profile restore continuity", () => {
     const inventoryProbe=vi.spyOn(nativeBrowserInventory,"probeRestoreProfileBrowsersClosed").mockImplementation((owner, ...args) => {
       assert.notEqual(owner, f.current());
       assert.deepEqual(owner.profileBinding, f.current().profileBinding);
-      owner.assertStoppedProfile(args[1]);
+      owner.stopped.assertStoppedProfile(args[1]);
       return probe(owner, ...args);
     });
     const native=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(refusal);

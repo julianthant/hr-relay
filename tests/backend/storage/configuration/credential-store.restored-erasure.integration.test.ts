@@ -72,7 +72,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       const options = { authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot) };
       const projection = async (path: string, operation: Parameters<OfflineAuthorityRestoreService["restore"]>[1]) => {
-        const admission = f.admission.stoppedRestoreProjection(path, operation);
+        const admission = f.admission.stopped.stoppedRestoreProjection(path, operation);
         try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(admission, { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock); staged.close(); }
         finally { admission.release(); }
       };
