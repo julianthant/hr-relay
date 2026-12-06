@@ -58,7 +58,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     const { readLanes } = input;
     assert.ok(readLanes);
     const observed: DashboardReadLanes = { ...readLanes, read(definition, args, options) {
-      if (options?.slot?.slot === "run-panels") {
+      if (options?.slot?.slot.startsWith("run-panels:") === true) {
         if (++batchReads === 1) return new Promise((resolve, reject) => {
           holdFirstBatch.resolve(() => { void readLanes.read(definition, args, options).then(resolve, reject); });
         });

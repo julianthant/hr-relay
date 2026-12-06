@@ -164,6 +164,12 @@ const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
   ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
 });
 
+function runReadSlot(request: z.output<typeof RunReadRequestSchema>): string {
+  if (request.kind === "panels") return `run-panels:${request.targets.map(target => target.runId).toSorted().join(",")}`;
+  const name = request.kind === "section" ? `run-section:${request.section}` : `run-${request.kind}`;
+  return `${name}:${request.runId}`;
+}
+
 export async function requestRunRead(
   deps: RunDetailQueryDeps, request: z.input<typeof RunReadRequestSchema>, signal?: AbortSignal, tab?: string,
 ): Promise<string | undefined> {
@@ -180,10 +186,9 @@ export async function requestRunRead(
     binding.facts = key;
     binding.revision++;
   }
-  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search"
-    : request.kind === "attempt-history" ? "run-attempt-history" : request.kind === "panels" ? "run-panels" : "run-detail";
-  const response = await binding.lanes.read(binding.definition, RunReadRequestSchema.parse(request), {
-    ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
+  const parsed = RunReadRequestSchema.parse(request);
+  const response = await binding.lanes.read(binding.definition, parsed, {
+    ...readOptions(runReadSlot(parsed), signal, tab), processFacts: { revision: binding.revision, facts },
   });
   const reply = LaneReplySchema.parse(JSON.parse(response.body));
   switch (reply.state) {
