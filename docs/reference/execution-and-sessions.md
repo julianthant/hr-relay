@@ -250,8 +250,9 @@ changes between initial, corpus, run and final snapshots throw `StorageDoctorObs
 a generation advance, backwards generations and other unavailable-source transitions remain ordinary
 detector failures.
 Each readiness check for an open store prepares a fresh, private image. A worker thread validates the
-image and reconciles span evidence. The preflight caller checks source custody, credential presence
-and the upgrade journal before accepting the worker's result.
+image and reconciles span evidence. Guarded preserved-image copies run in a child process while the
+backend awaits their completion. The preflight caller checks source custody, credential presence and
+the upgrade journal before accepting the worker's result.
 
 A successful callback resets to neutral entry and proves authentication again. Failure or
 cancellation poison-closes the resource. Failed closure retains poison and refuses reuse;

@@ -1,17 +1,15 @@
 import { runtimeProfile } from "../../app/config/runtime-isolation.js";
-import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 import { createPrivateDirectory, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, isRetainedSnapshot, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
-import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
 import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { copyAuthorityFiles, copyAuthorityFilesSync, type AuthorityFileCopyResult } from "./readonly-authority-copy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
 import { tmpdir } from "node:os";
@@ -39,73 +37,6 @@ function inspect(path: string): BigIntStats | undefined {
     throw error;
   }
 }
-
-// Closing a source descriptor in the SQLite process releases that process's inode locks.
-const copySnapshotScript = `
-const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } = require("node:fs");
-const destinationPath = process.argv[1];
-const sources = JSON.parse(process.argv[2]);
-const identity = stats => [stats.dev, stats.ino, stats.mode, stats.size, stats.mtimeNs, stats.ctimeNs].join(":");
-const inspect = path => {
-  try {
-    const stats = lstatSync(path, { bigint: true });
-    if (!stats.isFile() || ${process.platform === "win32" ? 'stats.nlink !== 1n || privatePathRejects(path, stats, "group-write")' : "stats.isSymbolicLink()"}) throw new Error("authority-readonly-source-unsafe");
-    return stats;
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-};
-const assertUnchanged = () => {
-  for (const source of sources) {
-    const current = inspect(source.path);
-    if ((current === undefined ? null : identity(current)) !== source.expected
-      || source.descriptor !== undefined && identity(fstatSync(source.descriptor, { bigint: true })) !== source.expected) {
-      throw new Error("authority-readonly-source-changed");
-    }
-  }
-};
-try {
-  try {
-    assertUnchanged();
-    for (const source of sources) {
-      if (source.expected === null) continue;
-      source.descriptor = openSync(source.path, constants.O_RDONLY | constants.O_NOFOLLOW);
-      source.stats = fstatSync(source.descriptor, { bigint: true });
-      if (identity(source.stats) !== source.expected) throw new Error("authority-readonly-source-changed");
-    }
-    assertUnchanged();
-    const chunk = Buffer.alloc(64 * 1024);
-    for (const source of sources) {
-      if (source.descriptor === undefined || source.suffix === "-shm" || source.suffix === "-journal") continue;
-      const destination = openSync(destinationPath + source.suffix, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      try {
-        let total = 0n;
-        for (;;) {
-          const length = readSync(source.descriptor, chunk, 0, chunk.length, null);
-          if (length === 0) break;
-          total += BigInt(length);
-          if (total > source.stats.size) throw new Error("authority-readonly-source-changed");
-          let offset = 0;
-          while (offset < length) {
-            const written = writeSync(destination, chunk, offset, length - offset);
-            if (written === 0) throw new Error("authority-readonly-snapshot-write-stalled");
-            offset += written;
-          }
-        }
-        if (total !== source.stats.size) throw new Error("authority-readonly-source-changed");
-      } finally { closeSync(destination); }
-    }
-    assertUnchanged();
-  } finally {
-    for (const source of sources) if (source.descriptor !== undefined) closeSync(source.descriptor);
-  }
-  process.stdout.write("copied");
-} catch (error) {
-  process.stdout.write(JSON.stringify({ message: error.message, ...(typeof error.code === "string" ? { code: error.code } : {}) }));
-  process.exitCode = 1;
-}
-`;
 
 export interface AuthorityImageOwner {
   serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined;
@@ -273,15 +204,28 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-function copyReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot & { readonly markers: SnapshotMarkers };
-function copyReadonlyAuthoritySnapshot(sourcePath: string, owner: AuthorityImageOwner): ReadonlySnapshot | undefined;
-function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImageOwner): ReadonlySnapshot | undefined {
+function snapshotSources(sourcePath: string) {
+  const sources: Array<{ path: string; suffix: string; stats: BigIntStats | undefined }> = [];
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const source: typeof sources[number] = { path: `${sourcePath}${suffix}`, suffix,
+      stats: inspect(`${sourcePath}${suffix}`) };
+    sources.push(source);
+    if (source.stats === undefined) {
+      if (suffix === "") throw new Error("authority-readonly-source-missing");
+      continue;
+    }
+    if (suffix === "-journal" && source.stats.size > 0n) throw new Error("authority-readonly-source-journal-unsettled");
+  }
+  return sources;
+}
+
+function prepareSnapshot(sourcePath: string) {
+  const sources = snapshotSources(sourcePath);
   const directory = process.platform === "win32"
     ? join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-${randomUUID()}`)
     : mkdtempSync(join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-`));
   if (process.platform === "win32") createPrivateDirectory(directory, { mode: 0o700 });
   const path = join(directory, "authority.sqlite");
-  const sources: Array<{ path: string; suffix: string; stats: BigIntStats | undefined }> = [];
   let disposed = false;
   let disposalFailure: AuthoritySourceClosureUnprovedError | undefined;
   let ownerImage: DirectoryIdentity | undefined;
@@ -314,58 +258,80 @@ function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImag
     }
   };
   const snapshot = Object.freeze({ path, assertUnchanged, dispose });
+  return { snapshot, sources, fileIdentity, holdOwnerImage(identity: DirectoryIdentity) { ownerImage = identity; } };
+}
+
+function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {
+  const { path } = snapshot;
+  let image: ReturnType<AuthorityImageOwner["serializeCommittedImage"]>;
   try {
-    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      const source: typeof sources[number] = { path: `${sourcePath}${suffix}`, suffix,
-        stats: inspect(`${sourcePath}${suffix}`) };
-      sources.push(source);
-      if (source.stats === undefined) {
-        if (suffix === "") throw new Error("authority-readonly-source-missing");
-        continue;
-      }
-      if (suffix === "-journal" && source.stats.size > 0n) throw new Error("authority-readonly-source-journal-unsettled");
-    }
-    if (owner !== undefined) {
-      let image: ReturnType<AuthorityImageOwner["serializeCommittedImage"]>;
-      try {
-        const before = fileIdentity();
-        image = owner.serializeCommittedImage();
-        if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-        if (image !== undefined) writeFileSync(path, image.image, { flag: "wx", mode: 0o600 });
-      } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
-      if (image === undefined) { dispose(); return undefined; }
-      ownerImage = image.identity;
-      return snapshot;
-    }
-    const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + copySnapshotScript : copySnapshotScript, path,
-      JSON.stringify(sources.map(source => ({ path: source.path, suffix: source.suffix,
-        expected: source.stats === undefined ? null : identity(source.stats) })))], { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment() });
-    const copyFailed = () => new Error("authority-readonly-snapshot-copy-failed", {
-      cause: copy.error ?? { status: copy.status, signal: copy.signal },
-    });
-    if (copy.error !== undefined || copy.signal !== null) throw copyFailed();
-    if (copy.status !== 0) {
-      let failure: { message: string; code?: string };
-      try {
-        failure = z.object({ message: z.string(), code: z.string().optional() }).strict().parse(JSON.parse(copy.stdout));
-      } catch { throw copyFailed(); }
-      if (failure.message === "authority-readonly-source-changed") throw new AuthoritySourceChangedError();
-      throw Object.assign(new Error(failure.message), failure.code === undefined ? {} : { code: failure.code });
-    }
-    if (copy.stdout !== "copied") throw copyFailed();
-    assertUnchanged();
-    const markers = Object.freeze({
-      files: sources.map(source => source.stats === undefined ? "absent" : identity(source.stats)).join("|"),
-      // SQLite reconstructs the shared-memory index in the private copy from the main file and WAL.
-      authority: sources.map(source => source.stats === undefined ? "absent" : identity(source.stats, source.suffix !== "-shm")).join("|"),
-      copiedBytes: sources.reduce((total, source) => source.suffix === "" || source.suffix === "-wal"
-        ? total + (source.stats?.size ?? 0n) : total, 0n),
-    });
-    return Object.freeze({ ...snapshot, markers });
+    const before = fileIdentity();
+    image = owner.serializeCommittedImage();
+    if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
+    if (image !== undefined) writeFileSync(path, image.image, { flag: "wx", mode: 0o600 });
+  } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
+  if (image === undefined) { snapshot.dispose(); return undefined; }
+  holdOwnerImage(image.identity);
+  return snapshot;
+}
+
+function finishFileCopy({ snapshot, sources }: ReturnType<typeof prepareSnapshot>, copy: AuthorityFileCopyResult) {
+  const copyFailed = () => new Error("authority-readonly-snapshot-copy-failed", {
+    cause: copy.error ?? { status: copy.status, signal: copy.signal },
+  });
+  if (copy.error !== undefined || copy.signal !== null) throw copyFailed();
+  if (copy.status !== 0) {
+    let failure: { message: string; code?: string };
+    try {
+      failure = z.object({ message: z.string(), code: z.string().optional() }).strict().parse(JSON.parse(copy.stdout));
+    } catch { throw copyFailed(); }
+    if (failure.message === "authority-readonly-source-changed") throw new AuthoritySourceChangedError();
+    throw Object.assign(new Error(failure.message), failure.code === undefined ? {} : { code: failure.code });
+  }
+  if (copy.stdout !== "copied") throw copyFailed();
+  snapshot.assertUnchanged();
+  const markers = Object.freeze({
+    files: sources.map(source => source.stats === undefined ? "absent" : identity(source.stats)).join("|"),
+    // SQLite reconstructs the shared-memory index in the private copy from the main file and WAL.
+    authority: sources.map(source => source.stats === undefined ? "absent" : identity(source.stats, source.suffix !== "-shm")).join("|"),
+    copiedBytes: sources.reduce((total, source) => source.suffix === "" || source.suffix === "-wal"
+      ? total + (source.stats?.size ?? 0n) : total, 0n),
+  });
+  return Object.freeze({ ...snapshot, markers });
+}
+
+function disposeFailedCopy(snapshot: ReadonlySnapshot, error: unknown): never {
+  try { snapshot.dispose(); }
+  catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot }); }
+  throw error;
+}
+
+const copyRequest = ({ snapshot, sources }: ReturnType<typeof prepareSnapshot>) => ({
+  path: snapshot.path,
+  sources: sources.map(source => ({ path: source.path, suffix: source.suffix, expected: source.stats === undefined ? null : identity(source.stats) })),
+});
+
+function copyReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot & { readonly markers: SnapshotMarkers };
+function copyReadonlyAuthoritySnapshot(sourcePath: string, owner: AuthorityImageOwner): ReadonlySnapshot | undefined;
+function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImageOwner): ReadonlySnapshot | undefined {
+  const draft = prepareSnapshot(sourcePath);
+  try {
+    return owner === undefined ? finishFileCopy(draft, copyAuthorityFilesSync(copyRequest(draft))) : captureOwnerImage(draft, owner);
   } catch (error) {
-    try { dispose(); }
-    catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot }); }
-    throw error;
+    return disposeFailedCopy(draft.snapshot, error);
+  }
+}
+
+export async function capturePreservedAuthoritySnapshot(sourcePath: string, signal?: AbortSignal): Promise<ReadonlySnapshot> {
+  const proof = outermostOperationProof();
+  if (proof === undefined) throw new Error("authority-readonly-source-proof-missing");
+  const draft = prepareSnapshot(sourcePath);
+  try {
+    const copied = finishFileCopy(draft, await copyAuthorityFiles(copyRequest(draft), signal));
+    proof.release.push(copied.dispose);
+    return copied;
+  } catch (error) {
+    return disposeFailedCopy(draft.snapshot, error);
   }
 }
 

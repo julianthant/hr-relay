@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { statSync, type Stats, type BigIntStats } from "node:fs";
 import { constants as systemConstants } from "node:os";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
@@ -10,6 +10,7 @@ import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, type WriteAttemptRecord } from "../../../rules/write-safety/write-safety.js";
+import type { RuntimeAdmission } from "../admission/admission.js";
 import { fileChanged, fileModified, fileStatus, privateFileNumber } from "../file-identity.js";
 import { inspectionTableNames, readIntPragma } from "./authority-connection.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
@@ -19,7 +20,7 @@ import { deletedRunFromRow } from "./deleted-run-row.js";
 import { AUTHORITY_APPLICATION_ID, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, migrationTableNames } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { runRecordFromRow } from "./run-record-row.js";
-import { AuthoritySourceChangedError } from "./readonly-authority-snapshot.js";
+import { AuthoritySourceChangedError, capturePreservedAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { TimelineRecordError, timelineEventFromRow } from "./timeline-repository.js";
 
 /** Each scan in the snapshot operation must reopen the image used to compute the fingerprint. */
@@ -264,4 +265,36 @@ export function withStateRootWorkingDirectory<T>(
   } finally {
     process.chdir(originalWorkingDirectory);
   }
+}
+
+export function withPreservedAuthorityDirectory<T>(work: (identity: DirectoryIdentity) => T): T | undefined {
+  return withNoFollowRelativeDirectory("backups", "backup directory", true, () =>
+    withNoFollowRelativeDirectory("suspects", "preserved authority directory", true, work));
+}
+
+type PreservedImageScope = Readonly<{ stateRootTrustAnchor: string; stateRoot: string }>;
+function startPreservedImage(admission: RuntimeAdmission,
+  { stateRootTrustAnchor, stateRoot }: PreservedImageScope, name: string, signal: AbortSignal | undefined) {
+  const copy: { pending?: ReturnType<typeof capturePreservedAuthoritySnapshot> } = {};
+  try {
+    withStateRootWorkingDirectory(stateRootTrustAnchor, stateRoot, () => withPreservedAuthorityDirectory(() => {
+      const path = resolve(name);
+      admission.checks.assertReadOnlyAuthorityDatabase(path);
+      copy.pending = capturePreservedAuthoritySnapshot(path, signal);
+      return copy;
+    }) ?? copy);
+  } catch (error) {
+    if (copy.pending !== undefined) return copy.pending.then(() => { throw error; },
+      (copyFailure: unknown) => { throw new AggregateError([error, copyFailure], "preserved-authority-traversal-failed", { cause: copyFailure }); });
+    throw error;
+  }
+  if (copy.pending === undefined) throw new AuthoritySourceChangedError();
+  return copy.pending;
+}
+export async function capturePreservedImages(admission: RuntimeAdmission, scope: PreservedImageScope,
+  observed: Readonly<{ value: readonly string[]; revision: string }> | undefined, signal: AbortSignal | undefined) {
+  if (observed === undefined) return undefined;
+  const value: Awaited<ReturnType<typeof capturePreservedAuthoritySnapshot>>[] = [];
+  for (const name of observed.value) value.push(await startPreservedImage(admission, scope, name, signal));
+  return { value, revision: observed.revision };
 }

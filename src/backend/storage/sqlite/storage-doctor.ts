@@ -22,7 +22,7 @@ import { withOperationProof } from "../configuration/credential-safe-file.js";
 import { observeCredentialPresence } from "../configuration/credential-store.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "./authority-database.js";
-import { errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withNoFollowRelativeDirectory, withStateRootWorkingDirectory } from "./authority-doctor-reads.js";
+import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory, withStateRootWorkingDirectory } from "./authority-doctor-reads.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 import { verifyBackupManifestAtPath } from "./backup-service.js";
 import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
@@ -317,13 +317,12 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
 
 /** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
 function inspectPreservedDirectory<T>(databaseBytes: number, inspect: (names: readonly string[]) => T) {
-  return withNoFollowRelativeDirectory("backups", "backup directory", true, () =>
-    withNoFollowRelativeDirectory("suspects", "preserved authority directory", true, directory => {
-      const inventory = observePreservedDirectory(databaseBytes);
-      const value = inspect(inventory.databases);
-      const revision = verifyPreservedDirectory(directory, inventory);
-      return { value, revision };
-    }));
+  return withPreservedAuthorityDirectory(directory => {
+    const inventory = observePreservedDirectory(databaseBytes);
+    const value = inspect(inventory.databases);
+    const revision = verifyPreservedDirectory(directory, inventory);
+    return { value, revision };
+  });
 }
 
 function observePreservedDirectory(databaseBytes: number) {
@@ -715,17 +714,13 @@ function spanSourceFailure(error: unknown) {
     summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message : `span corpus spans could not be safely inspected (${errnoCode(error)})` } });
 }
 
-function preparePreservedImages(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>, snapshot: boolean) {
+function observePreservedImages(options: z.infer<typeof StorageDoctorOptionsSchema>) {
   return withStateRootWorkingDirectory(options.stateRootTrustAnchor, options.stateRoot, () => {
     const authorityName = relative(options.stateRoot, options.authorityPath);
     assertDirectAuthorityName(authorityName);
     const file = fileStatus(authorityName);
     if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
-    return { preserved: inspectPreservedDirectory(privateFileNumber(file.size), names => snapshot ? names.map(name => {
-      const path = resolve(name);
-      admission.checks.assertReadOnlyAuthorityDatabase(path);
-      return createReadonlyAuthoritySnapshot(path);
-    }) : []) };
+    return { preserved: inspectPreservedDirectory(privateFileNumber(file.size), names => names) };
   }).preserved;
 }
 
@@ -738,8 +733,13 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
     return createReadonlyAuthoritySnapshot(authorityPath);
   });
   const source = readImage();
-  let preservedImages: ReturnType<typeof preparePreservedImages>, spanFailure: ReturnType<typeof spanSourceFailure> | undefined;
-  try { preservedImages = preparePreservedImages(admission, options, true); } catch (error) { spanFailure = spanSourceFailure(error); }
+  let preservedImages: Awaited<ReturnType<typeof capturePreservedImages>>, spanFailure: ReturnType<typeof spanSourceFailure> | undefined;
+  try { preservedImages = await capturePreservedImages(admission, options, observePreservedImages(options), context.signal); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    context.signal?.throwIfAborted();
+    spanFailure = spanSourceFailure(error);
+  }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
     path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path),
   }, context.signal) : undefined;
@@ -748,7 +748,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
   else assertSameUnavailableImage(source.cause, readImage());
   preservedImages?.value.forEach(image => image.assertUnchanged());
-  if (spanFailure === undefined) assertSamePreservedDirectory(admission, options, preservedImages?.revision);
+  if (spanFailure === undefined) assertSamePreservedDirectory(options, preservedImages?.revision);
   if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);
   return StorageReadinessReportSchema.parse({ ...liveReadinessFindings(source, report, spanFailure), protectedSettings, authorityUpgrades });
 }
@@ -758,8 +758,8 @@ function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSc
     throw new StorageDoctorObservationChangedError({ cause: new Error("authority database availability changed during inspection") });
 }
 
-function assertSamePreservedDirectory(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>, revision: string | undefined) {
-  try { if (preparePreservedImages(admission, options, false)?.revision === revision) return; }
+function assertSamePreservedDirectory(options: z.infer<typeof StorageDoctorOptionsSchema>, revision: string | undefined) {
+  try { if (observePreservedImages(options)?.revision === revision) return; }
   catch (error) { if (hasUnprovedSourceClosure(error)) throw error; throw new StorageDoctorObservationChangedError({ cause: error }); }
   throw new StorageDoctorObservationChangedError({ cause: new Error("preserved authority directory changed during inspection") });
 }
