@@ -6,7 +6,7 @@ import { KualiSaveSeparationFinalization } from "../../../../src/models/systems/
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { KUALI_CONFIRMED_AT, KUALI_DOCUMENT_NUMBER, KUALI_EID, KUALI_IDEMPOTENCY_KEY, KUALI_RUN_ID, KUALI_VALUE, kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { KUALI_CONFIRMED_AT, KUALI_DOCUMENT_NUMBER, KUALI_EID, KUALI_IDEMPOTENCY_KEY, KUALI_RUN_ID, KUALI_VALUE, kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 
