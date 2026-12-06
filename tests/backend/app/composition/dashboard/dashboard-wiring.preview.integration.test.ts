@@ -6,6 +6,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { ActivityPopulationSelectionSchema, ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -71,6 +72,9 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const detail = RunDetailWireSchema.parse(await read(`/runs/${runId}`));
     assert.equal(detail.runId, runId);
     z.looseObject({ section: z.literal("logs"), payload: z.looseObject({ notes: z.array(z.unknown()) }) }).parse(await read(`/runs/${runId}/logs`));
+    const day = searchPartitionDay(now);
+    ActivityReportSelectionSchema.parse(await read(`/reports/activity?from=${day}&to=${day}`));
+    ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${day}&to=${day}`));
     const notifications = z.array(NotificationWireSchema).parse(await read("/notifications"));
     assert.deepEqual(notifications.map(notice => notice.notificationId), [notificationId]);
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));

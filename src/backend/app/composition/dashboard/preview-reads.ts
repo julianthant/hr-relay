@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
+import { createActivityPopulationService } from "../../../runs/queries/activity-population.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { readRunPanel } from "../../../runs/queries/run-detail.js";
@@ -19,7 +20,6 @@ import { registerTrustRoutes } from "../../../transports/http/routes/trust.js";
 import { createDashboardStreamHub } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
-import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
 import { composeNotificationRoutes, createHistoryNotificationTarget, notificationDescriptors } from "./notification-wiring.js";
 import { composePreviewPreflight } from "./preview-preflight.js";
@@ -44,7 +44,10 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const descriptors = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
   const reader = createRunReadLaneReader(database);
   const ledger = createTransactionHistory(authority);
-  const { activity, activityPopulation, reports } = composeActivity({ database, clock, descriptors, ledger, readLogTiming: true });
+  // The read-only connection cannot report its backup source, so every signed read uses the admitted profile's identity.
+  const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
+  const activityPopulation = createActivityPopulationService({ database, clock, descriptors, ledger, sourceIdentity });
+  const { reports } = activityPopulation;
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history: database, reader, ledger, reports,
     clock, stateRoot, appVersion, setHash, binding, timeline: foldOnlyTimeline(authority.timelineEvents) });
   projection.rebuildFromAuthority();
@@ -62,7 +65,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
     notificationTarget: createHistoryNotificationTarget(database, reader, notificationDescriptors),
   });
   const preflight = composePreviewPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
-  const { routes } = composeShellReads({ database, sourceIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }), projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
+  const { routes } = composeShellReads({ database, sourceIdentity, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(authority.workbooks, workflows),
     preflightReport: preflight.dashboard,
   });
@@ -81,7 +84,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   registerShellReadRoutes(app, routes);
   registerShellEventRoute(app, { hub });
   registerPreflightReadRoutes(app, { preflight });
-  registerActivityRoutes(app, { activityPopulation, activity });
+  registerActivityRoutes(app, { activityPopulation, activity: reports });
 }
 
 // The seed's retained receipts only; the preview derives none.
