@@ -296,7 +296,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const bound = (() => {
     try {
       assertCurrent();
-      admission.assertAuthorityDatabase(authorityPath);
+      admission.checks.assertAuthorityDatabase(authorityPath);
       try {
         opened = (input.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
           undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(

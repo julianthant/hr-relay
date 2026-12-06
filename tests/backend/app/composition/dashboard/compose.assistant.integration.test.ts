@@ -106,7 +106,7 @@ function assertEditBudget(measured: readonly number[], expectedRequests: number,
 
 function readFixtureAuthority<T>(context: ServedAssistantFixture["context"], read: (database: ReturnType<typeof openReadOnlyDatabase>) => T): T {
   const path = join(context.admission.stateRoot, "state.db");
-  context.admission.assertReadOnlyAuthorityDatabase(path);
+  context.admission.checks.assertReadOnlyAuthorityDatabase(path);
   using database = openReadOnlyDatabase(path, 250);
   database.exec("BEGIN");
   return read(database);

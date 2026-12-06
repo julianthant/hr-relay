@@ -93,7 +93,7 @@ async function startCleanFlatStore({ control, workspace, resolvedLocator: locato
   return mutate(() => {
     const assertClosed = () => {
       assertStoppedMachineMaintenance(owner, restore);
-      if (!backup.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
+      if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
       assertStoppedBackupClosure(closure, backup, restore);
     };
     assertClosed();

@@ -64,11 +64,11 @@ it("issues only actual stopped Logout2 source access while ordinary credential a
     assert.deepEqual(w.stopped.assertPendingLogoutSettlementDatabase(w.f.path), w.operation);
     const facts = AuthorityDatabase.readProfileMaintenanceInventory(w.stopped);
     assert.equal(facts.authorityGeneration, AuthorityDatabase.readProfileMaintenanceInventory(w.stopped).authorityGeneration);
-    for (const refuse of [() => w.stopped.assertProfileRuntime(), () => w.stopped.assertCredentialRead(),
-      () => w.stopped.assertWritable(), () => w.stopped.assertAuthorityDatabase(w.f.path),
+    for (const refuse of [() => w.stopped.assertProfileRuntime(), () => w.stopped.checks.assertCredentialRead(),
+      () => w.stopped.assertWritable(), () => w.stopped.checks.assertAuthorityDatabase(w.f.path),
       () => w.stopped.assertPendingLogoutSettlementDatabase(":memory:"),
       () => w.stopped.assertPendingLogoutSettlementDatabase(join(w.f.stateRoot, "foreign.sqlite")),
-      () => w.stopped.assertArtifactRoot(w.stopped.artifactRoot),
+      () => w.stopped.checks.assertArtifactRoot(w.stopped.artifactRoot),
       () => AuthorityDatabase.open(w.stopped, { path: w.f.path, busyTimeoutMs: 250, migrationOwner: "test" }),
       () => createCredentialStore({ admission: w.stopped, stateRoot: w.f.stateRoot }).read(),
       () => createChatGptCredentialRepository({ admission: w.stopped, stateRoot: w.f.stateRoot }).read()]) assert.throws(refuse);
@@ -105,8 +105,8 @@ for (const mutation of ["copy-bytes", "copy-release", "owner", "native-operation
       const observed = withAuthorityDatabaseReadOnly(copy, path, database => database.prepare("SELECT installation_id AS installationId, profile_id AS profileId FROM database_states WHERE id=1").get());
       assert.equal(observed?.installationId, w.owner.profileBinding.installationId);
       assert.equal(observed?.profileId, w.operation.profileId);
-      for (const refuse of [() => copy.assertWritable(), () => copy.assertProfileRuntime(), () => copy.assertCredentialRead(),
-        () => copy.assertAuthorityDatabase(path), () => copy.assertReadOnlyAuthorityDatabase(w.f.path),
+      for (const refuse of [() => copy.assertWritable(), () => copy.assertProfileRuntime(), () => copy.checks.assertCredentialRead(),
+        () => copy.checks.assertAuthorityDatabase(path), () => copy.checks.assertReadOnlyAuthorityDatabase(w.f.path),
         () => copy.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")),
         () => copy.assertPendingLogoutSettlementDatabase(w.f.path)]) assert.throws(refuse);
       assert.deepEqual(readFileSync(path), bytes); assert.deepEqual(readFileSync(w.f.path), sourceBytes);
@@ -114,7 +114,7 @@ for (const mutation of ["copy-bytes", "copy-release", "owner", "native-operation
       else if (mutation === "copy-release") copy.release();
       else if (mutation === "owner") w.owner.release();
       else w.restore.release();
-      assert.throws(() => copy.assertReadOnlyAuthorityDatabase(path));
+      assert.throws(() => copy.checks.assertReadOnlyAuthorityDatabase(path));
     } finally { inspection.dispose(); await w.close(); }
   });
 
@@ -124,7 +124,7 @@ for (const access of ["state-root", "readonly-database"] as const)
     const before = readFileSync(w.f.path), operationBytes = readFileSync(w.operationPath);
     try {
       chmodSync(w.f.stateRoot, 0o777);
-      assert.throws(() => access === "state-root" ? w.stopped.assertStateRoot(w.f.stateRoot) : w.stopped.assertReadOnlyAuthorityDatabase(w.f.path));
+      assert.throws(() => access === "state-root" ? w.stopped.checks.assertStateRoot(w.f.stateRoot) : w.stopped.checks.assertReadOnlyAuthorityDatabase(w.f.path));
       assert.deepEqual(readFileSync(w.f.path), before); assert.deepEqual(readFileSync(w.operationPath), operationBytes);
     } finally { chmodSync(w.f.stateRoot, mode); await w.close(); }
   });
@@ -175,8 +175,8 @@ for (const suffix of ["", "-wal", "-shm", "-journal"] as const)
       else writeFileSync(path, "synthetic formerly absent source", { mode: 0o600, flag: "wx" });
       const retained = readFileSync(path);
       assert.throws(() => inspection.snapshot.assertUnchanged());
-      assert.throws(() => inspection.admission.assertReadOnlyAuthorityDatabase(inspection.snapshot.path));
-      assert.throws(() => inspection.admission.assertReadOnlyAuthorityDatabase(inspection.snapshot.path));
+      assert.throws(() => inspection.admission.checks.assertReadOnlyAuthorityDatabase(inspection.snapshot.path));
+      assert.throws(() => inspection.admission.checks.assertReadOnlyAuthorityDatabase(inspection.snapshot.path));
       assert.deepEqual(readFileSync(path), retained); assert.deepEqual(readFileSync(w.operationPath), operationBytes);
     } finally { inspection.dispose(); await w.close(); }
   });

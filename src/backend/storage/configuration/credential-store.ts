@@ -249,7 +249,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
   const admission = requireRuntimeAdmission(options.admission);
   if (options.stateRoot.split(/[/\\]+/u).includes("..")) throw new Error("directory-integrity: raw credential path contains a '..' component");
   if (!isAbsolute(options.stateRoot) || resolve(options.stateRoot) !== options.stateRoot) throw new Error("directory-integrity: raw credential path must be canonical and absolute");
-  admission.assertStateRoot(options.stateRoot);
+  admission.checks.assertStateRoot(options.stateRoot);
   const ids = options.ids ?? { randomUUID }, hooks = options.hooks ?? {};
   const owner = createCanonicalCredentials(admission, { afterReplace(kind) { if (kind === "protected") hooks.afterRename?.(); } });
   function translate(error: unknown): never {
@@ -366,13 +366,13 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
   const store: CredentialStore = Object.freeze({
     read(): ProtectedStoreRecord { return readCurrent().record; },
     ownsCommandId(commandId: string): boolean {
-      admission.assertCredentialRead();
+      admission.checks.assertCredentialRead();
       const id = z.uuid().parse(commandId);
       const document = readCurrent();
       return document.retiredLegacy.commandIds.includes(id) || document.history.some(({ receipt }) => receipt.commandId === id);
     },
     lastEntryWriters() {
-      admission.assertCredentialRead();
+      admission.checks.assertCredentialRead();
       const writers: Partial<Record<ProtectedSettingsName, CredentialEntryWriter>> = {};
       for (const { receipt, marked } of readCurrent().history) {
         for (const name of ProtectedSettingsNameSchema.options) {
@@ -383,7 +383,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       return deepFreeze(writers);
     },
     acceptedAt(commandId: string): string | undefined {
-      admission.assertCredentialRead();
+      admission.checks.assertCredentialRead();
       const id = z.uuid().parse(commandId), latest = readCurrent().history.at(-1)?.receipt;
       return latest?.commandId === id ? latest.updatedAt : undefined;
     },
@@ -410,7 +410,7 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       }
     },
     verifyReplay(input: ProtectedSettingsApplyInput): CredentialStoreApplyOutcome {
-      admission.assertCredentialRead();
+      admission.checks.assertCredentialRead();
       const request = admit(input);
       if (!("commandId" in request)) return request;
       return evaluateReplay(readCurrent(), request) ?? divergent();

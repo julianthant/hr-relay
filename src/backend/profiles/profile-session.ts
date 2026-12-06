@@ -138,7 +138,7 @@ export function createProfileSession(input: {
 }) {
   const admission = requireRuntimeAdmission(input.admission);
   admission.assertWritable();
-  admission.assertStateRoot(input.machineRoot);
+  admission.checks.assertStateRoot(input.machineRoot);
   if (admission.stateRoot !== resolve(input.machineRoot)) throw new Error("profile machine root differs from admission");
   mkdirSync(input.machineRoot, { recursive: true, mode: 0o700 });
   const machineRoot = realpathSync(input.machineRoot);
@@ -205,15 +205,15 @@ export function createProfileSession(input: {
 
   function admittedProfile(profileId: string): RuntimeAdmission {
     admission.assertLive();
-    admission.assertStateRoot(machineRoot);
+    admission.checks.assertStateRoot(machineRoot);
     let capability = storageAdmissions.get(profileId)?.ordinary;
     if (capability === undefined) {
       capability = admission.admitProfile(profileId);
-      if (capability.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
+      if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
       storageAdmissions.set(profileId, { ...storageAdmissions.get(profileId), ordinary: capability });
     }
     if (capability.stateRoot !== registry.profileRoot(profileId)) throw new Error("profile root differs from admission");
-    capability.assertStateRoot(capability.stateRoot);
+    capability.checks.assertStateRoot(capability.stateRoot);
     return capability;
   }
 
@@ -610,7 +610,7 @@ export function createProfileSession(input: {
   function onboardingTimeline(profileId: string, clock: Clock, write: (repository: TimelineRepository) => void): void {
     const capability = admittedProfile(profileId);
     // A ready profile's database belongs to its runtime, so a Duo re-enrolment's events stay in the machine Duo log.
-    if (capability.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
+    if (capability.checks.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
   }
 
   const onboarding = createProfileOnboarding({
@@ -1140,7 +1140,7 @@ export function createProfileSession(input: {
      */
     reconcileDuoReenrolCommits(): readonly Readonly<{ profileId: string; error: ProfileSessionRefusedError }>[] {
       admission.assertWritable();
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       if (sessions.size !== 0) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const unproved: { profileId: string; error: ProfileSessionRefusedError }[] = [];
       for (const operation of readOperations()) {
@@ -1392,7 +1392,7 @@ export function createProfileSession(input: {
         if ("state" in session) return session;
         try {
           const path = contained(session.admission.stateRoot, relativePath);
-          session.admission.assertStateRoot(path);
+          session.admission.checks.assertStateRoot(path);
           const ancestry = new Map<string, DirectoryIdentity>();
           if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
           const expected = fileStatus(path);
@@ -1408,7 +1408,7 @@ export function createProfileSession(input: {
             const bytes = readFileSync(descriptor);
             if (!matches(descriptorStatus(descriptor)) || !matches(fileStatus(path)) || bytes.byteLength !== privateFileNumber(expected.size)
               || !noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
-            session.admission.assertStateRoot(path);
+            session.admission.checks.assertStateRoot(path);
             const current = requireSession(token);
             if ("state" in current) return current;
             return bytes;

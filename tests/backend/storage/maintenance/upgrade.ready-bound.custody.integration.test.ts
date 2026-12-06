@@ -93,13 +93,13 @@ it("confines the issued READY purpose and its verified backup copy to their exac
   try {
     const issued = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
     owner = issued;
-    assert.equal(owner.isProfileInitialization(), false);
-    assert.throws(() => issued.assertProfileInitialization(), { message: "profile-initialization-authority-required" });
-    assert.throws(() => issued.assertCredentialRead(), { message: "profile-stopped-upgrade-credential-read-refused" });
+    assert.equal(owner.checks.isProfileInitialization(), false);
+    assert.throws(() => issued.checks.assertProfileInitialization(), { message: "profile-initialization-authority-required" });
+    assert.throws(() => issued.checks.assertCredentialRead(), { message: "profile-stopped-upgrade-credential-read-refused" });
     assert.throws(() => issued.assertWritable(), { message: "profile-stopped-upgrade-runtime-refused" });
-    assert.throws(() => issued.assertExclusive(), { message: "profile-stopped-upgrade-exclusive-refused" });
-    assert.throws(() => issued.assertReadOnlyAuthorityDatabase(":memory:"), { message: "profile-stopped-upgrade-path-refused" });
-    assert.throws(() => issued.assertReadOnlyAuthorityDatabase(join(f.stateRoot, "credentials", "protected.json")), { message: "profile-stopped-upgrade-path-refused" });
+    assert.throws(() => issued.checks.assertExclusive(), { message: "profile-stopped-upgrade-exclusive-refused" });
+    assert.throws(() => issued.checks.assertReadOnlyAuthorityDatabase(":memory:"), { message: "profile-stopped-upgrade-path-refused" });
+    assert.throws(() => issued.checks.assertReadOnlyAuthorityDatabase(join(f.stateRoot, "credentials", "protected.json")), { message: "profile-stopped-upgrade-path-refused" });
     assert.throws(() => issued.assertAuthorityBackupWrite(f.path), { message: "profile-stopped-upgrade-backup-refused" });
     assert.throws(() => issued.admitProfile(f.claim), { message: "profile-stopped-upgrade-runtime-refused" });
     assert.throws(() => issued.forStoppedProfileUpgrade(), { message: "profile-stopped-upgrade-exclusive-refused" });
@@ -113,8 +113,8 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     const copy = issued.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
     try {
       assert.equal(inspectAuthorityBackupReadOnly(copy, verified.backupPath, 8).schemaVersion, 8);
-      assert.throws(() => copy.assertReadOnlyAuthorityDatabase(f.path), { message: "profile-stopped-upgrade-path-refused" });
-      assert.throws(() => copy.assertCredentialRead(), { message: "profile-stopped-upgrade-credential-read-refused" });
+      assert.throws(() => copy.checks.assertReadOnlyAuthorityDatabase(f.path), { message: "profile-stopped-upgrade-path-refused" });
+      assert.throws(() => copy.checks.assertCredentialRead(), { message: "profile-stopped-upgrade-credential-read-refused" });
       assert.throws(() => copy.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256), { message: "profile-stopped-upgrade-copy-refused" });
       issued.release();
       assert.throws(() => copy.assertLive(), { message: "runtime-admission: missing or released admission" });

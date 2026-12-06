@@ -189,7 +189,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
         assert.equal(document.record.lastApplied?.commandId, f.operation.commandId);
         assert.equal(entry.getPassword() === key, true);
         assert.equal(readFileSync(f.keyPath).includes(key), false);
-        assert.throws(() => child.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
+        assert.throws(() => child.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
       } finally { child.release(); }
     } finally { maintenance.release(); }
   } finally { await f.close(); }

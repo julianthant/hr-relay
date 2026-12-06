@@ -60,7 +60,7 @@ it("freezes issued leases and binds authority to the exact live root and unrelea
   expect(Reflect.set(shared, "assertHeld", () => {})).toBe(false);
   const admission = RuntimeAdmission.fromInstallationLease(shared);
   expect(admission.lifetime).toBe(lifetime);
-  expect(() => admission.assertExclusive()).toThrow(/exclusive offline admission required/u);
+  expect(() => admission.checks.assertExclusive()).toThrow(/exclusive offline admission required/u);
   expect(existsSync(join(workspace, ".tracker/control", "leases"))).toBe(false);
   const foreign = await fixture();
   const foreignLease = adoptSynthetic(foreign.workspace, foreign.pair, foreign.lifetime);

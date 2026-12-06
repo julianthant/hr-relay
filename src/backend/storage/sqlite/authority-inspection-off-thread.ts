@@ -13,7 +13,7 @@ import { AuthoritySourceChangedError } from "./readonly-authority-snapshot.js";
 export async function inspectAuthorityOffThread(admission: RuntimeAdmission, pathInput: string,
   options: Readonly<{ signal?: AbortSignal }> = {}): Promise<BackupCopyInspection> {
   const path = resolve(pathInput);
-  requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+  requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
   try { return await inspectBackupFileOffThread(path, undefined, options); }
   catch (error) {
     // The worker's reply carries the name and message only; a damaged store that also changed arrives as an AggregateError instead.
