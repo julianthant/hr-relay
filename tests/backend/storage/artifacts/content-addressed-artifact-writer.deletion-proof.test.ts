@@ -41,7 +41,7 @@ afterEach(() => {
 
 it("reuses a settled file's full deletion proof until its identity changes or it is removed", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-deletion-cache-")));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   try {
     const ref = await createContentAddressedArtifactWriter({ admission }).put(Buffer.alloc(2 * 1024 * 1024, 9), { mediaType: "application/pdf" });
     const path = join(admission.artifactRoot, `${ref.sha256}.artifact`), stored = readFileSync(path);
@@ -66,7 +66,7 @@ it("reuses a settled file's full deletion proof until its identity changes or it
 
 it("refuses a whole-file proof if the file grows after the opening stat", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-deletion-append-")));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   try {
     const ref = await createContentAddressedArtifactWriter({ admission }).put(Buffer.from("payload"), { mediaType: "application/pdf" });
     const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
@@ -79,7 +79,7 @@ it("refuses a whole-file proof if the file grows after the opening stat", async 
 
 it("rejects malformed closing bytes when a short tail read ends at the ref's closing bytes", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-deletion-short-tail-")));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   try {
     const ref = await createContentAddressedArtifactWriter({ admission }).put(Buffer.from("payload"), { mediaType: "application/pdf" });
     const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);

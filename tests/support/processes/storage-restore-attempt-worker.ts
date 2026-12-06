@@ -33,7 +33,7 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 assert.ok(process.send !== undefined);
 if (process.argv[2] === "worker") {
   const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[3]), () => { process.exitCode = 1; });
-  const machine = RuntimeAdmission.acquireWorker(z.string().min(1).parse(process.argv[4]), lifetime);
+  const machine = RuntimeAdmission.issue.acquireWorker(z.string().min(1).parse(process.argv[4]), lifetime);
   const admission = machine.profiles.admitProfile(z.uuid().parse(process.argv[5]));
   admission.assertProfileRuntime();
   const release = once(process, "message");

@@ -145,8 +145,8 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   const keyPath = join(machineRoot, "machine", "credential-keys", `${profile.binding.profileId}.json`);
   const keyIdentity = fs.lstatSync(keyPath), keyBytes = fs.readFileSync(keyPath);
   const close = fs.closeSync, remove = fs.rmSync;
-  const fromLease = Object.getOwnPropertyDescriptors(RuntimeAdmission).fromInstallationLease.value; assert.ok(fromLease);
-  RuntimeAdmission.fromInstallationLease = function (this: typeof RuntimeAdmission, lease) {
+  const fromLease = Object.getOwnPropertyDescriptors(RuntimeAdmission).issue.fromInstallationLease.value; assert.ok(fromLease);
+  RuntimeAdmission.issue.fromInstallationLease = function (this: typeof RuntimeAdmission, lease) {
     const owner = fromLease.call(this, lease);
     if (lease.mode === "exclusive") { acquisitions++; exclusive = owner; }
     return owner;

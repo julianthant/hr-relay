@@ -363,13 +363,13 @@ afterEach(_afterEachFixture0);
     const releaseCancel = Promise.withResolvers<void>();
     try {
       const artifacts = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
       });
       const ref = await artifacts.put(Buffer.alloc(2 * 1024 * 1024, 0x4b), {
         mediaType: "application/octet-stream",
       });
       const reader = createServerVerifiedArtifactReader({
-        admission: RuntimeAdmission.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
         observeLeaseClosed() {
           leaseClosed = true;
         },
@@ -548,13 +548,13 @@ afterEach(_afterEachFixture0);
     let routedRequest: Request | undefined;
     try {
       const artifacts = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
       });
       const ref = await artifacts.put(Buffer.alloc(2 * 1024 * 1024, 0x5a), {
         mediaType: "application/octet-stream",
       });
       const reader = createServerVerifiedArtifactReader({
-        admission: RuntimeAdmission.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
         observeLeaseClosed: leaseClosed.resolve,
       });
       const app = new Hono<TestDashboardEnv>();

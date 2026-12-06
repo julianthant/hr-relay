@@ -186,7 +186,7 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
   try {
     f.admission.release(); f.machine.release();
     const original = readFileSync(f.path);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       for (const damage of ["not-a-database", "malformed-pages"] as const) {
         const bytes = Buffer.from(original);

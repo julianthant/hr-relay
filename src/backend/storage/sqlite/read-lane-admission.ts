@@ -115,7 +115,7 @@ function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
     }
   };
   assertSource();
-  const lane = { start, assertSource, admission: RuntimeAdmission.forReadLane({ stateRoot, path, binding, assertSource, checkpoint: false }),
+  const lane = { start, assertSource, admission: RuntimeAdmission.issue.forReadLane({ stateRoot, path, binding, assertSource, checkpoint: false }),
     withProvedSource<T>(read: () => T): T {
       assertSource();
       const result = read();
@@ -136,7 +136,7 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
   };
   assertSource();
   let proving = false;
-  const admission = RuntimeAdmission.forReadLane({ stateRoot: start.stateRoot, path: start.path, binding: start.binding,
+  const admission = RuntimeAdmission.issue.forReadLane({ stateRoot: start.stateRoot, path: start.path, binding: start.binding,
     assertSource: () => { if (!proving) assertSource(); }, checkpoint: start.checkpoint });
   const withProvedSource = <T>(read: () => T): T => {
     if (proving) throw new Error("read-lane-source-proof-nested");

@@ -21,7 +21,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 it("binds a synthetic capability to one temp fixture and revokes it", () => {
   const root = fixture();
   const path = join(root, "state.db");
-  const admission = RuntimeAdmission.syntheticFixture(path);
+  const admission = RuntimeAdmission.issue.syntheticFixture(path);
   expect(Object.isFrozen(admission)).toBe(true);
   expect(admission.stateRoot).toBe(root);
   expect(() => admission.checks.assertAuthorityDatabase(path)).not.toThrow();
@@ -38,10 +38,10 @@ it("rejects symlinked and hard-linked fixture databases before issuance", () => 
   writeFileSync(target, "synthetic");
   const linked = join(root, "state.db");
   symlinkSync(target, linked);
-  expect(() => RuntimeAdmission.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
   rmSync(linked);
   linkSync(target, linked);
-  expect(() => RuntimeAdmission.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
 });
 
 it("rejects fixture aliases and installation witnesses", () => {
@@ -49,9 +49,9 @@ it("rejects fixture aliases and installation witnesses", () => {
   const external = fixture();
   const alias = join(root, "alias");
   symlinkSync(external, alias);
-  expect(() => RuntimeAdmission.syntheticFixture(join(alias, "state.db"))).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(join(alias, "state.db"))).toThrow(/unsafe synthetic fixture ancestor/u);
   mkdirSync(join(root, ".tracker/control"), { recursive: true });
-  expect(() => RuntimeAdmission.syntheticFixture(join(root, "state.db"))).toThrow(/installation witness/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"))).toThrow(/installation witness/u);
 });
 
 it("rechecks root shape after a capability was issued", () => {
@@ -61,7 +61,7 @@ it("rechecks root shape after a capability was issued", () => {
   const artifactRoot = join(root, "artifacts");
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
   mkdirSync(artifactRoot, { mode: 0o700 });
-  const admission = RuntimeAdmission.syntheticRoots(stateRoot, artifactRoot);
+  const admission = RuntimeAdmission.issue.syntheticRoots(stateRoot, artifactRoot);
   expect(() => admission.checks.assertStorageRootsSafe()).not.toThrow();
   expect(() => admission.checks.assertStateRoot(stateRoot)).not.toThrow();
   expect(() => admission.checks.assertReadOnlyAuthorityDatabase(":memory:")).not.toThrow();

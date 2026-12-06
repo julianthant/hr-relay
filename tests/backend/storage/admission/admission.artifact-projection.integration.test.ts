@@ -95,7 +95,7 @@ function outboxRow(database: AuthorityDatabase, input: Readonly<{
 }
 
 function projectorFor(database: AuthorityDatabase, root: string, clock: Readonly<{ now: () => Date }>) {
-  const artifacts = createContentAddressedArtifactWriter({admission: RuntimeAdmission.syntheticRoots(join(root, ".tracker"), join(root, ".tracker/data/artifacts"))});
+  const artifacts = createContentAddressedArtifactWriter({admission: RuntimeAdmission.issue.syntheticRoots(join(root, ".tracker"), join(root, ".tracker/data/artifacts"))});
   artifactReadiness.push(artifacts.ready);
   return createArtifactSinkProjector({
     authority: database.authority,

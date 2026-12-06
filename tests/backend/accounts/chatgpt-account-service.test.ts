@@ -28,7 +28,7 @@ it("account errors carry fixed safe text", () => {
 
 
 it("safe account projection retains the original unproved credential resource through close", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "chatgpt-account-port-"))), admission = RuntimeAdmission.syntheticRoots(root, root);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "chatgpt-account-port-"))), admission = RuntimeAdmission.issue.syntheticRoots(root, root);
   const descriptor = openSync(join(root, "held-source"), "w+", 0o600);
   const source = retainAuthoritySourceClosure([new Error("synthetic private source failure")], { descriptor: { descriptor } });
   const mapped = new credentials.ChatGptCredentialError("CHATGPT_CREDENTIAL_UNAVAILABLE"); mapped.cause = source;
@@ -59,7 +59,7 @@ it("safe account projection retains the original unproved credential resource th
 });
 
 it("close drains an awaited sign-out transaction and prevents publication after revocation cancellation", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "chatgpt-signout-port-"))), admission = RuntimeAdmission.syntheticRoots(root, root);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "chatgpt-signout-port-"))), admission = RuntimeAdmission.issue.syntheticRoots(root, root);
   const entered = Promise.withResolvers<void>(), leaseCleanup = Promise.withResolvers<void>(), releaseLease = Promise.withResolvers<void>();
   let record: credentials.ChatGptCredentialRecord = { schemaVersion: 1, revision: 1, hostId: "urn:uuid:00000000-0000-4000-8000-000000000001",
     clientId: "oaiapp_fixture", registration: { subject: "synthetic-subject", name: "Synthetic", email: "synthetic@example.com" },

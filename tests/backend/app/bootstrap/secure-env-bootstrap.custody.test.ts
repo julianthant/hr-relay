@@ -31,7 +31,7 @@ async function fixture() {
     listening = false; closes++; queueMicrotask(() => callback?.()); return server;
   });
   vi.mocked(createServer).mockReturnValue(server);
-  const lock = await RuntimeLifetimeLock.acquire(0), admission = RuntimeAdmission.syntheticFixture(":memory:");
+  const lock = await RuntimeLifetimeLock.acquire(0), admission = RuntimeAdmission.issue.syntheticFixture(":memory:");
   return { lock, admission, closes: () => closes, async close() { admission.release(); await lock.close(); } };
 }
 
@@ -81,7 +81,7 @@ for (const phase of ["ordinary", "maintenance"] as const) {
     it(`${phase} bootstrap ${uncertain ? "retains" : "releases"} admission and listener for ${uncertain ? "nested closure uncertainty" : "ordinary refusal"}`, async () => {
       const f = await fixture(), failure = uncertain ? lockReleaseFailure() : new Error("fixture body refused");
       if (phase === "maintenance") {
-        vi.spyOn(RuntimeAdmission, "acquireStoppedMachineControlMaintenance").mockReturnValue(f.admission);
+        vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockReturnValue(f.admission);
         vi.mocked(composeStorageCommand).mockRejectedValue(failure);
       }
       try {
