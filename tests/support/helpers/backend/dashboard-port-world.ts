@@ -52,7 +52,7 @@ export function createDashboardPortTestWorld(resetMocks: () => void, releaseAdmi
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
       assert.equal(active.state, "active");
       if (active.state !== "active") throw new Error("fixture-profile-sign-in-required");
-      const admission = machine.admitProfile(active.profileId);
+      const admission = machine.profiles.admitProfile(active.profileId);
       storage.admission = admission;
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
         });

@@ -98,7 +98,6 @@ function readCommandScopeSources() {
     worker: readFileSync(join(REPO_ROOT, WORKER_COMMANDS_PATH), "utf8"),
   };
 }
-/** Read-only command receipt queries: each may reach exactly one commandAudits.findByCommand(id) inside an authority read snapshot. */
 const RECEIPT_QUERIES: readonly string[] = ["src/backend/runs/queries/intake-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
 function withoutIntakeCommandReceiptRead(content: string): string {
   const source = ts.createSourceFile("candidate.ts", content, ts.ScriptTarget.Latest, true);
@@ -304,7 +303,6 @@ const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRe
   ],
 };
 const STOP_CANCELS = 'constcancels=[...(run===undefined?[]:[journaledResetCancel(repositories,run,false)]),...workerPauseHeldRuns(repositories,member.workerId,"paused").map(held=>journaledResetCancel(repositories,held,true))];';
-/** Stop ends the current run (fenced write finish) and every paused-held run (no finish) through journaledResetCancel, inside the stop-worker admission transaction. */
 function stopCancelsDeclaration(kernel: ts.SourceFile): ts.VariableStatement | undefined {
   const found: ts.VariableStatement[] = [];
   function find(node: ts.Node): void {
@@ -428,7 +426,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
           && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => binding.name.text === "RunRecordServiceDependencies" && binding.propertyName === undefined))) return content;
       let callback: ts.Node | undefined = call.parent;
       while (callback !== undefined && !ts.isArrowFunction(callback)) callback = callback.parent;
-      // The gate read sits inside its map callback; locate the actual authority callback above it.
       while (callback !== undefined && !(ts.isArrowFunction(callback) && ts.isCallExpression(callback.parent)
         && compact(callback.parent.expression) === "dependencies.database.withAuthorityTransaction")) callback = callback.parent;
       if (callback === undefined || !ts.isArrowFunction(callback) || callback.parameters[0]?.name.getText(source) !== "repositories") return content;
@@ -456,7 +453,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
     const workerCalls = scopeCalls(worker), calls = scopeCalls(kernel);
     if (workerCalls.length !== 1 || argumentsOf(workerCalls[0]) !== "repositories,cancel,()=>executeCancel(dependencies,repositories,cancel,now,!held)"
       || calls.length !== 1 || argumentsOf(calls[0]) !== "repositories,request,()=>dispatchActive(dependencies,repositories,request,now,auditId),parentCommandId") return content;
-    // Reset's own Cancel is journaled inside the Reset's transaction: commands.insert before the scope, commandAudits.insert after.
     let resetOwner: ts.Node | undefined = workerCalls[0].parent;
     while (resetOwner !== undefined && !ts.isArrowFunction(resetOwner)) resetOwner = resetOwner.parent;
     if (resetOwner === undefined || !ts.isArrowFunction(resetOwner) || !ts.isVariableDeclaration(resetOwner.parent)
@@ -482,7 +478,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
     while (callback !== undefined && !ts.isArrowFunction(callback)) callback = callback.parent;
     if (callback === undefined || !ts.isArrowFunction(callback) || !ts.isCallExpression(callback.parent)
       || callback.parent.expression.getText(kernel) !== "dependencies.authority.withAuthorityTransaction") return content;
-    // Shared admission returns terminal replays before either caller can reach canonical application.
     const effect = callback.parent;
     let owner: ts.Node | undefined = effect.parent;
     while (owner !== undefined && !ts.isArrowFunction(owner)) owner = owner.parent;
@@ -561,7 +556,6 @@ function withoutDelegationAuditReads(content: string, path: string, commandSourc
   }
   return content;
 }
-/** Stop held-cancel negative controls: held cancels outside the admission transaction, the wrong pause state, a missing or unjournaled held cancel, and swapped finish flags. */
 function stopHeldCancelMutants(kernel: string): readonly string[] {
   const parsed = ts.createSourceFile("kernel.ts", kernel, ts.ScriptTarget.Latest, true);
   const declaration = stopCancelsDeclaration(parsed);
@@ -814,7 +808,6 @@ const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   },
 ]);
 
-/* ── the partition (ref dashboard-surfaces authority) ────────── */
 
 const EXPECTED_ACTIVE = {
   "ocr-review": ["correct-ocr-record", "discard-ocr-record", "restore-ocr-record", "add-ocr-record"],
@@ -896,7 +889,10 @@ describe("control-command-single-path", () => {
     const allowed = new Set([KERNEL_PATH, "src/backend/storage/sqlite/authority-database.ts"]);
     const tokens = ["commandAudits", ".commands.insert(", "startPlans.consume("];
     const storageAuthorityReads = new Map<string, Readonly<Record<string, number>>>([
-      ["src/backend/storage/sqlite/authority-repositories.ts", { "commandAudits: CommandAuditRepository;": 1 }],
+      ["src/backend/storage/sqlite/authority-repositories.ts", { "commandAudits: CommandAuditRepository;": 1 }], ["src/backend/storage/sqlite/authority-repositories/command-journal.ts", { '"commandAudits" | "commands">': 1, "commandAudits: Object.freeze({": 1 }], ["src/backend/storage/sqlite/authority-repositories/connection.ts", { 'AuthorityRepositories["commandAudits"]["get"]': 1 }], ["src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts", { 'commandAudits: Pick<AuthorityRepositories["commandAudits"], "insert">;': 1, "repositories.commandAudits.insert(update.audit)": 1, "repositories.commands.insert(update.request)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/session-repositories.ts", { "session().repositories().commandAudits.get(auditId)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/execution-binding.ts", { "repositories.commandAudits.get(id)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/write-confirmations.ts", { "session().repositories().commandAudits.get(id)": 1 }],
       ["src/backend/storage/sqlite/authority-run-evidence.ts", { '"commandAudits">': 1,
         "commandAudits.get(recheck.auditId)": 1, "commandAudits: {get(id:string)": 1 }],
       ["src/backend/assistant/save-decision-evidence.ts", { '"commandAudits" | "runCheckpoints"': 1,

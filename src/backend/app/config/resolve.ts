@@ -21,6 +21,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
+import { docsDemoConfig, usesDocsDemoConfig } from "./demo-profile.js";
 
 export { ConfigLeafPathSchema,ConfigProvenanceSchema,configLeafPaths } from "../../../models/config/provenance.js";
 export type { ConfigLeafPath,ConfigProvenance } from "../../../models/config/provenance.js";
@@ -140,10 +141,10 @@ function resolveInternal(settingsInput: unknown, hostFactsInput: HostConfigFacts
   const admittedPair = runtimeStoragePair === undefined ? undefined : RuntimeStoragePairSchema.parse(runtimeStoragePair);
   if (admittedPair !== undefined && settings.paths?.browserProfileRoot !== undefined
     && settings.paths.browserProfileRoot !== join(admittedPair.stateRoot, "browsers")) throw new Error("fixed-person-browser-root-required");
-  const defaults = ConfigSchema.parse({
-    paths: defaultRuntimePaths(admittedPair), display: hostFacts.primaryDisplay ?? DEFAULT_DISPLAY,
-  });
-  const config = mergeSettings(defaults, settings);
+  const paths = defaultRuntimePaths(admittedPair);
+  const defaults = ConfigSchema.parse({ paths, display: hostFacts.primaryDisplay ?? DEFAULT_DISPLAY });
+  const merged = mergeSettings(defaults, settings);
+  const config = usesDocsDemoConfig(admittedPair) ? docsDemoConfig(merged, paths) : merged;
 
   const settingsPaths = new Set(configLeafPaths(settings));
   const effectivePaths = configLeafPaths(config);

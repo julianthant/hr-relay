@@ -26,7 +26,7 @@ async function restoredFrom(order: "session-newer" | "shutdown-newer"): Promise<
     const at = clock.now().toISOString();
     database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ concern: "disk-space", active: true, occurrence: ++occurrence, samples: [], observedAt: at, createdAt: at }));
   };
-  const shutdownBackup = () => new AuthorityBackupService(bound.admission, database, { directory, purpose: "clean-shutdown" }, clock)
+  const shutdownBackup = () => new AuthorityBackupService(bound.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock)
     .request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
   const sessionBackup = async () => {
     const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
@@ -47,7 +47,7 @@ async function restoredFrom(order: "session-newer" | "shutdown-newer"): Promise<
     busyTimeoutMs: 250, processLockRoot: join(bound.workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => undefined, clock, undefined, credentials);
   const reads = vi.spyOn(snapshots, "withReadonlyAuthoritySnapshot");
   try {
-    const restored = await restore.restoreNewest(bound.admission.acquireOfflineMaintenance());
+    const restored = await restore.restoreNewest(bound.admission.machine.acquireOfflineMaintenance());
     expect(reads.mock.calls.filter(([path]) => path === bound.path)).toHaveLength(3);
     return restored.backupFileName;
   } finally { reads.mockRestore(); }

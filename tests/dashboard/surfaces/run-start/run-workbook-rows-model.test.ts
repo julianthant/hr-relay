@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { EditableWorkbookWireSchema, type EditableWorkbookWire } from "../../../../src/models/dashboard/workbooks.js";
 import { InputRunSurfaceSchema, type TypedInputDraft } from "../../../../src/models/workflow/ingress.js";
-import { workbookRowChoices, resolveWorkbookRowSelection, previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
+import { workbookRowChoices, previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 
 const logicalId = "sample-roster";
 const binding = { id: "email-column", sourceColumn: 9, sourceHeader: "Email", fieldId: "email", basis: "manual" as const };
@@ -59,22 +59,6 @@ describe("saved workbook row choices", () => {
       { state: "unavailable", reason: "key-binding-ambiguous" }, { state: "unavailable", reason: "key-binding-ambiguous" },
     ]);
   });
-
-  it("resolves reverse selections in workbook order and keeps duplicate keys and unavailable choices", () => {
-    const input = workbook();
-    input.sheets[0].rows[3].cells[0].value = null;
-    const choices = workbookRowChoices(input, "email", "first");
-    const selected = [choices[1], choices[0]];
-    expect(resolveWorkbookRowSelection(choices, selected)).toEqual(choices);
-    expect(resolveWorkbookRowSelection(choices, [])).toEqual([]);
-  });
-
-  it("refuses forged and duplicate physical coordinates", () => {
-    const choices = workbookRowChoices(workbook(), "email", "first");
-    expect(() => resolveWorkbookRowSelection(choices, [{ sheetId: "absent", rowId: "same-row" }])).toThrow("RUN_WORKBOOK_ROW_SELECTION_UNKNOWN");
-    expect(() => resolveWorkbookRowSelection(choices, [{ sheetId: "first", rowId: "header" }])).toThrow("RUN_WORKBOOK_ROW_SELECTION_UNKNOWN");
-    expect(() => resolveWorkbookRowSelection(choices, [choices[0], { sheetId: "first", rowId: "same-row" }])).toThrow("RUN_WORKBOOK_ROW_SELECTION_DUPLICATE");
-  });
 });
 
 const parser = { split: { kind: "delimited", delimiters: [";", "\n"] }, rules: [{ when: { kind: "pattern", pattern: "email" }, emit: "email" }] };
@@ -88,7 +72,7 @@ const rowSurface = InputRunSurfaceSchema.parse({ placeholder: "Emails", parser, 
 describe("selected physical row preview", () => {
   it("parses each physical row separately and repeats explicit mode/options without deduplicating keys", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
-    const preview = previewWorkbookRows(rowSurface, choices, [choices[1], choices[0]], { mode: "rehire", postalCodeOverride: "92093" });
+    const preview = previewWorkbookRows(rowSurface, [choices[0], choices[1]], { mode: "rehire", postalCodeOverride: "92093" });
     expect(preview.problem).toBeNull();
     expect(preview.submissions).toEqual(["duplicate@example.test", "other@example.test"].map(email => ({ email, mode: "rehire", postalCodeOverride: "92093" })));
     expect(preview.entries).toEqual([
@@ -100,19 +84,19 @@ describe("selected physical row preview", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
     const drafts: readonly TypedInputDraft[] = [{}, { mode: "unknown" }, { mode: true }];
     for (const draft of drafts) {
-      const preview = previewWorkbookRows(rowSurface, choices, [choices[0]], draft);
+      const preview = previewWorkbookRows(rowSurface, [choices[0]], draft);
       expect(preview.problem).toContain("Choose Hire mode");
       expect(preview.submissions).toEqual([]);
       expect(preview.entries).toHaveLength(1);
     }
-    expect(previewWorkbookRows(rowSurface, choices, [])).toEqual({ entries: [], submissions: [], problem: null });
+    expect(previewWorkbookRows(rowSurface, [])).toEqual({ entries: [], submissions: [], problem: null });
   });
 
   it.each([null, "bad-email", "first@example.test;second@example.test", "first@example.test\nsecond@example.test", " duplicate@example.test "])("blocks every submission and attributes an unavailable or changed key %j", value => {
     const input = workbook();
     input.sheets[0].rows[3].cells[0].value = value;
     const choices = workbookRowChoices(input, "email", "first");
-    const preview = previewWorkbookRows(rowSurface, choices, [choices[0], choices[1]], { mode: "new-hire" });
+    const preview = previewWorkbookRows(rowSurface, [choices[0], choices[1]], { mode: "new-hire" });
     expect(preview.submissions).toEqual([]);
     expect(preview.problem).toContain("First sheet · Row 4:");
     expect(preview.entries).toHaveLength(2);
@@ -124,16 +108,16 @@ describe("selected physical row preview", () => {
     const surface = structuredClone(rowSurface);
     surface.workbookRows = { typeId: logicalId, inputField: "lookupEmail" };
     surface.parser.rules[0].emit = "lookupEmail";
-    expect(previewWorkbookRows(surface, choices, [choices[0]], { mode: "new-hire" }).problem).toContain("preserve the saved row key exactly");
+    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" }).problem).toContain("preserve the saved row key exactly");
     delete surface.typedInput;
-    expect(previewWorkbookRows(surface, choices, [choices[0]]).submissions).toEqual([{ lookupEmail: "duplicate@example.test" }]);
+    expect(previewWorkbookRows(surface, [choices[0]]).submissions).toEqual([{ lookupEmail: "duplicate@example.test" }]);
   });
 
   it("requires the declared workbook row capability before producing submissions", () => {
     const surface = structuredClone(rowSurface);
     delete surface.workbookRows;
     const choices = workbookRowChoices(workbook(), "email", "first");
-    expect(previewWorkbookRows(surface, choices, [choices[0]], { mode: "new-hire" })).toMatchObject({ submissions: [], problem: "Saved-row input is unavailable for this workflow." });
+    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" })).toMatchObject({ submissions: [], problem: "Saved-row input is unavailable for this workflow." });
   });
 });
 
@@ -148,7 +132,7 @@ it("uses operator-facing validation text in both selected entries and problems",
   ];
   for (const [index, reason] of reasons.entries()) {
     const choice = { ...choices[0], key: { state: "unavailable" as const, reason } };
-    const preview = previewWorkbookRows(rowSurface, [choice], [choice], { mode: "new-hire" });
+    const preview = previewWorkbookRows(rowSurface, [choice], { mode: "new-hire" });
     const expected = `First sheet · Row 19: ${messages[index]}`;
     expect(preview.entries).toEqual([{ index: 0, sourceText: expected }]);
     expect(preview.problem).toBe(expected);

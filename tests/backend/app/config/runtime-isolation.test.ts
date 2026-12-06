@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os, { userInfo } from "node:os";
 import { join,resolve,win32 } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { describe,it,vi } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { applicationDataWorkspace,rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders, validatePreviewRuntime } from "../../../../src/backend/app/config/launch-workspace.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
-import { runtimeProfiles, profileForDashboardPort } from "../../../../src/models/config/define-runtime-isolation.js";
+import { runtimeProfiles } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
 import { windowsLocalApplicationData } from "../../../../src/models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
@@ -42,6 +43,117 @@ describe("fixed application data", () => {
   });
 });
 
+it.each(Object.values(runtimeProfiles).map(({ namespace }) => namespace))(
+  "refuses the %s installed workspace and its children for a preview",
+  namespace => {
+    const workspace = join(applicationDataWorkspace(undefined, "production"), "..", namespace);
+    const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+    for (const storeDirectory of [workspace, join(workspace, "preview")]) {
+      assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory }), {
+        name: "PreviewRuntimeRefusedError", field: "storeDirectory",
+      });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")("refuses a preview store that overlaps an installed workspace under the temporary directory", () => {
+  const homeDirectory = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-home-"));
+  try {
+    const host = { platform: "linux", homeDirectory } as const;
+    const inside = join(applicationDataWorkspace(host, "staging"), "preview"), beside = join(homeDirectory, "preview");
+    mkdirSync(inside, { recursive: true });
+    mkdirSync(beside);
+    const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: inside }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: homeDirectory }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    assert.equal(validatePreviewRuntime({ ...launch, storeDirectory: beside }, host).storeDirectory, beside);
+  } finally {
+    rmSync(homeDirectory, { recursive: true, force: true });
+  }
+});
+
+const previewLaunch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+
+function refusesPreviewStore(storeDirectory: string, reason: string): void {
+  assert.throws(() => validatePreviewRuntime({ ...previewLaunch, storeDirectory }), (error: unknown) =>
+    error instanceof Error && error.name === "PreviewRuntimeRefusedError" && error.cause instanceof Error && error.cause.message === reason);
+}
+
+it.each([
+  { kind: "preview store", marker: PREVIEW_FOLDER_MARKERS.store, selfAdmitted: true },
+  { kind: "preview Vite cache", marker: PREVIEW_FOLDER_MARKERS.cache, selfAdmitted: false },
+  { kind: "preview reservation", marker: PREVIEW_FOLDER_MARKERS.reservation, selfAdmitted: false },
+  { kind: "disposable profile workspace", marker: DISPOSABLE_PROFILE_CLONE_MARKER, selfAdmitted: false },
+])("admits a preview store by the $kind marker on itself and on every ancestor, under any temporary root", ({ marker, selfAdmitted }) => {
+  const temporary = realpathSync(os.tmpdir());
+  const owned = mkdtempSync(join(temporary, "relay-preview-owned-")), nestedRoot = join(owned, "deps"), inside = join(nestedRoot, "preview");
+  const sibling = mkdtempSync(join(temporary, "relay-preview-sibling-")), ordinary = join(sibling, "preview");
+  try {
+    mkdirSync(inside, { recursive: true });
+    mkdirSync(ordinary);
+    writeFileSync(join(owned, marker), "", { mode: 0o600 });
+    refusesPreviewStore(inside, "preview-store-inside-an-owned-folder");
+    if (selfAdmitted) assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: owned }).storeDirectory, owned);
+    else refusesPreviewStore(owned, "preview-store-is-another-owned-folder");
+    assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
+    for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, nestedRoot);
+    refusesPreviewStore(inside, "preview-store-inside-an-owned-folder");
+    for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, sibling);
+    assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(owned, { recursive: true, force: true });
+    rmSync(sibling, { recursive: true, force: true });
+  }
+});
+
+it("refuses unmarked content in a preview store, keeps owned folders outside it and removes only folders its launch still marks", () => {
+  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-")), reservation = `${store}.preview-running`;
+  const preview = { ...previewLaunch, storeDirectory: store }, nonce = `launch-${process.pid}`, cache = previewViteCacheDirectory(nonce);
+  try {
+    writeFileSync(join(store, "notes.txt"), "");
+    refusesPreviewStore(store, "preview-store-holds-unmarked-content");
+    rmSync(join(store, "notes.txt"));
+
+    const release = reservePreviewFolders(validatePreviewRuntime(preview), nonce);
+    assert.deepEqual(readdirSync(store), [PREVIEW_FOLDER_MARKERS.store]);
+    assert.deepEqual([readdirSync(reservation), readdirSync(cache)], [[PREVIEW_FOLDER_MARKERS.reservation], [PREVIEW_FOLDER_MARKERS.cache]]);
+    assert.throws(() => reservePreviewFolders(preview, "another-launch"), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    refusesPreviewStore(reservation, "preview-store-is-another-owned-folder");
+    refusesPreviewStore(cache, "preview-store-is-another-owned-folder");
+
+    writeFileSync(join(reservation, PREVIEW_FOLDER_MARKERS.reservation), "another-launch");
+    release();
+    assert.deepEqual([existsSync(cache), existsSync(reservation)], [false, true]);
+    rmSync(reservation, { recursive: true });
+    writeFileSync(join(store, "kept.txt"), "");
+    reservePreviewFolders(validatePreviewRuntime(preview), nonce)();
+    assert.deepEqual([existsSync(cache), existsSync(reservation), readdirSync(store).sort()], [false, false, [PREVIEW_FOLDER_MARKERS.store, "kept.txt"]]);
+  } finally {
+    for (const path of [store, reservation, cache]) rmSync(path, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])("preserves the supplied store when cache creation fails (marked: %s)", marked => {
+  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-"));
+  const preview = { ...previewLaunch, storeDirectory: store };
+  const nonce = store, cache = previewViteCacheDirectory(nonce);
+  const reservation = `${store}.preview-running`, marker = join(store, PREVIEW_FOLDER_MARKERS.store);
+  try {
+    if (marked) writeFileSync(marker, "original marker");
+    mkdirSync(cache);
+    assert.throws(() => reservePreviewFolders(validatePreviewRuntime(preview), nonce), {
+      name: "PreviewRuntimeRefusedError", field: "launch",
+    });
+    assert.deepEqual(readdirSync(store), marked ? [PREVIEW_FOLDER_MARKERS.store] : []);
+    if (marked) assert.equal(readFileSync(marker, "utf8"), "original marker");
+    assert.deepEqual(readdirSync(cache), []);
+    assert.equal(existsSync(reservation), false);
+  } finally {
+    for (const path of [store, cache, reservation]) rmSync(path, { recursive: true, force: true });
+  }
+});
+
 describe("disposable profile startup", () => {
   it("resolves development backend paths inside the marked copy and forwards it to child bootstraps", async () => {
     const workspace = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-upgrade-test-"));
@@ -51,7 +163,6 @@ describe("disposable profile startup", () => {
       mkdirSync(scratch, { mode: 0o700 });
       vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
       vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", workspace);
-      // Backup inspection workers use their own temporary directory.
       for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, scratch);
       vi.resetModules();
       const runtime = await import("../../../../src/backend/app/config/runtime-isolation.js");
@@ -244,9 +355,6 @@ it("keeps each installation, credential namespace and listener on its approved p
     ["development", "Relay-development", 3940, 5176, 3943, 3946],
   ] as const) {
     assert.deepEqual(runtimeProfiles[profile], { backendPort: backend, frontendPort: frontend, lockPort: lock, launcherLockPort: launcher, namespace: folder });
-    assert.equal(profileForDashboardPort(String(backend)), profile);
-    assert.equal(profileForDashboardPort(String(frontend)), profile);
-    assert.equal(profileForDashboardPort(String(lock)), undefined);
     assert.equal(applicationDataWorkspace({ platform: "darwin", homeDirectory: "/fixture" }, profile), `/fixture/Library/Application Support/${folder}`);
     assert.equal(applicationDataWorkspace({ platform: "win32", localAppData: "C:\\Fixture" }, profile), `C:\\Fixture\\${folder}`);
     assert.equal(secrets.readRuntimeProfile(secrets.workerBootstrapEnvironment({ RELAY_RUNTIME_PROFILE: profile })), profile);

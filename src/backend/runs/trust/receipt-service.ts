@@ -24,7 +24,6 @@ import { assertTrustEvidenceIdentity,requireTrustRun } from "./run-reader.js";
 export interface ReceiptServiceDeps {
   readonly runReader?: Pick<RunRecordService, "read">;
   readonly database: AuthorityDatabase;
-  /** The composition root's registered descriptors, by workflow id. */
   readonly descriptors: readonly AnyWorkflowDescriptor[];
 }
 
@@ -42,7 +41,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
   const failures = createFailureResolutionQuery(authority);
 
   const store: EvidenceReceiptStore = Object.freeze({
-    schemaReader: deps.database.evidenceSchemaHash.bind(deps.database),
+    schemaReader: deps.database.runLifecycle.evidenceSchemaHash.bind(deps.database.runLifecycle),
     refreshedSettlementVersion: (runId: string) => authority.runResults.refreshedSettlementVersion(runId),
     getRun: (runId: string) => {
       const run = requireTrustRun(deps.runReader, runId);
@@ -66,7 +65,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
     },
     listCheckpointsByRun: (runId: string) => {
       const run = requireTrustRun(deps.runReader, runId);
-      return authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId);
+      return authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId, runId);
     },
     listWritesByRun: (runId: string): readonly ReceiptWriteEvidence[] => authority.writeIntents
       .listByRun(runId)
@@ -74,7 +73,6 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         intent,
         attempts: authority.writeAttempts.listByIntent(intent.writeIntentId),
       })),
-    // Gate decisions come from durable gate rows, not task checkpoints.
     listGateResultsByRun: (runId: string) => authority.gateResults.listByRun(runId),
     listDelegationsByRun: (runId: string, retained?: RunResultRecord) => {
       const run = requireTrustRun(deps.runReader, runId);

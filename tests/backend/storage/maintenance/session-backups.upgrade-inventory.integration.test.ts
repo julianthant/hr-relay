@@ -31,10 +31,10 @@ describe("stopped upgrade admission with an in-session backup", () => {
     expect(backup).toBeDefined();
     expect(names).toEqual([backup, `${backup}.manifest.json`, ...backupLogPaths(String(backup))].sort());
     database.close();
-    const operation = bound.machine.acquireOfflineMaintenance();
+    const operation = bound.machine.machine.acquireOfflineMaintenance();
     operation.consume();
     try {
-      const owner = await bound.machine.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
+      const owner = await bound.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
       owner.release();
     } finally { operation.release(); }
   });

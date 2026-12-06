@@ -42,8 +42,8 @@ import { DelegationManifestIdSchema, DependencyIdSchema, LOCAL_OPERATOR_ACTOR_ID
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 
-export class DelegationConfigUnavailableError extends Error {
-  readonly code = "DELEGATION_CONFIG_UNAVAILABLE";
+class DelegationTargetActiveError extends Error { readonly code = "RUN_DELEGATION_TARGET_ACTIVE"; }
+export class DelegationConfigUnavailableError extends Error { readonly code = "DELEGATION_CONFIG_UNAVAILABLE";
   constructor(cause: unknown) { super(ERROR_CATALOG.DELEGATION_CONFIG_UNAVAILABLE.text, { cause }); }
 }
 
@@ -62,7 +62,7 @@ interface AdmissionLifecycle {
 export function admitDelegation(dependencies: RunRecordServiceDependencies, batch: ChildRunBatchContext,
   suppliedPlans: readonly DelegationPlan<AnyWorkflowRef>[], lifecycle: AdmissionLifecycle) {
   batch.signal.throwIfAborted();
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   return dependencies.database.withAuthorityTransaction(repositories => {
     const nodes = descriptorRuntimeNodes(batch.descriptor);
     if (!nodes.includes(batch.owner)) throw new Error("delegation-owner-binding-mismatch");
@@ -270,7 +270,6 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
         const systems = workflowProjections(target).systems;
         const inherited = Object.fromEntries(Object.entries(parent.envelope.requestedInstance ?? {}).filter(([system]) => systems.includes(system)));
         const resolvedInstance = resolveInstances(target, inherited);
-        // Person Lookup returns identity to its caller. Batch members own each individual comparison.
         const checkReferences = target.workbookCheck === undefined || target.id === "person-lookup" ? []
           : (parent.input.workbookReferences ?? []).filter(bound => parseRunWorkbookReference(bound).request.typeId === target.workbookCheck?.id);
         const children = plan.children.map((planned, index) => {
@@ -295,7 +294,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
               childRunId: child.envelope.runId, childItemId: child.envelope.itemId, canonicalInputFingerprint: planned.canonicalInputFingerprint, reuse: retained };
           }
           const activeChildren = repositories.runs.listByItem({ workflow: target.id, itemId: planned.childItemId }).filter(run => run.lifecycle.state !== "terminal");
-          if (activeChildren.length > 0 && target.enqueue !== "allow-parallel") throw new Error("delegation-target-item-active");
+          if (activeChildren.length > 0 && target.enqueue !== "allow-parallel") throw new DelegationTargetActiveError(`delegation-target-item-active: open ${target.id} run ${activeChildren[0]?.envelope.runId ?? "unknown"} blocks this item`);
           const child = lifecycle.create({ commandId: lifecycleCommandId("delegation-child-create", { invocationCommandId, index }),
             code: target.code, workflow: target.id, matchKey, descriptorVersion: target.version, contractFingerprint: target.contractFingerprint,
             configSnapshotId: parent.envelope.configSnapshotId, configFingerprint: parent.envelope.configFingerprint, resolvedInstance,
@@ -476,7 +475,7 @@ function authenticateObservationOrigins(repositories: AuthorityRepositories, des
 function reusableDelegationRead(repositories: AuthorityRepositories, dependencies: RunRecordServiceDependencies,
   manifest: z.infer<typeof DelegationManifestSchema>, planned: DelegationPlan<AnyWorkflowRef>["children"][number],
   target: AnyWorkflowDescriptor) {
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   if (planned.sourceRecordIds === undefined) return undefined;
   const group = repositories.dependencies.authenticateGroup(manifest);
   const sourceIndex = group.invocation.children.findIndex(source => source.canonicalInputFingerprint === planned.canonicalInputFingerprint

@@ -62,9 +62,25 @@ describe("atomic write authority commit", () => {
 
     const adapterPath = join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts");
     const adapter = readFileSync(adapterPath, "utf8");
-    assert.match(adapter, /commitWriteAttempt\(input: unknown, checkpointInput: unknown\)[\s\S]*?return this\.withAuthorityTransaction\(\(\) => \{/);
-    assert.doesNotMatch(adapter, /writeAttempts:\s*Object\.freeze\(\{\s*insert:/);
-    assert.doesNotMatch(adapter, /durableOutbox:\s*Object\.freeze\(\{\s*insert:/);
+    const session = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/authority-session.ts"), "utf8");
+    const confirmations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/write-confirmations.ts"), "utf8");
+    assert.match(adapter, /this\.writes = facets\.writes;/u);
+    assert.match(session, /const session: AuthoritySession = \{\s*\.\.\.owner,/u);
+    assert.match(session, /writeConfirmationConnection: bindWriteConfirmationConnection\(access\),/u);
+    const delegate = /withAuthorityTransaction: work => this\.withAuthorityTransaction\(work\),/u;
+    assert.match(adapter, delegate);
+    const bypass = adapter.replace("work => this.withAuthorityTransaction(work)", "work => work(this.authority)");
+    assert.notEqual(bypass, adapter);
+    assert.doesNotMatch(bypass, delegate);
+    assert.match(confirmations, /commitWriteAttempt: \(input: unknown, checkpointInput: unknown\): AtomicWriteCommitReport => commitWriteAttempt\(session\(\)\.writeConfirmationConnection, input, checkpointInput\)/u);
+    assert.match(confirmations, /transaction: work => session\(\)\.withAuthorityTransaction\(work\),/u);
+    const commit = confirmations.split(/^(?:export )?function /mu).find(section => section.startsWith("commitWriteAttempt("));
+    assert.ok(commit);
+    assert.match(commit, /return connection\.transaction\(\(\) => \{/u);
+    assert.equal([...commit.matchAll(/\bconnection\.transaction\(/gu)].length, 1);
+    const implementation = `${adapter}\n${confirmations}`;
+    assert.doesNotMatch(implementation, /writeAttempts:\s*Object\.freeze\(\{\s*insert:/u);
+    assert.doesNotMatch(implementation, /durableOutbox:\s*Object\.freeze\(\{\s*insert:/u);
 
     const sourceText = gitVisibleFiles(["src"])
       .filter((path) => path.endsWith(".ts") || path.endsWith(".tsx"))

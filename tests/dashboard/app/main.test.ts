@@ -6,6 +6,7 @@ const { report, render } = vi.hoisted(() => ({ report: vi.fn<(input: DashboardEr
 vi.mock("../../../src/dashboard/client/index.js", () => ({ createDashboardClient: () => ({ reportError: report }) }));
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render }) }));
 vi.mock("../../../src/dashboard/app/dashboard-app.js", () => ({ DashboardApp: () => null }));
+vi.mock("../../../src/dashboard/app/environment-label.js", () => ({ EnvironmentLabel: () => null }));
 vi.mock("../../../src/dashboard/state/client-context.js", () => ({ DashboardClientProvider: () => null }));
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); report.mockReset(); render.mockReset(); });
 

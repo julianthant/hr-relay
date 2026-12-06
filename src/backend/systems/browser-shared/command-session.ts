@@ -3,7 +3,7 @@ import type { Config } from "../../../models/config/schema.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 import type { DuoCeremonyGate, DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { DuoSigningSource } from "../../storage/configuration/duo-signing.js";
-import type { AuthenticatedApplicationEvidence } from "./login-contract.js";
+import type { AuthenticatedApplicationEvidence, SystemLoginContext } from "./login-contract.js";
 
 export interface CommandBrowserInput {
   readonly commandId: string;
@@ -14,7 +14,7 @@ export interface CommandBrowserInput {
   readonly duo?: DuoSigningSource;
   readonly assertCurrent: () => void;
 }
-export interface CommandBrowserContext {
+export interface CommandBrowserContext extends Pick<SystemLoginContext, "withLogin"> {
   readonly page: Page;
   readonly signal: AbortSignal;
   readonly assertCurrent: () => void;

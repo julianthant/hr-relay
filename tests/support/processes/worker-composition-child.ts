@@ -32,11 +32,11 @@ const clock = manualClock(new Date(z.string().datetime().parse(process.argv[4]))
 const controller = new AbortController();
 const lifetimeLock = await receiveRuntimeLifetimeLock(z.coerce.number().int().positive().parse(process.argv[5]), () => controller.abort(new Error("fixture-parent-disconnected")));
 const machine = acquireSharedRuntimeAdmission(root, lifetimeLock);
-let child: ReturnType<typeof machine.admitProfile> | undefined, database: AuthorityDatabase | undefined;
+let child: ReturnType<typeof machine.profiles.admitProfile> | undefined, database: AuthorityDatabase | undefined;
 let entered = false, proved = false;
 try {
   const selected = captureSelectedProfileStorage(machine);
-  child = machine.admitProfile(selected.profileId);
+  child = machine.profiles.admitProfile(selected.profileId);
   const credentials = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
     });
   database = AuthorityDatabase.open(child, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "worker-composition-child" },
@@ -58,7 +58,7 @@ try {
     heartbeatIntervalMs: 600_000,
     write: () => undefined });
   assert.equal(report.closure, "proved");
-  const databaseIdentity = database.getSourceDatabaseIdentity();
+  const databaseIdentity = database.backup.getSourceDatabaseIdentity();
   database.close(); database = undefined;
   child.release(); child = undefined;
   machine.release(); proved = true;
@@ -78,6 +78,5 @@ try {
 } finally {
   moduleObserver.deregister();
   if (!entered) { database?.close(); child?.release(); machine.release(); }
-  // A worker never closes its lifetime listener; exiting after the channel drains releases it.
   if (proved || process.exitCode === 1) { process.once("disconnect", () => process.exit()); process.disconnect?.(); }
 }

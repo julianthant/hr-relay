@@ -68,12 +68,12 @@ it("refuses foreign installation IDs and stale registry revisions without publis
   try {
     const before = f.machine.readProfileRegistry(), registryPath = join(f.machine.stateRoot, "machine", "profiles.json"), bytes = readFileSync(registryPath);
     const next = advanceProfileRegistryDocument(before, {});
-    assert.throws(() => f.machine.publishProfileRegistry(before, { ...next, installationId: randomUUID() }), /profile-registry-publication-conflict/u);
-    assert.throws(() => f.machine.publishProfileRegistry(before, { ...next, revision: before.revision }), /profile-registry-publication-conflict/u);
+    assert.throws(() => f.machine.machine.publishProfileRegistry(before, { ...next, installationId: randomUUID() }), /profile-registry-publication-conflict/u);
+    assert.throws(() => f.machine.machine.publishProfileRegistry(before, { ...next, revision: before.revision }), /profile-registry-publication-conflict/u);
     assert.deepEqual(readFileSync(registryPath), bytes);
-    f.machine.publishProfileRegistry(before, next);
+    f.machine.machine.publishProfileRegistry(before, next);
     const published = readFileSync(registryPath);
-    assert.throws(() => f.machine.publishProfileRegistry(before, next), /profile-registry-publication-conflict/u);
+    assert.throws(() => f.machine.machine.publishProfileRegistry(before, next), /profile-registry-publication-conflict/u);
     assert.deepEqual(readFileSync(registryPath), published);
   } finally { await f.close(); }
 });
@@ -83,11 +83,11 @@ it("keeps logical operation membership and content fences after closed byte-iden
   try {
     const operationId = randomUUID(), root = f.machine.stateRoot;
     const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-    let source: ReturnType<typeof database.capturePendingLogoutSource>;
-    try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+    let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+    try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
     const operation = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId,
       profileId: f.admission.profileBinding.profileId, sessionGeneration: f.machine.readProfileRegistry().sessionGeneration, source, at: "2026-11-01T00:00:00.000Z", phase: "complete" });
-    f.machine.publishProfileOperation(operation);
+    f.machine.machine.publishProfileOperation(operation);
     const path = join(root, "machine", "operations", `${operationId}.json`), bytes = readFileSync(path);
     f.admission.release(); f.machine.release();
     const stage = `${path}.test`; writeFileSync(stage, bytes, { mode: 0o600, flag: "wx" }); renameSync(stage, path);

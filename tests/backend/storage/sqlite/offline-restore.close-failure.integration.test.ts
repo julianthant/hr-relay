@@ -41,7 +41,7 @@ it("keeps the restore descriptor and stopped custody when source verification an
     clock, undefined, undefined, undefined, credentials);
   const backup = await (async () => {
     try {
-      return await new AuthorityBackupService(admission, database, { directory }, clock)
+      return await new AuthorityBackupService(admission, database.backup, { directory }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     } finally { database.close(); }
   })();
@@ -52,12 +52,11 @@ it("keeps the restore descriptor and stopped custody when source verification an
     authorityPath: path, suspectDirectory: join(stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
     processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot),
   }, async () => undefined, clock, undefined, credentials);
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   releaseMaintenance = () => { operation.release(); };
   const mutationLock = join(workspace, ".tracker", "control", ".installation-mutation.lock");
   vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
     const opened = open(target, flags, mode);
-    // Backup validation reads this manifest earlier, before the installation mutation.
     if (target === manifestPath && fs.existsSync(mutationLock)) descriptor = opened;
     return opened;
   });

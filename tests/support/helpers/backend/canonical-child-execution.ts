@@ -33,6 +33,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
   checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
+    diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>) {
   const { clock } = deps;
@@ -58,6 +59,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });
   const childRuns = createDurableChildRunExecutor({ authority: database,
     admission: { admitAndRelease: (context, plan) => lifecycle.admitDelegation(context, plan) },
+    ...(options?.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
     resolveTarget: id => { const target = resolve(id); assert.ok(target); return target; } });
   let initialBinding = true;
   let home: Readonly<{ workerId: string; workflow: string; ordinal: number; createdAt: string; path: string }> | undefined;
@@ -87,7 +89,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     assert.equal(owner.member.poolIndex, poolIndex);
     assert.equal(owner.member.retiredAt, null);
     assert.equal(realpathSync(path), home.path);
-    assert.equal(database.getSourceDatabaseIdentity(), AuthorityDatabase.sourceDatabaseIdentity(boundProfileAdmission(home.path).authorityBackupExpectedSource()));
+    assert.equal(database.backup.getSourceDatabaseIdentity(), AuthorityDatabase.stopped.sourceDatabaseIdentity(boundProfileAdmission(home.path).upgrade.authorityBackupExpectedSource()));
     stage = "claim";
     const next = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: owner.workerId,
       runtimeConfig: { generation: runtime.generation,

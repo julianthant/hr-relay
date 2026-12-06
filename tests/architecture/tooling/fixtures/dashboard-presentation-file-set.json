@@ -85,6 +85,7 @@
   "src/dashboard/surfaces/run-start/run-start-footer.tsx",
   "src/dashboard/surfaces/run-start/run-start-input.tsx",
   "src/dashboard/surfaces/run-start/run-start-kit.tsx",
+  "src/dashboard/surfaces/run-start/run-start-omission-facts.tsx",
   "src/dashboard/surfaces/run-start/run-start-pdf-input.tsx",
   "src/dashboard/surfaces/run-start/run-start-picker.tsx",
   "src/dashboard/surfaces/run-start/run-start-sections.tsx",

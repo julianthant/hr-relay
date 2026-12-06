@@ -58,10 +58,10 @@ type PreparePublication = FixedLayoutOwner & Readonly<{
 export async function prepareFixedLayoutPublication({ lease, readLocator, machine, operation, input, sources }: PreparePublication): Promise<FixedLayoutPublication> {
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
   assertIssuedInstallationLease(lease); lease.assertHeld(); lease.assertOfflineMaintenance(operation);
-  requireRuntimeAdmission(machine).assertExclusive();
+  requireRuntimeAdmission(machine).checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
   if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("fixed-layout-root-required");
-  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.readStartupProfileIds();
+  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.machine.readStartupProfileIds();
   if (intent.phase !== "moving" || intent.sourceWorkspace !== context.workspace || intent.operationId !== operation.operationId
     || intent.installationId !== readLocator().installationId || sources.length !== profiles.length
     || intent.profiles.length !== profiles.length
@@ -86,7 +86,7 @@ function assertLayoutProfileBackup({ profileId, machine, operation, sources, int
   }>): void {
   const source = sources.filter(source => source.admission.profileBinding.profileId === profileId), plan = intent.profiles.find(plan => plan.profileId === profileId);
   if (source.length !== 1 || source[0] === undefined || plan === undefined) fail("fixed-layout-profile-membership-mismatch");
-  source[0].admission.assertReadyStoppedProfileLayoutOwner(machine);
+  source[0].admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
   assertStoppedBackupClosure(source[0].closure, source[0].admission, operation);
   const manifestPath = join(source[0].admission.stateRoot, "backups", "authority", `${plan.backupFileName}.manifest.json`);
   const backup = verifyStoppedBackupManifestAtPath(source[0].admission, manifestPath);

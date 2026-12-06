@@ -51,8 +51,6 @@ function corruptTerminalRun(
   const raw = new DatabaseSync(path);
   const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'").all();
   try {
-    // Model offline corruption after write-time guards have run while keeping
-    // each strict record mismatch independent of an artificial version bump.
     raw.exec("DROP TRIGGER runs_completion_update; DROP TRIGGER runs_completion_immutable");
     const row = raw.prepare(`SELECT ${RUN_RECORD_JSON_SQL} AS record_json FROM runs WHERE id = ?`)
       .get(runId) as { record_json: string } | undefined;
@@ -73,10 +71,9 @@ function corruptTerminalRun(
   }
 }
 
-/** The health cause the classifier gives the error a read-only inspection of the file throws. */
 function inspectionCause(path: string): StorageHealthCause {
   let failure: { error: unknown } | undefined;
-  try { AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path); } catch (error) { failure = { error }; }
+  try { AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path); } catch (error) { failure = { error }; }
   if (failure === undefined) throw new Error(`expected ${path} to fail read-only inspection`);
   return storageHealthCauseOf(failure.error);
 }
@@ -181,7 +178,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       restoreMissingTriggers(raw,triggers);
       raw.close();
       assert.throws(
-        () => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path),
+        () => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path),
         fixture.violation,
         fixture.name,
       );
@@ -230,9 +227,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       assert.ok(originalRun);
       database.close();
       corruptTerminalRun(path, arm.runId, originalRun);
-      const baseline = AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path);
+      const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path);
       const assertBaseline = (): void => {
-        const current = AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path);
+        const current = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path);
         assert.equal(current.authorityGeneration, baseline.authorityGeneration);
         assert.equal(current.authorityContentFingerprint, baseline.authorityContentFingerprint);
         assert.deepEqual(current.counts, baseline.counts);
@@ -242,7 +239,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
         assertBaseline();
         corruptTerminalRun(path, arm.runId, mutate);
         assert.throws(
-          () => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path),
+          () => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path),
           /completion|strict|schema|native record validation/,
           `${arm.name}/${name}`,
         );
@@ -279,7 +276,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
           raw.prepare("UPDATE run_failures SET payload_json=json_set(payload_json,'$.summary','Changed summary') WHERE id=?").run(seeded.failure.failureId);
         }
       } finally { restoreMissingTriggers(raw,triggers); raw.close(); }
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path), /run-completion|native record validation|strict|schema/);
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(path), path), /run-completion|native record validation|strict|schema/);
     }
     const path = join(await testRoot(), "state.db"); const database = openDatabase(path); database.close();
     const raw = new DatabaseSync(path);
@@ -367,7 +364,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
     fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, authorityPath);
     seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, authorityPath);
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     database.authority.artifactOutbox.insert({...ARTIFACT_OUTBOX,sourceRunId:ATOMIC_WRITE_COMMIT.transaction.runId});
     await createBackup(database, directory);
     const generationBeforeDoctor = database.getMeta().authorityGeneration;

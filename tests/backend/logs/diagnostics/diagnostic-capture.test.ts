@@ -75,7 +75,6 @@ it("uses the real fixed-1GiB repository boundary once per unique digest and publ
     const prepared = await f.service.prepare(f.request());
     const unit = 32 * 1024 * 1024;
     for (let index = 0; index < 32; index++) {
-      // Strict metadata isolates admission arithmetic; the physical-cap proof uses real captured files.
       const attachment = DiagnosticAttachmentSchema.parse({ kind: "screenshot", artifactId: randomUUID(), digest: String(index + 1).padStart(64, "0"),
         byteLength: index === 31 ? unit - f.request().attachments[0].bytes.byteLength : unit,
         mediaType: "image/png" as const, width: 1, height: 1, sensitivity: "restricted" });
@@ -125,7 +124,7 @@ it("admits simultaneous native captures in separate processes without duplicate 
       import { randomUUID } from 'node:crypto';
       const lifetime=await WorkerRuntimeLifetimeLock.receive(${f.profile.lifetime.port},()=>process.exit(1));
       const machine=acquireSharedRuntimeAdmission(${JSON.stringify(f.profile.workspace)},lifetime);
-      const admission=machine.admitProfile(${JSON.stringify(f.profile.admission.profileBinding.profileId)});
+      const admission=machine.profiles.admitProfile(${JSON.stringify(f.profile.admission.profileBinding.profileId)});
       const credentials=createCredentialStore({admission,stateRoot:admission.stateRoot,});
       const clock=manualClock(new Date(${clock}));
       const db=AuthorityDatabase.open(admission,{path:${JSON.stringify(f.path)},busyTimeoutMs:5000,migrationOwner:'concurrent-diagnostic'},clock,undefined,undefined,undefined,credentials);
@@ -168,7 +167,7 @@ it("keeps generic shared bytes while an uncommitted pinned diagnostic publicatio
     const prepared = await f.service.prepare({ ...f.request(), retention: { kind: "pinned", reason: "write-recovery" } });
     const finalPath = join(f.admission.artifactRoot, `${ordinary.attachments[0]?.digest}.artifact`);
     const bytes = readFileSync(finalPath);
-    assert.deepEqual(f.db.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged, [ordinary.bundleId]);
+    assert.deepEqual(f.db.custody.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged, [ordinary.bundleId]);
     assert.deepEqual(readFileSync(finalPath), bytes);
     const pinned = f.service.persist(prepared);
     assert.deepEqual(pinned.attachments, ordinary.attachments);
@@ -232,6 +231,6 @@ it("lists managed artifact references by sha256 regardless of row order, so stop
     const captured = bundles.flatMap(bundle => bundle.attachments.map(attachment => attachment.digest));
     const sorted = [...captured].sort();
     assert.notDeepEqual(captured, sorted, "fixture must capture files out of sha256 order");
-    assert.deepEqual(f.db.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
+    assert.deepEqual(f.db.custody.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
   } finally { await f.dispose(); }
 });

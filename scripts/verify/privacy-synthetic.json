@@ -50,7 +50,19 @@
   "fixtureFiles": [
     {
       "path": "docs/images/relay-dashboard.png",
-      "sha256": "b3d875aaa203d3845deba41657f3979c54c55e6419ff69172b31013461602f00"
+      "sha256": "97b9648d385c29b4a9983352d7a25dd2cd134487279b536c0c47b2d9316a9ee8"
+    },
+    {
+      "path": "docs/images/screen-assistant.png",
+      "sha256": "d1352dfd6e07fca99520acf987f6d026e01ac71790c56964637fceb07e93d5fa"
+    },
+    {
+      "path": "docs/images/screen-explorer.png",
+      "sha256": "6db259fc9320ce01db1493324732f1c7d1b7f20d8f56f4abf24247fbb97037ba"
+    },
+    {
+      "path": "docs/images/screen-spreadsheets.png",
+      "sha256": "275a5f3f8b14c102b91a081db083c35df4a0661b5b231a15e31d421f6a70d3cc"
     },
     {
       "path": "src/dashboard/assets/ocr/detect-test-1.webp",
@@ -339,6 +351,14 @@
   "scopedExamples": [
     {
       "rule": "subject-name",
+      "sha256": "f748fd620e80414def5f9ce4ac3686727b3697e4930c48203425414824735b6c",
+      "paths": [
+        "scripts/seeds/everyday.ts",
+        "tests/scripts/profiles/generated-demo-history.txt"
+      ]
+    },
+    {
+      "rule": "subject-name",
       "sha256": "d898acefb39fa72931e2d1ac1314433a6d6aaf975af3f41b123a4cd65330f702",
       "paths": [
         "src/models/fields/registry.ts"
@@ -585,7 +605,7 @@
       "rule": "account-email",
       "sha256": "52a60cd1ea7108ee226b043c2c03aeac7014db8a641609ab373ee31802b5d3b4",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
@@ -642,7 +662,7 @@
       "rule": "account-email",
       "sha256": "732c7a8b1686440b3eb2a6a8c4a280d0581b72abfe7aa7fe467aefafd4115f34",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
@@ -786,7 +806,7 @@
       "rule": "account-email",
       "sha256": "be91887a61e48964628a14b0783f3729af2fad695edcf0fd7d339b7870b76ee9",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts"
       ]
     },
     {
@@ -988,8 +1008,8 @@
         "src/backend/systems/new-kronos/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/new-kronos/driver/interpreter.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
@@ -1038,8 +1058,8 @@
       "paths": [
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts"
       ]
     },
     {
@@ -1100,7 +1120,7 @@
         "src/backend/systems/ucpath/driver/hire-ui-registry.ts",
         "src/backend/systems/ucpath/driver/paypath-ui-registry.ts",
         "src/backend/systems/ucpath/driver/person-match-operation.ts",
-        "src/backend/systems/ucpath/driver/person-org-operation.ts",
+        "src/backend/systems/ucpath/driver/person-org-page.ts",
         "src/backend/systems/ucpath/driver/smart-hr-operation.ts",
         "src/backend/systems/ucpath/driver/transaction-findings-operation.ts",
         "src/backend/systems/ucpath/driver/workforce-job-summary-ui-registry.ts",
@@ -1172,11 +1192,14 @@
         "src/models/trust/failure.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.diagnostics.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.current.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
@@ -1218,8 +1241,7 @@
         "tests/backend/transports/http/routes/workbooks.integration.test.ts",
         "tests/backend/transports/http/routes/workbooks.sync-status.integration.test.ts",
         "tests/backend/workbooks/workbook-library-service.catalog.integration.test.ts",
-        "tests/backend/workbooks/workbook-library-service.import.integration.test.ts",
-        "tests/support/helpers/dashboard/mock-world/status-mock/status-mock-sheets.ts"
+        "tests/backend/workbooks/workbook-library-service.import.integration.test.ts"
       ]
     },
     {
@@ -1237,14 +1259,14 @@
       "rule": "institution-tenant",
       "sha256": "d16591b41df119484d31ead2ce47f89e072972aa645428b27db2233ac19c2cf6",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {
       "rule": "institution-tenant",
       "sha256": "41a3412f3f4bee607ea7426fc6c0b944b453a3741cfbeb2b9599fac3c329bbe9",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {
@@ -1401,7 +1423,7 @@
       "paths": [
         "src/models/workflows/person-lookup/input.ts",
         "tests/backend/assistant/plugins/registry.integration.test.ts",
-        "tests/backend/runs/start/rerun-values.integration.test.ts",
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts",
         "tests/backend/systems/ucpath/driver/person-match-operation.test.ts",
         "tests/dashboard/surfaces/run-start/run-start-model.test.ts",
         "tests/dashboard/surfaces/run-start/run-start.input-editing.test.ts",
@@ -1594,7 +1616,7 @@
       "rule": "subject-name",
       "sha256": "71767db5869d9d6fa490c415af51e547be0ab46402ee9994ae23f3981072b3d4",
       "paths": [
-        "tests/backend/runs/start/rerun-values.integration.test.ts"
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts"
       ]
     },
     {

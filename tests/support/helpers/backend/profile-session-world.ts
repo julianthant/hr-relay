@@ -25,7 +25,6 @@ import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 type Session = ReturnType<typeof createSyntheticProfileSession>;
 type SessionInput = Omit<Parameters<typeof createSyntheticProfileSession>[0], "admission" | "machineRoot">;
 
-/** Seed a predecessor operation and its continuity digest in an isolated fixture. */
 export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0]) {
   const draft = session.signUp(withFixtureUcpath(fields));
   if (draft.state !== "onboarding") throw new Error("legacy sign-up fixture requires a draft");
@@ -45,7 +44,6 @@ export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Ses
   return draft;
 }
 
-/** Leave the selected predecessor row at the boundary before its first successful login upgrade. */
 export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof createProfileSessionWorld>>,
   fields: Parameters<Session["signUp"]>[0]): Promise<string> {
   const session = world.open();
@@ -69,13 +67,11 @@ export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof c
   return row.profileId;
 }
 
-/** One temp installation with real profile sessions whose logout settles through a real native source owner. */
 export async function createProfileSessionWorld() {
   const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
   const lifetime = await runtimeLifetimeLock();
   const machine = acquireEntrypointAdmission(root, "shared", lifetime);
   function credentialsFor(owner: RuntimeAdmission) {
-    // The registry only lets this lookup return the owner's store. The caller keeps that store and may release the owner.
     registerBoundProfile(owner, machine);
     try {
       return createCredentialStore({ stateRoot: owner.stateRoot });
@@ -98,7 +94,7 @@ export async function createProfileSessionWorld() {
             input.clock ?? systemClock, undefined, undefined, undefined, credentialsFor(owner));
           databases.set(profileId, database);
         }
-        return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+        return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
       },
       prepareLogoutContinuation() {},
       completedLogout: operationId => completed.get(operationId),
@@ -109,7 +105,7 @@ export async function createProfileSessionWorld() {
       const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machineRoot, "machine", "operations", `${operationId}.json`), "utf8")));
       const database = databases.get(operation.profileId);
       if (database === undefined) throw new Error("profile-session-world logout native source missing");
-      const stopped = await database.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+      const stopped = await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
       await stopped.complete();
       completed.set(operationId, { profileId: operation.profileId, epoch: operation.sessionGeneration + 1 });
       stopped.dispose();
@@ -133,18 +129,16 @@ export async function createProfileSessionWorld() {
     return active;
   }
 
-  /** The signed-in profile's saved UCPath sign-in, read through its own credential store. */
   function savedLogin(profileId: string): { userId: string | undefined; password: string | undefined } {
-    const owner: RuntimeAdmission = machine.admitProfile(profileId);
+    const owner: RuntimeAdmission = machine.profiles.admitProfile(profileId);
     try {
       const entries = credentialsFor(owner).read().entries;
       return { userId: entries.ucpathUserId?.value, password: entries.ucpathPassword?.value };
     } finally { owner.release(); }
   }
 
-  /** Save protected entries the way a Settings edit does: an ordinary protected apply with its own command id. */
   function saveInSettings(profileId: string, entries: Partial<Record<"ucpathUserId" | "ucpathPassword" | "sharepointOnboardingRosterUrl", { set: string } | { clear: true }>>): void {
-    const owner: RuntimeAdmission = machine.admitProfile(profileId);
+    const owner: RuntimeAdmission = machine.profiles.admitProfile(profileId);
     try {
       const store = credentialsFor(owner);
       const applied = store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), commandFingerprint: "b".repeat(64), expectedRevision: store.read().revision,
@@ -153,7 +147,6 @@ export async function createProfileSessionWorld() {
     } finally { owner.release(); }
   }
 
-  /** Every credential file of a profile, as bytes, so a signed-out profile can be proved untouched without opening it. */
   function credentialBytes(profileId: string): Record<string, string> {
     const directory = join(machineRoot, "profiles", profileId, "credentials");
     const files: [string, string][] = readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name), "base64")]);

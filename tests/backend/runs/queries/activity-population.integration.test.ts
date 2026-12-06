@@ -37,7 +37,6 @@ import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashbo
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
 
-// The dashboard read lane resolves against the production registry; direct reads must agree with it.
 const registered = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
 
 const range = { from: "2026-10-01", to: "2026-10-01" };
@@ -205,8 +204,7 @@ describe("selected Analytics population", () => {
     f.database.authority.runStateFacts.admit(run.envelope.runId,
       { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title", subtitle: null });
     f.publish();
-    // Admit the fixture's writes before tracing the population's source queries.
-    f.database.summaryWorkflows();
+    f.database.dashboard.summaryWorkflows();
     const { value, statements } = traceSqliteStatements(() => f.service.read(range));
     expect(value.population.map(row => row.title)).toEqual(["Synthetic admitted title"]);
     const sql = statements.map(statement => statement.sql).join("\n");
@@ -238,7 +236,7 @@ describe("selected Analytics population", () => {
     f.add(8, { workflow: "separations" });
     f.add(9, { workflow: "separations", shape: "operation-member", parentSeed: 8 });
     f.publish();
-    const readActivityRuns = vi.spyOn(f.database, "readActivityRuns");
+    const readActivityRuns = vi.spyOn(f.database.dashboard, "readActivityRuns");
     const report = f.service.reports.read(range.from, range.to);
     const reportReads = readActivityRuns.mock.calls.slice();
     expect(reportReads).toEqual([["2026-09-29", "2026-10-03"]]);
@@ -296,8 +294,7 @@ describe("selected Analytics population", () => {
         payload: { kind: "span", event },
       }));
     }
-    // Admit the raw fixture writes before tracing the report's source queries.
-    f.database.summaryWorkflows();
+    f.database.dashboard.summaryWorkflows();
     const { value: report, statements } = traceSqliteStatements(() => queryActivitySummaries(f.database, { from: "2026-10-01", to: "2026-10-02", generatedAt: at }, {
       descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined },
       ledger: { foldActivityRange: () => ({ systems: [] }) },
@@ -529,7 +526,7 @@ describe("selected Analytics population", () => {
     expect(() => f.service.readSelected({ ...range, to: "2026-10-02" }, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" }));
     expect(() => f.service.read({ from: "bad", to: range.to })).toThrow(ActivityPopulationError);
     expect(() => createActivityPopulationService(f.input).exportSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED" }));
-    const spy = vi.spyOn(f.database, "getSourceDatabaseIdentity").mockReturnValue("b".repeat(64));
+    const spy = vi.spyOn(f.database.backup, "getSourceDatabaseIdentity").mockReturnValue("b".repeat(64));
     expect(() => f.service.readSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" })); spy.mockRestore();
     f.database.authority.runs.enqueue(runRecordOf({ seed: 2, enqueuedAt: at, dryRun: true }));
     expect(() => f.service.readSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" }));

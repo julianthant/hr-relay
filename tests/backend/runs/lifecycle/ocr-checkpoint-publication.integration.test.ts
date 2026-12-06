@@ -34,7 +34,7 @@ for (const actorId of ["local-operator", "foreign-operator"]) {
       assert.equal(f.database.authority.ocrExtractions.get(f.reading.extractionId), undefined);
       assert.ok(child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
     }
-    assert.equal(f.database.readProfileResourceCustody().writeIntents.length, 0);
+    assert.equal(f.database.custody.readProfileResourceCustody().writeIntents.length, 0);
   });
 }
 

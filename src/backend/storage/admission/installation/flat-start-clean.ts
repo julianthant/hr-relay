@@ -16,7 +16,7 @@ import { flatStartCleanPepper, initializeMachineRegistry } from "./installation-
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 
-type FlatLease = Parameters<RuntimeAdmission["readIncompleteProfileRegistration"]>[0];
+type FlatLease = Parameters<RuntimeAdmission["stopped"]["readIncompleteProfileRegistration"]>[0];
 
 type FlatStartCleanPorts = Readonly<{
   control: string;
@@ -93,7 +93,7 @@ async function startCleanFlatStore({ control, workspace, resolvedLocator: locato
   return mutate(() => {
     const assertClosed = () => {
       assertStoppedMachineMaintenance(owner, restore);
-      if (!backup.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
+      if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
       assertStoppedBackupClosure(closure, backup, restore);
     };
     assertClosed();

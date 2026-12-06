@@ -24,8 +24,8 @@ it("binds a synthetic capability to one temp fixture and revokes it", () => {
   const admission = RuntimeAdmission.syntheticFixture(path);
   expect(Object.isFrozen(admission)).toBe(true);
   expect(admission.stateRoot).toBe(root);
-  expect(() => admission.assertAuthorityDatabase(path)).not.toThrow();
-  expect(() => admission.assertAuthorityDatabase(join(root, "other.db"))).toThrow(/outside admission/u);
+  expect(() => admission.checks.assertAuthorityDatabase(path)).not.toThrow();
+  expect(() => admission.checks.assertAuthorityDatabase(join(root, "other.db"))).toThrow(/outside admission/u);
   expect(Reflect.set(admission, "assertLive", () => undefined)).toBe(false);
   admission.release();
   expect(() => requireRuntimeAdmission(admission)).toThrow(/released admission/u);
@@ -62,23 +62,23 @@ it("rechecks root shape after a capability was issued", () => {
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
   mkdirSync(artifactRoot, { mode: 0o700 });
   const admission = RuntimeAdmission.syntheticRoots(stateRoot, artifactRoot);
-  expect(() => admission.assertStorageRootsSafe()).not.toThrow();
-  expect(() => admission.assertStateRoot(stateRoot)).not.toThrow();
-  expect(() => admission.assertReadOnlyAuthorityDatabase(":memory:")).not.toThrow();
-  expect(() => admission.assertArtifactRoot(artifactRoot)).not.toThrow();
+  expect(() => admission.checks.assertStorageRootsSafe()).not.toThrow();
+  expect(() => admission.checks.assertStateRoot(stateRoot)).not.toThrow();
+  expect(() => admission.checks.assertReadOnlyAuthorityDatabase(":memory:")).not.toThrow();
+  expect(() => admission.checks.assertArtifactRoot(artifactRoot)).not.toThrow();
   expect(() => admission.assertWritable()).not.toThrow();
   rmSync(artifactRoot, { recursive: true });
   symlinkSync(external, artifactRoot);
-  expect(() => admission.assertStorageRootsSafe()).toThrow(/unsafe synthetic fixture ancestor/u);
-  expect(() => admission.assertStateRoot(stateRoot)).toThrow(/unsafe synthetic fixture ancestor/u);
-  expect(() => admission.assertReadOnlyAuthorityDatabase(":memory:")).toThrow(/unsafe synthetic fixture ancestor/u);
-  expect(() => admission.assertArtifactRoot(artifactRoot)).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => admission.checks.assertStorageRootsSafe()).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => admission.checks.assertStateRoot(stateRoot)).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => admission.checks.assertReadOnlyAuthorityDatabase(":memory:")).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => admission.checks.assertArtifactRoot(artifactRoot)).toThrow(/unsafe synthetic fixture ancestor/u);
   admission.release();
-  expect(() => admission.assertStateRoot("relative")).toThrow(/released admission/u);
-  expect(() => admission.assertCredentialRead()).toThrow(/released admission/u);
+  expect(() => admission.checks.assertStateRoot("relative")).toThrow(/released admission/u);
+  expect(() => admission.checks.assertCredentialRead()).toThrow(/released admission/u);
   expect(() => admission.assertWritable()).toThrow(/released admission/u);
-  expect(() => admission.assertReadOnlyAuthorityDatabase("relative")).toThrow(/released admission/u);
-  expect(() => admission.assertArtifactRoot("relative")).toThrow(/released admission/u);
+  expect(() => admission.checks.assertReadOnlyAuthorityDatabase("relative")).toThrow(/released admission/u);
+  expect(() => admission.checks.assertArtifactRoot("relative")).toThrow(/released admission/u);
 });
 
 it("limits first-adoption verification to read-only inspection", async () => {
@@ -109,14 +109,14 @@ it("initializes one canonical pending profile with exact identity and refuses a 
     expect(existsSync(path)).toBe(false);
     expect(() => AuthorityDatabase.open(profile.machine, { path: join(machineRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" })).toThrow(/profile-bound-authority-required/u);
     expect(() => profile.machine.assertProfileRuntime()).toThrow(/profile-bound-authority-required/u);
-    expect(() => profile.admission.assertAuthorityDatabase(":memory:")).toThrow(/outside admission/u);
-    expect(() => profile.admission.assertArtifactRoot(join(machineRoot, "artifacts", "foreign"))).toThrow(/outside admission/u);
+    expect(() => profile.admission.checks.assertAuthorityDatabase(":memory:")).toThrow(/outside admission/u);
+    expect(() => profile.admission.checks.assertArtifactRoot(join(machineRoot, "artifacts", "foreign"))).toThrow(/outside admission/u);
     const claim = profile.machine.readProfileRegistry();
     expect(claim.profiles).toHaveLength(0);
     const pendingClaim = profile.admission.profileBinding.profileId;
-    expect(() => { Reflect.apply(profile.machine.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
-    AuthorityDatabase.initializeProfile(profile.admission);
-    expect(() => AuthorityDatabase.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
+    expect(() => { Reflect.apply(profile.machine.profiles.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
     const raw = new DatabaseSync(path, { readOnly: true });
     try {
       expect(raw.prepare("SELECT schema_version,installation_id,profile_id FROM database_states WHERE id=1").get()).toMatchObject({
@@ -136,7 +136,7 @@ it("publishes the held onboarding draft and replaces setup with issued runtime c
     expect(active.profileId).toBe(profileId);
     expect(ready.admission.profileBinding.profileId).toBe(profileId);
     expect(() => setup.assertLive()).toThrow(/released admission/u);
-    expect(() => AuthorityDatabase.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
     expect(ready.machine.readProfileRegistry().profiles[0]?.lifecycle).toBe("ready");
     expect(existsSync(join(ready.workspace, ".tracker/control", "profile-publication.json"))).toBe(false);
     expect(existsSync(join(ready.machine.stateRoot, "state.db"))).toBe(false);

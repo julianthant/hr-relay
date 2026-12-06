@@ -58,7 +58,7 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
   children.cleanups.push(() => lifetime.close());
   assert.ok(![3938, 3939, 5174].includes(lifetime.port));
   // A schema-21 file admits only through the startup upgrade, so the stopped backup keeps an admission bound before the rewind.
-  const stopped = acquireEntrypointAdmission(workspace, "exclusive", lifetime), owner = stopped.admitProfile(profileId);
+  const stopped = acquireEntrypointAdmission(workspace, "exclusive", lifetime), owner = stopped.profiles.admitProfile(profileId);
 
   const raw = new DatabaseSync(path);
   try {
@@ -75,9 +75,9 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
     assert.deepEqual(manifests().map(manifest => manifest.schemaVersion), [21]);
   } finally { owner.release(); stopped.release(); }
   // The automatic repair's restore under its stopped repair admission: the newest verified backup replaces the person's store.
-  const repair = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), operation = repair.maintenanceOperation();
+  const repair = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), operation = repair.machine.maintenanceOperation();
   try {
-    const repaired = repair.admitStoppedProfileRepair(profileId, operation);
+    const repaired = repair.profiles.admitStoppedProfileRepair(profileId, operation);
     try {
       const restored = await restoreNewestPersonBackup(repaired, operation, systemClock);
       assert.deepEqual([restored.state, restored.schemaVersion], ["restored", 21]);

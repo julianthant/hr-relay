@@ -32,7 +32,7 @@ async function proveSecurityKey(session: Session, token: string, operationId: st
 
 /** The ready Duo set workflows sign with, read through the profile's own Duo store. */
 function workflowDuo(machine: World, profileId: string) {
-  const owner = machine.machine.admitProfile(profileId);
+  const owner = machine.machine.profiles.admitProfile(profileId);
   try {
     const store = createDuoCredentialStore(owner, systemClock);
     return { identity: store.identity(), ready: store.credentials().map(row => row.credentialId), rows: store.read().credentials };
@@ -211,7 +211,7 @@ describe("abandoning a Duo re-enrolment leaves the profile as it was", () => {
 
     const leftover = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId: alex.profileId,
       createdAt: "2026-09-06T12:31:00.000Z", draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
-    machine.machine.publishProfileOperation(leftover);
+    machine.machine.machine.publishProfileOperation(leftover);
     assert.throws(() => session.deleteLoggedOutAccount(loggedOut.operationId), { code: "PROFILE_DUO_REENROL_OPEN" });
     assert.ok(machine.machine.readProfileRegistry().profiles.some(row => row.profileId === alex.profileId));
   });
@@ -487,7 +487,7 @@ describe("committing a Duo re-enrolment", () => {
   it("never lets a workflow see a staged row before commit", async () => {
     const machine = await world();
     const w = await readyToCommit(machine, idleFence);
-    const owner = machine.machine.admitProfile(w.alex.profileId);
+    const owner = machine.machine.profiles.admitProfile(w.alex.profileId);
     try {
       const store = createDuoCredentialStore(owner, systemClock);
       assert.deepEqual(store.credentials().map(row => row.credentialId), w.before.ready);

@@ -12,18 +12,19 @@ import type { AuthorityRepositories } from "../../../storage/sqlite/authority-re
 import type { AtomicWriteCommitReport, SequencedWriteCommitStep } from "../../../storage/sqlite/write-commit-contracts.js";
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
-/** The authority surface the sequencer needs; `AuthorityDatabase` satisfies it. */
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
   readonly runs: Pick<AuthorityRepositories["runs"], "get">;
 };
 
 export interface WriteSequencerAuthority {
-  readonly evidenceSchemaHash?: EvidenceSchemaReader;
+  readonly runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
   readonly authority: WriteSequencerRepositories;
   withAuthorityTransaction<Result>(work: (repositories: WriteSequencerRepositories) => Result): Result;
-  commitWriteAttempt(input: unknown, checkpoint: unknown): AtomicWriteCommitReport;
-  commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport;
-  settleResolvedParkedAbsence(input: unknown): WriteIntentRecord;
+  readonly writes: Readonly<{
+    commitWriteAttempt(input: unknown, checkpoint: unknown): AtomicWriteCommitReport;
+    commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport;
+    settleResolvedParkedAbsence(input: unknown): WriteIntentRecord;
+  }>;
 }
 
 export type TransactionDriverOperation<Result> = (
@@ -32,7 +33,6 @@ export type TransactionDriverOperation<Result> = (
   captureScreenshot: (boundary?: "step" | "before-submit" | "after-submit") => Promise<void>,
 ) => Promise<Result>;
 
-// Use the same session manager bound by the worker loop; recovery binds retained config separately.
 export interface TransactionSessionHost {
   withDriver<Result>(...args: [
     need: SessionNeed,
@@ -65,9 +65,7 @@ export interface WriteSequencerDependencies {
   readonly clock: Clock;
   readonly ids: IdFactory;
   readonly scheduler: MonotonicDeadlineScheduler;
-  /** Immutable per-invocation task bound (ref execution-and-sessions ); no default, no opt-out. */
   readonly taskDeadlineMs: number;
-  /** The acting operator identity from the config domain (ref clock-config-secrets); never fabricated. */
   readonly operator: unknown;
   readonly log: TaskLogger;
   readonly hooks?: WriteSequencerHooks;

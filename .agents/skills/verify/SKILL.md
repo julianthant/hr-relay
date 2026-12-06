@@ -16,6 +16,7 @@ Proves a change the way the operator uses it: sign in, Run, read Logs, check the
 - `dryRun` stays checked. No UCPath submit, no Kuali finalization, no gate approval, no real-write retry, no `Finish` in sign-up. Anything that would cross a write boundary: stop, screenshot, report.
 - One instance per machine: state lives in `~/Library/Application Support/Relay`, ports 3938/5174 are fixed. Never run beside another checkout's dashboard or against a store you do not own. A busy port or live lock means stop and ask.
 - Use only subject labels from `config/test-data.json`. Never print private values from `config/test-data.local.json`.
+- Read the main checkout's `tests/data/<workflow-id>/` by absolute path before asking the operator what to run. Keep private inputs and filenames out of public reports.
 - Close only browser sessions and processes you started.
 
 ## Launch
@@ -53,6 +54,19 @@ Wait until the sign-in page shows the sign-in form, not a named refusal. If `GET
 1. `playwright-cli -s=verify snapshot` of the signed-out page only.
 2. When the password is required, tell the operator: "Sign in and approve Duo in the open window; say done." Take no snapshot, screenshot or `eval` until they do.
 3. After the dashboard is open: snapshot, confirm the signed-in dashboard, screenshot to `$EVID/00-signed-in.png`.
+
+On a `development` or `staging` copy, `copy-signin` signs in from `~/.config/relay/operator-signin.env` and shares its signed-in window with `playwright-cli` on 127.0.0.1 for as long as it runs. Nobody types credentials. From the copy checkout:
+
+```bash
+nohup npx tsx scripts/profiles/copy-signin.ts development > "$EVID/copy-signin.log" 2>&1 & echo $! > "$EVID/copy-signin.pid"
+ATTACH="^attach: playwright-cli attach relay-development$"
+until grep -q "$ATTACH" "$EVID/copy-signin.log" || ! kill -0 "$(cat "$EVID/copy-signin.pid")" 2>/dev/null; do sleep 2; done
+grep -q "$ATTACH" "$EVID/copy-signin.log" || tail -n 3 "$EVID/copy-signin.log"   # no attach line: it stopped with a copy-signin-* code; report it and stop
+playwright-cli attach relay-development
+playwright-cli -s=relay-development snapshot
+```
+
+While waiting, if the log shows `approve the Duo request on your phone`, tell the operator to approve it. Run the `attach` only after the attach line appears. Drive the copy with `-s=relay-development`. When done, run `playwright-cli -s=relay-development detach` (never `close`) and `kill -TERM "$(cat "$EVID/copy-signin.pid")"`, which closes the window and stops the copy. Use `staging` in place of `development` for the staging copy.
 
 ## Drive a dry run
 

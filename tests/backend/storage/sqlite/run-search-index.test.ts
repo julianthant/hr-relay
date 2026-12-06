@@ -54,6 +54,20 @@ function fixture(registered = true, fullText = false) {
 }
 const query = { q: "", scope: "all", facets: {}, limit: 1 };
 describe("native one-row search", () => {
+  it("reuses a run lookup within coverage validation and reads corruption on a later pass", () => {
+    const f = fixture(true, true);
+    f.add(1, "2026-10-01T12:00:00.000Z");
+    const later = f.add(2, "2026-10-01T13:00:00.000Z");
+    f.publish();
+    const prepare = vi.spyOn(f.db, "prepare");
+    try {
+      f.index.validateCoverage();
+      expect(prepare.mock.calls.filter(([sql]) => sql === "SELECT * FROM runs WHERE id=?")).toHaveLength(1);
+      f.db.prepare("UPDATE run_search SET trace=? WHERE run_id=?").run("invalid-trace", later);
+      expect(() => f.index.validateCoverage()).toThrow(/run-search-index-corrupt/u);
+    } finally { prepare.mockRestore(); }
+  });
+
   it.each([0, 1000, 10000])("does not rescan %i unrelated audits for a pure heartbeat", population => {
     const f = fixture(); const id = f.add(1, "2026-10-01T12:00:00.000Z"); f.publish();
     const insert = f.db.prepare("INSERT INTO command_audits(id,command_id,payload_json,created_at) VALUES(?,?,?,?)");

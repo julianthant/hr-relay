@@ -1,0 +1,20 @@
+// Lint rules for README.md and docs/**. docs/style-guide.md explains them.
+{
+  "globs": ["README.md", "docs/**/*.md"],
+  "customRules": ["markdownlint-rule-relative-links"],
+  "config": {
+    "default": true,
+    // Reference tables and link-heavy lines cannot wrap.
+    "MD013": false,
+    // Column alignment is cosmetic.
+    "MD060": false,
+    "MD024": { "siblings_only": true },
+    // Named anchors keep old heading links working.
+    "MD033": { "allowed_elements": ["a"] },
+    // Every code block names a language, and Mermaid is not one of them: diagrams are SVG files.
+    "MD040": {
+      "allowed_languages": ["bash", "sh", "cmd", "powershell", "text", "json", "jsonc", "yaml", "toml", "ts", "tsx", "js", "sql", "diff", "html", "css"],
+      "language_only": true
+    }
+  }
+}

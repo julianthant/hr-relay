@@ -11,7 +11,7 @@ export function createRunHistoryService(input: { database: AuthorityDatabase; li
   const settle = (result: ClearRunHistoryResult): ClearRunHistoryResult => {
     if (result.state === "cleared") {
       const runIds = input.database.authority.deletedRuns.list().filter(receipt => receipt.commandId === result.commandId).map(receipt => receipt.runId);
-      input.database.settleRunDeletionFiles({ runIds, commandId: result.commandId });
+      input.database.runLifecycle.settleRunDeletionFiles({ runIds, commandId: result.commandId });
       input.afterClear();
     }
     return result;

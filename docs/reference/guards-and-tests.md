@@ -114,7 +114,7 @@ Scenario declarations in workflow contracts supply graph metadata. The configure
 | `npm run test:unit -- <paths>` | `vitest run --project unit --passWithNoTests=false`. |
 | `npm run test:integration -- <paths>` | `vitest run --project integration --passWithNoTests=false`. |
 | `npm run test:architecture -- <paths>` | `vitest run --project architecture --passWithNoTests=false`. |
-| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. Development full CI uses shard reports instead of this package command. |
+| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. Full CI on the staging push uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
 | `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
@@ -137,10 +137,13 @@ affected integration shards (at most eight). Browser-facing Task pushes also sel
 The `development` result verifies the plan and fails for failed or cancelled dependencies.
 `PR metadata` checks names and the workflow allowlist on all development PRs and the closing
 line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
+The preview seeding integration test runs in the ordinary integration job. It seeds each registered
+scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
+stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
-`full.yml` (`Full`) runs the schedule and dispatch decisions for development and calls
-`checks.yml` with kind `full` when the decision starts a run.
-`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For the sync, `full-proof` succeeds without looking up a full run.
+`full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
+`checks.yml` with kind `full`.
+`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For both heads, `full-proof` succeeds without looking up a full run; the staging push runs it.
 `production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
 manual starts with a required title. It calls `checks.yml` with kind `portable` for staging releases and `release` for hotfix and manual releases. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
 The callers share the same test job definitions and typed selection/result/timing policy in
@@ -171,10 +174,10 @@ Other native files count half because two workers share them.
 | integration | Ubuntu | 30 | integration files except `NATIVE_FILES`, `SERIAL_FILES`, and `SERIAL_STORAGE_FILES`, plus `LINUX_NATIVE_FILES` |
 | perf | Ubuntu | 1 | `npm run test:perf` on ready Staging/Production pull requests |
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
-| native | macOS on Development full, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
+| native | macOS on the staging full run, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
 Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
-admission and draft policy are described in [repository governance](../repository-governance.md).
+admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless
@@ -321,7 +324,7 @@ proves the selections give each file to exactly one job, so selected paths need 
 selection/history adapters and actual summary-shell failures for staging, source/head, Markdown
 and manual cases. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
-Development full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
+Full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
 
 ## 3. Private test temporary directory
 
@@ -339,7 +342,7 @@ loads cached JavaScript while retaining source URLs, direct-execution checks, IP
 checkout resolution. Each module is keyed by its TypeScript/TSX loader and source bytes; changed
 or test-created sources are compiled on first use. A new run rebuilds the cache with the current
 compiler and configuration. Product launch commands and the explicit tsx serialization test keep
-tsx. The mock scene runner's global setup shares the same preparation and cleanup.
+tsx.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,
@@ -352,10 +355,6 @@ printed directory). CI macOS test jobs mount 2048 MiB and export `TMPDIR` before
 The mount logs physical memory, CPU count and requested disk size. Test jobs use 7 GB Apple Silicon
 runners. Keep room for Node and Chromium;
 raise the disk size only after a measured peak no longer fits.
-
-The mock scene runner launches Playwright directly. After 180 seconds without output it kills that child and
-its descendants, and only then releases the command lock. It does not take a suite lock. The
-command lock remains the private file under `.tracker/data/locks`.
 
 `scripts/test/artifact-policy.ts` and its architecture owner keep generated coverage/test output
 untracked and ignored, checking ignore rules independently of index membership. Correcting the
@@ -432,6 +431,12 @@ executable enforcement.
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+
+Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
+preview scenario in a child process and serve the built dashboard from the real backend over that store
+(`scenario-host.ts`). `live-lifecycle` is the hand-built world whose runs the `drive` helpers move; its
+`seed(world)` and synthetic runtime configuration stay while specs need live run rows. A failed spec saves
+its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
 
 The SQLite authority boundary requires the dashboard runtime and boot import to hand debug
 appends to the log writer thread. The BFF repository refuses direct debug appends once bound.
@@ -543,7 +548,7 @@ helpers or imports outside the span can still change meaning and need ordinary c
 `tests/architecture/runtime/gate-coverage.test.ts` pins the exact `typecheck`, `lint`, `test`,
 `test:coverage`, and `test:perf` scripts and rejects inert wrappers. It checks the single TypeScript
 program and compares Oxlint's file listing with the authored `src`, `tests`, and `scripts` roots
-and the root configs `vitest.config.ts`, `vite.dashboard.config.ts`, and `vite.mocks.config.ts`.
+and the root configs `vitest.config.ts` and `vite.dashboard.config.ts`.
 
 Root lint uses Oxlint with its type-aware sidecar. `.oxlintrc.json` scopes typed rules to TypeScript
 and React hooks rules to the dashboard. It sets separate unused-binding rules for source and tests. Warnings,

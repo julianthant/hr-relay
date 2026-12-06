@@ -41,7 +41,7 @@ const writer = `
   const clock = manualClock(new Date(now));
   const lifetime = await RuntimeLifetimeLock.acquire(Number(port));
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  const admission = machine.admitProfile(profileId);
+  const admission = machine.profiles.admitProfile(profileId);
   const root = admission.stateRoot, path = join(root, "state.db");
   const credentials = createCredentialStore({ admission, stateRoot: root });
   const kill = () => process.kill(process.pid, "SIGKILL");
@@ -59,9 +59,9 @@ const writer = `
       clock, undefined, undefined, undefined, credentials);
     const source = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       async onlineBackupTo(destination) {
-        const pages = await database.onlineBackupTo(destination);
+        const pages = await database.backup.onlineBackupTo(destination);
         if (crash === "backup stage") kill();
         return pages;
       },
@@ -76,7 +76,7 @@ const writer = `
     const owner = createCanonicalCredentials(admission), current = owner.readRecord("protected");
     owner.replaceRecord("protected", current.revision, current.value);
   } else if (crash.startsWith("restore")) {
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path,
       suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => { if (crash === "restore stage") kill(); },
@@ -121,7 +121,7 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     const manifest = await (async () => {
       try {
-        const report = await new AuthorityBackupService(profile.admission, database, { directory: directories.backups }, clock)
+        const report = await new AuthorityBackupService(profile.admission, database.backup, { directory: directories.backups }, clock)
           .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
         assert.ok(report.manifests[0]); return report.manifests[0];
       } finally { database.close(); }

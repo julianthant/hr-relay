@@ -20,7 +20,7 @@ it("refuses inconsistent logical identity even with matching profile UUIDs befor
       undefined,undefined,undefined,boundProfileCredentials(f.admission));
     let manifestPath: string;
     try {
-      const report = await new AuthorityBackupService(f.admission,database,{directory},systemClock)
+      const report = await new AuthorityBackupService(f.admission,database.backup,{directory},systemClock)
         .request({trigger:"schema-migration",requiredGeneration:database.getMeta().authorityGeneration});
       const manifest = report.manifests[0]; assert.ok(manifest);
       manifestPath = join(directory,manifest.backupFileName+".manifest.json");
@@ -33,7 +33,7 @@ it("refuses inconsistent logical identity even with matching profile UUIDs befor
     const processLockRoot = join(f.workspace,rebuildRuntimeIsolation.processLockRoot);
 
 
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const suspects = join(f.stateRoot,"backups","suspects");
     const before = storageTree(f.workspace), bytes = readFileSync(f.path);
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure,f.admission,{authorityPath:f.path,suspectDirectory:suspects,

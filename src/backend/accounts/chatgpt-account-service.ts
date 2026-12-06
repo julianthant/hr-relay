@@ -8,7 +8,6 @@ import { z } from "zod";
 import type { Clock } from "../../rules/time/clock.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { privateEqual } from "../../rules/validation/private-equal.js";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { runtimeProfiles } from "../../models/config/define-runtime-isolation.js";
 import { runtimeProfile } from "../app/config/runtime-isolation.js";
 import { type RuntimeAdmission } from "../storage/admission/admission.js";
@@ -16,20 +15,19 @@ import { requireRuntimeAdmission } from "../storage/admission/admission-identity
 import { createChatGptCredentialRepository, ChatGptCredentialError, type ChatGptCredentialRecord, type ChatGptCredentialRepositoryOptions, type ChatGptCredentialTransaction } from "../storage/configuration/chatgpt-credential-repository.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { ChatGptInferenceDiagnosticSchema, ChatGptStreamEventTypeSchema, ChatGptShapeKeySchema, type ChatGptInferenceDiagnostic, type DebugEventSchema } from "../../models/events/timeline.js";
+import { ChatGptInferenceDiagnosticSchema, type ChatGptInferenceDiagnostic, type DebugEventSchema } from "../../models/events/timeline.js";
+import { ChatGptResponsesDecoder, ProviderErrorSchema, ResponsesModelSchema, inferenceContentType } from "./chatgpt-responses-decoder.js";
 
 const AUTH = "https://auth.openai.com", RESOURCE = "https://api.openai.com/v1";
 const MODEL_CATALOG_MAX_BYTES = 2 * 1024 * 1024;
 const PLAN_SCOPES = ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"];
 type ChatGptAccountCode = Exclude<Extract<ErrorCatalogCode, `CHATGPT_${string}`>, `CHATGPT_CREDENTIAL_${string}`>;
-const ProviderErrorSchema = z.object({ code: z.string().nullish(), resets_at: z.number().int().positive().max(253_402_300_799).nullish().catch(undefined) });
 export class ChatGptAccountError extends Error {
   constructor(readonly code: ChatGptAccountCode, readonly resetAtSeconds?: number, options?: ErrorOptions) { super(ERROR_CATALOG[code].text, options); this.name = "ChatGptAccountError"; }
 }
 export class ChatGptResourceClosureUnprovedError extends ChatGptAccountError {
   constructor(cause: unknown) { super("CHATGPT_RESOURCE_CLOSURE_UNPROVED"); this.name = "ChatGptResourceClosureUnprovedError"; this.cause = cause; }
 }
-/** The Responses POST may have reached the provider, and neither a complete answer nor a provider refusal came back. */
 export class ChatGptDeliveryUncertainError extends ChatGptAccountError {
   constructor(code: ChatGptAccountCode, options?: ErrorOptions) { super(code, undefined, options); }
 }
@@ -38,9 +36,7 @@ export interface ChatGptAuthorization {
   readonly authorizationUrl: string;
   readonly expiresAt: string;
   readonly completion: Promise<ChatGptAccountState>;
-  /** True while the service still holds this attempt as its sign-in; false once the attempt is released. */
   readonly signingIn: boolean;
-  /** True once this attempt's callback server failed to close; the service keeps the attempt and admits no other. */
   readonly held: boolean;
   cancel(): Promise<void>;
 }
@@ -50,9 +46,7 @@ export interface ChatGptAttempt { readonly generation: number; step: ChatGptAtte
 export type ChatGptLifecycle =
   | { readonly phase: "idle"; readonly epoch: number }
   | { readonly phase: "signing-in"; readonly epoch: number; readonly attempt: ChatGptAttempt }
-  // Signing out keeps the attempt it drains, so a held one is still reserved when the sign-out ends.
   | { readonly phase: "signing-out"; readonly epoch: number; readonly attempt: ChatGptAttempt | undefined; readonly lifetime: Promise<PromiseSettledResult<ChatGptSignedOut>> }
-  // Closed keeps what it is still draining, so an overlapping close() waits for the same drain.
   | { readonly phase: "closed"; readonly epoch: number; readonly attempt: ChatGptAttempt | undefined; readonly lifetime: Promise<PromiseSettledResult<ChatGptSignedOut>> | undefined };
 export type ChatGptLifecycleEvent =
   | { readonly kind: "sign-in" | "release" | "cancel"; readonly attempt: ChatGptAttempt }
@@ -71,7 +65,6 @@ export function nextChatGptAttemptStep(step: ChatGptAttemptStep, event: ChatGptA
     case "startup-failed": return "settling";
   }
 }
-/** The account's one lifecycle; `epoch` is exported unchanged as `attemptGeneration`. */
 export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLifecycleEvent): ChatGptLifecycle {
   switch (event.kind) {
     case "sign-in":
@@ -82,7 +75,6 @@ export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLife
       if (state.phase === "signing-in" && state.attempt === event.attempt) return { phase: "idle", epoch: state.epoch };
       if (state.phase === "signing-out" && state.attempt === event.attempt) return { ...state, attempt: undefined };
       return state;
-    // A cancel fences in-flight work only while the cancelled attempt's generation is still current.
     case "cancel": return (state.phase === "idle" || state.phase === "signing-in") && event.attempt.generation === state.epoch ? { ...state, epoch: state.epoch + 1 } : state;
     case "sign-out":
       if (state.phase === "closed") return state;
@@ -95,7 +87,7 @@ export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLife
   }
 }
 export const ChatGptOcrRequestSchema = z.strictObject({
-  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u), instruction: z.string().min(1).max(100_000),
+  model: ResponsesModelSchema, instruction: z.string().min(1).max(100_000),
   input: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("image"), mediaType: z.enum(["image/png", "image/jpeg", "image/webp"]), base64: z.string().min(1).max(28_000_000) }),
     z.strictObject({ kind: z.literal("pdf"), filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}\.pdf$/u), base64: z.string().min(1).max(28_000_000) }),
@@ -114,7 +106,6 @@ export interface ChatGptAccountServiceOptions {
   readonly fetch?: typeof fetch;
   readonly credentialHooks?: Pick<ChatGptCredentialRepositoryOptions, "afterRename">;
 }
-// Only the sign-in callback is Relay's own contract; provider payloads below stay projections of open standards.
 const CallbackSchema = z.union([
   z.strictObject({ code: z.string().min(1).max(8192), state: z.string(), client_id: z.string().optional(), scope: z.string().optional(), iss: z.literal(AUTH).optional() }),
   z.strictObject({ error: z.string().min(1), state: z.string(), error_description: z.string().optional(), error_uri: z.string().optional(), iss: z.literal(AUTH).optional() }),
@@ -173,7 +164,6 @@ function accountAvailability(account: ChatGptAccountState): ChatGptAccountAuthor
 function usageStatus(availability: ChatGptAccountAuthority["availability"]): ChatGptAccountStatus["usage"] {
   return availability === "available" || availability === "limit-reached" ? { state: availability, resetAt: null } : { state: "unavailable", reason: availability };
 }
-/** The record after its account is forgotten: no identity, client or session, and a new host. */
 function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
   return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
 }
@@ -189,34 +179,6 @@ async function interruptible<T>(operation: Promise<T>, signal: AbortSignal): Pro
   try { if (signal.aborted) abort(); return await Promise.race([operation, cancelled]); }
   finally { signal.removeEventListener("abort", abort); }
 }
-function inferenceContentType(headers: Headers): ChatGptInferenceDiagnostic["contentType"] {
-  const contentType = headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  const parsed = ChatGptInferenceDiagnosticSchema.shape.contentType.exclude(["missing", "other"]).safeParse(contentType);
-  return contentType === undefined ? "missing" : parsed.success ? parsed.data : "other";
-}
-function inferenceShapeKey(key: PropertyKey): z.infer<typeof ChatGptShapeKeySchema> {
-  if (typeof key === "number") return "[]";
-  const parsed = ChatGptShapeKeySchema.safeParse(key);
-  return parsed.success ? parsed.data : "*";
-}
-function inferenceTerminalShape(value: unknown): NonNullable<ChatGptInferenceDiagnostic["terminalShape"]> {
-  const shape: NonNullable<ChatGptInferenceDiagnostic["terminalShape"]> = { fields: [], truncated: false };
-  const visit = (value: unknown, path: z.infer<typeof ChatGptShapeKeySchema>[]): void => {
-    if (shape.fields.length === 128 || path.length > 8) { shape.truncated = true; return; }
-    const type = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
-    if (type !== "object" && type !== "array" && type !== "null" && type !== "string" && type !== "number" && type !== "boolean") return;
-    shape.fields.push({ path, type });
-    if (value === null || typeof value !== "object") return;
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue;
-      visit((value as Record<string, unknown>)[key], [...path, Array.isArray(value) ? "[]" : inferenceShapeKey(key)]);
-      if (shape.truncated) break;
-    }
-  };
-  visit(value, []);
-  return shape;
-}
-
 export function createChatGptAccountService(options: ChatGptAccountServiceOptions) {
   const credentialRepository = createChatGptCredentialRepository({ admission: options.admission, stateRoot: options.stateRoot, ...options.credentialHooks });
   const transport = options.fetch ?? fetch, clock = options.clock;
@@ -253,7 +215,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     async withLock<T>(operation: (transaction: ChatGptCredentialTransaction) => Promise<T>): Promise<T> {
       try {
         return await credentialRepository.withLock(transaction => {
-          // A registration without a session is an account that ended; every change starts from it forgotten.
           const current = transaction.read();
           if (current !== undefined && current.registration !== null && current.session === null) transaction.replace(forgotten(current), current.revision);
           return operation(transaction);
@@ -263,7 +224,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     },
   };
   let lifecycle: ChatGptLifecycle = { phase: "idle", epoch: 0 };
-  /** The authority of the record a failed operation wrote, keyed by the error it failed with. */
   const writtenAuthorities = new WeakMap<Error, ChatGptAccountAuthority>();
   function forgetEnded(transaction: ChatGptCredentialTransaction, current: ChatGptCredentialRecord, expired: Error): void {
     const next = forgotten(current);
@@ -280,9 +240,9 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     try {
       const response = await interruptible(transport(url, { ...init, signal: combined, redirect: "error" }), combined);
       if (diagnostic !== undefined) diagnostic.transport = { source: options.fetch === undefined ? "native" : "injected", status: response.status,
-        contentType: inferenceContentType(response.headers), hasBody: response.body !== null, redirected: response.redirected,
+        contentType: inferenceContentType(response.headers.get("content-type")), hasBody: response.body !== null, redirected: response.redirected,
         target: response.url === "" ? "missing" : response.url === url ? "expected" : "other" };
-      if (diagnostic !== undefined) { diagnostic.contentType = inferenceContentType(response.headers); diagnostic.hasBody = response.body !== null; }
+      if (diagnostic !== undefined) { diagnostic.contentType = inferenceContentType(response.headers.get("content-type")); diagnostic.hasBody = response.body !== null; }
       if (response.body === null) { requests.delete(controller); return response; }
       const reader = response.body.getReader();
       let readerClosure: Promise<void> | undefined;
@@ -379,7 +339,7 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   const authorityViews = new WeakSet<ChatGptAccountAuthority>();
   function assertAuthorityAdmission(expectedAdmission: RuntimeAdmission): void {
     requireRuntimeAdmission(expectedAdmission);
-    expectedAdmission.assertStateRoot(options.stateRoot);
+    expectedAdmission.checks.assertStateRoot(options.stateRoot);
     if (expectedAdmission.stateRoot !== options.stateRoot || expectedAdmission !== options.admission && options.admission.stateRoot !== options.stateRoot) throw fault("CHATGPT_AUTH_INVALID");
   }
   function projectAccount(record: ChatGptCredentialRecord | undefined): ChatGptAccountState {
@@ -388,7 +348,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       return { state: "unavailable", code: "CHATGPT_PLAN_DISABLED", message: ERROR_CATALOG.CHATGPT_PLAN_DISABLED.text };
     return publicState(record, clock.nowMs());
   }
-  /** One stored record and the account and authority it stands for now. */
   function observeAccount(expectedAdmission: RuntimeAdmission) {
     assertAuthorityAdmission(expectedAdmission);
     const record = repository.read(), account = projectAccount(record);
@@ -427,7 +386,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     const startup = new Promise<void>(resolve => { finishStartup = resolve; });
     let unprovedClosure: ChatGptResourceClosureUnprovedError | undefined;
     const heldBy = () => unprovedClosure;
-    // A callback server that did not close keeps the account reserved for this attempt.
     const release = () => { if (unprovedClosure === undefined) lifecycle = nextChatGptLifecycle(lifecycle, { kind: "release", attempt }); };
     const attempt: ChatGptAttempt = { generation: lifecycle.epoch + 1, step: "starting", cancel: async () => {
       lifecycle = nextChatGptLifecycle(lifecycle, { kind: "cancel", attempt });
@@ -449,7 +407,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       const record = await repository.withLock(async transaction => {
         if (fenced()) throw fault("CHATGPT_AUTH_CANCELLED");
         const current = transaction.read();
-        // A client kept from a connect that never stored a session is not reused: Connect starts fresh.
         if (current?.session === null && current.clientId !== null) { const fresh = forgotten(current); transaction.replace(fresh, current.revision); return fresh; }
         if (current !== undefined) return current;
         const initial: ChatGptCredentialRecord = { schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
@@ -502,7 +459,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
           } catch (error) { await finish("callback-error", error instanceof ChatGptAccountError || error instanceof ChatGptCredentialError ? error : fault("CHATGPT_AUTH_INVALID")); }
         })();
       });
-      // Every settle after the first waits for the first one's drain, so admission is released only once the server is closed.
       let settlement: Promise<void> | undefined;
       function finish(event: ChatGptAttemptEvent, error?: unknown, result?: ChatGptAccountState): Promise<void> {
         if (!advance(event)) return settlement ?? Promise.resolve();
@@ -556,8 +512,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   }
   async function disconnect(): Promise<ChatGptSignedOut> {
     active();
-    // The epoch moves before the operation starts (its attempt drain must not bump it again), so the lifetime is resolved from the operation afterwards.
-    // It settles to a result rather than rejecting, because only close() reads a failed sign-out.
     const attempt = lifecycle.phase === "signing-in" ? lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
     lifecycle = nextChatGptLifecycle(lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
     const epoch = lifecycle.epoch;
@@ -843,7 +797,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     if (outcome.kind === "error") throw outcome.error;
     return outcome.value;
   }
-  /** The last catalog the provider served, with the sign-in it was served to. Only a read that succeeded replaces it. */
   let observedCatalog: { readonly catalog: AssistantModelCatalog; readonly epoch: number; readonly clientId: string | null } | undefined;
   async function readModelCatalog(operation: InferenceOperation, signal?: AbortSignal, purpose: "assistant" | "account" = "assistant") {
     const failureCode = purpose === "account" ? "CHATGPT_CONNECTION_FAILED" : "CHATGPT_MODELS_UNAVAILABLE";
@@ -907,7 +860,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active(); options.admission.assertProfileRuntime(); assertResourceClosure();
     return observeAccount(options.admission);
   }
-  /** What the last check found while it still describes this account, else the stored account, unchecked. Never calls the provider or writes. */
   function readStatus(): ChatGptAccountStatus {
     const { account, authority } = observeStatus();
     return ChatGptAccountStatusSchema.parse(cachedStatus?.key === statusKey(authority) ? cachedStatus.value
@@ -918,14 +870,12 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     return cachedStatus?.key === statusKey(authority) && cachedStatus.value.usage.state === "available"
       && chatGptConnectionCurrent(cachedStatus.value.connection, clock.nowMs()) && cachedStatus.modelSlugs.includes(model);
   }
-  /** The model list the last guarded command observed for this sign-in. Never calls the provider or writes. */
   function readAssistantModels(): AssistantModelCatalog {
     const { record, authority } = observeStatus();
     if (observedCatalog === undefined || authority.availability !== "available" || observedCatalog.epoch !== authority.attemptGeneration
       || observedCatalog.clientId !== record?.clientId) throw fault("CHATGPT_MODELS_UNAVAILABLE");
     return AssistantModelCatalogSchema.parse(observedCatalog.catalog);
   }
-  /** Asks the provider, renewing or forgetting the stored session as needed. A completed check is reused for five minutes; a failed one never is. */
   async function checkStatus(signal?: AbortSignal, checkOptions?: Readonly<{ fresh?: true | undefined; ocrModel?: string }>): Promise<ChatGptAccountStatus> {
     const isCancelled = () => signal?.aborted === true;
     const project = ({ value, modelSlugs }: NonNullable<typeof cachedStatus>) => ChatGptAccountStatusSchema.parse(checkOptions?.ocrModel === undefined
@@ -1012,7 +962,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active();
     const parsed = AssistantInferenceRequestSchema.safeParse(input);
     if (!parsed.success) throw fault("CHATGPT_OCR_INVALID");
-    // Attachment Base64 is exempt from the 160,000-byte structure budget; it has its own decoded-media and whole-request bounds.
     const media = assistantInputMedia(parsed.data.input), bytes = Buffer.byteLength(JSON.stringify(parsed.data));
     if (bytes - media.base64Chars > 160_000 || bytes > ASSISTANT_REQUEST_MAX_BYTES || media.bytes > ASSISTANT_CONTEXT_MEDIA_MAX_BYTES
       || !parsed.data.input.every(canonicalMedia)) throw fault("CHATGPT_OCR_INVALID");
@@ -1040,7 +989,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       return result;
     }, signal, 160_000, { reasoning: parsed.data.reasoning, tools: parsed.data.tools, parallel_tool_calls: false, include: ["reasoning.encrypted_content"] }, operation);
   }
-  /** `assertCurrent` fences every credential await, the provider POST and each stream chunk; this caller owns the operation's close. */
   async function inferAssistant(input: AssistantInferenceRequest, signal?: AbortSignal, assertCurrent: (recordedQuota?: boolean) => void = () => {}) {
     const operation = await beginInference(signal, recordedQuota => { options.admission.assertProfileRuntime(); assertCurrent(recordedQuota); }, "assistant");
     try { return await inferBoundAssistant(input, signal, operation); }
@@ -1103,7 +1051,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active(); if (cancelled()) throw fault("CHATGPT_OCR_CANCELLED");
     const operation = capturedOperation ?? await beginInference(signal, undefined, assistant === undefined ? "ocr" : "assistant");
     const diagnostic: ChatGptInferenceDiagnostic = { operation: assistant === undefined ? "ocr" : "assistant", path: "transport", contentType: "missing", providerCode: "none" };
-    // After the POST only a provider refusal or terminal event is a definite outcome; any other failure leaves delivery uncertain.
     let posted = false, definite = false;
     try {
       operation.assertCurrent();
@@ -1113,34 +1060,15 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       posted = true;
       const response = await request(`${RESOURCE}/responses`, { method: "POST", headers: { Authorization: `Bearer ${session.accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model, store: false, stream: true, input, ...assistant }) }, signal, diagnostic);
-      diagnostic.contentType = inferenceContentType(response.headers);
+      diagnostic.contentType = inferenceContentType(response.headers.get("content-type"));
       diagnostic.hasBody = response.body !== null;
       return await consumeInferenceResponse(response, async () => {
         operation.assertCurrent();
         if (!response.ok) { definite = true; await rejectPlanResponse(response, operation, diagnostic); }
         diagnostic.path = "content-type";
-        // Headerless subscription replies still require validated SSE and completed output below.
         if (response.body === null || diagnostic.contentType !== "text/event-stream" && diagnostic.contentType !== "missing") { await response.body?.cancel(); throw fault("CHATGPT_OCR_FAILED"); }
-        const reader = response.body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true });
-        let buffer = "", completed = false, total = 0;
-        const textDeltas = new Map<string, string>();
-        let textOutputIndex: number | undefined;
-        let result: T | undefined;
-        const argumentDeltas = new Map<number, string>();
-        const indexSchema = z.number().int().min(0).max(31), idSchema = z.string().min(1).max(256);
-        const itemSchema = z.object({ id: idSchema, type: z.enum(["message", "reasoning", "function_call"]), status: z.literal("completed").optional() }).passthrough();
-        const addedItemSchema = itemSchema.omit({ status: true });
-        const addedItems = new Map<number, z.infer<typeof addedItemSchema>>();
-        const doneItems = new Map<number, z.infer<typeof itemSchema>>();
-        const addedParts = new Map<string, string>();
-        const doneText = new Map<string, { item_id: string; output_index: number; content_index: number; text: string }>();
-        const doneArguments = new Map<number, { item_id: string; name?: string; arguments: string }>();
-        const doneParts = new Map<string, { output_index: number; content_index: number; part: unknown }>();
-        let responseIdentity: { id: string; model: string } | undefined;
-        const assertMember = (index: number, id: string, type?: string): void => {
-          const added = addedItems.get(index);
-          if (added?.id !== id || type !== undefined && added.type !== type || doneItems.has(index)) throw fault("CHATGPT_OCR_INCOMPLETE");
-        };
+        const reader = response.body.getReader();
+        const decoder = new ChatGptResponsesDecoder({ model, streamLimit, diagnostic, fault, accept });
         let outcome: { readonly kind: "value"; readonly value: T } | { readonly kind: "error"; readonly error: unknown };
         try {
           for (;;) {
@@ -1148,162 +1076,15 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
             const chunk = await reader.read(); if (chunk.done) break;
             operation.assertCurrent();
             if (cancelled()) throw fault("CHATGPT_OCR_CANCELLED");
-            diagnostic.path = "stream-incomplete";
-            total += chunk.value.length; if (total > streamLimit) throw fault("CHATGPT_OCR_INCOMPLETE");
-            diagnostic.path = "stream-decode";
-            buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/gu, "\n");
-            let end = buffer.indexOf("\n\n");
-            while (end !== -1) {
-              const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-              const data = frame.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
-              if (data !== "" && data !== "[DONE]") {
-                diagnostic.path = "stream-json";
-                const value: unknown = JSON.parse(data);
-                const events = diagnostic.events ??= { types: [], truncated: false };
-                const eventType = ChatGptStreamEventTypeSchema.safeParse(typeof value === "object" && value !== null && "type" in value ? value.type : undefined);
-                if (events.types.length < 256) events.types.push(eventType.success ? eventType.data : "unknown");
-                else events.truncated = true;
-                if (eventType.success && eventType.data === "response.completed") diagnostic.terminalShape = inferenceTerminalShape(value);
-                diagnostic.path = "stream-schema";
-                const event = z.object({ type: z.string(), delta: z.string().optional(), output_index: z.number().optional(), content_index: z.number().optional(),
-                  ...ProviderErrorSchema.shape, error: ProviderErrorSchema.nullish(),
-                  response: z.object({ error: ProviderErrorSchema.nullish() }).passthrough().optional() }).parse(value);
-                diagnostic.path = "stream-incomplete";
-                if (completed) throw fault("CHATGPT_OCR_INCOMPLETE");
-                if (event.type === "error" || event.type === "response.failed" || event.type === "response.incomplete") {
-                  const failure = event.response?.error?.code != null ? event.response.error : event.error?.code != null ? event.error : event;
-                  definite = true;
-                  diagnostic.path = event.type === "error" ? "stream-error" : event.type === "response.failed" ? "response-failed" : "response-incomplete";
-                  recordProviderCode(diagnostic, failure.code ?? undefined);
-                  await rejectProviderCode(failure.code ?? undefined, operation, failure.resets_at ?? undefined);
-                }
-                if (event.type.includes("refusal")) diagnostic.path = "stream-refusal";
-                if (event.type === "error" || event.type.includes("refusal")) throw fault(assistant !== undefined && event.type.includes("refusal") ? "CHATGPT_ASSISTANT_REFUSED" : "CHATGPT_OCR_FAILED");
-                if (event.type === "response.created" || event.type === "response.in_progress") {
-                  diagnostic.path = "stream-schema";
-                  const identity = z.object({ id: idSchema, model: ChatGptOcrRequestSchema.shape.model }).parse(event.response);
-                  if (responseIdentity !== undefined && (identity.id !== responseIdentity.id || identity.model !== responseIdentity.model)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  responseIdentity = identity;
-                }
-                if (event.type === "response.output_item.added") {
-                  diagnostic.path = "stream-done";
-                  const added = z.object({ output_index: indexSchema, item: addedItemSchema }).parse(value);
-                  if (added.output_index !== addedItems.size || [...addedItems.values()].some(item => item.id === added.item.id)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  addedItems.set(added.output_index, added.item);
-                }
-                if (event.type === "response.content_part.added") {
-                  diagnostic.path = "stream-done";
-                  const added = z.object({ output_index: indexSchema, item_id: idSchema, content_index: z.number().int().min(0).max(7), part: z.object({ type: z.string() }) }).parse(value);
-                  assertMember(added.output_index, added.item_id, "message");
-                  const key = `${added.output_index}:${added.content_index}`;
-                  if (addedParts.has(key) || added.content_index > 0 && !addedParts.has(`${added.output_index}:${added.content_index - 1}`)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  addedParts.set(key, added.part.type);
-                }
-                if (event.type === "response.output_text.delta") {
-                  diagnostic.path = "stream-delta";
-                  const delta = z.object({ output_index: indexSchema, item_id: idSchema, content_index: z.number().int().min(0).max(7), delta: z.string() }).parse(value);
-                  assertMember(delta.output_index, delta.item_id, "message");
-                  const key = `${delta.output_index}:${delta.content_index}`;
-                  if (addedParts.get(key) !== "output_text" || doneText.has(key) || doneParts.has(key)
-                    || textOutputIndex !== undefined && delta.output_index !== textOutputIndex) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  textOutputIndex ??= delta.output_index;
-                  textDeltas.set(key, (textDeltas.get(key) ?? "") + delta.delta);
-                }
-                if (event.type === "response.function_call_arguments.delta") {
-                  diagnostic.path = "stream-delta";
-                  const delta = z.object({ output_index: indexSchema, item_id: idSchema }).parse(value);
-                  assertMember(delta.output_index, delta.item_id, "function_call");
-                  if (doneArguments.has(delta.output_index)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  if (assistant === undefined || event.delta === undefined || event.output_index === undefined || !Number.isInteger(event.output_index) || event.output_index < 0 || event.output_index >= 32) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  argumentDeltas.set(event.output_index, (argumentDeltas.get(event.output_index) ?? "") + event.delta);
-                }
-                if (event.type === "response.output_text.done" || event.type === "response.content_part.done") {
-                  diagnostic.path = "stream-done";
-                  const done = z.object({ output_index: indexSchema, item_id: idSchema, content_index: z.number().int().min(0).max(7) }).parse(value);
-                  assertMember(done.output_index, done.item_id, "message");
-                  const key = `${done.output_index}:${done.content_index}`;
-                  if (!addedParts.has(key)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  if (event.type === "response.output_text.done") {
-                    const text = z.object({ text: z.string().min(1) }).parse(value);
-                    if (doneText.has(key)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                    doneText.set(key, { ...done, text: text.text });
-                  } else {
-                    const part = z.object({ part: z.unknown().refine(value => value !== undefined) }).parse(value);
-                    if (doneParts.has(key)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                    doneParts.set(key, { ...done, part: part.part });
-                  }
-                }
-                if (event.type === "response.function_call_arguments.done") {
-                  diagnostic.path = "stream-done";
-                  const done = z.object({ output_index: indexSchema, item_id: idSchema, name: z.string().min(1).max(64).optional(), arguments: z.string().max(32_000) }).parse(value);
-                  assertMember(done.output_index, done.item_id, "function_call");
-                  if (doneArguments.has(done.output_index)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  doneArguments.set(done.output_index, done);
-                }
-                if (event.type === "response.output_item.done") {
-                  diagnostic.path = "stream-done";
-                  const done = z.object({ output_index: indexSchema, item: itemSchema }).parse(value);
-                  assertMember(done.output_index, done.item.id, done.item.type);
-                  const added = addedItems.get(done.output_index);
-                  for (const key of ["role", "call_id", "namespace", "name"]) if (added?.[key] !== undefined && added[key] !== done.item[key]) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  doneItems.set(done.output_index, done.item);
-                }
-                if (event.type === "response.completed") {
-                  definite = true;
-                  diagnostic.path = "terminal-schema";
-                  const parsedTerminal = z.object({ id: z.string().min(1).max(256), model: ChatGptOcrRequestSchema.shape.model,
-                    status: z.literal("completed").optional(), error: z.null().optional(), incomplete_details: z.null().optional(), output: z.array(z.unknown()).max(32), usage: z.unknown().optional(),
-                  }).safeParse(event.response);
-                  if (!parsedTerminal.success) {
-                    diagnostic.terminalIssues = { issues: parsedTerminal.error.issues.slice(0, 16).map(issue => ({ path: [inferenceShapeKey("response"), ...issue.path.map(inferenceShapeKey)].slice(0, 8), code: issue.code })),
-                      truncated: parsedTerminal.error.issues.length > 16 || parsedTerminal.error.issues.some(issue => issue.path.length > 7) };
-                    throw fault("CHATGPT_OCR_INCOMPLETE");
-                  }
-                  diagnostic.path = "output-schema";
-                  const items = [...doneItems.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
-                  if (items.length === 0 || doneItems.size !== addedItems.size || doneParts.size !== addedParts.size || items.some((_, index) => !doneItems.has(index))
-                    || parsedTerminal.data.model !== model || responseIdentity !== undefined && (responseIdentity.id !== parsedTerminal.data.id || responseIdentity.model !== parsedTerminal.data.model)
-                    || parsedTerminal.data.output.length > 0 && canonicalJsonStringify(parsedTerminal.data.output) !== canonicalJsonStringify(items)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  const terminal = { ...parsedTerminal.data, output: items };
-                  if (assistant !== undefined && terminal.output.some(item => "content" in item && Array.isArray(item.content)
-                    && item.content.some((part: unknown) => typeof part === "object" && part !== null && "type" in part && part.type === "refusal"))) {
-                    diagnostic.path = "stream-refusal"; throw fault("CHATGPT_ASSISTANT_REFUSED");
-                  }
-                  for (const [index, item] of doneItems) {
-                    if (item.type === "message") {
-                      const message = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()).min(1).max(8) }).parse(item);
-                      for (const [contentIndex, part] of message.content.entries()) {
-                        const key = `${index}:${contentIndex}`, done = doneText.get(key);
-                        if (addedParts.get(key) !== part.type) throw fault("CHATGPT_OCR_INCOMPLETE");
-                        if (part.type === "output_text" && (done?.item_id !== item.id || done.text !== part.text
-                          || textDeltas.has(key) && textDeltas.get(key) !== part.text)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                      }
-                    }
-                    if (item.type === "function_call") {
-                      const done = doneArguments.get(index);
-                      if (done?.item_id !== item.id || done.name !== undefined && done.name !== item.name || done.arguments !== item.arguments) throw fault("CHATGPT_OCR_INCOMPLETE");
-                    }
-                  }
-                  for (const done of doneParts.values()) {
-                    const message = z.object({ type: z.literal("message"), content: z.array(z.unknown()) }).parse(doneItems.get(done.output_index));
-                    if (canonicalJsonStringify(message.content[done.content_index]) !== canonicalJsonStringify(done.part)) throw fault("CHATGPT_OCR_INCOMPLETE");
-                  }
-                  diagnostic.path = "output-schema";
-                  const output = textOutputIndex === undefined ? "" : [...doneText.values()]
-                    .filter(done => done.output_index === textOutputIndex).sort((a, b) => a.content_index - b.content_index).map(done => done.text).join("");
-                  result = accept(terminal, output, textOutputIndex, argumentDeltas); completed = true;
-                }
-                if (event.type === "response.failed" || event.type === "response.incomplete") {
-                  throw fault(event.type === "response.failed" ? "CHATGPT_OCR_FAILED" : "CHATGPT_OCR_INCOMPLETE");
-                }
-              }
-              end = buffer.indexOf("\n\n");
+            const failure = decoder.push(chunk.value);
+            if (failure !== undefined) {
+              recordProviderCode(diagnostic, failure.code);
+              await rejectProviderCode(failure.code, operation, failure.resetAtSeconds);
+              throw fault(failure.fallback);
             }
           }
-          diagnostic.path = "stream-decode";
-          decoder.decode();
-          diagnostic.path = "stream-incomplete";
-          if (!completed || result === undefined || buffer.trim() !== "" || epoch !== lifecycle.epoch) throw fault("CHATGPT_OCR_INCOMPLETE");
+          const result = decoder.finish();
+          if (epoch !== lifecycle.epoch) throw fault("CHATGPT_OCR_INCOMPLETE");
           operation.assertCurrent();
           diagnostic.path = "usage-persistence";
           await persistUsage("available");
@@ -1312,6 +1093,7 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
           outcome = { kind: "value", value: result };
         } catch (error) { outcome = { kind: "error", error: error instanceof ChatGptAccountError || error instanceof ChatGptCredentialError
           ? error : fault(cancelled() ? "CHATGPT_OCR_CANCELLED" : "CHATGPT_OCR_INCOMPLETE") }; }
+        definite ||= decoder.definite;
         const provedCancellation = (cause: unknown): boolean => outcome.kind === "error"
           && outcome.error instanceof ChatGptAccountError && outcome.error.code === "CHATGPT_OCR_CANCELLED"
           && cause instanceof ChatGptAccountError && cause.code === "CHATGPT_OCR_CANCELLED";
@@ -1357,7 +1139,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   return Object.freeze({ setDebugEvents, readAccount, readStatus, checkStatus, checkedModelAvailable, readAssistantModels, checkConnection, readAuthority, revalidateAuthority, signIn, signOut: disconnect, extractText, withOcrOperation, listAssistantModels, prepareAssistantModelPreference, inferAssistant, close });
 }
 export type ChatGptAccountService = ReturnType<typeof createChatGptAccountService>;
-/** Media parts must carry canonical Base64, so decoded lengths are exact. */
 function canonicalMedia(item: AssistantInferenceRequest["input"][number]): boolean {
   return assistantUserParts(item).every(part => {
     if (part.type === "input_text") return true;

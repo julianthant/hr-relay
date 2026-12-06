@@ -6,7 +6,7 @@ import { CommandRequestSchema, CommandResultSchema } from "../../src/rules/comma
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
-test.use({ actionTimeout: 10_000 });
+test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
 
 test("worker add and remove settle after delayed or refused replies and clear on workflow switch", async ({ dashboard, page, seeded, failures }) => {
   failures.allow(SEEDED_PREFERENCE_WRITE, "The seeded server does not implement the selected workflow preference.");

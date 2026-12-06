@@ -4,6 +4,9 @@ import { BrowserSystemIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../r
 import { BROWSER_ROOT_LAUNCH_STATES } from "../../rules/sessions/browser-root-transition.js";
 
 export const PROFILE_ONBOARDING_BROWSER_DIRECTORY = "onboarding";
+export const WORKFLOW_BROWSER_DIRECTORY = "workflow-host";
+export const WORKFLOW_UCPATH_BROWSER_DIRECTORY = "workflow-host-ucpath";
+export const WORKFLOW_BROWSER_DIRECTORIES = Object.freeze([WORKFLOW_BROWSER_DIRECTORY, WORKFLOW_UCPATH_BROWSER_DIRECTORY]);
 
 const Integer = z.number().int().safe().nonnegative();
 const Generation = Integer.positive();
@@ -15,7 +18,8 @@ const WorkerOwner = z.strictObject({ kind: z.literal("worker"), workerId: Worker
 const PriorWorkerOwner = WorkerOwner.extend({ membershipRevision: Generation, leaseGeneration: Generation });
 const SignupOwner = z.strictObject({ kind: z.literal("signup"), operationId: z.uuid(), accountId: z.uuid(), providerGeneration: Generation });
 const CommandOwner = z.strictObject({ kind: z.literal('command'), commandId: z.uuid(), requestDigest: Digest, system: z.literal('sharepoint') });
-export const BrowserRootOwnerSchema = z.discriminatedUnion("kind", [WorkerOwner, SignupOwner, CommandOwner]);
+const WorkflowHostOwner = z.strictObject({ kind: z.literal("workflow-host") });
+export const BrowserRootOwnerSchema = z.discriminatedUnion("kind", [WorkerOwner, SignupOwner, CommandOwner, WorkflowHostOwner]);
 const PriorOwnerSchema = z.discriminatedUnion("kind", [PriorWorkerOwner, SignupOwner, CommandOwner]);
 const Launch = z.strictObject({ launchId: z.uuid(), generation: Generation,
   state: z.enum(BROWSER_ROOT_LAUNCH_STATES) });
@@ -24,7 +28,7 @@ const NativeAction = z.strictObject({ operationId: z.uuid(), launchId: z.uuid(),
 const rootShape = { handle: BrowserRootHandleSchema, profileId: z.uuid(), profileRoot: RelativePath, directory: RelativePath,
   sessionGeneration: Integer, credentialFingerprint: Digest.nullable(), launch: Launch, native: NativeAction.optional() };
 type RootFacts = Readonly<{ handle: number; profileId: string; profileRoot: string; directory: string; launch: z.infer<typeof Launch>;
-  native?: z.infer<typeof NativeAction> | undefined; owner: Readonly<{ kind: "worker"; workerId: string; workflowId: string; ordinal: number } | { kind: "signup" | "command" }> }>;
+  native?: z.infer<typeof NativeAction> | undefined; owner: Readonly<{ kind: "worker"; workerId: string; workflowId: string; ordinal: number } | { kind: "signup" | "command" | "workflow-host" }> }>;
 function validRoot(row: RootFacts, context: z.RefinementCtx): void {
   const prefix = `profiles/${row.profileId}/`;
   const valid = row.owner.kind === "worker" ? row.profileRoot.startsWith(prefix)
@@ -32,7 +36,8 @@ function validRoot(row: RootFacts, context: z.RefinementCtx): void {
     && BrowserSystemIdSchema.safeParse(row.directory.slice(`${row.profileRoot}/w${row.owner.ordinal}/`.length)).success
     && row.owner.workerId === `${row.owner.workflowId}-worker-${row.owner.ordinal}`
     : row.owner.kind === 'signup' ? row.profileRoot === `browsers/${PROFILE_ONBOARDING_BROWSER_DIRECTORY}` && row.directory === `${row.profileRoot}/r${row.handle.toString(36)}`
-    : row.profileRoot.startsWith(prefix) && row.directory === `${row.profileRoot}/commands/sharepoint`;
+    : row.profileRoot.startsWith(prefix) && (row.owner.kind === "command" ? row.directory === `${row.profileRoot}/commands/sharepoint`
+      : WORKFLOW_BROWSER_DIRECTORIES.some(leaf => row.directory === `${row.profileRoot}/${leaf}`));
   if (!valid) {
     context.addIssue({ code: "custom", message: "browser root escapes its person" });
   }
@@ -56,7 +61,6 @@ const registryShape = { installationId: z.uuid(), revision: Integer, nextHandle:
 export const BrowserRootSchema = z.strictObject({ ...rootShape, owner: BrowserRootOwnerSchema }).superRefine(validRoot);
 export const BrowserRootsSchema = z.strictObject({ schemaVersion: z.literal(3), ...registryShape, roots: z.array(BrowserRootSchema).max(64) }).superRefine(validRegistry);
 const PriorRootSchema = z.strictObject({ ...rootShape, owner: PriorOwnerSchema }).superRefine(validRoot);
-/** The registry before worker owners lost their lease and membership fields; only the stopped upgrade reads it. */
 export const StoppedBrowserRootsV2Schema = z.strictObject({ schemaVersion: z.literal(2), ...registryShape, roots: z.array(PriorRootSchema).max(64) }).superRefine(validRegistry);
 export type BrowserRootsDocument = z.infer<typeof BrowserRootsSchema>;
 export type BrowserRoot = z.infer<typeof BrowserRootSchema>;

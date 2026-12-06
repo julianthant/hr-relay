@@ -42,7 +42,7 @@ const retained = new Set<object>();
 export async function runStoppedUpgradeRetentionCase(input: { entry: "service" | "command"; workspace: string }): Promise<void> {
   const f = await createBoundProfileFixture({ pending: "storage", workspace: input.workspace });
   retained.add(f);
-  AuthorityDatabase.initializeProfile(f.admission, systemClock);
+  AuthorityDatabase.stopped.initializeProfile(f.admission, systemClock);
   const processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
   const before = fs.readFileSync(f.path);
   const injected = new Error("upgrade-snapshot-remove-refused");
@@ -56,13 +56,12 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (this === f.lifetime) captured.operation = issued;
     return issued;
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value;
-  assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: (...args: Parameters<typeof inspect>) => {
     inspecting = true;
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     finally { inspecting = false; }
-  };
+  } });
   fs.rmSync = (path, options) => {
     if (inspecting && typeof path === "string" && path.includes(`${sep}relay-readonly-authority-`)
       && (directory === undefined || directory === path)) {
@@ -80,7 +79,7 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (input.entry === "command") {
       await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--json"], systemClock, f.workspace, f.admission);
     } else {
-      const restore = f.admission.acquireOfflineMaintenance();
+      const restore = f.admission.machine.acquireOfflineMaintenance();
       await upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot, plan: false }, systemClock, restore);
     }
   } catch (error) { failure = error; }
@@ -114,8 +113,8 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
   const restore = captured.operation;
   assert.ok(restore);
   const refused = (error: unknown) => hasUnprovedSourceClosure(error) && chain(error).has(injected);
-  if (input.entry === "service") assert.throws(() => f.admission.assertOfflineMaintenance(restore), refused);
-  else assert.throws(() => f.admission.maintenanceOperation(), refused);
+  if (input.entry === "service") assert.throws(() => f.admission.machine.assertOfflineMaintenance(restore), refused);
+  else assert.throws(() => f.admission.machine.maintenanceOperation(), refused);
   assert.equal(isOfflineMaintenanceOperationActive(restore), true);
   assert.throws(() => restore.assertHeld(), refused);
   assert.throws(() => restore.release(), refused);
@@ -161,20 +160,21 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
     }
     retain.call(this, error);
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value; assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  const observeInspection: typeof inspect = (...args) => {
     phase = "service-inspection";
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     catch (error) {
       if (chain(error).has(injected)) retainedAdmissions.add(args[0]);
       throw error;
     } finally { phase = undefined; }
   };
-  const inspectBinding = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectRegisteredPersonAtStartup.value; assert.ok(inspectBinding);
-  AuthorityDatabase.inspectRegisteredPersonAtStartup = function (this: typeof AuthorityDatabase, ...args) {
+  const inspectBinding = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup; assert.ok(inspectBinding);
+  const observeBinding: typeof inspectBinding = (...args) => {
     phase = "binding-inspection";
-    try { return inspectBinding.apply(this, args); } finally { phase = undefined; }
+    try { return inspectBinding(...args); } finally { phase = undefined; }
   };
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: observeInspection, inspectRegisteredPersonAtStartup: observeBinding });
   const begin = Object.getOwnPropertyDescriptors(RuntimeLifetimeLock.prototype).beginOfflineMaintenance.value; assert.ok(begin);
   RuntimeLifetimeLock.prototype.beginOfflineMaintenance = function (this: RuntimeLifetimeLock, path) {
     const result = begin.call(this, path); if (this === lifetime) operation = result; return result;
@@ -240,7 +240,7 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   try { await upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }); } catch (error) { failure = error; }
   assert.ok(failure instanceof RegisteredPersonUpgradeRefusedError);
   if (keyFault) { assert.ok(descriptor !== undefined); assert.equal(closeAttempts, 1); }
-  else { assert.ok(exclusive); exclusive.assertExclusive(); assert.equal(acquisitions, bindingFault ? 1 : 2); }
+  else { assert.ok(exclusive); exclusive.checks.assertExclusive(); assert.equal(acquisitions, bindingFault ? 1 : 2); }
   assert.ok(operation);
   const retainedOperation: OfflineMaintenanceOperation = operation;
   assert.equal(isOfflineMaintenanceOperationActive(retainedOperation), true);
@@ -287,14 +287,14 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   }
   assert.deepEqual(tree(profile.stateRoot), before); assert.deepEqual(fs.readFileSync(profile.path), databaseBefore); assert.deepEqual(fs.readFileSync(keyPath), keyBytes);
   assert.equal(fs.existsSync(join(profile.stateRoot, "backups")), false);
-  if (exclusive !== undefined) { const owner: RuntimeAdmission = exclusive; owner.assertExclusive(); assert.throws(() => owner.release(), error => hasUnprovedSourceClosure(error)); }
+  if (exclusive !== undefined) { const owner: RuntimeAdmission = exclusive; owner.checks.assertExclusive(); assert.throws(() => owner.release(), error => hasUnprovedSourceClosure(error)); }
   assert.throws(() => acquireSharedRuntimeAdmission(workspace, lifetime));
   assert.throws(() => lifetime.beginOfflineMaintenance(workspace));
   for (let attempt = 0; attempt < 2; attempt++) {
     await assert.rejects(lifetime.close(), error => hasUnprovedSourceClosure(error) && chain(error).has(injected));
     lifetime.assertHeld();
     if (operation !== undefined) { const held: OfflineMaintenanceOperation = operation; assert.equal(isOfflineMaintenanceOperationActive(held), true); assert.throws(() => held.assertHeld(), error => hasUnprovedSourceClosure(error) && chain(error).has(injected)); }
-    if (exclusive !== undefined) exclusive.assertExclusive();
+    if (exclusive !== undefined) exclusive.checks.assertExclusive();
     await assert.rejects(async () => {
       const successor = await RuntimeLifetimeLock.acquire(lifetime.port); retained.add(successor);
     }, RuntimeAlreadyRunningError);

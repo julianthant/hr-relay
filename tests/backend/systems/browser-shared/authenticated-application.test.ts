@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { assertAuthenticatedApplication } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
+import { assertAuthenticatedApplication, defineVerifiedLoginRecipe } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { BrowserLoginError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { SystemLoginContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { buildNodeFailureRecord } from "../../../../src/backend/runtime/execution/run-failure.js";
 import { verifyCrmAuthenticatedApplication } from "../../../../src/backend/systems/crm/session.js";
 import { projectFailureForOperator } from "../../../../src/models/trust/failure.js";
@@ -132,5 +134,82 @@ describe("authenticated application URL identity", () => {
     assert.equal(failure.debug?.signInRefusal?.pageOrigin, "https://act-crm.my.site.com");
     assert.equal(failure.debug?.signInRefusal?.pagePath, "/hr/ONB_SearchOnboardings");
     assert.equal(JSON.stringify(failure).includes("kuali"), false);
+  });
+});
+
+describe("verified login recipe after navigation", () => {
+  const evidence = { system: "crm", url: "https://act-crm.my.site.com/hr/ONB_SearchOnboardings", positive: "fixture ready", negative: "fixture no sign-in" } as const;
+  const config = { ...CONFIG, timeouts: { ...CONFIG.timeouts, navigationMs: 60 } };
+  function world(input: Readonly<{ authenticated: (probe: number) => boolean; formVisible?: boolean; ceremony: () => Promise<void> }>) {
+    const seen = { leases: 0, recorded: 0, probes: 0 };
+    const page = { url: () => "https://sso.fixture.invalid/redirect", on: () => undefined, off: () => undefined, mainFrame: () => undefined,
+      locator: () => ({ count: async () => input.formVisible === true ? 1 : 0 }) };
+    const context = { assertCurrent: () => undefined, page, config, recordEvidence: () => { seen.recorded++; },
+      duoCeremony: { withCeremony: async (run: (token: DuoCeremonyLeaseToken) => Promise<unknown>) => { seen.leases++; return run({} as DuoCeremonyLeaseToken); } },
+    } as unknown as SystemLoginContext;
+    const recipe = defineVerifiedLoginRecipe({ system: "crm", navigate: async () => undefined, ceremony: input.ceremony,
+      verify: async () => input.authenticated(++seen.probes) ? { authenticated: true, evidence }
+        : { authenticated: false, observedUrl: page.url(), reason: "fixture login required", check: "application-route" } });
+    return { seen, run: () => recipe(context) };
+  }
+
+  it("passes through a shared SSO session that lands after navigation without taking the Duo lease", async () => {
+    const { seen, run } = world({ authenticated: probe => probe >= 3, ceremony: async () => { throw new Error("no ceremony expected"); } });
+    assert.equal(await run(), "already-authenticated");
+    assert.equal(seen.leases, 0);
+    assert.equal(seen.recorded, 1);
+  });
+
+  it("goes to the ceremony at once when a sign-in form is already visible", async () => {
+    let signedIn = false;
+    const { seen, run } = world({ authenticated: () => signedIn, formVisible: true, ceremony: async () => { signedIn = true; } });
+    assert.equal(await run(), "logged-in");
+    assert.equal(seen.leases, 1);
+    assert.equal(seen.probes, 3, "the start probe, one settle probe, then the post-ceremony proof");
+  });
+
+  it("keeps waiting past an idle intermediate page and never treats the budget as authenticated", async () => {
+    const { seen, run } = world({ authenticated: () => false, ceremony: async () => { throw new Error("sign-in form never appeared"); } });
+    await assert.rejects(run(), /sign-in form never appeared/);
+    assert.ok(seen.probes > 2, "an idle page does not end the settle");
+    assert.equal(seen.leases, 1);
+    assert.equal(seen.recorded, 0);
+  });
+});
+
+describe("Duo landing provenance", () => {
+  const DUO = "https://api-fixture.duosecurity.com/frame/v4/auth/prompt";
+  const config = { ...CONFIG, timeouts: { ...CONFIG.timeouts, navigationMs: 400 } };
+  // Each hop is a main-frame navigation request; only the last one commits, as an HTTP redirect chain does.
+  function redirectedTo(hops: readonly string[]) {
+    const listeners = new Map<string, Set<(value: unknown) => void>>();
+    let current = "about:blank";
+    const mainFrame = { url: () => current };
+    const emit = (event: string, value: unknown) => { for (const listener of listeners.get(event) ?? []) listener(value); };
+    const page = { url: () => current, mainFrame: () => mainFrame, locator: () => ({ count: async () => 0 }),
+      on: (event: string, listener: (value: unknown) => void) => { listeners.set(event, new Set([...listeners.get(event) ?? [], listener])); },
+      off: (event: string, listener: (value: unknown) => void) => { listeners.get(event)?.delete(listener); } };
+    let probes = 0, probesAtCeremony = 0;
+    const context = { assertCurrent: () => undefined, page, config, recordEvidence: () => undefined,
+      duoCeremony: { withCeremony: async (run: (token: DuoCeremonyLeaseToken) => Promise<unknown>) => run({} as DuoCeremonyLeaseToken) },
+    } as unknown as SystemLoginContext;
+    const recipe = defineVerifiedLoginRecipe({ system: "crm",
+      navigate: async () => {
+        for (const hop of [...hops, DUO]) emit("request", { isNavigationRequest: () => true, frame: () => mainFrame, url: () => hop });
+        current = DUO;
+        emit("framenavigated", mainFrame);
+      },
+      ceremony: async () => { probesAtCeremony = probes; throw new Error("fixture ceremony"); },
+      verify: async () => { probes++; return { authenticated: false, observedUrl: current, reason: "fixture login required", check: "application-route" }; } });
+    return async () => { await assert.rejects(recipe(context), /fixture ceremony/u); return probesAtCeremony; };
+  }
+
+  it("admits Duo redirected straight from a configured application route", async () => {
+    assert.equal(await redirectedTo([CONFIG.urls.crm.prod.entry])(), 2, "the start probe and one settle probe, then the ceremony");
+  });
+
+  it("refuses Duo when an unrelated origin's redirect sits between the application and Duo", async () => {
+    assert.ok(await redirectedTo([CONFIG.urls.crm.prod.entry, "https://unrelated.fixture.invalid/hop"])() > 2,
+      "the unproved landing waits out the navigation budget");
   });
 });

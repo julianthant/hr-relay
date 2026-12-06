@@ -9,7 +9,8 @@ import { it, vi } from "vitest";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
-import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { observeSettlement } from "./profile-session-logout-observer.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -27,6 +28,7 @@ import { publicProfileShellFixture, readyPublicSignUp } from "../../../../suppor
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/runtime-startup.js", { spy: true });
 vi.mock("../../../../../src/backend/storage/configuration/verifier-store.js", { spy: true });
+vi.mock("../../../../../src/backend/storage/sqlite/authority-database/pending-logout.js", { spy: true });
 
 function start(fixture: Awaited<ReturnType<typeof publicProfileShellFixture>>, overrides: Partial<DashboardComposeInput> = {}) {
   return composeDashboardApplication({
@@ -293,7 +295,7 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   const clock = manualClock(new Date("2026-11-04T12:00:00Z"));
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout");
+  const settlement = await observeSettlement();
   const actual = await vi.importActual<typeof startup>("../../../../../src/backend/app/composition/dashboard/runtime-startup.js");
   vi.mocked(startup.composeDashboardRuntime).mockImplementationOnce(async input => {
     const mounted = await actual.composeDashboardRuntime(input);
@@ -322,7 +324,7 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     const interruption = entry === "login during deletion" ? await first.deleteProfileAccount(confirmation) : await first.logOutProfile();
     assert.equal(interruption.state, "error");
     const journalOpen = entry === "login before settlement";
-    assert.deepEqual(fixture.machine.readPendingLogoutProfileIds(), journalOpen ? [active.profileId] : []);
+    assert.deepEqual(fixture.machine.profiles.readPendingLogoutProfileIds(), journalOpen ? [active.profileId] : []);
     const settlementsBeforeLogin = journalOpen ? 0 : 1;
     assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
     assert.equal(fixture.machine.readProfileRegistry().activeProfileId, null);
@@ -420,14 +422,11 @@ it("tells a valid switch to another person why a busy pending logout still block
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, busy = false;
   const queued = RunRecordSchema.parse(QUEUED_RUN);
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
-    const stopped = await settle.apply(this, args);
+  const settlement = await observeSettlement(async (settle, ...args) => {
+    const stopped = await settle(...args);
     return busy ? { ...stopped, facts: { ...stopped.facts, runs: [queued] } } : stopped;
   });
   try {
-    // The settlement reports a run the store never held, so the stopped store cannot prove the closure a shutdown backup needs.
     runtime = await start(fixture, { shutdownBackup: async () => {} });
     const origin = `http://127.0.0.1:${runtime.port}`;
     const other = await (await readyPublicSignUp(origin, "confirmed", "other@ucsd.edu")).finish();
@@ -460,11 +459,9 @@ it("joins a repeated log out to the pending one instead of refusing it", async (
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   const queued = RunRecordSchema.parse(QUEUED_RUN), entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>();
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+  const settlement = await observeSettlement(async (settle, ...args) => {
     entered.resolve(undefined); await gate.promise;
-    const stopped = await settle.apply(this, args);
+    const stopped = await settle(...args);
     return { ...stopped, facts: { ...stopped.facts, runs: [queued] } };
   });
   try {
@@ -540,7 +537,6 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let profile: ReturnType<typeof storageCompose.composeProfileRuntime> | undefined, token: string | undefined, database: AuthorityDatabase | undefined;
   let draining: PromiseWithResolvers<undefined> | undefined, resuming: PromiseWithResolvers<undefined> | undefined;
-  // Set to change the profile's custody once between a proved-idle drain and its revocation.
   let changeCustody: (() => void) | undefined;
   const entered = Promise.withResolvers<undefined>(), settling = Promise.withResolvers<undefined>();
   const compose = storageCompose.composeProfileRuntime;
@@ -554,16 +550,12 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
         changeCustody?.(); changeCustody = undefined;
       } } };
   });
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+  const settlement = await observeSettlement(async (settle, ...args) => {
     if (resuming !== undefined) { settling.resolve(undefined); await resuming.promise; }
-    return settle.apply(this, args);
+    return settle(...args);
   });
-  // Holds the next registry proof, once, until the test releases it.
   let proofHold: PromiseWithResolvers<undefined> | undefined;
   const proving = Promise.withResolvers<undefined>(), registryPath = join(fixture.machine.stateRoot, "machine", "profiles.json");
-  // A warmed registry proof observes the registry through an asynchronous lstat, which is where it is held.
   const lstat = fs.promises.lstat;
   const proof = vi.spyOn(fs.promises, "lstat").mockImplementation(async (...args) => {
     const hold = args[0] === registryPath ? proofHold : undefined;
@@ -590,7 +582,6 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     const switchPerson = () => post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
     const signInAgain = () => post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" }, credential);
     const readState = () => fetch(`${origin}/api/v1/profile/state`, { headers: { origin, "x-relay-session": credential } });
-    // What the session sends for each request kind of the lifecycle.
     const requests: Readonly<Record<ProfileRequestKind, readonly (() => Promise<Response>)[]>> = {
       logout: [logout],
       read: [readState],
@@ -616,10 +607,8 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       }
     };
 
-    // No log out pending: the busy mounted profile refuses a valid switch to another person.
     await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
 
-    // A call admitted before the log out whose body arrives after the drain starts meets the lifecycle again.
     const delayedPost = (path: string, body: unknown) => {
       const answered = Promise.withResolvers<Response>();
       const delayed = httpRequest(`${origin}${path}`, { method: "POST",
@@ -632,7 +621,6 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       delayed.flushHeaders();
       return () => { delayed.end(JSON.stringify(body)); return answered.promise; };
     };
-    // A session read admitted before the log out whose registry proof ends after the drain starts.
     assert.equal(PublicProfileStateSchema.parse(await (await readState()).json()).state, "active");
     proofHold = Promise.withResolvers<undefined>();
     const releaseRead = proofHold.resolve, delayedRead = readState();
@@ -659,7 +647,6 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.equal(faults(), before);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", counts);
-    // Held sign-ins wait for the log out with its counts: a switch, the same person, a body that arrived after the hold, and a fresh tab.
     await waits("logout-held: switch", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
     await waits("logout-held: same-profile sign-in", signInAgain, "PROFILE_TRANSITION_BLOCKED", counts);
     await waits("logout-held: same-profile sign-in body after the hold", heldSignIn, "PROFILE_TRANSITION_BLOCKED", counts);
@@ -670,13 +657,11 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       freshCredential = response.headers.get("x-relay-session"); return response;
     }, "PROFILE_TRANSITION_BLOCKED", counts);
     assert.equal(freshCredential, null, "a held sign-in issues no credential");
-    // A served log out of the held state waits the same way: it proves idle again.
     await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
 
-    // Custody that changes after the drain proved idle keeps the admission hold for a fresh proof; the read and the retry stay current.
     holding = false;
-    const observe = store.readProfileResourceCustody.bind(store), queued = RunRecordSchema.parse(QUEUED_RUN);
-    changeCustody = () => { vi.spyOn(store, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
+    const observe = store.custody.readProfileResourceCustody.bind(store.custody), queued = RunRecordSchema.parse(QUEUED_RUN);
+    changeCustody = () => { vi.spyOn(store.custody, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
     await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", undefined);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", undefined);
@@ -714,7 +699,6 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     const origin = `http://127.0.0.1:${runtime.port}`;
     const enrolled = await (await readyPublicSignUp(origin)).finish();
     const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-    // Both tabs carry the same session credential.
     const post = (step: string, body: unknown) => fetch(`${origin}/api/v1/profile/duo/reenrol/${step}`, { method: "POST",
       headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: JSON.stringify(body) });
     const begun = DuoReenrolStateSchema.parse(await (await post("begin", {})).json()), operationId = begun.operationId;
@@ -730,14 +714,12 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     closing = Promise.withResolvers<undefined>();
     const switching = post("commit", { operationId });
     await entered.promise;
-    // Tracked work starts while the switch closes the browser, after its idle proof: both waits carry its count.
     assert.ok(database);
-    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
-    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
+    const observe = database.custody.readProfileResourceCustody.bind(database.custody), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     const busyCounts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
     const before = faults(), cancel = await post("cancel", { operationId });
     assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts }]);
-    // Log out from another tab meets the same drain and waits as a log out, so the dashboard asks it again.
     const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: "{}" });
     const waitingLogout = await logout(), waited = PublicProfileStateSchema.parse(await waitingLogout.json());
     assert.deepEqual([waitingLogout.status, waited], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts }]);
@@ -746,10 +728,8 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     closing.resolve(undefined);
     const switched = PublicProfileStateSchema.parse(await (await switching).json());
     assert.deepEqual([switched.state, switched.state === "active" && switched.duoState], ["active", "ready"]);
-    // The retried cancel meets the committed draft: a terminal answer, not another wait.
     const retried = await post("cancel", { operationId });
     assert.deepEqual([retried.status, await retried.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
-    // The asked-again log out settles once the switch is done.
     assert.equal(PublicProfileStateSchema.parse(await (await logout()).json()).state, "signed-out");
   } finally {
     closing?.resolve(undefined);

@@ -1,0 +1,205 @@
+import { z } from "zod";
+import { RunDeleteInputSchema } from "../../../../models/run/deleted-run.js";
+import { type RunRecord } from "../../../../models/run/record.js";
+import { RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
+import { inspectArtifactDeletionFile } from "../../artifacts/content-addressed-artifact-writer.js";
+import type { AuthorityRepositories } from "../authority-repositories.js";
+import { runRecordFromRow } from "../run-record-row.js";
+import { RunItemQuerySchema } from "../run-store-contracts.js";
+import type { AuthorityConnection, AuthorityNativeOperations, AuthorityRunQueryOperations } from "./connection.js";
+
+type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "validateExternalQuerySources" | "withReadSnapshot">
+  & Readonly<{
+    nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "executeNativeRunDeletion"
+      | "prepareNativeRunDeletion" | "runIndex" | "runSearch">;
+    runQueries: AuthorityRunQueryOperations;
+    runRows: Pick<AuthorityConnection["runRows"], "nextItemAttempt" | "nextWorkflowRunNumber" | "read">;
+  }>;
+type Runs = AuthorityRepositories["runs"];
+type RunQueryRepository = Pick<Runs, "assertDeletionAllowed" | "countByTerminal" | "delete" | "findByTrace" | "get" | "listActiveOwners" | "listByItem"
+  | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listCurrentByWorkflow" | "listNonTerminal" | "listPage"
+  | "listParkedAtGate" | "listWorkflows" | "nextItemAttempt" | "nextWorkflowRunNumber" | "search">;
+
+const RunPageInputSchema = z.strictObject({ workflow: z.string().optional(),
+  offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(1001) });
+const RunPageStateSchema = z.strictObject({ generation: z.number().int(), data_version: z.number().int(), source_changes: z.number().int(),
+  workflow: z.string().nullable() }).optional();
+
+const WriteIntentIdRowSchema = z.strictObject({ id: z.string() });
+
+function records(rows: readonly unknown[]): readonly RunRecord[] {
+  return Object.freeze(rows.map((row) => runRecordFromRow(row)));
+}
+
+function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[] {
+  const { workflow, offset, limit } = RunPageInputSchema.parse(input);
+  connection.withReadSnapshot(() => { connection.validateExternalQuerySources(); });
+  connection.exec(`CREATE TEMP TABLE IF NOT EXISTS canonical_run_page(position INTEGER PRIMARY KEY,run_id TEXT NOT NULL UNIQUE);
+    CREATE TEMP TABLE IF NOT EXISTS canonical_run_page_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,
+      data_version INTEGER NOT NULL,source_changes INTEGER NOT NULL,workflow TEXT);`);
+  connection.runQueries.assertOpen();
+  const key = connection.runQueries.rawChangeKey();
+  const state = RunPageStateSchema.parse(connection.prepare("SELECT generation,data_version,source_changes,workflow FROM canonical_run_page_state WHERE id=1").get());
+  if (state?.generation !== key.authorityGeneration || state.data_version !== key.dataVersion || state.source_changes !== key.totalChanges || state.workflow !== (workflow ?? null)) {
+    connection.exec("DELETE FROM canonical_run_page; DELETE FROM canonical_run_page_state");
+    connection.prepare(`INSERT INTO canonical_run_page SELECT row_number() OVER (
+      ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id),id FROM runs ${workflow === undefined ? "" : "WHERE workflow=?"}`)
+      .run(...(workflow === undefined ? [] : [workflow]));
+    connection.prepare(`INSERT INTO canonical_run_page_state VALUES(1,?,?,total_changes()+1,?)`).run(key.authorityGeneration, key.dataVersion, workflow ?? null);
+    connection.runQueries.countTemporaryChanges(connection.runQueries.rawChangeKey().totalChanges - key.totalChanges);
+  }
+  return Object.freeze(connection.prepare(`SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
+    WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
+}
+
+function listNonTerminal(connection: RunQueryConnection): readonly RunRecord[] {
+  return connection.withReadSnapshot(() => Object.freeze(connection.prepare(`SELECT * FROM runs ${connection.nativeOperations.runIndex("runs_nonterminal_idx")}
+    WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'
+    ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id`).all().map(runRecordFromRow)));
+}
+
+function countByTerminal(connection: RunQueryConnection): ReturnType<Runs["countByTerminal"]> {
+  return connection.withReadSnapshot(() => {
+    const one = (row: unknown): number => z.strictObject({ n: z.number().int() }).parse(row).n;
+    const active = one(connection.prepare(`SELECT count(*) AS n FROM runs ${connection.nativeOperations.runIndex("runs_nonterminal_idx")}
+      WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'`).get());
+    return Object.freeze({ finished: one(connection.prepare("SELECT count(*) AS n FROM runs").get()) - active, active });
+  });
+}
+
+function listActiveOwners(connection: RunQueryConnection, workflow: string): ReturnType<Runs["listActiveOwners"]> {
+  return Object.freeze(connection.prepare(`
+    SELECT owner_worker_id AS workerId, id AS runId FROM runs
+    WHERE workflow = ? AND state IN ('claimed', 'validating', 'running')
+  `).all(workflow).map((row) => Object.freeze(z.strictObject({
+    workerId: z.string(), runId: z.string(),
+  }).parse(row))));
+}
+
+function findByTrace(connection: RunQueryConnection, traceId: string): RunRecord | undefined {
+  const parsed = TraceIdSchema.parse(traceId);
+  const rows = connection.prepare(`
+    SELECT * FROM runs
+    WHERE trace_id = ?
+    ORDER BY created_at, id
+  `).all(parsed);
+  if (rows.length === 0) return undefined;
+  if (rows.length > 1) {
+    throw new Error(`trace ${parsed} identifies ${String(rows.length)} runs; a trace id names exactly one`);
+  }
+  return runRecordFromRow(rows[0]);
+}
+
+function listParkedAtGate(connection: RunQueryConnection): readonly RunRecord[] {
+  const rows = connection.prepare(`
+    SELECT * FROM runs WHERE state = 'parked-gate' ORDER BY created_at, id
+  `).all();
+  return Object.freeze(rows.map((row) => {
+    const record = runRecordFromRow(row);
+    if (record.lifecycle.state !== "parked-gate") {
+      throw new Error(
+        `run ${record.envelope.runId} is stored under state 'parked-gate' but its record's lifecycle `
+        + `reads ${record.lifecycle.state}; the runs row and its payload_json disagree`,
+      );
+    }
+    return record;
+  }));
+}
+
+function assertDeletionAllowed(connection: RunQueryConnection, input: unknown): void {
+  const request = RunDeleteInputSchema.parse(input);
+  const run = connection.runRows.read(request.runId);
+  if (run === undefined) throw new Error("run-deletion-owner-missing");
+  connection.nativeOperations.prepareNativeRunDeletion(run,request,ref => inspectArtifactDeletionFile(connection.admission,ref),"preflight");
+}
+
+function deleteRun(connection: RunQueryConnection, input: unknown): ReturnType<Runs["delete"]> {
+  const request = RunDeleteInputSchema.parse(input);
+  return connection.authorityWrite("runs", () => {
+    const run = connection.runRows.read(request.runId);
+    if (run === undefined) throw new Error("run-deletion-owner-missing");
+    for (const row of connection.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) connection.nativeOperations.assertConfirmationPublication(WriteIntentIdRowSchema.parse(row).id);
+    const prepared = connection.nativeOperations.prepareNativeRunDeletion(run,request,ref => inspectArtifactDeletionFile(connection.admission,ref));
+    const record = connection.nativeOperations.executeNativeRunDeletion(prepared,step => { connection.runQueries.afterDeleteStep(request.runId, step); });
+    connection.runQueries.purgeRunLogs(request.runId);
+    return {result:record,changes:1 + record.removed.reduce((sum,entry) => sum + entry.rows,0)};
+  });
+}
+
+function listByWorkflow(connection: RunQueryConnection, workflow: string): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE workflow = ? ORDER BY created_at, id
+  `).all(workflow));
+}
+
+function listCurrentByWorkflow(connection: RunQueryConnection, workflow: string): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT t.* FROM runs AS t
+    WHERE t.workflow = ?
+      AND 1=1
+    ORDER BY t.created_at, t.id
+  `).all(workflow));
+}
+
+function listByPauseState(connection: RunQueryConnection, state: "requested" | "paused"): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE pause_state = ? ORDER BY created_at, id
+  `).all(state));
+}
+
+function listByWorker(connection: RunQueryConnection, workerId: string): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE owner_worker_id = ? ORDER BY created_at, id
+  `).all(WorkerIdSchema.parse(workerId)));
+}
+
+function listBySession(connection: RunQueryConnection, sessionId: string): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE batch_id = ? ORDER BY created_at, id
+  `).all(RunSessionIdSchema.parse(sessionId)));
+}
+
+function listChildren(connection: RunQueryConnection, parentRunId: string): readonly RunRecord[] {
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE parent_id = ? ORDER BY created_at, id
+  `).all(RunIdSchema.parse(parentRunId)));
+}
+
+function listByItem(connection: RunQueryConnection, input: unknown): readonly RunRecord[] {
+  const query = RunItemQuerySchema.parse(input);
+  return records(connection.prepare(`
+    SELECT * FROM runs WHERE workflow = ? AND item_id = ? ORDER BY created_at, id
+  `).all(query.workflow, query.itemId));
+}
+
+export function createRunQueryRepository(connection: RunQueryConnection): RunQueryRepository {
+  const repository: RunQueryRepository = {
+    get: (runId) => connection.runRows.read(runId),
+    search: (input) => connection.withReadSnapshot(() => {
+      connection.validateExternalQuerySources();
+      return connection.nativeOperations.runSearch().search(input, connection.runQueries.authorityGeneration(), connection.runQueries.historyOwned());
+    }),
+    listPage: (input) => listPage(connection, input),
+    listNonTerminal: () => listNonTerminal(connection),
+    countByTerminal: () => countByTerminal(connection),
+    listByWorkflow: (workflow) => listByWorkflow(connection, workflow),
+    listActiveOwners: (workflow) => listActiveOwners(connection, workflow),
+    listCurrentByWorkflow: (workflow) => listCurrentByWorkflow(connection, workflow),
+    listByPauseState: (state) => listByPauseState(connection, state),
+    listWorkflows: () => Object.freeze(connection.runQueries.runSummaryWorkflows()),
+    findByTrace: (traceId) => findByTrace(connection, traceId),
+    listByItem: (input) => listByItem(connection, input),
+    nextItemAttempt: (input) => {
+      const query = RunItemQuerySchema.parse(input);
+      return connection.runRows.nextItemAttempt(query.workflow, query.itemId);
+    },
+    nextWorkflowRunNumber: (workflow) => connection.runRows.nextWorkflowRunNumber(workflow),
+    listByWorker: (workerId) => listByWorker(connection, workerId),
+    listBySession: (sessionId) => listBySession(connection, sessionId),
+    listParkedAtGate: () => listParkedAtGate(connection),
+    assertDeletionAllowed: (input) => { assertDeletionAllowed(connection, input); },
+    delete: (input) => deleteRun(connection, input),
+    listChildren: (parentRunId) => listChildren(connection, parentRunId),
+  };
+  return Object.freeze(repository);
+}

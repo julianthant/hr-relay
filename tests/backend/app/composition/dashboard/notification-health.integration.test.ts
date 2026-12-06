@@ -138,7 +138,7 @@ describe("canonical notification producers", () => {
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
       expect((await read()).backupFailed).toBe(false); expect((await read()).integrityFailed).toBe(false);
       const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-      const backup = new AuthorityBackupService(f.db, { directory }, f.clock);
+      const backup = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
       await backup.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       const files = readdirSync(directory);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
@@ -305,10 +305,6 @@ describe("canonical notification producers", () => {
   });
 });
 
-/**
- * Holds each off-thread backup inspection until the test settles it; the stand-in verdict is the synchronous full inspection.
- * The store inspection before it gets the same synchronous stand-in, so a pass reaches the backups without waiting on a worker start.
- */
 function holdBackupInspections() {
   const store = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
     withReadonlyAuthoritySnapshot(path, database => backupInspection.inspectOpenDatabase(database)));
@@ -325,7 +321,7 @@ function holdBackupInspections() {
 }
 async function withOneBackup(f: Awaited<ReturnType<typeof fixture>>) {
   const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-  await new AuthorityBackupService(f.db, { directory }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
+  await new AuthorityBackupService(f.db.backup, { directory }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
 }
 const settledYet = (promise: Promise<unknown>) => { let settled = false; void promise.then(() => { settled = true; }, () => { settled = true; }); return () => settled; };
 
@@ -345,7 +341,10 @@ describe("backup inspection off the main thread", () => {
     } finally { inspections.restore(); await f.close(); }
   });
 
-  it("raises nothing while an inspection is pending and fails the backup when the inspection throws, without remembering it", async () => {
+  it.each([
+    ["a worker exit", new Error("backup-inspection-worker-exited: 1")],
+    ["a transient file refusal", Object.assign(new Error("file busy"), { code: "EBUSY" })],
+  ] as const)("reports %s and retries the same backup on the next pass", async (_label, refusal) => {
     const f = await fixture();
     const inspections = holdBackupInspections();
     try {
@@ -355,7 +354,7 @@ describe("backup inspection off the main thread", () => {
       await vi.waitFor(() => expect(inspections.held).toHaveLength(1));
       expect(f.inbox.list("local-operator")).toEqual([]);
       expect(f.db.authority.notificationHealth.get("backup")).toBeUndefined();
-      inspections.held[0].settle(new Error("backup-inspection-worker-exited: 1"));
+      inspections.held[0].settle(refusal);
       await pass;
       expect(f.db.authority.notificationHealth.get("backup")?.active).toBe(true);
       expect(f.inbox.list("local-operator").filter(row => row.title.includes("backup"))).toHaveLength(1);
@@ -363,6 +362,27 @@ describe("backup inspection off the main thread", () => {
       await vi.waitFor(() => expect(inspections.held).toHaveLength(2));
       inspections.held[1].settle("inspect");
       expect((await again).backupFailed).toBe(false);
+    } finally { inspections.restore(); await f.close(); }
+  });
+
+  it("verifies an unchanged backup that failed its inspection once, and again when its files change", async () => {
+    const f = await fixture();
+    const inspections = holdBackupInspections();
+    try {
+      await withOneBackup(f);
+      const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+      const first = read();
+      await vi.waitFor(() => expect(inspections.held).toHaveLength(1));
+      inspections.held[0].settle(Object.assign(new Error("backup contents refused"), { code: "authority-inspection-integrity-failed" }));
+      expect((await first).backupFailed).toBe(true);
+      expect((await read()).backupFailed).toBe(true);
+      expect(inspections.held).toHaveLength(1);
+      const manifest = `${inspections.held[0].path}.manifest.json`;
+      writeFileSync(manifest, readFileSync(manifest));
+      const changed = read();
+      await vi.waitFor(() => expect(inspections.held).toHaveLength(2));
+      inspections.held[1].settle("inspect");
+      expect((await changed).backupFailed).toBe(false);
     } finally { inspections.restore(); await f.close(); }
   });
 

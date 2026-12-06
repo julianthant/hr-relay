@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { hasGenericFileName, valueExportExcess } from "./helpers/shape-arms.js";
+import { effectAndTimerFindings, hasGenericFileName, SHAPE_ARM_RULES, valueExportExcess } from "./helpers/shape-arms.js";
 
 const values = Array.from({ length: 14 }, (_, index) => `export const value${index} = ${index};`).join("\n");
 const types = `
@@ -62,4 +62,27 @@ describe("shape arms", () => {
     "allows the more specific filename %s",
     (file) => assert.equal(hasGenericFileName(file), false),
   );
+
+  describe("effects and timers", () => {
+    const source = [
+      "useEffect(() => {});",
+      "React.useLayoutEffect(() => {});",
+      "setTimeout(run, 1); window.setInterval(run, 1);",
+      "requestAnimationFrame(run); requestIdleCallback(run);",
+      "const unused = useEffect;",
+    ].join("\n");
+    const find = (file: string) => effectAndTimerFindings("/repo", [file], () => source);
+
+    it("counts effect hook calls and timer calls per dashboard file", () => {
+      assert.deepEqual(find("src/dashboard/panel.tsx"), {
+        [SHAPE_ARM_RULES.effectHooks]: { "src/dashboard/panel.tsx": 2 },
+        [SHAPE_ARM_RULES.timerCalls]: { "src/dashboard/panel.tsx": 4 },
+      });
+    });
+
+    it.each(["src/backend/panel.ts", "src/dashboard-other/panel.tsx", "tests/dashboard/panel.tsx"])(
+      "ignores the same calls in %s",
+      (file) => assert.deepEqual(find(file), { [SHAPE_ARM_RULES.effectHooks]: {}, [SHAPE_ARM_RULES.timerCalls]: {} }),
+    );
+  });
 });

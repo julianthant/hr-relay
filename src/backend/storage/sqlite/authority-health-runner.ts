@@ -15,10 +15,11 @@ import {
 
 import type { AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 
+type DoctorOptions = ReturnType<typeof StorageDoctorOptionsSchema.parse>;
 export class AuthorityHealthPreflightRunner implements PreflightRunner {
   readonly check = PreflightCheckIdSchema.parse("authority.health");
   readonly kind = "io" as const;
-  #options: ReturnType<typeof StorageDoctorOptionsSchema.parse>;
+  #options: DoctorOptions;
   #clock: Clock;
   #admission: RuntimeAdmission;
   #credentials: CredentialStore | undefined;
@@ -36,7 +37,7 @@ export class AuthorityHealthPreflightRunner implements PreflightRunner {
     let report: StorageReadinessReport;
     try {
       if (context.signal.aborted) throw new Error("authority.health preflight was aborted before inspection");
-      report = await doctorAuthorityStorage(this.#admission, this.#options, this.#clock, this.#credentials, this.#owner, true);
+      report = await doctorAuthorityStorage(this.#admission, this.#options, this.#clock, this.#credentials, this.#owner, true, context.signal);
       if (context.signal.aborted) throw new Error("authority.health preflight was aborted during inspection");
     } catch (error) {
       if (error instanceof StorageDoctorObservationChangedError) throw new PreflightObservationChangedError({ cause: error });
@@ -50,7 +51,6 @@ export class AuthorityHealthPreflightRunner implements PreflightRunner {
       ? `authority upgrade journal ${report.authorityUpgrades.state}`
       : `authority upgrade phase ${latestUpgrade.phase}`;
 
-    // Both journal phases are settled states, so a readable, non-empty journal is enough.
     if (report.authority.state === "healthy"
       && report.spanAuthority.state === "reconciled"
       && report.protectedSettings.state === "available" && report.authorityUpgrades.state === "available") {

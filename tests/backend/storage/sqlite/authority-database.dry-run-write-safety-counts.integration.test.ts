@@ -47,7 +47,7 @@ describe("dry-run write-safety evidence query", () => {
     );
 
     seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, profile.path);
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     assert.deepEqual(
       database.authority.writeIntents.countDryRunEvidenceByRun(WRITE_INTENT_ATTEMPTING.runId),
       { writeIntents: 1, writeAttempts: 1, confirmedOperations: 1 },

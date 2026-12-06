@@ -22,9 +22,10 @@ type RowReadSource = Pick<QueueProjectionReadDeps, "descriptors"> & Readonly<{
 
 export function openQueueRowRead(deps: RowReadSource, options: Readonly<{
   runs?: readonly RunRecord[];
+  parents?: ReadonlyMap<string, QueueParent | null>;
   cacheReview?: boolean;
 }> = {}): QueueRowRead {
-  return new QueueRowRead(deps, options.runs ?? [], options.cacheReview === true);
+  return new QueueRowRead(deps, options.runs ?? [], options.parents, options.cacheReview === true);
 }
 
 export function servedWorkflowId(descriptors: RowReadSource["descriptors"], workflowId: RunRecord["envelope"]["workflow"]) {
@@ -35,7 +36,7 @@ export type { QueueRowRead };
 
 class QueueRowRead {
   readonly #runs: Map<string, RunRecord>;
-  readonly #parents = new Map<string, QueueParent | null>();
+  readonly #parents: Map<string, QueueParent | null>;
   readonly #links = new Map<string, LinkedRunView>();
   readonly #receipts = new Map<string, OperatorReceiptProjection | undefined>();
   readonly #titles = new Map<string, string>();
@@ -43,9 +44,11 @@ class QueueRowRead {
   readonly #reviewAvailability: Map<string, boolean> | undefined;
   readonly #deps: RowReadSource;
 
-  constructor(deps: RowReadSource, runs: readonly RunRecord[], cacheReview: boolean) {
+  constructor(deps: RowReadSource, runs: readonly RunRecord[], parents: ReadonlyMap<string, QueueParent | null> | undefined,
+    cacheReview: boolean) {
     this.#deps = deps;
     this.#runs = new Map(runs.map(run => [run.envelope.runId, run]));
+    this.#parents = new Map(parents);
     for (const run of runs) if (run.envelope.parent === undefined) this.#parents.set(run.envelope.runId, null);
     this.#reviewAvailability = cacheReview ? new Map() : undefined;
   }
@@ -133,7 +136,7 @@ class QueueRowRead {
     const descriptor = this.#deps.descriptors.resolve(workflowId);
     const title = serveRunProjection(RunSubjectTitleSchema, readStoredRunTitle(storedWorkflowView(() => descriptor, workflowId), run, () =>
       (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? resolveSubjectTitle(this.#deps.descriptors.resolve(workflowId)?.subjectProjection, { workflowId, itemId }, this.#deps.authority)
+      ?? resolveSubjectTitle(this.#deps.descriptors.resolve(workflowId)?.subjectProjection, { workflowId, itemId, runId: run.envelope.runId }, this.#deps.authority)
       ?? this.presentation(run).admission?.title ?? run.envelope.runId),
       run, id => this.findRun(id));
     this.#titles.set(run.envelope.runId, title);

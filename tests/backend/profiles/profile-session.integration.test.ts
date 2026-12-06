@@ -40,7 +40,7 @@ import { scaledMs } from "../../support/time-scale.js";
 const machineAdmissions = new Map<string, RuntimeAdmission>();
 function readAuthenticatedCredentialFixture(machineRoot: string, profileId: string): unknown {
   const machine = machineAdmissions.get(machineRoot); assert.ok(machine);
-  const owner = machine.admitProfile(profileId);
+  const owner = machine.profiles.admitProfile(profileId);
   try {
     const frame = createCanonicalCredentials(owner).readRecord("protected"); assert.ok(frame);
     return frame.value;
@@ -48,7 +48,7 @@ function readAuthenticatedCredentialFixture(machineRoot: string, profileId: stri
 }
 function saveCredentialsFixture(machineRoot: string, profileId: string, entries: z.input<typeof ProtectedSettingsApplyInputSchema>["entries"]): void {
   const machine = machineAdmissions.get(machineRoot); assert.ok(machine);
-  const owner = machine.admitProfile(profileId);
+  const owner = machine.profiles.admitProfile(profileId);
   try {
     const store = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot });
     const applied = store.apply(ProtectedSettingsApplyInputSchema.parse({
@@ -73,7 +73,7 @@ function createProfileSession(input: Omit<Parameters<typeof realCreateProfileSes
           undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
         databases.set(profileId, database);
       }
-      return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     prepareLogoutContinuation() {},
     completedLogout: operationId => completed.get(operationId),
@@ -85,7 +85,7 @@ function createProfileSession(input: Omit<Parameters<typeof realCreateProfileSes
     if (input.activity?.hasUnquiescedWork(operation.profileId)) return;
     const database = databases.get(operation.profileId);
     if (database === undefined) throw new Error("fixture logout native source missing");
-    const stopped = await database.settlePendingLogout(admission, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await database.logout.settlePendingLogout(admission, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     await stopped.complete();
     completed.set(operationId, { profileId: operation.profileId, epoch: operation.sessionGeneration + 1 });
     stopped.dispose();
@@ -166,7 +166,7 @@ describe("profile session", () => {
     const machine = machineAdmissions.get(root);
     assert.ok(machine);
     for (const changed of [withoutRelay, { ...operation, relay: { ...relay, passwordVerifier: "0".repeat(64) } }]) {
-      assert.throws(() => machine.publishProfileOperation(changed), /profile-signup-intent-changed/u);
+      assert.throws(() => machine.machine.publishProfileOperation(changed), /profile-signup-intent-changed/u);
       assert.deepEqual(readFileSync(path), bytes);
     }
     assert.deepEqual(await session.cancelOnboarding(signup.token, signup.operationId), { state: "signed-out" });
@@ -558,10 +558,10 @@ describe("profile session", () => {
     })));
     assert.equal(alex.state, "active"); if (alex.state !== "active") return;
     const machine = machineAdmissions.get(root); assert.ok(machine);
-    const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.admitProfile(alex.profileId);
+    const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.profiles.admitProfile(alex.profileId);
     const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-    let originalSource: ReturnType<typeof database.capturePendingLogoutSource>;
-    try { originalSource = database.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
+    let originalSource: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+    try { originalSource = database.logout.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
     assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
     const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
       firstName: "Sam", lastName: "Rivera", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
@@ -570,7 +570,7 @@ describe("profile session", () => {
     assert.equal(sam.state, "active");
     if (alex.state !== "active" || sam.state !== "active") return;
     const operationId = "77777777-7777-4777-8777-777777777777";
-    machine.publishProfileOperation({ schemaVersion: 3, kind: "logout", operationId, profileId: alex.profileId, sessionGeneration: originalEpoch, source: originalSource,
+    machine.machine.publishProfileOperation({ schemaVersion: 3, kind: "logout", operationId, profileId: alex.profileId, sessionGeneration: originalEpoch, source: originalSource,
       at: IsoInstantSchema.parse("2026-09-06T12:06:00.000Z"), phase: "admitted" });
     const restarted = createProfileSession({ machineRoot: root });
     const blocked = restarted.signIn({ email: "sam@ucsd.edu", password: "secret-two", at: "2026-09-06T12:07:00.000Z" });
@@ -619,8 +619,8 @@ describe("profile session", () => {
       throw new Error("credential receipt is missing");
     }
     const machine = machineAdmissions.get(root); assert.ok(machine);
-    const prior = machine.readProfileRegistry(); machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
-    assert.throws(() => machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);
+    const prior = machine.readProfileRegistry(); machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
+    assert.throws(() => machine.machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);
     const restarted = createProfileSession({ machineRoot: root });
     const refused = restarted.signIn({
       email: "alex@ucsd.edu", password: "secret-two", at: "2026-09-06T12:00:00.000Z",
@@ -739,7 +739,7 @@ it("captures and freshly revalidates each independent authority constituent on t
     }),
     () => {
       const machine = machineAdmissions.get(root); assert.ok(machine);
-      const child = machine.admitProfile(active.profileId);
+      const child = machine.profiles.admitProfile(active.profileId);
       const store = createCredentialStore({ admission: child, stateRoot: child.stateRoot,  });
       assert.equal(store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: "23232323-2323-4323-8323-232323232323", writeId: "24242424-2424-4424-8424-242424242424", commandFingerprint: "d".repeat(64), expectedRevision: store.read().revision,
         protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: "2026-09-06T12:02:00.000Z", entries: { sharepointOnboardingRosterUrl: { set: "https://example.test/changed-roster" } } })).state, "applied");
@@ -975,7 +975,7 @@ it("joins the real token-free account source with the exact admitted profile roo
   assert.equal(active.state, "active"); if (active.state !== "active") return;
   const stateRoot = join(root, "profiles", active.profileId);
   const machine = machineAdmissions.get(root); assert.ok(machine);
-  const admission = machine.admitProfile(active.profileId);
+  const admission = machine.profiles.admitProfile(active.profileId);
   let calls = 0;
   const clock = manualClock(new Date("2026-09-06T12:00:00.000Z"));
   const account = createChatGptAccountService({ admission, stateRoot, clock, fetch: async () => { calls++; throw new Error("unexpected transport"); } });
@@ -1015,12 +1015,12 @@ it("checks independently changed durable selection, generation and lifecycle bef
     const credentials = readFileSync(protectedPath);
     const machine = machineAdmissions.get(root); assert.ok(machine);
     const prior = ProfileRegistryDocumentSchema.parse(JSON.parse(before.toString()));
-    machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, mutate(prior)));
+    machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, mutate(prior)));
     const stale = session.readFile(active.token, "absent");
     assert.equal("state" in stale && stale.state === "refused" && stale.code, "PROFILE_SESSION_STALE");
     assert.deepEqual(readFileSync(protectedPath), credentials);
     const changed = machine.readProfileRegistry();
-    machine.publishProfileRegistry(changed, advanceProfileRegistryDocument(changed, { ...prior, sessionGeneration: changed.sessionGeneration }));
+    machine.machine.publishProfileRegistry(changed, advanceProfileRegistryDocument(changed, { ...prior, sessionGeneration: changed.sessionGeneration }));
   }
 });
 

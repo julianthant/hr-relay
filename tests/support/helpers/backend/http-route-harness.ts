@@ -20,7 +20,6 @@ import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { ActorIdSchema as PublicationActorIdSchema, ConfigSnapshotIdSchema } from "../../../../src/rules/identity/ids.js";
 import { seedInitialSettingsRuntimeConfig } from "../../fixtures/operator-command-fixtures.js";
 import { sqliteRunReader } from "../canonical-run-reader.js";
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync,readFileSync,writeFileSync } from "node:fs";
@@ -75,6 +74,7 @@ import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { AT,DAY,traceOf,uuidOf } from "./dashboard-harness.js";
+import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 export const HASH_B = resolveConfigWithProvenance(initialSettingsFileRecord().settings, hostConfigFacts({}), manualClock(AT)).fingerprint;
 
 export interface Harness {
@@ -164,11 +164,9 @@ export const disposeHttpRouteHarness = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 };
 
-/** A test arms this so one command's audit inserts throw inside the kernel's authority transactions. */
 export type CommandAuditInsertFault = {
   commandId: string;
   armed: boolean;
-  /** Command ids whose `commandAudits.insert` threw, in call order. */
   failures: string[];
 };
 
@@ -192,8 +190,6 @@ function installCommandAuditInsertFault(database: AuthorityDatabase, fault: Comm
       return real.commandAudits.insert(input);
     },
   });
-  // One bag for every authority transaction. Nested work compares that object
-  // by identity, and the frozen original cannot swap commandAudits in place.
   const authority: AuthorityRepositories = Object.freeze({ ...real, commandAudits });
   Object.defineProperty(database, "authority", {
     value: authority, writable: true, configurable: true, enumerable: true,
@@ -209,10 +205,8 @@ export async function harness(options: {
   readonly intake?: IntakeService;
   readonly ocr?: DashboardAppDeps["ocr"];
   readonly notifications?: (database: AuthorityDatabase) => NonNullable<DashboardAppDeps["notifications"]>;
-  /** Wrap the real start-plan service (e.g. to observe whether admission reached it). */
   readonly startPlans?: (real: StartPlanService) => StartPlanService;
 
-  /** The hub's per-subscriber pending bound; the hub default when absent. */
   readonly maxPending?: number;
   readonly notificationStatus?: DashboardStreamHubDeps["notificationStatus"];
   readonly streamSettings?: boolean;
@@ -226,17 +220,10 @@ export async function harness(options: {
   readonly runCaptureAuthority?: (
     real: AuthorityRepositories["diagnosticBundles"],
   ) => AuthorityRepositories["diagnosticBundles"];
-  /** Wrap the ingress journal read to prove request-only refusals stop before authority. */
   readonly commandJournal?: (
     real: DashboardAppDeps["commandJournal"],
   ) => DashboardAppDeps["commandJournal"];
-  /**
-   * While armed, the command authority handed to the kernel throws from
-   * `commandAudits.insert` for this command id. The throw runs inside that
-   * authority transaction. Every other repository method passes through.
-   */
   readonly commandAuditInsertFault?: CommandAuditInsertFault;
-  /** Serve the Activity routes on a navigation read lane, as the dashboard does. */
   readonly activityOnLane?: boolean;
 } = {}): Promise<Harness> {
   const profile = await (options.profileFixture ?? createBoundProfileFixture)();
@@ -304,7 +291,7 @@ export async function harness(options: {
       getRunBatch: (id) => database.authority.runSessions.get(id),
       getFailure: (failureId: string) => database.authority.failures.get(failureId),
       getReceipt: (runId: string) => database.authority.evidenceReceipts.findByRun(runId),
-      canonicalPerson: (runId: string) => database.canonicalPerson(runId),
+      canonicalPerson: (runId: string) => database.custody.canonicalPerson(runId),
       latestCheckpoint: (workflowId: string, itemId: string, nodeId: string) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
     },
@@ -347,7 +334,6 @@ export async function harness(options: {
   const credentials = boundProfileCredentials(profile.admission);
   const settingsFile = {
     read: () => {
-      // Persisted settings do not mutate the running process; model active and saved revisions separately.
       const record = readSettings(database.authority);
       const persisted = settingsRuntimeIdentity(record, resolveConfigWithProvenance(record.settings, hostConfigFacts({}), clock).fingerprint);
       if (
@@ -401,7 +387,7 @@ export async function harness(options: {
     environment: {}, clock };
   const hub = createDashboardStreamHub({
     projection,
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
+    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus },
     backfillGaps: UNOBSERVED_BACKFILL_GAP_NOTIFIER,
     ...(options.maxPending === undefined ? {} : { maxPending: options.maxPending }),
     ...(options.notificationStatus === undefined ? {} : { notificationStatus: options.notificationStatus }),
@@ -430,7 +416,7 @@ export async function harness(options: {
 
   const search = createCrossDateSearchService({
     clock,
-    sourceIdentity: database.getSourceDatabaseIdentity(),
+    sourceIdentity: database.backup.getSourceDatabaseIdentity(),
     cursorSigningKey: new Uint8Array(32).fill(0x42),
     descriptors: searchDescriptors,
     authority: {
@@ -457,7 +443,7 @@ export async function harness(options: {
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
-      withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.capturedChangeKey().changeLogSeq)) },
+      withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.changes.capturedChangeKey().changeLogSeq)) },
     bootstrap: {
       appVersion: "0.1.0",
       clock,
@@ -478,7 +464,7 @@ export async function harness(options: {
     xlsxExports: createOperatorXlsxExportService({
       clock,
       ids,
-      sourceIdentity: database.getSourceDatabaseIdentity(),
+      sourceIdentity: database.backup.getSourceDatabaseIdentity(),
       artifacts,
       authority: database.authority.operatorXlsxExports,
       search,
@@ -566,17 +552,14 @@ export function settingsAuthoritySnapshot(h: Harness, commandId: string) {
   };
 }
 
-/** Assistant chat rows an accepted send writes; a fault check that spans a send names its exact history writes. */
 export const ASSISTANT_HISTORY_TABLES = Object.freeze(["assistant_conversations", "assistant_messages"]);
 export interface HistoryWrites { readonly tables: readonly string[]; readonly writes: number }
 const NO_HISTORY_WRITES: HistoryWrites = { tables: [], writes: 0 };
 
-// A world with its own log writer passes `debug` to read its dashboard log instead of the harness database's published rows.
 export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"> & Readonly<{ debug?: DebugRecords }>, history: HistoryWrites = NO_HISTORY_WRITES) {
   const raw = new DatabaseSync(join(h.stateRoot, "state.db"), { readOnly: true });
   try {
     const tables = raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('database_states','run_evidence') ORDER BY name").all()
-      // The change log and run references are derived from the rows compared here, and log the permitted timeline writes too.
       .filter(row => typeof row.name !== "string" || (!history.tables.includes(row.name) && !AUTHORITY_DERIVED_TABLES.some(table => table === row.name)));
     const rows = tables.map(row => {
       if (typeof row.name !== "string" || !/^[a-z_]+$/u.test(row.name)) throw new Error("fixture table identity invalid");
@@ -590,11 +573,9 @@ export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"
 }
 
 type TimelinePage = ReturnType<Harness["database"]["authority"]["timelineEvents"]["page"]>;
-/** The dashboard's loop-delay monitor writes a stall diagnostic on its own clock; a slow host can land one inside any checked span. */
 const isLoopStall = (record: TimelineAppend) => record.payload.kind === "debug" && record.payload.event.category === "boot"
   && record.payload.event.area === "event-loop" && record.payload.event.reason === "event-loop-stall";
 
-/** Asserts a span wrote nothing to authority except loop-stall diagnostics; returns how many it wrote. */
 export function assertOnlyLoopStallWrites(database: Harness["database"],
   before: Readonly<{ generation: number; timeline: TimelinePage; debug: readonly TimelineAppend[] }>, debugSource?: DebugRecords): number {
   assert.deepEqual(database.authority.timelineEvents.page({ limit: 500 }), before.timeline);
@@ -606,7 +587,6 @@ export function assertOnlyLoopStallWrites(database: Harness["database"],
   return added.length;
 }
 
-/** Exact HTTP-fault timeline counts compose the dashboard with the event-loop monitor off. */
 export const exactHttpFaultLoopDelay = false;
 
 export function assertHttpFaultOnly(h: Pick<Harness, "database" | "stateRoot"> & Readonly<{ debug?: DebugRecords }>, before: ReturnType<typeof faultAuthoritySnapshot>, expected: number,
@@ -714,7 +694,7 @@ export function persistCurrentSeparationsEvidence(
   h: Harness,
   runs: readonly RunRecord[],
 ): void {
-  for(const run of runs)assert.equal(h.database.canonicalPerson(run.envelope.runId).state,"available");
+  for(const run of runs)assert.equal(h.database.custody.canonicalPerson(run.envelope.runId).state,"available");
 }
 
 export function projectCurrentSeparationsRuns(h: Harness, runs: readonly RunRecord[]): void {
@@ -744,7 +724,6 @@ export function projectCurrentSeparationsRuns(h: Harness, runs: readonly RunReco
     });
   }
   h.projection.ingestFromTimeline();
-  // The queue projection publishes run changes from the authority change log, not the timeline.
   h.projection.ingestAuthority();
 }
 

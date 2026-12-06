@@ -59,7 +59,7 @@ async function world(clock: Clock = systemClock) {
   let admission = fixture.admission;
   const renew = (select = false) => {
     if (select) createProfileRegistry(fixture.machine).advanceSession(profileId);
-    admission = fixture.machine.admitProfile(profileId); return admission;
+    admission = fixture.machine.profiles.admitProfile(profileId); return admission;
   };
   const store = () => createCredentialStore({ admission, stateRoot: fixture.stateRoot });
   const sources = new Map<string, AuthorityDatabase>(), completed = new Map<string, { profileId: string; epoch: number }>();
@@ -69,7 +69,7 @@ async function world(clock: Clock = systemClock) {
       const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" }, clock, undefined, undefined, undefined,
         createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
       sources.set(id, database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     closeStorage(id) { sources.get(id)?.close(); },
     prepareLogoutContinuation(operation) { assert.equal(operation.profileId, profileId); },
@@ -81,7 +81,7 @@ async function world(clock: Clock = systemClock) {
     if (result.state !== "cancelling") throw new Error("fixture logout did not produce its actual operation");
     const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(fixture.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), "utf8")));
     const database = sources.get(profileId); assert.ok(database);
-    const stopped = await database.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await database.logout.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     await stopped.complete();
     completed.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
     stopped.dispose();
@@ -99,14 +99,14 @@ async function world(clock: Clock = systemClock) {
   const backup = async () => {
     const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity" }, clock);
     try {
-      const report = await new AuthorityBackupService(admission, database, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
+      const report = await new AuthorityBackupService(admission, database.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const manifest = report.manifests[0];
       assert.ok(manifest);
       return join(fixture.stateRoot, "backups", "authority", manifest.backupFileName + ".manifest.json");
     } finally { database.close(); }
   };
-  const operation = () => admission.acquireOfflineMaintenance();
+  const operation = () => admission.machine.acquireOfflineMaintenance();
   const restore = (projection: (path: string) => Promise<void> = async () => {}, replace = renameSync) => new OfflineAuthorityRestoreService(profileBrowserClosure, admission,
     { authorityPath: fixture.path, suspectDirectory: join(fixture.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
     projection, clock, { copyFile: copyFileSync, atomicReplace: replace }, store());
@@ -121,7 +121,6 @@ function childJob(script: string) {
   const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", script], { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   child.stdout.on("data", (bytes: Buffer) => { output += bytes.toString("utf8"); });
-  // Child diagnostics remain private; parent reports only exit and fixed protocol tokens.
   child.stderr.resume();
   const done = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
   return { child, done, output: () => output };
@@ -209,7 +208,7 @@ describe("profile restore continuity", () => {
     const inventoryProbe=vi.spyOn(nativeBrowserInventory,"probeRestoreProfileBrowsersClosed").mockImplementation((owner, ...args) => {
       assert.notEqual(owner, f.current());
       assert.deepEqual(owner.profileBinding, f.current().profileBinding);
-      owner.assertStoppedProfile(args[1]);
+      owner.stopped.assertStoppedProfile(args[1]);
       return probe(owner, ...args);
     });
     const native=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(refusal);
@@ -518,7 +517,7 @@ describe("profile restore continuity", () => {
       freshMachine = RuntimeAdmission.acquireMachine(f.workspace, "exclusive", f.lifetime);
       assert.equal(freshMachine.readProfileRegistry().sessionGeneration, beforeGeneration + 1);
       signInBoundProfileFixture(freshMachine);
-      const fresh = freshMachine.admitProfile(f.profileId);
+      const fresh = freshMachine.profiles.admitProfile(f.profileId);
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-recovered-fresh" }); database.close(); fresh.release();
     } finally {
       vi.restoreAllMocks(); syncBuiltinESMExports();
@@ -568,7 +567,7 @@ describe("profile restore continuity", () => {
           && error.authorityState === "replaced" && error.message.includes("release failed"));
       assert.equal(isOfflineMaintenanceOperationActive(operation), true);
       await assert.rejects(RuntimeLifetimeLock.acquire(f.lifetime.port), RuntimeAlreadyRunningError);
-      assert.throws(() => f.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
+      assert.throws(() => f.machine.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
       assert.throws(() => f.current().assertProfileRuntime());
     } finally { failedRelease.mockRestore(); operation.release(); await f.close(); }
   });
@@ -604,20 +603,20 @@ describe("profile restore continuity", () => {
       const barrier = `writeFileSync(ready,'ready',{mode:0o600});const deadline=Date.now()+10000;while(!existsSync(release)){if(Date.now()>deadline)throw new Error('barrier-timeout');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);}`;
       const logout = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);let source,session;try {
         session=createProfileSession({admission:machine,machineRoot:machine.stateRoot,activity:{hasUnquiescedWork:()=>false},
-          prepareLogout(id,owner){source=AuthorityDatabase.open(owner,{path:join(owner.stateRoot,'state.db'),busyTimeoutMs:250,migrationOwner:'restore-continuity-child-logout'});return {source:source.capturePendingLogoutSource(),intentFailed(error){throw error;}};},
+          prepareLogout(id,owner){source=AuthorityDatabase.open(owner,{path:join(owner.stateRoot,'state.db'),busyTimeoutMs:250,migrationOwner:'restore-continuity-child-logout'});return {source:source.logout.capturePendingLogoutSource(),intentFailed(error){throw error;}};},
           closeStorage(){source?.close();},prepareLogoutContinuation(operation){if(operation.profileId!==profileId)throw new Error('logout-profile-changed');}});
         const active=session.signIn({email:'fixture@ucsd.edu',password:'disposable-fixture-password',at:'2026-10-21T12:00:00.000Z'});
         if(active.state!=='active')throw new Error('activation-refused');
         const result=session.logOut(active.token,{at:'2026-10-21T12:01:00.000Z'});if(result.state!=='cancelling'||!source)throw new Error('logout-not-cancelling');
         ${barrier}
         const operation=LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot,'machine','operations',result.operationId+'.json'),'utf8')));
-        const stopped=await source.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
+        const stopped=await source.logout.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
       }finally{await session?.closeOnboarding();session?.close();source?.close();machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
       const restore = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);try {
-        const child=machine.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
+        const child=machine.profiles.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
         const store=createCredentialStore({admission:child,stateRoot:root,});
 
-        const proof=child.acquireOfflineMaintenance();
+        const proof=child.machine.acquireOfflineMaintenance();
         const service=new OfflineAuthorityRestoreService(profileBrowserClosure, child,{authorityPath:path,suspectDirectory:join(root,'backups','suspects'),busyTimeoutMs:250,processLockRoot},async()=>{${barrier}},undefined,undefined,store);
         await service.restore({ manifestPath }, proof);
       }finally{machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;

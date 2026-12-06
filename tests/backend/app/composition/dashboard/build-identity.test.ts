@@ -2,34 +2,54 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { it } from "vitest";
-import { assertDashboardBuildCurrent, computeDashboardBuildInputDigest, dashboardBuildState, MOCK_BUILD_COMMAND, writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
+import { assertDashboardBuildCurrent, computeDashboardBuildInputDigest, dashboardBuildState, readDashboardBuildStamp, writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 
-it("invalidates a mock bundle when an imported control fixture changes, without changing production inputs", () => {
-  const root = mkdtempSync(join(tmpdir(), "relay-mock-inputs-"));
+it("keeps test fixtures out of the dashboard digest and detects changed dashboard inputs", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-dashboard-inputs-"));
   try {
-    const fixture = "tests/support/helpers/dashboard/controls/example-preview.tsx";
-    for (const name of ["src/entry.ts", "config/dashboard-workflow-sources.json", "vite.dashboard.config.ts", "tsconfig.json", "package.json", "package-lock.json", "vite.mocks.config.ts", "tests/support/helpers/dashboard/mock-world/app-entry.tsx", "tests/support/helpers/dashboard/mock-world/workflow-composition.ts", "tests/support/fixtures/dashboard/workflow-mocks/workflow-mock-model.ts", fixture]) {
+    const fixture = "tests/support/fixtures/example.ts";
+    for (const name of ["src/entry.ts", "config/dashboard-workflow-sources.json", "vite.dashboard.config.ts", "tsconfig.json", "package.json", "package-lock.json", fixture]) {
       const path = join(root, name);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "initial input");
     }
-    const distDir = join(root, "dist", "mock-dashboard");
+    const distDir = join(root, "dist", "dashboard");
     mkdirSync(distDir, { recursive: true });
-    writeFileSync(join(distDir, "index.html"), "<title>Control preview</title>");
+    writeFileSync(join(distDir, "index.html"), "<title>Dashboard</title>");
     const productionDigest = computeDashboardBuildInputDigest(root);
-    const mockDigest = computeDashboardBuildInputDigest(root, MOCK_BUILD_COMMAND);
-    writeDashboardBuildIdentity({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND });
-    assert.equal(dashboardBuildState({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND }).state, "current");
+    writeDashboardBuildIdentity({ repoRoot: root, distDir });
+    assert.equal(dashboardBuildState({ repoRoot: root, distDir }).state, "current");
 
     writeFileSync(join(root, fixture), "changed control fixture");
-    assert.notEqual(computeDashboardBuildInputDigest(root, MOCK_BUILD_COMMAND), mockDigest);
     assert.equal(computeDashboardBuildInputDigest(root), productionDigest);
-    assert.deepEqual(dashboardBuildState({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND }), { state: "stale", reason: "bundle inputs changed after build" });
-    assert.throws(() => assertDashboardBuildCurrent({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND }), /bundle inputs changed after build/u);
+    assert.equal(dashboardBuildState({ repoRoot: root, distDir }).state, "current");
 
-    writeDashboardBuildIdentity({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND });
-    assert.equal(assertDashboardBuildCurrent({ repoRoot: root, distDir, buildScript: MOCK_BUILD_COMMAND }).inputDigest, computeDashboardBuildInputDigest(root, MOCK_BUILD_COMMAND));
+    writeFileSync(join(root, "src/entry.ts"), "changed dashboard input");
+    assert.notEqual(computeDashboardBuildInputDigest(root), productionDigest);
+    assert.deepEqual(dashboardBuildState({ repoRoot: root, distDir }), { state: "stale", reason: "bundle inputs changed after build" });
+    assert.throws(() => assertDashboardBuildCurrent({ repoRoot: root, distDir }), /bundle inputs changed after build/u);
+
+    writeDashboardBuildIdentity({ repoRoot: root, distDir });
+    assert.equal(assertDashboardBuildCurrent({ repoRoot: root, distDir }).inputDigest, computeDashboardBuildInputDigest(root));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("stamps the checkout's branch and short commit, the forwarded ref on a detached checkout, and nothing outside git", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-dashboard-stamp-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim();
+  try {
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), {});
+    git("init", "--quiet", "--initial-branch=feature/label");
+    git("commit", "--quiet", "--allow-empty", "-m", "fixture");
+    const commit = git("rev-parse", "--short", "HEAD");
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), { branch: "feature/label", commit });
+    git("checkout", "--quiet", "--detach");
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), { commit });
+    assert.deepEqual(readDashboardBuildStamp(root, "origin/review"), { branch: "origin/review", commit });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

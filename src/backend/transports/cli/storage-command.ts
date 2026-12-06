@@ -185,7 +185,7 @@ async function repairSpanRootCommand(
       exitCode: 2,
     };
   }
-  if (rest.includes("--person") && (person === undefined || !admission.isInstallation())) {
+  if (rest.includes("--person") && (person === undefined || !admission.checks.isInstallation())) {
     return {
       output: `storage repair-span-root --person names one person of an installation: --person <profile-id>\n${STORAGE_USAGE}`,
       exitCode: 2,
@@ -200,17 +200,17 @@ async function repairSpanRootCommand(
   });
   // Each person keeps their own store under the machine root, so the machine admission repairs under the admission of the person who holds the run.
   let holder: string | undefined;
-  if (admission.isInstallation()) {
+  if (admission.checks.isInstallation()) {
     try { holder = findRunHolder(admission, runId, person); }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
       return refused(error);
     }
   }
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   let owner: RuntimeAdmission | undefined;
   try {
-    owner = holder === undefined ? admission : admission.admitStoppedProfile(holder, operation);
+    owner = holder === undefined ? admission : admission.profiles.admitStoppedProfile(holder, operation);
     const stateRoot = owner.stateRoot;
     const authorityPath = join(stateRoot, "state.db");
     const processLockRoot = join(offlineMaintenanceWorkspace(operation), isolation.processLockRoot);
@@ -255,7 +255,7 @@ export async function composeStorageCommand(
       if (argument === "--plan" || argument === "--json" || argument === "--machine-control") continue;
       return { output: `unsupported storage upgrade argument: ${argument ?? "missing"}\n${STORAGE_USAGE}`, exitCode: 2 };
     }
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     try {
       if (rest.includes("--machine-control")) {
         const allowed = new Set(["--machine-control", "--plan", "--json"]);
@@ -317,7 +317,7 @@ export async function composeStorageCommand(
     && report.recovery.state === "clear"
     && report.spanAuthority.state === "reconciled"
     && report.protectedSettings.state === "available";
-  if (!admission.isInstallation()) {
+  if (!admission.checks.isInstallation()) {
     const report = await doctor(admission, credentials);
     return { output: json ? JSON.stringify(report, null, 2) : formatReport(report), exitCode: healthy(report) ? 0 : 1 };
   }
@@ -327,7 +327,7 @@ export async function composeStorageCommand(
   }
   const profiles: Array<{ profileId: string; report: StorageDoctorReport }> = [];
   for (const profileId of [signedIn]) {
-    const owner = admission.admitProfile(profileId);
+    const owner = admission.profiles.admitProfile(profileId);
     try { profiles.push({ profileId, report: await doctor(owner, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot })) }); }
     finally { owner.release(); }
   }

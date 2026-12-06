@@ -74,6 +74,6 @@ for (const foreign of [false, true]) it(`recovers only the exact owned nested na
     await launch.recover(probe, assertCurrent, remove);
     assert.equal(probes, 3); assert.equal(existsSync(launch.input.profileDirectory), false); assert.deepEqual(roots.inventory().roots, []);
     if (foreign) assert.equal(foreignStops, 2, "later owned retries cannot touch the foreign resource");
-    f.lifetime.assertSourceCustody(); f.machine.assertBrowserRegistryCustody();
+    f.lifetime.assertSourceCustody(); f.machine.browserRegistry.assertBrowserRegistryCustody();
   } finally { await f.close(); }
 });

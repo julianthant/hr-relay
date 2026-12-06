@@ -31,13 +31,13 @@ function leavePendingLogout(fixture: Awaited<ReturnType<typeof createBoundProfil
   const session = createProfileSession({ machineRoot: fixture.machine.stateRoot, admission: fixture.machine, clock: systemClock,
     activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const at = systemClock.now().toISOString();
   try {
     const active = session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at });
     assert.ok(active.state === "active");
-    const owner = fixture.machine.admitProfile(active.profileId);
+    const owner = fixture.machine.profiles.admitProfile(active.profileId);
     try {
       database = AuthorityDatabase.open(owner, { path: fixture.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));

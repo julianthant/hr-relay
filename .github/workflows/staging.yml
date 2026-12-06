@@ -43,7 +43,7 @@ jobs:
     with:
       kind: portable
 
-  # Passes only on a green scheduled full run of the exact content (scripts/ci/full-run.ts).
+  # Applies the full-run proof rule for this pull request (scripts/ci/full-run.ts).
   full-proof:
     name: full-proof
     needs: names

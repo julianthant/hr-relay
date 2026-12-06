@@ -27,6 +27,9 @@ events, notifications, and analytics use history from the same backup. Runs that
 waiting at backup time appear as discarded, with an explanation. Terminal runs keep their outcome.
 Workers, gates, and the write sequencer use the copy's own operational store. An imported
 confirmation uses its archived attempt, checkpoint, and write proof.
+If a run in the copy records a checkpoint for an item already in the archive, the dashboard
+reads each source's checkpoint history through its owning run. In the copy's Logs, the
+archived checkpoint event has its own log ID so both events remain visible after restart.
 
 Each refresh replaces the selected person's imported history as a unit and preserves runs created
 in the copy. If the histories share an identifier for a run or its evidence, refresh reports
@@ -83,5 +86,18 @@ Create `~/.config/relay/operator-signin.env` with mode `600` and the four entrie
 `RELAY_EMAIL`, `RELAY_PASSWORD`, `UCPATH_USERNAME`, and `UCPATH_PASSWORD`.
 The copy uses the normal encrypted Relay settings for its own sign-up and keeps the
 UCPath values in memory for Duo setup. If Duo requires confirmation on an existing
-device, the launcher prints `approve the Duo request on your phone`. The final line
+device, the launcher prints `approve the Duo request on your phone`. A result line
 reports whether the copy signed in or resumed and how many phone approvals it needed.
+It then prints `attach: playwright-cli attach relay-<profile>`: the signed-in window is bound on
+127.0.0.1 for `playwright-cli attach relay-<profile>` until the window closes. The endpoint
+and the resume proof never appear in the output.
+
+## Dashboard preview for documentation
+
+Run `npm run preview -- --scenario everyday` and open the printed URL. The everyday scenario
+seeds fictitious runs, logs, notifications, workbooks and a saved Assistant chat in a fresh
+temporary store. Each preview uses its own ports. Press Ctrl-C to stop it and remove its store.
+
+Use `npm run preview -- --ref <ref> --scenario everyday` to build a ref that supports previews.
+That launch installs the ref's dependencies in a temporary Git worktree and removes the
+worktree on exit.

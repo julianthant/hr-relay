@@ -7,7 +7,6 @@ import { afterAll, afterEach, it } from "vitest";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 
-
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
 afterAll(world.releaseTemplates);

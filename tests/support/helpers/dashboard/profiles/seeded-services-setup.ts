@@ -33,7 +33,6 @@ import { createWorkbookLibraryService } from "../../../../../src/backend/workboo
 import { WorkbookLibraryError } from "../../../../../src/backend/workbooks/workbook-library-error.js";
 import type { AssistantService } from "../../../../../src/backend/assistant/service.js";
 import { AssistantHistoryOperationSchema } from "../../../../../src/models/dashboard/assistant.js";
-
 import { composeActivity } from "../../../../../src/backend/app/composition/dashboard/activity.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { descriptorSetHash, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
@@ -68,20 +67,17 @@ import { protectedSecretSource } from "../../protected-secret-source.js";
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { buildSettingsEditor, type SettingsEditorQueryDeps } from "../../../../../src/backend/runs/queries/settings-editor.js";
 import { createCredentialStore } from "../../synthetic-storage-admission.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 export function createSeededServicesSetup({ createFixtureDashboardApp }: {
 createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">, after: Pick<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">) => ReturnType<typeof createDashboardApp>;
 }) {
   function composeSeededServices({ database, timeline, clock, stateRoot, root, projection, spans, descriptors, runIds, selectionServices, productWorkflows, scripting, liveSettings }: {
-   /** Opt-in: ordinary settings save through the production executor, the editor reads the store, and each commit rides the stream. */
    liveSettings?: boolean;
-   /** Opt-in: run Work-Study through the real executor on a script the test holds (needs productWorkflows). */
    scripting?: Readonly<{ profilePath: string; reportWorker: (workerId: string, activity: WorkerActivity) => void }>;
-   /** Serve the production catalog (same filter as composeShell) instead of person-lookup alone. */
    productWorkflows?: boolean;
    selectionServices?: Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports">;
    database: AuthorityDatabase; clock: TestClock; stateRoot: string; root: string;
-   /** Reads the log files the seeded database publishes to. */
    timeline: TimelineRepository;
    projection: ReturnType<typeof createRunQueueProjection>; spans: ReturnType<typeof createTimelineEmitter>;
    descriptors: {resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined}; runIds: Record<string,string>;
@@ -141,7 +137,6 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       sync: { withDownload: () => { throw new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED"); } } });
     const scripted = scripting === undefined ? undefined : createScriptedExecutor({ database, clock, lifecycle, emitter: spans, library,
       profilePath: scripting.profilePath, reportWorker: scripting.reportWorker });
-    // A scripted plan binds the active runtime config, as production plans do.
     const activeConfig = scripting === undefined ? undefined : database.authority.runtimeConfig.get();
     if (scripting !== undefined && activeConfig === undefined) throw new Error("the seeded authority holds no runtime config");
     const settingsChanges = new Set<() => void>();
@@ -158,7 +153,6 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         settingsCommitted: () => { for (const listener of [...settingsChanges]) listener(); },
       } : {}),
       clock,
-      // A shared server accepts multiple commands; each audit needs its own ID.
       ids: sequentialIdFactory("d"),
       descriptors,
       writeResolution: {
@@ -184,8 +178,6 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       configSnapshotId: activeConfig?.configSnapshotId ?? CONFIG_SNAPSHOT_ID,
       plannedBy: "local-operator",
     });
-    // Product-app services: real notification and workbook-library composition; the live-only ones (SharePoint download,
-    // ChatGPT assistant) are the minimum the dashboard's start-up reads need.
     const modules = productWorkflows === true
       ? READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module) || module.descriptor.capabilities?.review === true)
       : [{ descriptor: personLookupDescriptor, role: defineWorkflowRole({ kind: "standalone" }) }];
@@ -225,7 +217,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
     };
     const hub = createDashboardStreamHub({
       projection, backfillGaps: trustNotifications?.backfillGapNotifier ?? UNOBSERVED_BACKFILL_GAP_NOTIFIER,
-      runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
+      runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus },
       ...(trustNotifications === undefined || notificationRoutes === undefined ? {} : {
         notificationPublications: composeNotificationPublications({
           database, clock, lifecycle, descriptors: strictDescriptors, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
@@ -264,15 +256,14 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         projection,
         actorLabel: () => "Fixture Operator",
         authorityMeta: () => database.getMeta(),
-        // The seeded adapter runs no backup lane; "missing" is its true state.
         workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(database.authority.workbooks, workflows),
         preflightReport: () => healthyDashboardPreflightReport(clock),
       },
       projection,
-      calendar: createCalendarQuery(database, clock),
+      calendar: createCalendarQuery(database.dashboard, clock),
       search: createCrossDateSearchService({
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: new Uint8Array(32).fill(0x50),
         descriptors,
         authority: {

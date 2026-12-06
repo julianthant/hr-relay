@@ -75,7 +75,7 @@ it("imports the newest production workbook library into the independently signed
 
   const machine = acquireEntrypointAdmission(destinationWorkspace, "exclusive", lock);
   try {
-    const admission = machine.admitProfile(binding.profileId);
+    const admission = machine.profiles.admitProfile(binding.profileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "profile-copy-test" },
@@ -83,7 +83,7 @@ it("imports the newest production workbook library into the independently signed
       try {
         expect(database.getMeta()).toMatchObject(binding);
         expect(database.authority.runs.get(queued.envelope.runId)).toBeUndefined();
-        const history = database.dashboardHistory();
+        const history = database.history.dashboardHistory();
         expect(history.authority.runs.get(queued.envelope.runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "discarded" });
         expect(history.authority.runs.listNonTerminal()).toEqual([]);
         expect(database.authority.workbooks.catalog().map(entry => entry.name).sort()).toEqual(["Example roster", "Latest workbook"]);

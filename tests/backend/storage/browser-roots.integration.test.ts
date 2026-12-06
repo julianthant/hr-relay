@@ -255,7 +255,7 @@ for (const phase of ["publishing", "abort"] as const)
       await roots.probe(input, options);
       const updated = SignUpOperationSchema.parse(phase === "publishing" ? { ...operation, phase } : { ...operation,
         onboarding: { ...operation.onboarding, abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
-      f.machine.publishProfileOperation(updated);
+      f.machine.machine.publishProfileOperation(updated);
       const path = join(f.machine.stateRoot, "machine", "browser-roots.json"), before = readFileSync(path);
       assert.throws(() => roots.beginLaunch(input));
       await assert.rejects(roots.probe(input, options));

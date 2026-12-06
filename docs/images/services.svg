@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 -28 1178 424" width="1178" height="424" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Relay&#x27;s services</title>
+<desc id="d">The dashboard calls the local API. The API hands commands to the run service and questions to the assistant service, which proposes work through the run service. The run service queues runs for the worker runtime. The runtime drives one system driver per website to reach the university systems, calls the processing service for OCR and spreadsheets, and, like the run service, writes to the storage service. Models, rules, the workflow kit and the workflow definitions are shared, browser-safe code that the dashboard and the backend both import.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="4.5" y="-27.5" width="1177" height="423" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<rect x="222" y="-4" width="730" height="227" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
+<text x="236" y="16" font-size="11.5" font-weight="600" fill="#555555">Backend: everything with an effect</text>
+<rect x="222" y="262" width="730" height="110" rx="12" fill="#f6f6f6" stroke="#e6e6e6"/>
+<text x="236" y="282" font-size="11.5" font-weight="600" fill="#555555">Shared and browser-safe: the dashboard and the backend both import it</text>
+<path d="M103 92 L103 309 Q103 317 111 317 L220 317" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<text x="111" y="208.5" font-size="11.5" fill="#555555" text-anchor="start">imports</text>
+<path d="M863 223 L863 260" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<text x="871" y="246.5" font-size="11.5" fill="#555555" text-anchor="start">imports</text>
+<path d="M178 60 L236 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-start="url(#a-gray)" marker-end="url(#a-gray)"/>
+<path d="M386 60 L420 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M570 60 L604 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-gray)"/>
+<path d="M754 60 L788 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M938 60 L998 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M287 92 L287 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M345 142 L345 125 Q345 117 353 117 L453 117 Q461 117 461 109 L461 92" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M495 92 L495 139" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M645 92 L645 107.5 Q645 115.5 637 115.5 L537 115.5 Q529 115.5 529 123.5 L529 139" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<path d="M703 92 L703 142" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="207" y="39" font-size="11.5" fill="#555555" text-anchor="middle">requests,</text>
+<text x="207" y="53" font-size="11.5" fill="#555555" text-anchor="middle">events</text>
+<rect x="28" y="28" width="150" height="64" rx="8" fill="#f6f6f6" stroke="#1b1b1b" stroke-width="1.2"/>
+<text x="103" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Dashboard</text>
+<text x="103" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">screens and a</text>
+<text x="103" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">typed client</text>
+<rect x="236" y="28" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="311" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Local API</text>
+<text x="311" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">HTTP routes,</text>
+<text x="311" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">live stream, CLI</text>
+<rect x="420" y="28" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="495" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Run service</text>
+<text x="495" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">commands, lifecycle,</text>
+<text x="495" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">queries</text>
+<rect x="604" y="28" width="150" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="679" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Worker runtime</text>
+<text x="679" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">workers, execution,</text>
+<text x="679" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">browsers, writes</text>
+<rect x="788" y="28" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="863" y="57" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">System drivers</text>
+<text x="863" y="74" font-size="11.5" fill="#666666" text-anchor="middle">one per website</text>
+<rect x="998" y="28" width="160" height="64" rx="8" fill="#f6f6f6" stroke="#8a8a8a" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1078" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">University systems</text>
+<text x="1078" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">UCPath · Kuali · CRM</text>
+<text x="1078" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">Kronos · OnBase · I-9</text>
+<rect x="236" y="142" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="311" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Assistant service</text>
+<text x="311" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">a tool-calling agent:</text>
+<text x="311" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">reads, proposes runs</text>
+<path d="M420 146 v56 a75 7 0 0 0 150 0 v-56" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<ellipse cx="495" cy="146" rx="75" ry="7" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="495" y="166.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Storage service</text>
+<text x="495" y="183.5" font-size="11.5" fill="#666666" text-anchor="middle">SQLite, credentials,</text>
+<text x="495" y="198.5" font-size="11.5" fill="#666666" text-anchor="middle">backups</text>
+<rect x="604" y="142" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="679" y="163.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Processing</text>
+<text x="679" y="180.5" font-size="11.5" fill="#666666" text-anchor="middle">OCR, extraction,</text>
+<text x="679" y="195.5" font-size="11.5" fill="#666666" text-anchor="middle">spreadsheets</text>
+<rect x="236" y="294" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="311" y="315.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Models</text>
+<text x="311" y="332.5" font-size="11.5" fill="#666666" text-anchor="middle">schemas and</text>
+<text x="311" y="347.5" font-size="11.5" fill="#666666" text-anchor="middle">wire shapes</text>
+<rect x="420" y="294" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="495" y="315.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Rules</text>
+<text x="495" y="332.5" font-size="11.5" fill="#666666" text-anchor="middle">pure decisions,</text>
+<text x="495" y="347.5" font-size="11.5" fill="#666666" text-anchor="middle">no I/O</text>
+<rect x="604" y="294" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="679" y="315.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Workflow kit</text>
+<text x="679" y="332.5" font-size="11.5" fill="#666666" text-anchor="middle">defines and</text>
+<text x="679" y="347.5" font-size="11.5" fill="#666666" text-anchor="middle">compiles workflows</text>
+<rect x="788" y="294" width="150" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="863" y="323" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Workflows</text>
+<text x="863" y="340" font-size="11.5" fill="#666666" text-anchor="middle">one definition each</text>
+</svg>

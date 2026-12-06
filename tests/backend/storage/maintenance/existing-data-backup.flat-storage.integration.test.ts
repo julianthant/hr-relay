@@ -26,7 +26,6 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createHistoricalFlatProfileFixture as createFlatProfileFixture } from "../../../support/fixtures/storage/historical-flat-profile-fixture.js";
 
-// The fixture uses lsof to prove closure before deleting its temporary profile.
 const fixtureIt = it.skipIf(process.platform === "win32");
 const closureIt = it.skipIf(process.platform !== "darwin");
 function createHistoricalFlatProfileFixture(...args: Parameters<typeof createFlatProfileFixture>) {
@@ -53,7 +52,7 @@ function oldArtifactSnapshot(root: string) {
 type Fixture = Awaited<ReturnType<typeof createHistoricalFlatProfileFixture>>;
 async function backup(f: Fixture) {
   const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
-  try { const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.maintenanceOperation(), systemClock, f.processLockRoot); return await backupFlatStorage(closure, admission, systemClock); }
+  try { const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot); return await backupFlatStorage(closure, admission, systemClock); }
   finally { admission.release(); }
 }
 function receiptRoot(f: Fixture) {
@@ -73,19 +72,19 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
   const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
   const installationId = admission.locator.installationId;
   try {
-    assert.equal(admission.isFlatBackup(), true);
+    assert.equal(admission.checks.isFlatBackup(), true);
     assert.throws(() => admission.profileBinding, /profile-bound-authority-required/u);
     assert.throws(() => admission.assertWritable(), /flat-backup-runtime-refused/u);
-    assert.throws(() => admission.assertExclusive(), /flat-backup-exclusive-refused/u);
-    assert.throws(() => admission.assertProfileInitialization(), /profile-initialization-authority-required/u);
-    assert.throws(() => admission.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
-    assert.throws(() => admission.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
-    assert.throws(() => admission.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
-    assert.throws(() => AuthorityDatabase.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
+    assert.throws(() => admission.checks.assertExclusive(), /flat-backup-exclusive-refused/u);
+    assert.throws(() => admission.checks.assertProfileInitialization(), /profile-initialization-authority-required/u);
+    assert.throws(() => admission.upgrade.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
+    assert.throws(() => admission.checks.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
+    assert.throws(() => admission.upgrade.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
     const preparation = vi.spyOn(profileBrowserClosure, "probeClosed");
     let closure: Awaited<ReturnType<typeof prepareStoppedBackupClosure>>;
     try {
-      closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.maintenanceOperation(), systemClock, f.processLockRoot);
+      closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot);
       assert.equal(preparation.mock.calls.length, 1);
       assert.deepEqual(preparation.mock.calls[0]?.[0].map(profile => profile.profileDirectory), [join(f.stateRoot, "browsers", "w1", "ucpath")]);
     } finally { preparation.mockRestore(); }
@@ -141,7 +140,7 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     assert.equal(report.archive.byteSize, record.files.reduce((total, entry) => total + entry.size, 0));
     assert.equal(existsSync(join(f.stateRoot, "backups")), false);
     const firstBackup = oldArtifactSnapshot(root), sourceRecord = readFileSync(join(root, "source.json"));
-    admission.maintenanceOperation().release();
+    admission.machine.maintenanceOperation().release();
     assert.throws(() => admission.assertLive(), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
     await assert.rejects(backupFlatStorage(closure, admission, systemClock), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
     assert.deepEqual([oldArtifactSnapshot(f.stateRoot), oldArtifactSnapshot(join(f.workspace, "data"))], sourceBefore);
@@ -172,7 +171,7 @@ for (const options of [{ unknownWrite: true, closedBrowser: false, unretiredWork
     const before = readFileSync(f.databasePath), credentials = readFileSync(f.protectedPath);
     const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
     try {
-      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.maintenanceOperation(), systemClock, f.processLockRoot);
+      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot);
       const outcome = await backupFlatStorage(closure, admission, systemClock);
       assert.equal(outcome.kind, "flat-archive");
       const root = receiptRoot(f);

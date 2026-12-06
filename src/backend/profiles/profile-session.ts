@@ -52,11 +52,6 @@ export interface ProfileActivity {
   requestCancellation?(profileId: string): void;
 }
 
-/**
- * The profile runtime's fence for a Duo re-enrolment commit. Inside one authority write transaction it proves that the profile
- * holds no run, write, lease, artifact, worker holding a run or command, then runs body there to set the commit hold. Body publishes
- * nothing: a machine operation published inside a profile transaction changes the registry that transaction's admission observed.
- */
 export interface ProfileIdleFence {
   withIdleProfile<T>(profileId: string, body: () => T): T;
 }
@@ -138,7 +133,7 @@ export function createProfileSession(input: {
 }) {
   const admission = requireRuntimeAdmission(input.admission);
   admission.assertWritable();
-  admission.assertStateRoot(input.machineRoot);
+  admission.checks.assertStateRoot(input.machineRoot);
   if (admission.stateRoot !== resolve(input.machineRoot)) throw new Error("profile machine root differs from admission");
   mkdirSync(input.machineRoot, { recursive: true, mode: 0o700 });
   const machineRoot = realpathSync(input.machineRoot);
@@ -154,20 +149,19 @@ export function createProfileSession(input: {
   const storageAdmissions = new Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>();
   const authoritySnapshots = new WeakSet<ProfileAuthoritySnapshot>();
   let logoutContinuationGeneration = 0;
-  /** Profiles whose re-enrolment commit has started an effect it has not proved settled; every session of them reads as stale. */
   const commitHolds = new Set<string>();
 
   function writeOperation(operation: ProfileOperation): void {
-    admission.publishProfileOperation(operation);
+    admission.machine.publishProfileOperation(operation);
   }
 
   function readOperations(): readonly ProfileOperation[] {
     registry.read();
-    return admission.readProfileOperations();
+    return admission.machine.readProfileOperations();
   }
 
   function deleteOperation(operationId: string): void {
-    admission.publishProfileOperation(operationId);
+    admission.machine.publishProfileOperation(operationId);
   }
 
   function storeFor(profileId: string, capability = admittedProfile(profileId), purpose: "ordinary" | "settlement" = "ordinary") {
@@ -205,15 +199,15 @@ export function createProfileSession(input: {
 
   function admittedProfile(profileId: string): RuntimeAdmission {
     admission.assertLive();
-    admission.assertStateRoot(machineRoot);
+    admission.checks.assertStateRoot(machineRoot);
     let capability = storageAdmissions.get(profileId)?.ordinary;
     if (capability === undefined) {
-      capability = admission.admitProfile(profileId);
-      if (capability.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
+      capability = admission.profiles.admitProfile(profileId);
+      if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.stopped.initializeProfile(capability);
       storageAdmissions.set(profileId, { ...storageAdmissions.get(profileId), ordinary: capability });
     }
     if (capability.stateRoot !== registry.profileRoot(profileId)) throw new Error("profile root differs from admission");
-    capability.assertStateRoot(capability.stateRoot);
+    capability.checks.assertStateRoot(capability.stateRoot);
     return capability;
   }
 
@@ -231,7 +225,7 @@ export function createProfileSession(input: {
     if (current.activeProfileId !== session.profileId || current.sessionGeneration !== session.epoch
       || row?.lifecycle !== "ready" || row.relayEmail === undefined || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined
       || commitHolds.has(session.profileId)
-      || admission.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
+      || admission.machine.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
         : operation.profileId === session.profileId && (operation.kind === "sign-up" || operation.commit !== undefined))) {
       sessions.delete(token);
       return refusal("PROFILE_SESSION_STALE");
@@ -245,7 +239,6 @@ export function createProfileSession(input: {
   function upgradeEmail(row: ProfileRegistryRow, signIn?: SignIn): string {
     const store = storeFor(row.profileId);
     if (row.relayEmail === undefined && signIn?.login !== undefined) restoreInterruptedLogin(verifiers, store, row.profileId, signIn.login, signIn.at);
-    // A credential format awaiting conversion holds admission even after the Relay login is upgraded.
     const record = store.read();
     if (row.relayEmail !== undefined) return signIn?.login?.email ?? row.relayEmail;
     const email = record.entries.ucpathUserId?.value, password = record.entries.ucpathPassword?.value;
@@ -277,7 +270,6 @@ export function createProfileSession(input: {
     try {
       const active = activate(profileId);
       if (signIn !== undefined) {
-        // Aborted enrolment stages must be discarded before any legacy credential read.
         const leftover = reenrolmentFor(profileId);
         if (leftover?.abort !== undefined && leftover.commit === undefined) discardDuoReenrol(leftover);
       }
@@ -355,7 +347,6 @@ export function createProfileSession(input: {
       if (result === false) return "idle";
       return "uncertain";
     } catch {
-      // A failed activity answer is incomplete closure.
       return "uncertain";
     }
   }
@@ -379,7 +370,7 @@ export function createProfileSession(input: {
     admission.assertWritable();
     assertFinishedProfileOnboarding(operation);
     if (operation.phase !== "publishing") { operation = { ...operation, phase: "publishing" }; writeOperation(operation); }
-    const profile = admission.admitProfilePublication(operation.operationId);
+    const profile = admission.profiles.admitProfilePublication(operation.operationId);
     try { registry.publishSignUp(operation, profile, proof); }
     finally { profile.release(); }
     releaseOrdinary(operation.profileId);
@@ -427,7 +418,6 @@ export function createProfileSession(input: {
     return DuoReenrolStateSchema.parse({ state: "duo-reenrol", ...duoSetupState(reenrolDraft(operation)) });
   }
 
-  /** A re-enrolment for a registered profile; the internal closure authority needs no session, only this binding. */
   function registeredReenrol(operationId: string): DuoReenrolOperation {
     const operation = readOperations().find((entry): entry is DuoReenrolOperation => entry.kind === "duo-reenrol" && entry.operationId === operationId);
     if (operation === undefined || !registry.read().profiles.some(row => row.profileId === operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
@@ -440,7 +430,6 @@ export function createProfileSession(input: {
     return open[0];
   }
 
-  /** The public authority: the active session's own, Duo-ready profile and its open re-enrolment. */
   function requireReenrol(token: string, operationId: string, allowAbort = false): { session: { profileId: string; epoch: number; admission: RuntimeAdmission }; operation: DuoReenrolOperation } {
     const session = requireSession(token);
     if ("state" in session) throw new ProfileSessionRefusedError(session.code);
@@ -499,7 +488,7 @@ export function createProfileSession(input: {
       return refusal("PROFILE_OTHER_EMAIL");
     }
     const { emailKey, salt, passwordVerifier } = verifiers.derive(fields.email, fields.password);
-    let operation = admission.beginProfileSignUp({
+    let operation = admission.machine.beginProfileSignUp({
       emailKey, relay: { email: fields.email, salt, passwordVerifier },
       firstName: names.firstName, lastName: names.lastName, createdAt: IsoInstantSchema.parse(fields.createdAt), commandFingerprint: "a".repeat(64),
     });
@@ -609,8 +598,7 @@ export function createProfileSession(input: {
 
   function onboardingTimeline(profileId: string, clock: Clock, write: (repository: TimelineRepository) => void): void {
     const capability = admittedProfile(profileId);
-    // A ready profile's database belongs to its runtime, so a Duo re-enrolment's events stay in the machine Duo log.
-    if (capability.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
+    if (capability.checks.isProfileInitialization()) AuthorityDatabase.stopped.withProfileOnboardingTimeline(capability, clock, write);
   }
 
   const onboarding = createProfileOnboarding({
@@ -672,7 +660,6 @@ export function createProfileSession(input: {
     const initial = requireSession(token);
     if ("state" in initial) return initial;
     let settled: LoginChangeResult | undefined;
-    // The lock release runs after the change settled: its failure is surfaced with that result, never in place of a landed login.
     try { return withProfileLock(machineRoot, () => (settled = changeLoginLocked(token, fields, at))); }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) admission.retainSourceClosure(error);
@@ -729,16 +716,16 @@ export function createProfileSession(input: {
     return withProfileLock(machineRoot, () => {
       const operation = requireOnboarding(token, operationId, true);
       onboarding.assertAbortable(operationId);
-      if (admission.abortUnpublishedProfile(operation)) {
+      if (admission.machine.abortUnpublishedProfile(operation)) {
         for (const [current, pending] of onboardingSessions) if (pending.operationId === operationId) onboardingSessions.delete(current);
         return { state: "signed-out" };
       }
-      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.admitProfileAbort(operation.operationId);
+      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.profiles.admitProfileAbort(operation.operationId);
       storageAdmissions.set(operation.profileId, { ...storageAdmissions.get(operation.profileId), ordinary: profile });
       eraseCanonicalDraftCredentials(admission, profile, operation);
       const head = captureCanonicalDraftErasure(admission, profile, operation);
       releaseOrdinary(operation.profileId);
-      admission.abortUnpublishedProfile(operation, head);
+      admission.machine.abortUnpublishedProfile(operation, head);
       for (const [current, pending] of onboardingSessions) if (pending.operationId === operationId) onboardingSessions.delete(current);
       return { state: "signed-out" };
     });
@@ -746,14 +733,12 @@ export function createProfileSession(input: {
 
   function duoStore(profileId: string) { return createDuoCredentialStore(admittedProfile(profileId), input.clock ?? systemClock); }
 
-  /** Drains the draft's browser and attempts, then aborts it: its rows are discarded and the operation removed; the ready set is untouched. */
   async function abandonDuoReenrol(operationId: string, authorize: () => DuoReenrolOperation): Promise<void> {
     withProfileLock(machineRoot, () => {
       const operation = authorize();
       if (operation.commit !== undefined || commitHolds.has(operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
       try { onboarding.beginTransition(operationId); }
       catch (error) {
-        // Another request draining this draft is a wait; it carries the counts of work that started since that request's idle proof.
         if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
           throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: input.activity?.busyCounts?.(operation.profileId) });
         }
@@ -765,7 +750,6 @@ export function createProfileSession(input: {
     withProfileLock(machineRoot, () => discardDuoReenrol(authorize()));
   }
 
-  /** Marks a drained draft aborted, so it can never be started, shown or committed again. */
   function abortDuoReenrol(operation: DuoReenrolOperation): DuoReenrolOperation {
     if (operation.commit !== undefined || commitHolds.has(operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
     onboarding.assertAbortable(operation.operationId);
@@ -781,7 +765,6 @@ export function createProfileSession(input: {
     deleteOperation(aborted.operationId);
   }
 
-  /** The commit intent for exactly the credential the draft's proved security-key attempt stored; anything else is a pre-effect refusal. */
   function prepareDuoReenrolCommit(operation: DuoReenrolOperation): DuoReenrolCommitIntent {
     const draft = reenrolDraft(operation);
     onboarding.verifyProved(draft);
@@ -797,10 +780,6 @@ export function createProfileSession(input: {
     return intent;
   }
 
-  /**
-   * One validated reconciliation after a commit effect failed: the operation, the head and the record are each classified against
-   * the intent. Only when every piece is applied or not applied does it finish the remaining steps and clear the hold.
-   */
   function reconcileDuoReenrolCommit(profileId: string, operationId: string, intent: DuoReenrolCommitIntent, failure: unknown): never {
     let released = false;
     try {
@@ -860,7 +839,6 @@ export function createProfileSession(input: {
         return outcome === "name-in-use" ? { state: "name-in-use" } : { state: "changed", snapshot: store.readSettings() };
       });
     },
-    /** Opens, or returns the open, Duo re-enrolment for the active session's Duo-ready profile; its old enrolment keeps signing. */
     beginDuoReenrol(token: string): DuoReenrolState {
       admission.assertWritable();
       admission.lifetime.assertRuntimeAvailable();
@@ -869,7 +847,6 @@ export function createProfileSession(input: {
         if ("state" in session) throw new ProfileSessionRefusedError(session.code);
         if (registry.read().profiles.find(row => row.profileId === session.profileId)?.duoState !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
         const open = reenrolmentFor(session.profileId);
-        // An aborted draft is returned too, so its cancel can finish the discard.
         if (open !== undefined) return reenrolState(open);
         const operation = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId: session.profileId,
           createdAt: IsoInstantSchema.parse((input.clock ?? systemClock).now().toISOString()), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -910,16 +887,11 @@ export function createProfileSession(input: {
       await onboarding.cancelAttempt(operationId, method, attemptId).catch(retainOnboardingBrowserFailure);
       return reenrolState(requireReenrol(token, operationId).operation);
     },
-    /** Abandons the re-enrolment: the profile, its session and its ready Duo set stay exactly as they were. */
     async cancelDuoReenrol(token: string, operationId: string): Promise<ActiveProfileSession> {
       const { session } = requireReenrol(token, operationId, true);
       await abandonDuoReenrol(operationId, () => requireReenrol(token, operationId, true).operation);
       return { state: "active", token, epoch: session.epoch, profileId: session.profileId };
     },
-    /**
-     * The internal closure authority: no session, bound to a registered profile and its own open re-enrolment, able only to drain
-     * and abort. Logout and delete account refuse while a re-enrolment exists, so their callers close it first, before revoking.
-     */
     async closeDuoReenrol(profileId: string): Promise<void> {
       const operation = withProfileLock(machineRoot, () => {
         if (!registry.read().profiles.some(row => row.profileId === profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
@@ -933,15 +905,10 @@ export function createProfileSession(input: {
       };
       await abandonDuoReenrol(operation.operationId, authorize);
     },
-    /**
-     * Replaces the ready Duo set with the draft's two staged credentials when the profile is idle. A refusal before any effect leaves
-     * the draft committable; once an effect starts the profile stays closed until one reconciliation proves the outcome.
-     */
     async commitDuoReenrol(token: string, operationId: string): Promise<ActiveProfileSession> {
       const { session: initial, operation: draft } = requireReenrol(token, operationId), fence = input.idleFence;
       onboarding.assertBrowserAvailable(operationId);
       if (fence === undefined || reenrolState(draft).step !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
-      // Keep the setup browser open on a busy refusal. The final fence rechecks after the awaited browser drain.
       withProfileLock(machineRoot, () => fence.withIdleProfile(initial.profileId, () => undefined));
       onboarding.beginTransition(operationId);
       try { await onboarding.drain(operationId).catch(retainOnboardingBrowserFailure); }
@@ -949,8 +916,6 @@ export function createProfileSession(input: {
       return withProfileLock(machineRoot, () => {
         const { session, operation } = requireReenrol(token, operationId), profileId = session.profileId;
         const intent = prepareDuoReenrolCommit(operation);
-        // The hold is set in the transaction that proved the profile idle; from then on every session and context of it refuses, and
-        // the swap below runs synchronously, so nothing enters between the proof and the swap.
         try { fence.withIdleProfile(profileId, () => { commitHolds.add(profileId); }); }
         catch (error) { commitHolds.delete(profileId); throw error; }
         try {
@@ -962,7 +927,6 @@ export function createProfileSession(input: {
         return { state: "active", token, epoch: session.epoch, profileId };
       });
     },
-    /** Whether a re-enrolment commit holds this profile closed in this process. */
     duoReenrolCommitHeld(profileId: string): boolean { return commitHolds.has(profileId); },
     signUp(fields: {
       readonly firstName: string;
@@ -1058,8 +1022,6 @@ export function createProfileSession(input: {
       const operations = readOperations().filter((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.onboarding !== undefined);
       const reenrolments = readOperations().filter((entry): entry is DuoReenrolOperation => entry.kind === "duo-reenrol");
       const selected = options.finishOnly === true ? operations.filter(operation => operation.onboarding?.finish !== undefined) : operations;
-      // A recorded commit is reconciled under stopped custody. Every other draft's browser is proved closed, its attempts closed and the
-      // draft aborted; its rows are discarded now for the profile this boot would resume, otherwise at that profile's next sign-in.
       const closed = options.finishOnly === true ? [] : reenrolments.filter(operation => operation.commit === undefined);
       if (selected.length === 0 && closed.length === 0) return;
       const selectedIds = new Set([...selected, ...closed].map(operation => operation.operationId));
@@ -1082,7 +1044,6 @@ export function createProfileSession(input: {
       const config=resolveConfigWithProvenance({},{primaryDisplay:null},clock,{stateRoot:machineRoot,artifactRoot:admission.artifactRoot}).config;
       const present=bound.filter(entry => selectedIds.has(entry.operation.operationId)).flatMap(entry=>{
         if(entry.rootInput !== undefined && lstatSync(entry.rootInput.profileDirectory,{throwIfNoEntry:false})!==undefined)return [{ ...entry, rootInput: entry.rootInput }];
-        // A re-enrolment that never registered a setup browser root launched none.
         if (entry.operation.kind === "duo-reenrol") {
           if (entry.rootInput !== undefined && entry.operation.abort === undefined) throw new NativeBrowserClosureUnprovedError([new Error("abandoned-duo-reenrol-browser-missing-without-owned-cleanup")]);
           return [];
@@ -1121,7 +1082,7 @@ export function createProfileSession(input: {
           if (operation.onboarding?.abort === undefined) onboarding.recoverClosed(operation.operationId);
           const draft = readOperations().find((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.operationId === operation.operationId);
           if (draft === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
-          if (draft.onboarding?.abort !== undefined && admission.abortUnpublishedProfile(draft)) continue;
+          if (draft.onboarding?.abort !== undefined && admission.machine.abortUnpublishedProfile(draft)) continue;
           const session = issueOnboardingSession(draft);
           await cancelOnboarding(session.token, operation.operationId);
         }
@@ -1134,13 +1095,9 @@ export function createProfileSession(input: {
         });
       }
     },
-    /**
-     * Boot's roll-forward of recorded re-enrolment commits under stopped custody. Each is classified against its intent and finished
-     * only when every piece is applied or not applied; the profiles it could not prove are returned for their admission to be held.
-     */
     reconcileDuoReenrolCommits(): readonly Readonly<{ profileId: string; error: ProfileSessionRefusedError }>[] {
       admission.assertWritable();
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       if (sessions.size !== 0) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const unproved: { profileId: string; error: ProfileSessionRefusedError }[] = [];
       for (const operation of readOperations()) {
@@ -1213,7 +1170,6 @@ export function createProfileSession(input: {
       return changeLogin(token, { currentPassword: fields.currentPassword, change: { kind: "username", email: fields.newUsername }, at: fields.at });
     },
     account: accountOf,
-    /** Change the signed-in person's Name, Initials or Timekeeper name; runs already started keep the timekeeper name they captured. */
     changeDetails(token: string, change: ProfileDetailsChange): { readonly state: "changed"; readonly account: ProfileAccount } | ProfileRefusal {
       admission.assertWritable();
       admission.lifetime.assertRuntimeAvailable();
@@ -1360,7 +1316,7 @@ export function createProfileSession(input: {
       if (completed === undefined || document.activeProfileId !== null || document.sessionGeneration !== completed.epoch
         || storageAdmissions.has(completed.profileId) || sessions.size !== 0) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       if (reenrolmentFor(completed.profileId) !== undefined) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_OPEN");
-      try { admission.deleteProfileAccount(completed.profileId, completed.epoch); }
+      try { admission.machine.deleteProfileAccount(completed.profileId, completed.epoch); }
       catch (cause) { throw new ProfileSessionRefusedError("PROFILE_ACCOUNT_DELETION_REFUSED", { cause }); }
     },
     logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[] {
@@ -1392,7 +1348,7 @@ export function createProfileSession(input: {
         if ("state" in session) return session;
         try {
           const path = contained(session.admission.stateRoot, relativePath);
-          session.admission.assertStateRoot(path);
+          session.admission.checks.assertStateRoot(path);
           const ancestry = new Map<string, DirectoryIdentity>();
           if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
           const expected = fileStatus(path);
@@ -1408,7 +1364,7 @@ export function createProfileSession(input: {
             const bytes = readFileSync(descriptor);
             if (!matches(descriptorStatus(descriptor)) || !matches(fileStatus(path)) || bytes.byteLength !== privateFileNumber(expected.size)
               || !noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
-            session.admission.assertStateRoot(path);
+            session.admission.checks.assertStateRoot(path);
             const current = requireSession(token);
             if ("state" in current) return current;
             return bytes;

@@ -1,0 +1,45 @@
+import { join } from "node:path";
+import { RunResultRecordSchema } from "../../../../models/run/result.js";
+import type { EvidenceSchemaConversion } from "../../../../models/storage/evidence-schema-admission.js";
+import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
+import { GateResultRecordSchema } from "../../../../models/workflow/gates.js";
+import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { DelegationManifestSchema } from "../../../../rules/workflow/dependencies.js";
+import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
+import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import type { RuntimeAdmission } from "../../admission/admission.js";
+import { inspectNativeAuthority } from "../authority-inspection.js";
+import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
+import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
+import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
+import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
+import { runRecordFromRow } from "../run-record-row.js";
+
+export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
+  return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
+    const inspection = inspectNativeAuthority(database);
+    const plan = collectEvidenceSchemaAdmissions({ descriptors,
+      runs: database.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow),
+      writes: database.prepare("SELECT * FROM write_intents ORDER BY id").all().map(row => WriteIntentRecordSchema.parse(nativeOrdinaryRecordFromRow("write_intents", row))),
+      results: database.prepare("SELECT * FROM run_results ORDER BY run_id").all().map(row => RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row))),
+      gates: database.prepare("SELECT * FROM gate_results ORDER BY run_id,node_id").all().map(row => GateResultRecordSchema.parse(nativeOrdinaryRecordFromRow("gate_results", row))),
+      delegations: database.prepare("SELECT * FROM run_delegations ORDER BY id").all().map(row => DelegationManifestSchema.parse(nativeOrdinaryRecordFromRow("run_delegations", row))),
+      checkpoints: database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().map(row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
+    const records = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
+    const pending: EvidenceSchemaConversion[] = [];
+    const recorded = (id: EvidenceSchemaConversion["id"], fresh: readonly unknown[], entries: (conversion: EvidenceSchemaConversion) => readonly unknown[]) => {
+      const record = records.get(id);
+      if (record === undefined) return fresh.length === 0;
+      const existing = entries(record.evidenceSchemas).map(entry => canonicalJsonStringify(entry));
+      if (fresh.some(entry => !existing.includes(canonicalJsonStringify(entry)))) throw new Error("evidence-schema-conversion-source-changed");
+      return true;
+    };
+    const binding = { installationId: admission.profileBinding.installationId, profileId: admission.profileBinding.profileId };
+    if (!recorded("profile-name-domain", plan.admissions, conversion => conversion.id === "profile-name-domain" ? conversion.admissions : []))
+      pending.push({ id: "profile-name-domain", ...binding, admissions: [...plan.admissions] });
+    if (!recorded("retired-input-generation", plan.retirements, conversion => conversion.id === "retired-input-generation" ? conversion.retirements : []))
+      pending.push({ id: "retired-input-generation", ...binding, retirements: [...plan.retirements] });
+    return { inspection, admissions: plan.admissions, retirements: plan.retirements, records: [...records.values()], pending };
+  });
+}

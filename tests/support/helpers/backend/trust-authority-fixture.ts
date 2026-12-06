@@ -16,7 +16,6 @@ import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { makeWorld, uuidOf } from "./dashboard-harness.js";
 import { bindFixtureLogQueue } from "../storage/captured-logs.js";
 
-/** Trust acceptance uses actual SQLite service reads; the empty projector supplies evidence only. */
 export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   const world = await makeWorld({ profileFixture });
   const profile = await createBoundProfileFixture();
@@ -24,7 +23,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
     busyTimeoutMs: 250, migrationOwner: "trust-linkage-test" }, world.clock, undefined, undefined, undefined,
     boundProfileCredentials(profile.admission));
   bindFixtureLogQueue(database);
-  assert.notEqual(world.database.getSourceDatabaseIdentity(), database.getSourceDatabaseIdentity());
+  assert.notEqual(world.database.backup.getSourceDatabaseIdentity(), database.backup.getSourceDatabaseIdentity());
   testWorkerPorts(database, world.clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   const active = database.authority.runtimeConfig.get();
   assert.ok(active);
@@ -75,7 +74,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
       expectedVersion: claimed.run.version, claim, now,
       lifecycle: { state: "validating", workerId, claimedAt: now, heartbeatAt: now } });
     assert.equal(validating.state, "applied"); if (validating.state !== "applied") throw new Error("fixture validation failed");
-    database.terminalizeFailure(personLookupDescriptor, {
+    database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: { failureId: uuidOf(seed), fingerprint: HASH_A, runId: run.envelope.runId,
         traceId: run.envelope.traceId, attempt: run.envelope.attempt, workflowId: run.envelope.workflow,
         code: "INPUT_INVALID", summary: "trust fixture failed validation", transient: false,
@@ -104,10 +103,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
     } };
 }
 
-/** Real folded evidence deliberately contradicts the separate SQLite lifecycle oracle. */
 export function foldTrustGate(world: Awaited<ReturnType<typeof makeWorld>>, run: RunRecord, state: "open" | "resolved") {
-  // The fold's separate SQLite fixture still needs the exact retained owner;
-  // its deliberately stale gate evidence does not fabricate a new run.
   world.authority.records.set(run.envelope.runId, run);
   const e = run.envelope; const ts = world.clock.now().toISOString();
   if (world.projection.runFold(e.runId) === undefined) world.writer.emit({ t: "run.queued", kind: "run", ts, workflow: e.workflow, runId: e.runId,

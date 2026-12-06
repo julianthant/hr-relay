@@ -10,7 +10,6 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { registerQueueRoutes } from "../../../../src/backend/transports/http/routes/queue.js";
 import { sqliteRunReader } from "../../helpers/canonical-run-reader.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../../helpers/admission-fixture.js";
-/** Disposable production Intake pipeline. Surrounding dashboard reads use the named fixture server. */
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -33,7 +32,7 @@ import { CONFIG_SNAPSHOT, NOW, UUID_1 } from "../phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
 import { intakeFixtureDescriptor, intakeFixtureProjection } from "../intake-workflow-fixture.js";
 import { FrontendBootstrapWireSchema, WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
-import type { MockBundleProof } from "../../helpers/dashboard/mock-world/bundle.js";
+import type { MockBundleProof } from "../../helpers/dashboard/served-fixtures/bundle.js";
 
 export const INTAKE_CSV = "Employee ID#,Effective Date,Dept\n10456712,07/01/2026,Housing\n10-4567,07/01/2026,Housing\n10998801,07/01/2026,Student Affairs\n";
 export async function createIntakeAuthority(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
@@ -87,7 +86,7 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
         listRunBatches: () => database.authority.runSessions.list(), getRunBatch: id => database.authority.runSessions.get(id),
         getFailure: failureId => database.authority.failures.get(failureId),
         getReceipt: runId => database.authority.evidenceReceipts.findByRun(runId),
-        canonicalPerson: runId => database.canonicalPerson(runId),
+        canonicalPerson: runId => database.custody.canonicalPerson(runId),
         latestCheckpoint: (workflowId, itemId, nodeId) => database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
       }, descriptors,
     });
@@ -105,7 +104,6 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
   registerQueueRoutes(app, { queue: { day: day => { runtime.projection.ingestFromTimeline(); return runtime.projection.buildDashboardDayWire(day); } },
     startPlans: { plan: forbidden, previewWarnings: forbidden },
   });
-  // This harness starts no executing worker.
   const commands: DashboardCommandService = {
     execute: request => runtime.kernel.execute(request),
     submit: async request => runtime.kernel.execute(request),

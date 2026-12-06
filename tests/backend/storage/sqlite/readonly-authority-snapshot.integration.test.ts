@@ -163,7 +163,7 @@ it("ordinary read refusal and unreadable login copy stay ordinary after proved c
 
 for (const invalid of [false, true]) it(`retains a private source descriptor and its primary failure on close refusal ${invalid}`, async () => {
   const f = await createBoundProfileFixture(), path = join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`);
-  f.admission.assertProfileRuntime(); f.machine.assertStateRoot(path);
+  f.admission.assertProfileRuntime(); f.machine.checks.assertStateRoot(path);
   const before = digest(path), identity = fs.lstatSync(path), actualClose = fs.closeSync;
   const injected = new Error("private-source-descriptor-close-refused");
   let descriptor: number | undefined, attempts = 0, proved = false;
@@ -193,7 +193,7 @@ for (const invalid of [false, true]) it(`retains a private source descriptor and
 
 for (const failSync of [false, true]) it(`retains the real sync descriptor and primary error after close refusal ${failSync}`, async () => {
   const f = await createBoundProfileFixture(), path = join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`);
-  f.admission.assertProfileRuntime(); f.machine.assertStateRoot(path);
+  f.admission.assertProfileRuntime(); f.machine.checks.assertStateRoot(path);
   const before = digest(path);
   const actualClose = fs.closeSync, actualSync = fs.fsyncSync;
   const primary = new Error("source-sync-refused"), cleanup = new Error("source-sync-close-refused");
@@ -231,7 +231,7 @@ it("reads a closed incomplete profile inventory without changing source database
   await convertHistoricalIncompleteProfileFixture(f);
   const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
-  const admission = machine.forStoppedIncompleteProfileInventory(f.profileId);
+  const admission = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
   using _admission = { [Symbol.dispose]() { admission.release(); } };
   const identity = () => ["", "-wal", "-shm", "-journal"].map(suffix => {
     const value = fs.lstatSync(f.databasePath + suffix, { bigint: true, throwIfNoEntry: false });
@@ -240,7 +240,7 @@ it("reads a closed incomplete profile inventory without changing source database
       modified: String(value.mtimeNs), changed: String(value.ctimeNs) }) };
   });
   const before = identity(), failures: unknown[] = [];
-  try { assert.equal(AuthorityDatabase.readIncompleteOnboardingInventory(admission).empty, true); }
+  try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty, true); }
   catch (error) { failures.push(error); }
   try { assert.deepEqual(identity(), before); }
   catch (error) { failures.push(error); }
@@ -261,7 +261,7 @@ it("withdraws a genuine incomplete profile while preserving safe SQLite 0644 cus
   const before = capture(), key = digest(f.keyPath), protectedDocument = digest(f.protectedPath);
   const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
-  await machine.reclassifyIncompleteProfileAsDraft(f.profileId);
+  await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
   assert.equal(machine.readProfileRegistry().profiles.length, 0);
   assert.equal(fs.lstatSync(f.databasePath).mode & 0o777, 0o644);
   assert.deepEqual(capture(), before);

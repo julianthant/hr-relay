@@ -27,7 +27,7 @@ afterEach(world.cleanup);
 type OcrWorld = Awaited<ReturnType<typeof world.fixture>>;
 
 function searchOf({ clock, database, resolve }: OcrWorld) {
-  return createCrossDateSearchService({ clock, sourceIdentity: database.getSourceDatabaseIdentity(),
+  return createCrossDateSearchService({ clock, sourceIdentity: database.backup.getSourceDatabaseIdentity(),
     cursorSigningKey: new Uint8Array(32).fill(9), descriptors: { resolve },
     authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: database.getMeta().authorityGeneration,

@@ -25,12 +25,12 @@ function request(patch: Partial<z.input<typeof ProtectedSettingsApplyInputSchema
 async function freshProfile() {
   const profile = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(profile.admission);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission);
     const directory = join(profile.machine.stateRoot, "machine", "operations"), names = readdirSync(directory);
     assert.equal(names.length, 1); const name = names[0]; assert.ok(name);
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))), document = initialDocument();
     initializeCanonicalCredentials(profile.machine, profile.admission, operation, { revision: document.record.revision, value: document });
-    profile.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } });
+    profile.machine.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } });
     return profile;
   } catch (error) { await profile.close(); throw error; }
 }

@@ -85,9 +85,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const authorityPath = join(root, "state.db");
     const database = openDatabase(authorityPath);
     database.authority.runs.enqueue(QUEUED_RUN);
-    const authority = AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
+    const authority = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
 
-    const snapshot = AuthorityDatabase.inspectSpanRunAuthorityReadOnly(
+    const snapshot = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(
       admissionFor(authorityPath), authorityPath,
       [spanAuthorityRoot()],
     );
@@ -118,7 +118,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     });
     database.authority.runs.enqueue(QUEUED_RUN);
     database.authority.runs.enqueue(secondRun);
-    const snapshot = inspectNativeSpanAuthorityReads(() => AuthorityDatabase.inspectSpanRunAuthorityReadOnly(
+    const snapshot = inspectNativeSpanAuthorityReads(() => AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(
       admissionFor(authorityPath), authorityPath,
       [spanAuthorityRoot(QUEUED_RUN), spanAuthorityRoot(secondRun)],
     ));
@@ -147,7 +147,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       assert.equal(testRunService(database, CLOCK).clearHistory({ commandId: UUID_7 }).state, "cleared");
     }
 
-    const snapshot = AuthorityDatabase.inspectSpanRunAuthorityReadOnly(admissionFor(authorityPath), authorityPath, [spanAuthorityRoot()]);
+    const snapshot = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admissionFor(authorityPath), authorityPath, [spanAuthorityRoot()]);
 
     assert.equal(snapshot.liveRunCount, 0);
     assert.deepEqual(snapshot.missingSpanRunIds, []);
@@ -181,8 +181,6 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       runId: QUEUED_RUN.envelope.runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [QUEUED_RUN.envelope.runId], now: NOW,
     });
     const raw = new DatabaseSync(authorityPath);
-    // The tombstone is immutable in authority; only corruption below it can
-    // produce this row, so the trigger is dropped to simulate exactly that.
     const deletedTrigger = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name='deleted_runs_identity'").all();
     raw.exec("DROP TRIGGER deleted_runs_identity");
     raw.prepare("UPDATE deleted_runs SET receipt_json = ? WHERE run_id = ?")
@@ -190,7 +188,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     restoreMissingTriggers(raw,deletedTrigger);
     raw.close();
 
-    const snapshot = AuthorityDatabase.inspectSpanRunAuthorityReadOnly(admissionFor(authorityPath), authorityPath, [spanAuthorityRoot()]);
+    const snapshot = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admissionFor(authorityPath), authorityPath, [spanAuthorityRoot()]);
 
     assert.deepEqual(snapshot.resolutions, [{
       state: "malformed",
@@ -204,11 +202,10 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const root = await testRoot();
     const authorityPath = join(root, "state.db");
     const database = openDatabase(authorityPath);
-    const baseline = AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
-    // Capture the unbound method before the probe; invoke it with its actual database receiver.
+    const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const nativePrepare = DatabaseSync.prototype.prepare;
-    const observation = fixtureFor(root).machine.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));
+    const observation = fixtureFor(root).machine.copies.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));
     const createSnapshot = readonlySnapshots.createReadonlyAuthoritySnapshot;
     let targetSnapshotPath: string | undefined;
     const snapshotProbe = vi.spyOn(readonlySnapshots, "createReadonlyAuthoritySnapshot").mockImplementation(path => {
@@ -230,7 +227,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       return nativePrepare.call(this, sql);
     });
     try {
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(observation, authorityPath), /authority-readonly-source-changed/);
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(observation, authorityPath), /authority-readonly-source-changed/);
       assert.equal(injected, true);
       assert.equal(database.getMeta().authorityGeneration, baseline.authorityGeneration + 1);
     } finally {
@@ -284,7 +281,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const authorityPath = join(root, "state.db"); openDatabase(authorityPath).close();
     const parent = dirname(root); const retained = parent + "-retained";
     renameSync(parent, retained); symlinkSync(retained, parent);
-    const evidence = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly");
+    const evidence = vi.spyOn(AuthorityDatabase.stopped, "inspectExistingReadOnly");
     const bytes = readFileSync(join(retained, root.slice(parent.length + 1), "state.db"));
     try {
       await assert.rejects(doctorAuthorityStorage(admission, {
@@ -338,9 +335,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const root = await testRoot();
     const authorityPath = join(root, "state.db");
     openDatabase(authorityPath);
-    const broadProbe = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly");
-    const spanProbe = vi.spyOn(AuthorityDatabase, "inspectSpanRunAuthorityReadOnly");
-    const identityProbe = vi.spyOn(AuthorityDatabase, "inspectAuthorityReadIdentityReadOnly");
+    const broadProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectExistingReadOnly");
+    const spanProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly");
+    const identityProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectAuthorityReadIdentityReadOnly");
     let broadCalls: number;
     let spanCalls: number;
     let identityCalls: number;
@@ -389,9 +386,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       replacement.prepare("UPDATE database_states SET authority_generation=authority_generation+1,updated_at=?,search_state='invalid',search_generation=NULL WHERE id=1").run(NOW);
       replacement.exec("COMMIT");
     } finally { replacement.close(); }
-    const inspectSpanAuthority = RealAuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(RealAuthorityDatabase);
+    const inspectSpanAuthority = RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(RealAuthorityDatabase);
     let restoredOriginal = false;
-    const probe = vi.spyOn(RealAuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementation(
+    const probe = vi.spyOn(RealAuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation(
       (admission, path, runIds, busyTimeoutMs) => {
         const snapshot = inspectSpanAuthority(admission, path, runIds, busyTimeoutMs);
         if (runIds.length > 0) {
@@ -452,7 +449,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const root = await testRoot();
     const authorityPath = join(root, "state.db");
     openDatabase(authorityPath);
-    const identityProbe = vi.spyOn(AuthorityDatabase, "inspectAuthorityReadIdentityReadOnly")
+    const identityProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectAuthorityReadIdentityReadOnly")
       .mockImplementation(() => {
         throw new Error("injected final authority identity read failure");
       });
@@ -487,12 +484,12 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const root = await testRoot();
     const authorityPath = join(root, "state.db");
     openDatabase(authorityPath);
-    const broadProbe = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly")
+    const broadProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectExistingReadOnly")
       .mockImplementation(() => { throw new Error("injected broad authority read failure"); });
-    const spanProbe = vi.spyOn(AuthorityDatabase, "inspectSpanRunAuthorityReadOnly")
+    const spanProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly")
       .mockImplementation(() => { throw new Error("injected span authority read failure"); });
     let identityRead = 0;
-    const identityProbe = vi.spyOn(AuthorityDatabase, "inspectAuthorityReadIdentityReadOnly")
+    const identityProbe = vi.spyOn(AuthorityDatabase.stopped, "inspectAuthorityReadIdentityReadOnly")
       .mockImplementation(() => {
         identityRead += 1;
         throw new Error(identityRead === 1

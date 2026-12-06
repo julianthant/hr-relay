@@ -286,13 +286,16 @@ An UNKNOWN submission never authorizes generic retry, another occurrence, cancel
 
 ## 4.1 Parked-write resolution
 
+Dashboard composition uses the readable workflow registry for `recheck-write`,
+`resolve-write-absent`, and `fail-read-back` on stored runs, including child-only workflows.
+Direct Start planning uses `SERVER_REGISTRY`.
+
 The command kernel accepts `recheck-write` and `resolve-write-absent` only for the current `parked-write` run and `parked` intent. Both bind run version, intent ID, generation, original attempt ID, binding digest, and `occurrenceKeyDigest`. A stale request or mismatched target changes nothing. No command accepts operator-supplied completion proof.
 The dashboard's `check-parked-write` command uses an existing idle worker's control journal and session owner for a registered target-system read. Admission binds the installation, profile, operator, worker lifetime and control revision, run version, original intent generation and attempt, node, binding and occurrence digest. The service rechecks retained write authority after reading and closes its sessions before acknowledging. A deadline or unproved closure retains uncertainty. All results leave the run and intent parked, and absence never invokes the confirmed-absent or recovery path.
 
 UCPath termination checks invoke `ucpath/read-transaction-findings` with the re-derived approved subject. The journal retains its exact schema-bound rows, Requested text and completeness, together with descriptor/implementation/claim identity and the closed recovery activity. The acknowledgement digest binds that evidence to its original target. The Runs gate-park query verifies those joins before serving the existing table. Pending selector provenance keeps the held status UNKNOWN and resolution authority false, including an empty or capped scan. This recovery-only read records native activity notes without inventing a workflow invocation. Other supported write families retain their registered idempotency verdict; a matching target state without original-attempt attribution is ambiguous.
 
 The check retains its actual registered task callback across task deadlines and command cancellation. Browser closure does not prove that callback exited: the worker control and retained configuration remain owned until callback settlement, including after a failed close. Expired or cancelled checks cannot publish late success.
-
 
 `createWriteResolutionExecutor` provides two arms:
 
@@ -402,6 +405,7 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 ## Not built yet
 
+- UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Operator trust](operator-trust.md) defines receipt evidence.
 - `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
 - ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
@@ -429,7 +433,6 @@ UCPath hire filing proofs bind the independently read transaction, legal identit
 Hire event keys retain the verified hire email, date and position across EID assignment or reviewed mode changes. Before master fills, a fresh complete read must prove the exact retained T-number and current filing status. New-hire receipt reuse also checks the independently read Tracker Profile ID against the verified I-9 profile.
 
 Completion-proof descriptions preserve nullable scalar fields explicitly. Email syntax and refinements remain marked for server validation; the completion proof schema still decides acceptance.
-
 
 Retained schema evidence keeps its original selectors and linked digests. A stopped profile-name
 domain conversion validates the supported source grammar and the current registered contracts,

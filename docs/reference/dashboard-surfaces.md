@@ -54,6 +54,14 @@ Sessions stays at the bottom across views. Its Settings gear opens the guarded S
 Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
 and the result feed sit above the Queue/Logs region and retain results when a target changes.
 
+The bottom-right corner label names what is running. The build stamps the branch and short commit
+into the page; a preview build takes the branch from its `--ref`. The backend serves
+`GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
+scenario recorded in its store marker. Production and the staging and development copies show
+`<Profile> · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
+seeded data carries the `Seeded` tag. A missing stamp shows Unknown environment. A failed read
+shows the failure notice in place of the label.
+
 The desktop canvas never changes into a phone layout. Queue stays beside Logs; below the minimum,
 the document scrolls. Theme/keyboard preferences are browser-owned, while served actor, clock,
 identity, status, and command results remain service facts.
@@ -176,7 +184,8 @@ An operation can carry record-member presentation separately from native member 
 is identified by its review-owner run and stable record ID; child histories can serve several records.
 Covered native children do not draw duplicate lines. OCR uses the existing Name/Status well for
 Reading, Looking up, Verified, Needs lookup and failed-page lines. A parent waiting for OCR approval
-keeps its page-count Reading line while OCR owns the person records and review gate. After OCR
+keeps its page-count Reading line while OCR reads pages. Once OCR offers its review, the parent shows
+OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
 show Previewing or Previewed, and read-only completions remain Verified. Line clicks and the name button select the exact
@@ -258,7 +267,7 @@ Machine-verified identity is not an approval ceremony. Operator approval binds t
 record/source set, corrected values, and revision. A completed command requires a matching result;
 an optimistic click or navigation cannot certify it.
 
-A served parked decision asks "Did the <record> save in <system>?" with the record, system and
+A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
 only on valid proof, otherwise the write stays parked. When the server's `acceptsTransactionId`
@@ -391,11 +400,13 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
 with no workers, and ready workers are distinct states. The open panel holds one row of
-worker cards, one per worker, that scrolls sideways and is as tall as one card; Add workers is a dialog from the sidebar footer.
+worker cards that scrolls sideways and is as tall as one card. Ended workers without a current
+run are collapsed under a single Show ended control and excluded from the header counts.
+Add workers is a dialog from the sidebar footer.
 The console docks under the queue and the log and is toggled by the sidebar footer's console icon. Opening it from the icon moves
 focus into the console, × returns focus to the icon, and the top border resizes it by drag or the arrow keys.
 
-Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed offers Retry,
+Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed and stopped workers offer Restart,
 non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
 commands; Relay reads an unsettled result back itself and no card shows a check control. Removing a card returns focus to the strip toggle.
 
@@ -421,8 +432,8 @@ Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
-The served assistant starts closed and opens through its launcher; the mock harness opens it through
-the `assistantOpen` URL switch.
+The assistant starts closed and opens through its launcher. The launcher counts unread priority
+notifications and open Assistant proposals.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -660,7 +671,7 @@ The mounted component set and the approved mock define presentation. Wiring chan
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
 [The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
 surface's required identity, persistence, transitions, and acceptance checks. Shared
-[design rules](../../DESIGN.md) and [mock scene runner](../../src/dashboard/MOCKS.md)
+[design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -8 1042 286" width="1042" height="286" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">A university sign-in with Duo</title>
+<desc id="d">A worker runs the workflow in a browser profile Relay owns. Relay's browser opens the system's sign-in page, and the university SSO takes my credentials, only on the proved form. The Duo prompt then asks for the security key. The Fast Duo extension catches that request in the page and forwards the public request to the Duo signer in the backend, which takes the Duo lease, signs and advances the counter. The extension hands the signed answer back to the Duo prompt. Duo accepts it, and the worker reuses the signed-in session for the next runs.</desc>
+<defs><marker id="a-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#8a8a8a"/></marker><marker id="a-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#16764a"/></marker><marker id="a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#ab3232"/></marker><marker id="a-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#245d9e"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5 1 L9 5 L0.5 9 z" fill="#865609"/></marker></defs>
+<rect x="-11.5" y="-7.5" width="1041" height="285" rx="14" fill="#fdfdfd" stroke="#e6e6e6"/>
+
+<path d="M182 60 L228 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="205" y="53" font-size="11.5" fill="#555555" text-anchor="middle">opens</text>
+<path d="M384 60 L430 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="407" y="53" font-size="11.5" fill="#555555" text-anchor="middle">sign-in</text>
+<path d="M586 60 L632 60" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="609" y="53" font-size="11.5" fill="#555555" text-anchor="middle">then</text>
+<path d="M788 60 L834 60" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
+<text x="811" y="53" font-size="11.5" fill="#16764a" text-anchor="middle">passes</text>
+<path d="M691 92 L691 168" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="684" y="128" font-size="11.5" fill="#555555" text-anchor="end">security key</text>
+<text x="684" y="142" font-size="11.5" fill="#555555" text-anchor="end">request</text>
+<path d="M731 170 L731 94" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="738" y="128" font-size="11.5" fill="#555555" text-anchor="start">signed</text>
+<text x="738" y="142" font-size="11.5" fill="#555555" text-anchor="start">answer</text>
+<path d="M634 192 L588 192" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="611" y="185" font-size="11.5" fill="#555555" text-anchor="middle">public</text>
+<path d="M586 214 L632 214" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="611" y="229" font-size="11.5" fill="#555555" text-anchor="middle">signed</text>
+<rect x="28" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="105" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Worker</text>
+<text x="105" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">runs the workflow in a</text>
+<text x="105" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">browser profile Relay owns</text>
+<rect x="230" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="307" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Relay's browser</text>
+<text x="307" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">opens the system's</text>
+<text x="307" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">sign-in page</text>
+<rect x="432" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="509" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">University SSO</text>
+<text x="509" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">takes my credentials,</text>
+<text x="509" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">only on the proved form</text>
+<rect x="634" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="711" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Duo prompt</text>
+<text x="711" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">asks for the</text>
+<text x="711" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">security key</text>
+<rect x="836" y="28" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="913" y="49.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Signed-in session</text>
+<text x="913" y="66.5" font-size="11.5" fill="#666666" text-anchor="middle">the worker reuses it</text>
+<text x="913" y="81.5" font-size="11.5" fill="#666666" text-anchor="middle">for the next runs</text>
+<rect x="634" y="170" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
+<text x="711" y="191.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Fast Duo extension</text>
+<text x="711" y="208.5" font-size="11.5" fill="#666666" text-anchor="middle">catches the request</text>
+<text x="711" y="223.5" font-size="11.5" fill="#666666" text-anchor="middle">in the page</text>
+<rect x="432" y="170" width="154" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
+<text x="509" y="191.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Duo signer</text>
+<text x="509" y="208.5" font-size="11.5" fill="#666666" text-anchor="middle">takes the Duo lease, signs,</text>
+<text x="509" y="223.5" font-size="11.5" fill="#666666" text-anchor="middle">advances the counter</text>
+</svg>

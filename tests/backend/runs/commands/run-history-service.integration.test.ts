@@ -248,7 +248,7 @@ describe("clear all run history", () => {
       }
       expect(permanent()).toEqual(before);
       expect(existsSync(join(admission.artifactRoot, `${ref.sha256}.artifact`))).toBe(true);
-      expect(w.database.readManagedArtifactReferences()).toContainEqual(ref);
+      expect(w.database.custody.readManagedArtifactReferences()).toContainEqual(ref);
       {
         using raw = new DatabaseSync(w.path, { readOnly: true });
         const manifest = deletedRunFromRow(raw.prepare("SELECT * FROM deleted_runs WHERE run_id=?").get(run.envelope.runId));
@@ -273,7 +273,7 @@ it("removes a rendered page referenced only by a delegated child checkpoint, wit
   const tombstone = f.rows("deleted_runs").map(deletedRunFromRow).find(row=>row.receipt.runId===child.envelope.runId);
   expect(tombstone?.files).toMatchObject([{ref, disposition: "remove"}]);
   f.reopen(); expect(existsSync(file)).toBe(false);
-  expect(f.database.readManagedArtifactReferences()).not.toContainEqual(ref);
+  expect(f.database.custody.readManagedArtifactReferences()).not.toContainEqual(ref);
 });
 
 it("checks an absent journal without deleting a later terminal run or writing a command", async () => {
@@ -302,13 +302,13 @@ it("keeps an ordinary artifact while another run consumes it, then removes it wi
   const { ref, file } = await f.ordinary(first); await f.ordinary(second, ref);
   const command = request();
   expect(f.lifecycle().delete({ commandId: command.commandId, runId: first.envelope.runId, expectedVersion: first.version }).state).toBe("deleted");
-  f.database.settleRunDeletionFiles({ runIds: [first.envelope.runId], commandId: command.commandId });
+  f.database.runLifecycle.settleRunDeletionFiles({ runIds: [first.envelope.runId], commandId: command.commandId });
   expect(existsSync(file)).toBe(true);
   expect(deletedRunFromRow(f.rows("deleted_runs")[0]).files).toMatchObject([{ ref, disposition: "retain" }]);
   f.reopen(); expect(existsSync(file)).toBe(true);
   expect(f.service().clear(request())).toMatchObject({state: "cleared", deletedRuns: 1});
   expect(existsSync(file)).toBe(false);
-  expect(f.database.readManagedArtifactReferences()).not.toContainEqual(ref);
+  expect(f.database.custody.readManagedArtifactReferences()).not.toContainEqual(ref);
 });
 
 it.each(["library-source", "generated-publication", "generated-identity"])("keeps an ordinary artifact with a retained %s consumer", async consumer => {
@@ -327,7 +327,7 @@ it.each(["library-source", "generated-publication", "generated-identity"])("keep
   expect(f.rows("artifacts")).toEqual(before);
   expect(library.read(workbook.libraryId)).toEqual(workbook);
   expect(deletedRunFromRow(f.rows("deleted_runs")[0]).files).toMatchObject([{ref, disposition: "retain"}]);
-  f.reopen(); expect(existsSync(file)).toBe(true); expect(f.database.readManagedArtifactReferences()).toContainEqual(ref);
+  f.reopen(); expect(existsSync(file)).toBe(true); expect(f.database.custody.readManagedArtifactReferences()).toContainEqual(ref);
 });
 
 it("preserves ordinary files and their owners when a later root fails before commit", async () => {
@@ -335,7 +335,7 @@ it("preserves ordinary files and their owners when a later root fails before com
   const bytes = readFileSync(file), runs = f.rows("runs"), command = request(); f.fault("runs", 2);
   expect(()=>f.service().clear(command)).toThrow("history-delete-fault");
   expect(f.rows("runs")).toEqual(runs); expect(f.rows("deleted_runs")).toEqual([]); expect(readFileSync(file)).toEqual(bytes);
-  f.fault(); f.reopen(); expect(f.database.readManagedArtifactReferences()).toContainEqual(ref);
+  f.fault(); f.reopen(); expect(f.database.custody.readManagedArtifactReferences()).toContainEqual(ref);
   expect(f.service().clear(command)).toMatchObject({state: "cleared", deletedRuns: 2}); expect(existsSync(file)).toBe(false);
 });
 
@@ -361,12 +361,12 @@ it("rejects replaced ordinary artifact bytes and recovers only the originally ca
   expect(()=>f.reopen()).toThrow("artifact-deletion-captured-bytes-mismatch");
   expect(f.rows("deleted_runs")).toEqual(manifest);
   writeFileSync(file, bytes); f.reopen(); expect(f.service().check(command).state).toBe("cleared"); expect(existsSync(file)).toBe(false);
-  expect(f.database.readManagedArtifactReferences()).not.toContainEqual(ref);
+  expect(f.database.custody.readManagedArtifactReferences()).not.toContainEqual(ref);
 });
 
 it("clears already-purged diagnostics without treating their receipt as a live artifact", async () => {
   const f = await fixture(); const root = f.seed(), file = await f.diagnostic(root);
-  expect(f.database.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged).toHaveLength(1);
+  expect(f.database.custody.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged).toHaveLength(1);
   expect(existsSync(file)).toBe(false);
   expect(f.service().clear(request())).toMatchObject({state: "cleared", deletedRuns: 1});
   expect(f.rows("deleted_runs").map(deletedRunFromRow)[0]?.files).toEqual([]);
@@ -377,11 +377,11 @@ it("does not let purged diagnostics on a retained run pin a live ordinary artifa
   const file = await f.diagnostic(retained);
   const ref = z.object({ref: ArtifactRefSchema}).parse(JSON.parse(readFileSync(file, "utf8"))).ref;
   await f.ordinary(first, ref);
-  expect(f.database.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged).toHaveLength(1);
+  expect(f.database.custody.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged).toHaveLength(1);
   expect(existsSync(file)).toBe(true);
   const command = request();
   expect(f.lifecycle().delete({commandId: command.commandId, runId: first.envelope.runId, expectedVersion: first.version}).state).toBe("deleted");
-  expect(f.database.settleRunDeletionFiles({runIds: [first.envelope.runId], commandId: command.commandId})).toBe("complete");
+  expect(f.database.runLifecycle.settleRunDeletionFiles({runIds: [first.envelope.runId], commandId: command.commandId})).toBe("complete");
   expect(existsSync(file)).toBe(false);
   expect(f.database.authority.runs.get(retained.envelope.runId)).toBeDefined();
 });
@@ -413,7 +413,7 @@ it.each(["before-unlink", "partly-removed"])("recovers %s manifests on runtime r
   const completed = f.rows("deleted_runs").map(deletedRunFromRow);
   expect(completed.map(({cleanupState: _state, ...manifest}) => manifest)).toEqual(original.map(({cleanupState: _state, ...manifest}) => manifest));
   expect(completed.every(manifest => manifest.cleanupState === "complete")).toBe(true);
-  const inventory = f.database.readProfileResourceCustody().artifactReferences;
+  const inventory = f.database.custody.readProfileResourceCustody().artifactReferences;
   expect(inventory).toContainEqual(retained.ref); expect(inventory).toContainEqual(laterFile.ref);
   expect(inventory).not.toContainEqual(first.ref); expect(inventory).not.toContainEqual(second.ref);
   f.reopen(); expect(f.database.authority.runs.countByTerminal()).toMatchObject({ finished: 1 });
@@ -427,9 +427,9 @@ it("inventories only still-present pending files after a partial unlink, preserv
   expect(manifest[0]?.files).toHaveLength(2); expect(manifest[0]?.cleanupState).toBe("pending");
   const present = [first, second].filter(artifact => existsSync(artifact.file));
   expect(present).toHaveLength(1);
-  expect(f.database.readManagedArtifactReferences()).toEqual(present.map(artifact => artifact.ref));
-  expect(f.database.readProfileResourceCustody().artifactReferences).toEqual(present.map(artifact => artifact.ref));
-  const membership = enumerateProfileCredentialMembership(f.profile.admission, f.database.readProfileResourceCustody(), join(f.profile.stateRoot, "browsers"), {
+  expect(f.database.custody.readManagedArtifactReferences()).toEqual(present.map(artifact => artifact.ref));
+  expect(f.database.custody.readProfileResourceCustody().artifactReferences).toEqual(present.map(artifact => artifact.ref));
+  const membership = enumerateProfileCredentialMembership(f.profile.admission, f.database.custody.readProfileResourceCustody(), join(f.profile.stateRoot, "browsers"), {
     workerDirectory() { throw new Error("no fixture browser membership"); },
   });
   expect(membership.identities.filter(entry => entry.path.endsWith(".artifact")).map(entry => entry.path)).toEqual(present.map(artifact => artifact.file));
@@ -446,7 +446,7 @@ it("keeps read-only inspection passive and never sweeps unowned files during rec
   expect(f.rows("deleted_runs").map(deletedRunFromRow)[0]?.cleanupState).toBe("pending");
   inspection.close(); f.reopen();
   expect(existsSync(artifact.file)).toBe(false); expect(readFileSync(unknown, "utf8")).toBe("unowned bytes");
-  expect(() => enumerateProfileCredentialMembership(f.profile.admission, f.database.readProfileResourceCustody(), join(f.profile.stateRoot, "browsers"), {
+  expect(() => enumerateProfileCredentialMembership(f.profile.admission, f.database.custody.readProfileResourceCustody(), join(f.profile.stateRoot, "browsers"), {
     workerDirectory() { throw new Error("no fixture browser membership"); },
   })).toThrow("profile-inventory-artifact-unowned");
 });
@@ -459,8 +459,8 @@ it("does not reuse completed removal metadata for a later file with identical co
   const replacement = await writer.put(bytes, {mediaType: "image/png"});
   expect(replacement.sha256).toBe(original.sha256); expect(replacement.id).not.toBe(original.id);
   const later = f.seed(); const retained = await f.ordinary(later, replacement);
-  expect(f.database.readManagedArtifactReferences()).toEqual([replacement]);
-  f.reopen(); expect(existsSync(retained.file)).toBe(true); expect(f.database.readManagedArtifactReferences()).toEqual([replacement]);
+  expect(f.database.custody.readManagedArtifactReferences()).toEqual([replacement]);
+  f.reopen(); expect(existsSync(retained.file)).toBe(true); expect(f.database.custody.readManagedArtifactReferences()).toEqual([replacement]);
 });
 
 it("settles a pending batch in one generation and retains all manifests after a later unlink fault", async () => {
@@ -469,11 +469,11 @@ it("settles a pending batch in one generation and retains all manifests after a 
   expect(f.lifecycle().clearHistory(request())).toMatchObject({state: "cleared", deletedRuns: 2});
   const manifests = f.rows("deleted_runs"), generation = f.database.getMeta().authorityGeneration;
   f.fileFault(true, 2);
-  expect(() => f.database.resumeRunDeletionFiles()).toThrow("history-file-fault");
+  expect(() => f.database.runLifecycle.resumeRunDeletionFiles()).toThrow("history-file-fault");
   expect(f.database.getMeta().authorityGeneration).toBe(generation);
   expect(f.rows("deleted_runs")).toEqual(manifests);
   expect(files.filter(file => existsSync(file.file))).toHaveLength(1);
-  expect(f.database.readManagedArtifactReferences()).toEqual(files.filter(file => existsSync(file.file)).map(file => file.ref));
+  expect(f.database.custody.readManagedArtifactReferences()).toEqual(files.filter(file => existsSync(file.file)).map(file => file.ref));
   f.fileFault(false); f.reopen();
   expect(f.database.getMeta().authorityGeneration).toBe(generation + 1);
   expect(f.rows("deleted_runs").map(deletedRunFromRow).every(deletion => deletion.cleanupState === "complete")).toBe(true);

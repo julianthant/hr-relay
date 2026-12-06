@@ -39,6 +39,7 @@ import { onboardingModule, personLookupDescriptor } from "../../../../support/he
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase as SyntheticAuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { measureRunDetailReads } from "../../../../../scripts/bench/run-detail-lane.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 const {executorHarness, actionBindingCompiled, actionBindingQueuedRun, cleanup } = createRunExecutorTestWorld();
 
@@ -78,7 +79,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   vi.spyOn(streams, "createDashboardStreamHub").mockImplementation(deps => {
     const panels = deps.runPanels;
     assert.ok(panels);
-    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => {
+    return createHub({ ...deps, runPanels: { describeRefusal: failureStatus, read: (id, signal) => inPanel.run(true, () => {
       probePanel?.();
       return panels.read(id, signal);
     }) } });
@@ -271,7 +272,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(running.state, "applied");
   const failure = { ...failureRecordOf({ seed: 41, code: "CRM_UNAVAILABLE" }), runId: failedId, traceId: queued.envelope.traceId,
     nodeId: "crm-dates", taskId: "crm/read-onboarding-dates", occurredAt: NOW };
-  database.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
     kind: "failed", runId: failedId, workflowId: workflow, attempt, claim, authorizedAt: NOW,
     descriptorVersion: queued.envelope.descriptorVersion, contractFingerprint: queued.envelope.contractFingerprint,
     expectedVersion: running.run.version, failureId: failure.failureId,
@@ -319,7 +320,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const readCaptures = captures.readRunCaptureAvailability;
   vi.spyOn(captures, "readRunCaptureAvailability").mockImplementation((...args) =>
     inCapture.run(true, () => readCaptures(...args)));
-  // Main's background composition fold reads authority on this thread by design; a fold reached from an HTTP request or a panel read is still guarded.
   const inRequest = new AsyncLocalStorage<boolean>();
   vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string | symbol, ...args: unknown[]) {
     const forward = () => EventEmitter.prototype.emit.call(this, event, ...args);
@@ -342,13 +342,12 @@ it("serves run routes and the stream panel through the composed navigation lane"
   };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    // A panel read is guarded even when a background fold started it.
     const guarded = inPanel.getStore() === true || (guardHttp && inBackgroundFold.getStore() !== true);
     if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
   });
   const transactionGuard = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
-  vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
+  vi.spyOn(database.dashboard, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runLogSnapshot").mockImplementation(refuse);
   await assert.rejects(readRunDetail(detailDeps, runId), /request-thread run read touched authority/u);
@@ -386,7 +385,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
     seen += decoder.decode(chunk.value, { stream: true });
   }
   probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
-  // A new run on the open day: main's background fold publishes a snapshot, which re-reads the open run panel.
   const admittedId = randomUUID();
   transactionGuard.mockImplementation(transact);
   transact(({ runs, runStateFacts }) => {
@@ -399,10 +397,8 @@ it("serves run routes and the stream panel through the composed navigation lane"
   probePanel = undefined;
   stream.abort();
   await reader.cancel().catch(() => undefined);
-  // No request-triggered fold was refused above; the one below degrades main, so it runs last.
   assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
-  // Counted around the synchronous fold, so a concurrent background refusal cannot land in it.
   let foldRefusals: number | undefined;
   vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
     const before = refused;

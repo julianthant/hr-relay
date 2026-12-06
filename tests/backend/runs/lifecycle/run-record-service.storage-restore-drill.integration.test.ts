@@ -89,7 +89,6 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   assert.equal(committed.outcome, "committed"); assert.ok(committed.workerId); assert.ok(committed.claimGeneration > 0);
   const restore = await repairAutomatically(p, CLOCK);
   assert.equal(restore.exitCode, 0, restore.output);
-  // The restore retires the admission that held the store; a live open needs the next boot's admission.
   assert.throws(() => AuthorityDatabase.open(p.admission, { path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "restore-control" },
     CLOCK, undefined, undefined, undefined, p.credentials));
   const recoverAtStartup = p.recoverAtStartup; assert.ok(recoverAtStartup);
@@ -106,13 +105,13 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   useDatabase(live, () => {
     const service = new RunRecordService({ database: live, clock: CLOCK, ids: { uuid: randomUUID },
       publishQueued: () => { throw new Error("test must not enqueue"); } });
-    const fingerprint = AuthorityDatabase.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint;
+    const fingerprint = AuthorityDatabase.stopped.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint;
     const metadata = live.getMeta();
     assert.deepEqual(service.renewClaim({ commandId: randomUUID(), runId: committed.runId,
       claim: { workerId: WorkerIdSchema.parse(committed.workerId), claimGeneration: committed.claimGeneration } }),
     { state: "refused", refusal: { reason: "lost" } });
     assert.deepEqual(live.getMeta(), metadata);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint, fingerprint);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(p.admission, p.authorityPath).authorityContentFingerprint, fingerprint);
     assert.deepEqual(inspect(p.authorityPath), recovered);
   });
   const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], CLOCK, p.repoRoot);

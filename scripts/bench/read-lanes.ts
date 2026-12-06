@@ -15,7 +15,6 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
 
-/** G2: each shape passes on its own when every run is ready within this time and adds at most this RSS. */
 const READY_LIMIT_MS = 5_000;
 const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
 const SETTLE_MS = 500;
@@ -33,7 +32,6 @@ const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number().nonne
   historyArchive: z.boolean(), cursorOffset: z.int().nonnegative(), timelineHighWater: z.int().nonnegative() });
 type Run = z.infer<typeof RunSchema>;
 
-/** One shape in one fresh process: open the copy's store as the dashboard does, then start the real read host. */
 async function measure(shape: Shape, workspace: string, lockPort: number): Promise<Run> {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase },
     { createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
@@ -50,15 +48,15 @@ async function measure(shape: Shape, workspace: string, lockPort: number): Promi
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
-      const admission = machine.admitProfile(activeProfileId);
+      const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          const history = database.dashboardHistory();
+          const history = database.history.dashboardHistory();
           if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
-          const cursorOffset = history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
+          const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
           await delay(SETTLE_MS);
           const rssBeforeBytes = process.memoryUsage.rss();
           const started = performance.now();
@@ -157,7 +155,7 @@ async function admitG4Copy(profile: CopyProfile, workspace: string) {
       const row = profiles.find(person => person.profileId === activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
         || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
-      const person = machine.admitProfile(row.profileId);
+      const person = machine.profiles.admitProfile(row.profileId);
       try {
         const archive = openReadOnlyDatabase(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
         try {
@@ -173,7 +171,6 @@ async function admitG4Copy(profile: CopyProfile, workspace: string) {
             throw new Error("read-lanes-g4-copy-has-active-runs");
           }
         } finally { database.close(); }
-        // A copied active snapshot still names the input profile's absolute paths. Activate the clone's paths through the normal repositories.
         const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
         const authority = AuthorityDatabase.open(person, { path, busyTimeoutMs: 5000, migrationOwner: "read-lanes-bench" },
           systemClock, undefined, undefined, undefined, credentials);
@@ -418,7 +415,6 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
         return { search: { start: found.start, end: found.end }, calendar: { start: calendarRead.start, end: calendarRead.end } };
       };
       let current = soundValue, revision = settingsDocument.revision;
-      // Settings takes over the dashboard, so dispatch its ordinary command from the Queue page.
       const changeSetting = async () => {
         const next = current === "default" ? "none" : "default";
         const patch = SettingsPatchSchema.parse({ [sound]: { set: next } });
@@ -523,7 +519,6 @@ export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.i
   return { shape, g2: startup, passesG2, verdict: inconclusive ? "inconclusive" : limits.length === 0 ? "pass" : "fail", limits, summaries };
 }
 
-// Build the web bundle, then use --g4 --fresh-copy --days YYYY-MM-DD,YYYY-MM-DD --workflow <id> --query <text> --g2 <report.json>.
 async function runG4(profile: CopyProfile, workspace: string, args: { days: string | undefined; workflow: string | undefined; query: string | undefined;
   g2: string | undefined; runs: string | undefined; shape: string | undefined; logPush: string | undefined }) {
   const days = z.tuple([z.iso.date(), z.iso.date()]).parse(args.days?.split(","));
@@ -577,7 +572,6 @@ async function removeProfileClone(clone: string, lockPort: number) {
   finally { await lock.close(); }
 }
 
-/** Copy and upgrade while stopped, before measuring either gate. */
 async function cloneProfile(workspace: string, target: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
@@ -604,7 +598,6 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" },
   } });
   const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
-  // Runtime isolation and key custody bind the profile at module initialization.
   process.env[RUNTIME_PROFILE_ENV] = profile;
   const lockPort = runtimeProfiles[profile].lockPort;
   const cloneRoot = realpathSync(tmpdir());
@@ -636,7 +629,6 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
       try {
         if (clone !== undefined) await cloneProfile(workspace, clone, lockPort);
         const cloneArgs = clone === undefined ? [] : ["--cloned-workspace", clone];
-        // Alternate shapes so host drift touches both; every run is a cold process.
         for (let index = 0; index < runs; index++) {
           for (const shape of ShapeSchema.options) {
             const output = execFileSync(process.execPath, ["--import", "tsx", script, profile, "--shape", shape, ...cloneArgs], { encoding: "utf8" });

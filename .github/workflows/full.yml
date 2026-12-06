@@ -3,9 +3,9 @@ name: Full
 run-name: ${{ format('Full workflow for {0}', github.sha) }}
 
 on:
+  push:
+    branches: [staging]
   workflow_dispatch:
-  schedule:
-    - cron: '7,27,47 * * * *'
 
 permissions:
   contents: read
@@ -13,44 +13,12 @@ permissions:
   pull-requests: read
 
 jobs:
-  decide:
-    if: ${{ github.ref == 'refs/heads/development' }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    outputs:
-      start: ${{ steps.decide.outputs.start }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/ci
-      - uses: actions/github-script@v9
-        id: decide
-        with:
-          script: |
-            const { decideFullRun } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/full-run.ts`);
-            const { start, reason } = await decideFullRun({ github, context, now: Date.now() });
-            core.info(reason);
-            core.setOutput('start', String(start));
-            await core.summary.addHeading(start ? 'Starting the full run' : 'Full run not started', 2).addRaw(reason).write();
-      # scripts/ci/full-run.ts finds started full runs by this step's name.
-      - name: Start the full run
-        if: steps.decide.outputs.start == 'true'
-        run: echo "Full run of $GITHUB_SHA"
-
   full-checks:
-    needs: decide
-    if: ${{ needs.decide.outputs.start == 'true' }}
     uses: ./.github/workflows/checks.yml
     with:
       kind: full
 
   codeql:
-    needs: decide
-    if: ${{ needs.decide.outputs.start == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,8 +34,6 @@ jobs:
           category: /language:javascript-typescript
 
   dependencies:
-    needs: decide
-    if: ${{ needs.decide.outputs.start == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -79,8 +45,8 @@ jobs:
   # Staging and release pull requests look this job up by name as the proof of a commit.
   full:
     name: full
-    needs: [decide, full-checks, codeql, dependencies]
-    if: ${{ always() && needs.decide.outputs.start == 'true' }}
+    needs: [full-checks, codeql, dependencies]
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     steps:
       - env:

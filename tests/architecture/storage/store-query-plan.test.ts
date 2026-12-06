@@ -115,8 +115,6 @@ describe("the plan audit", () => {
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
-/** The shipped statements the list index migration serves, picked out of the store's source and its traced reads, and the index each plan must use. */
-/** Selector, required plan, and for a plan that keeps a temporary sort the bound that keeps the sort small. */
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
@@ -146,16 +144,14 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
 
-/** Every literal statement under src/backend, the dashboard reads' traced statements, and both run-page rebuilds, which are built at run time, and the failure list. */
 async function shippedStatements(): Promise<readonly string[]> {
   const statements = new Set([...literalStatements().statements.keys(), ...(await tracedStatements()).keys()]);
   const fixture = await seedStorageReadFixture(3);
   try {
-    const [workflow] = fixture.reader.summaryWorkflows();
+    const [workflow] = fixture.reader.dashboard.summaryWorkflows();
     assert.ok(workflow !== undefined);
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),
-      // The failure list's statement reaches prepare through a helper, so the literal collector misses it.
       () => fixture.reader.authority.failures.listByFingerprint("0".repeat(64))]) {
       for (const { sql } of traceSqliteStatements(work).statements) statements.add(normalizeSql(sql));
     }

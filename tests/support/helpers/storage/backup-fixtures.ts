@@ -61,7 +61,7 @@ export function createBackupFixtures(cleanups: (() => void | Promise<void>)[], C
   }
 
   async function takeBackup(world: Awaited<ReturnType<typeof openCurrentWorld>>) {
-    const service = new AuthorityBackupService(world.admission, world.database, { directory: world.backupDirectory }, CLOCK);
+    const service = new AuthorityBackupService(world.admission, world.database.backup, { directory: world.backupDirectory }, CLOCK);
     const report = await service.request({
       trigger: "schema-migration",
       requiredGeneration: world.database.getMeta().authorityGeneration,
@@ -82,7 +82,7 @@ export async function inspectUnboundBackupFixture(admission: RuntimeAdmission, m
   const manifest = UnboundPredecessorBackupManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
-  const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
+  const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   try {
     const inspected = inspectAuthorityBackupReadOnly(copy, backupPath, manifest.schemaVersion);
     for (const field of ["applicationId", "schemaVersion", "installationId", "profileId", "pageCount", "authorityGeneration", "authorityContentFingerprint"] as const) {
@@ -96,7 +96,7 @@ export async function takeStoppedProfileBackupFixture(admission: RuntimeAdmissio
   const context = admission.readInstallationContext(); assert.ok(context);
   return withOfflineMaintenance(admission, async operation => {
     operation.consume();
-    const stopped = admission.forStoppedMaintenance(operation);
+    const stopped = admission.stopped.forStoppedMaintenance(operation);
     let retain = false;
     try {
       const processLockRoot = join(context.workspace, rebuildRuntimeIsolation.processLockRoot);

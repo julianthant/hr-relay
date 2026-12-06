@@ -39,8 +39,8 @@ async function priorProfile(existing?: BoundProfileStorageFixture) {
 
 it("backs up stopped authority before converting credentials and preserves write evidence across reopen", async () => {
   const { profile, prior, timekeeper, pseudonym } = await priorProfile();
-  const operation = profile.machine.acquireOfflineMaintenance();
-  const owner = profile.machine.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
+  const operation = profile.machine.machine.acquireOfflineMaintenance();
+  const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
   const root = join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), backupDirectory = join(profile.stateRoot, "backups", "authority");
   try {
     const inspector = createStoppedProtectedSettingsStore(owner), source = inspector.read(); assert.ok(source);
@@ -82,8 +82,8 @@ it("leaves the old authenticated source unchanged when the required backup canno
   const before = readFileSync(path), backups = join(profile.stateRoot, "backups");
   assert.equal(existsSync(backups), false);
   writeFileSync(backups, "backup directory blocked by fixture", { mode: 0o600 });
-  const operation = profile.machine.acquireOfflineMaintenance();
-  const owner = profile.machine.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
+  const operation = profile.machine.machine.acquireOfflineMaintenance();
+  const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
   try {
     await assert.rejects(upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, join(profile.workspace, rebuildRuntimeIsolation.processLockRoot)));
     assert.deepEqual(readFileSync(path), before);
@@ -92,8 +92,8 @@ it("leaves the old authenticated source unchanged when the required backup canno
 
 it("authenticates an already-current profile without backup or credential mutation", async () => {
   const profile = await createBoundProfileFixture(), path = join(profile.stateRoot, "credentials", "protected.json");
-  const before = readFileSync(path), operation = profile.machine.acquireOfflineMaintenance();
-  const owner = profile.machine.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
+  const before = readFileSync(path), operation = profile.machine.machine.acquireOfflineMaintenance();
+  const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
   try {
     assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, join(profile.workspace, rebuildRuntimeIsolation.processLockRoot)), "current");
     assert.deepEqual(readFileSync(path), before);
@@ -102,13 +102,13 @@ it("authenticates an already-current profile without backup or credential mutati
 });
 
 it("keeps ordinary backup admissions outside the credential conversion door", async () => {
-  const profile = await createBoundProfileFixture(), operation = profile.machine.acquireOfflineMaintenance();
+  const profile = await createBoundProfileFixture(), operation = profile.machine.machine.acquireOfflineMaintenance();
   try {
     assert.throws(() => createStoppedProtectedSettingsStore(profile.admission), /protected-settings-upgrade-stopped-owner-required/u);
     if (process.platform === "win32") {
-      assert.throws(() => profile.machine.admitStoppedProfileBackup(profile.admission.profileBinding.profileId, operation), { code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
+      assert.throws(() => profile.machine.profiles.admitStoppedProfileBackup(profile.admission.profileBinding.profileId, operation), { code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
     } else {
-      const backup = profile.machine.admitStoppedProfileBackup(profile.admission.profileBinding.profileId, operation);
+      const backup = profile.machine.profiles.admitStoppedProfileBackup(profile.admission.profileBinding.profileId, operation);
       try { assert.throws(() => createStoppedProtectedSettingsStore(backup), /protected-settings-upgrade-stopped-owner-required/u); }
       finally { backup.release(); }
     }
@@ -119,8 +119,8 @@ it("preserves persisted predecessor local and delegated previews, receipts and l
   verifyRetainedDelegatedPreviewEvidence(async profile => {
     await priorProfile(profile);
     const before = readFileSync(join(profile.stateRoot, "credentials", "protected.json"));
-    const operation = profile.machine.acquireOfflineMaintenance();
-    const owner = profile.machine.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
+    const operation = profile.machine.machine.acquireOfflineMaintenance();
+    const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
     try {
       const upgrade = () => upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock,
         join(profile.workspace, rebuildRuntimeIsolation.processLockRoot));

@@ -13,8 +13,8 @@ import { UnboundPredecessorBackupManifestSchema } from "../sqlite/recovery-contr
 import type { Clock } from "../../../rules/time/clock.js";
 
 export async function backupFlatStorage(closure: StoppedBackupClosure, admission: RuntimeAdmission, _clock: Clock) {
-  if (!admission.isFlatBackup()) throw new Error("flat-backup-authority-required");
-  const revalidateClosure = () => { assertStoppedBackupClosure(closure, admission, admission.maintenanceOperation()); };
+  if (!admission.checks.isFlatBackup()) throw new Error("flat-backup-authority-required");
+  const revalidateClosure = () => { assertStoppedBackupClosure(closure, admission, admission.machine.maintenanceOperation()); };
   revalidateClosure();
   const context = admission.readInstallationContext();
   if (context === undefined) throw new Error("existing-data-backup-installation-required");
@@ -42,7 +42,7 @@ export async function backupFlatStorage(closure: StoppedBackupClosure, admission
     const bytes = file(physicalPath, "authority database").bytes;
     if (manifest.schemaVersion !== 6 || manifest.backupFileName !== databasePath.split("/").at(-1)
       || manifest.sha256 !== hash(bytes) || manifest.byteSize !== bytes.byteLength) throw new Error("flat-archive-authority-pair-refused");
-    AuthorityDatabase.readFlatArchiveInventory(physicalPath, admission.maintenanceOperation());
+    AuthorityDatabase.stopped.readFlatArchiveInventory(physicalPath, admission.machine.maintenanceOperation());
   }
   const sourceBytes = Buffer.from(canonicalJsonStringify(source.document));
   if (prior !== undefined && !file(sourcePath).bytes.equals(sourceBytes)) throw new StorageBackupSourceChangedError();

@@ -57,7 +57,7 @@ const test = base.extend<{ seeded: SeededServer; settings: { pickedPath: string;
   },
 });
 
-test.use({ actionTimeout: 10_000 });
+test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
 
 test("Settings show edits immediately, persist on reload, and recover from a refused save", async ({ dashboard, page, settings: { pickedPath, whileReplyIsHeld } }) => {
   await dashboard.open();

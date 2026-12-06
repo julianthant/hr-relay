@@ -82,10 +82,10 @@ it("records actual canonical create custody before native key publication and ex
     set(key);
   });
   try {
-    AuthorityDatabase.initializeProfile(f.admission); initialize(f, current); assert.equal(observed, true);
+    AuthorityDatabase.stopped.initializeProfile(f.admission); initialize(f, current); assert.equal(observed, true);
     if (failure !== undefined) throw failure instanceof Error ? failure : new AggregateError([failure], "native-create-observation-failed", { cause: failure });
     const document = initialDocument();
-    f.machine.publishProfileOperation({ ...current, credentials: { ...current.credentials, phase: "ready", protectedRevision: document.record.revision } });
+    f.machine.machine.publishProfileOperation({ ...current, credentials: { ...current.credentials, phase: "ready", protectedRevision: document.record.revision } });
     const path = join(f.machine.stateRoot, "machine", "credential-keys", `${current.profileId}.json`), before = readFileSync(path);
     assert.throws(() => initialize(f, current), /profile-credential-creation-changed/u);
     assert.deepEqual(readFileSync(path), before);
@@ -95,7 +95,7 @@ it("records actual canonical create custody before native key publication and ex
 it("refuses an actual unbound Duo document before create-plan or native key publication", async () => {
   const f = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(f.admission);
+    AuthorityDatabase.stopped.initializeProfile(f.admission);
     const current = operation(f), operationPath = join(f.machine.stateRoot, "machine", "operations", `${current.operationId}.json`), operationBytes = readFileSync(operationPath);
     const controlPath = join(f.workspace, ".tracker", "control", "profile-registry.json"), controlBytes = readFileSync(controlPath);
     const directory = join(f.machine.stateRoot, "machine", "duo-credentials"); mkdirSync(directory, { recursive: true, mode: 0o700 });

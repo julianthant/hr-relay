@@ -18,8 +18,8 @@ for (const mutation of ["old-revision", "skipped-revision", "operation-content"]
     try {
       const before = f.machine.readProfileRegistry(), rename = fs.renameSync;
       const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-      let source: ReturnType<typeof database.capturePendingLogoutSource>;
-      try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+      let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+      try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
       let interrupted = false;
       vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
         if (!interrupted && String(target) === controlPath && existsSync(intentPath)) {
@@ -30,9 +30,9 @@ for (const mutation of ["old-revision", "skipped-revision", "operation-content"]
       syncBuiltinESMExports();
       try {
         assert.throws(() => mutation === "operation-content"
-          ? f.machine.publishProfileOperation(LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId: randomUUID(),
+          ? f.machine.machine.publishProfileOperation(LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId: randomUUID(),
             profileId: f.admission.profileBinding.profileId, sessionGeneration: f.machine.readProfileRegistry().sessionGeneration, source, at: "2026-11-01T00:00:00.000Z", phase: "complete" }))
-          : f.machine.publishProfileRegistry(before, advanceProfileRegistryDocument(before, {})), /fixture logical publication/u);
+          : f.machine.machine.publishProfileRegistry(before, advanceProfileRegistryDocument(before, {})), /fixture logical publication/u);
       } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
       assert.equal(interrupted, true);
       originalIntent = readFileSync(intentPath); originalRegistry = readFileSync(registryPath);

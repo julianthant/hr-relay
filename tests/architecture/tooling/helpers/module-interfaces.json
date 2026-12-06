@@ -1,6 +1,20 @@
 {
   "modules": [
     {
+      "folder": "src/backend/accounts",
+      "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
+      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src",
+      "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "private": ["src/rules/onboarding/hire-result.ts"],
+      "privateImporters": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
@@ -602,6 +616,7 @@
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
+        "src/backend/runs/lifecycle/queued-cancellation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/lifecycle/run-terminalization.ts"
       ],
@@ -612,14 +627,529 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/copy-verifier.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/verified-copy.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/**"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/authority-backup.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/derived-admissions.ts",
+        "src/backend/storage/admission/admission/flat-store.ts",
+        "src/backend/storage/admission/admission/incomplete-profile.ts",
+        "src/backend/storage/admission/admission/liveness-scope.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
+        "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
+        "src/backend/storage/admission/admission/profile-access.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts",
+        "src/backend/storage/admission/admission/ready-upgrade.ts",
+        "src/backend/storage/admission/admission/settings-upgrade.ts",
+        "src/backend/storage/admission/admission/verified-copy.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/liveness-scope.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/derived-admissions.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
+        "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts",
+        "src/backend/storage/admission/admission/ready-upgrade.ts",
+        "src/backend/storage/admission/admission/verified-copy.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/machine-lease.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/flat-store.ts",
+        "src/backend/storage/admission/admission/incomplete-profile.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts",
+        "src/backend/storage/admission/admission/ready-upgrade.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-access.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/profile-issuance.ts", "src/backend/storage/admission/admission/ready-upgrade.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-restore.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/profile-issuance.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-registration.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/pending-logout.ts"],
       "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-issuance.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/browser-registry.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/path-checks.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/authority-backup.ts", "src/backend/storage/admission/admission/verified-copy.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/ready-upgrade.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/authority-backup.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/ready-upgrade.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/settings-upgrade.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/ready-upgrade.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/derived-admissions.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/verified-copy.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/flat-store.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/derived-admissions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/incomplete-profile.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/derived-admissions.ts"],
       "frozenImports": []
     },
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
+      "private": ["src/backend/storage/sqlite/authority-database/activity-reads.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/profile-custody.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/assistant-repository-binding.ts",
+        "src/backend/storage/sqlite/authority-database/native-repository-binding.ts",
+        "src/backend/storage/sqlite/authority-repositories/{!(connection.ts|delegation-operations.ts|delegation-read-memo.ts|duo-ceremony-leases.ts|lifecycle-command-lookups.ts|run-rows.ts|write-intent-rows.ts),*/**}"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/repository-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/change-position.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/authority-session.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/crash-recovery.ts",
+        "src/backend/storage/sqlite/authority-database/run-terminalization.ts",
+        "src/backend/storage/sqlite/authority-database/stored-terminal-dependencies.ts",
+        "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/diagnostic-retention.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/profile-custody.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/native-rows.ts",
+        "src/backend/storage/sqlite/authority-database/write-confirmations.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
+        "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/read-only-inspections.ts",
+        "src/backend/storage/sqlite/authority-database/recovery-evidence-inspections.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-inventories.ts"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/stopped-facet.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/history-lanes.ts",
+        "src/backend/storage/sqlite/authority-database/profile-custody.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/native-closure.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/native-open.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/native-schema.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/native-open.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/pending-logout-custody.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/pending-logout.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-profile-open.ts",
+        "tests/backend/app/composition/dashboard/profile-session-logout-observer.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/queue-day-reads.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/read-snapshots.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/change-position.ts",
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
+        "src/backend/storage/sqlite/authority-database/history-lanes.ts",
+        "src/backend/storage/sqlite/authority-database/profile-custody.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/repository-binding.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-read-memo.ts",
+        "src/backend/storage/sqlite/authority-repositories/lifecycle-command-lookups.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-rows.ts"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/session-repositories.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/run-deletion-files.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/run-summary-reads.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/session.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/change-position.ts",
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
+        "src/backend/storage/sqlite/authority-database/history-lanes.ts",
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts",
+        "src/backend/storage/sqlite/authority-database/profile-custody.ts",
+        "src/backend/storage/sqlite/authority-database/run-deletion-files.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/write-confirmations.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/startup-checkpoints.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/native-open.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/stopped-upgrades.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/terminal-evidence-checks.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts",
+        "src/backend/storage/sqlite/authority-database/write-confirmations.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/transaction-scope.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/authority-session.ts",
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/native-repository-binding.ts",
+        "src/backend/storage/sqlite/authority-database/profile-custody.ts",
+        "src/backend/storage/sqlite/authority-database/read-snapshots.ts",
+        "src/backend/storage/sqlite/authority-database/run-deletion-files.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -628,13 +1158,69 @@
       "private": ["src/backend/storage/sqlite/authority-repositories/connection.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/assistant-repository-binding.ts",
+        "src/backend/storage/sqlite/authority-database/native-repository-binding.ts",
+        "src/backend/storage/sqlite/authority-database/repository-binding.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts",
+        "src/backend/storage/sqlite/authority-database/session.ts",
+        "src/backend/storage/sqlite/authority-repositories/command-journal.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-dependencies.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-read-memo.ts",
         "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",
         "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts",
+        "src/backend/storage/sqlite/authority-repositories/evidence-receipts.ts",
+        "src/backend/storage/sqlite/authority-repositories/lifecycle-command-lookups.ts",
+        "src/backend/storage/sqlite/authority-repositories/lifecycle-journal.ts",
+        "src/backend/storage/sqlite/authority-repositories/native-operations.ts",
         "src/backend/storage/sqlite/authority-repositories/notifications.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-admission.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-claims.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-mutations.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-outcome-records.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-queries.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-rows.ts",
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
-        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
+        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intents.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/execution-binding.ts",
+        "src/backend/storage/sqlite/authority-database/repository-binding.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/session-repositories.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/run-checkpoint-reads.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-repositories/native-operations.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/isolated-history-store.ts"],
+      "private": ["src/backend/storage/sqlite/history-archive-admission.ts", "src/backend/storage/sqlite/isolated-history-identities.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/isolated-history-store.ts"],
       "frozenImports": []
     },
     {
@@ -855,6 +1441,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/systems/new-kronos/driver",
+      "interfaces": ["src/backend/systems/new-kronos/driver/interpreter.ts"],
+      "private": ["src/backend/systems/new-kronos/driver/timecard-grid-reader.ts"],
+      "privateImporters": ["src/backend/systems/new-kronos/driver/interpreter.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/surfaces/intake",
       "interfaces": [
         "src/dashboard/surfaces/intake/intake.tsx",
@@ -937,6 +1530,13 @@
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
       "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
+      "private": ["src/backend/systems/ucpath/driver/person-org-page.ts"],
+      "privateImporters": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
       "frozenImports": []
     },
     {

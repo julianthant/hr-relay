@@ -56,7 +56,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     activity: { hasUnquiescedWork: () => true },
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-fixture" });
-      try { return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }; }
+      try { return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }; }
       finally { database.close(); }
     } });
   try {
@@ -67,11 +67,11 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8")));
     session.close();
-    const owner = f.machine.admitProfileSettlement(operation.operationId);
+    const owner = f.machine.profiles.admitProfileSettlement(operation.operationId);
     try {
-      const restore = f.machine.beginOfflineMaintenance();
+      const restore = f.machine.machine.beginOfflineMaintenance();
       try {
-        const stopped = f.machine.forStoppedLogoutSettlement(owner, operation, restore);
+        const stopped = f.machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
         try {
           const open = fs.openSync;
           let linkedDuringOpen = false;
@@ -85,17 +85,17 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
           });
           syncBuiltinESMExports();
           try {
-            assert.throws(() => stopped.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
+            assert.throws(() => stopped.logout.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
             assert.ok(linkedDuringOpen);
           } finally { openWithLink.mockRestore(); syncBuiltinESMExports(); }
 
-          const { admission, snapshot, dispose } = stopped.capturePendingLogoutSnapshot();
+          const { admission, snapshot, dispose } = stopped.logout.capturePendingLogoutSnapshot();
           try {
             const row = withAuthorityDatabaseReadOnly(admission, snapshot.path,
               database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());
             assert.equal(row?.profile_id, active.profileId);
             fs.truncateSync(snapshot.path, 4096);
-            assert.throws(() => admission.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
+            assert.throws(() => admission.checks.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
           } finally { dispose(); }
         } finally { stopped.release(); }
       } finally { restore.release(); }
@@ -112,7 +112,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(_profileId, owner) {
       source = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-completion-fixture" });
-      return { source: source.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: source.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     prepareLogoutContinuation(operation) { assert.equal(operation.profileId, profileId); },
     completedLogout: () => completed });
@@ -126,7 +126,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     const readOperation = () => LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(path, "utf8")));
     const operation = readOperation();
     assert.ok(source);
-    const stopped = await source.settlePendingLogout(f.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await source.logout.settlePendingLogout(f.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     try {
       assert.equal(readOperation().settlement?.phase, "done");
       await stopped.complete();
@@ -276,8 +276,6 @@ afterEach(_afterEachFixture0);
   { label: "raw-read-hostile-code", marker: "SYNTHETIC_READ_FAILURE", event: "read", field: "span corpus", code: "SYNTHETIC_ERRNO_NEVER_REAL" },
   { label: "schema-key", marker: "/private/SYNTHETIC_SECRET_NEVER_REAL/10999999", event: "schema-key", field: "strict span schema" },
   { label: "schema-field", marker: "SYNTHETIC_SECRET_NEVER_REAL", event: "schema-field", field: "notRunReason" },
-  // CLI isolation fixes stateRoot to the anchor's direct .tracker child;
-  // only doctor/browser options can express intermediate relative components.
   ...(boundary === "cli-json" ? [] : [
     { label: "nested-root", marker: "SYNTHETIC_SECRET_NEVER_REAL_10999999", event: "nested-root", field: "path component 1" },
   ]),
@@ -333,7 +331,6 @@ afterEach(_afterEachFixture0);
 
     };
     writer.emit(queued);
-    // Task spans live only in timeline.db, which the doctor never reads; the run's own span end is the other span row in state.db's run_evidence.
     if (event === "task") writer.emit({
       ...common, t: "span.ended", kind: "run", spanPath: e.traceId, outcome: "cancelled",
     });
@@ -376,7 +373,7 @@ afterEach(_afterEachFixture0);
         } finally { raw.close(); }
     }
     if ("code" in testCase) {
-      vi.spyOn(AuthorityDatabase_m2, "inspectTimelineReadOnly").mockImplementation(() => {
+      vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
         throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code: testCase.code });
       });
       syncBuiltinESMExports();

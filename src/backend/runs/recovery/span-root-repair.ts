@@ -77,7 +77,7 @@ export class OfflineSpanRootRepairService {
   ) {
     this.#browserClosure = browserClosure;
     this.#runtimeAdmission = requireRuntimeAdmission(runtimeAdmission);
-    this.#runtimeAdmission.assertExclusive();
+    this.#runtimeAdmission.checks.assertExclusive();
     const options = OfflineSpanRootRepairOptionsSchema.parse(input);
     this.#authorityPath = resolve(options.authorityPath);
     this.#processLockRoot = resolve(options.processLockRoot);
@@ -88,22 +88,22 @@ export class OfflineSpanRootRepairService {
   }
 
   async repair(input: unknown, admission: OfflineMaintenanceOperation): Promise<SpanRootRepairReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(admission);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(admission);
     admission.consume();
     let outcome: { report: SpanRootRepairReport } | { error: unknown };
     let stopped: RuntimeAdmission | undefined;
     try {
-      stopped = this.#runtimeAdmission.forStoppedMaintenance(admission);
+      stopped = this.#runtimeAdmission.stopped.forStoppedMaintenance(admission);
       assertOfflineMaintenanceForProcessRoot(admission, this.#processLockRoot);
       const request = SpanRootRepairRequestSchema.parse(input);
       await probeStoppedProfileBrowsersClosed(stopped,this.#clock,this.#browserClosure);
 
-      const before = AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(
+      const before = AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(
         stopped,
         this.#authorityPath,
         this.#busyTimeoutMs,
       );
-      const database = AuthorityDatabase.openStoppedSpanRootRepair(stopped, {
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, {
         path: this.#authorityPath,
         busyTimeoutMs: this.#busyTimeoutMs,
         migrationOwner: "span-root-repair",

@@ -91,10 +91,10 @@ async function legacyFixture() {
     writeStoppedProfileControlPredecessor(f, 1);
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      const control = machine.beginStoppedMachineControlUpgrade(machine.maintenanceOperation());
+      const control = machine.machine.beginStoppedMachineControlUpgrade(machine.machine.maintenanceOperation());
       try {
         const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.forStoppedControlInventory(claim);
-        const source = admission.readStoppedControlCredentialInventorySource(claim);
+        const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
         assert.equal(source.credentialFormat, "legacy");
         const paths = credentialPaths(f.stateRoot, f.profileRoot, f.profileId), context = admission.readInstallationContext();
         const nativeKey = new FakeKeyringEntry("Relay", f.nativeKeyAccount);
@@ -103,30 +103,28 @@ async function legacyFixture() {
         return {
           get admission() { return owner; },
           claim, source, paths, nativeKey, assertHeld,
-          useSource(observed: ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>, current = false) {
+          useSource(observed: ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, current = false) {
             const overrides = {
               assertLive: assertHeld,
-              readStoppedControlCredentialInventorySource(request: typeof claim) {
+              stopped: Object.freeze({ ...admission.stopped, readStoppedControlCredentialInventorySource(request: typeof claim) {
                 assertHeld();
                 assert.equal(request, claim);
                 return observed;
-              },
+              }, ...(current ? { assertStoppedIncompleteProfileInventory: assertHeld } : {}) }),
               ...(current ? {
                 profileBinding: observed.binding,
                 stateRoot: observed.stateRoot,
                 readInstallationContext: () => context,
-                assertStoppedIncompleteProfileInventory: assertHeld,
-                assertStoppedStartupRecoveryDatabase: assertHeld,
+                profiles: Object.freeze({ ...admission.profiles, assertStoppedStartupRecoveryDatabase: assertHeld }),
               } : {}),
             } satisfies Partial<RuntimeAdmission>;
-            owner = new Proxy(admission, {
-              get(target, property): unknown {
-                if (Object.hasOwn(overrides, property)) {
-                  const override: unknown = Reflect.get(overrides, property);
-                  return override;
-                }
-                const value: unknown = Reflect.get(target, property, target);
-                const bound: unknown = typeof value === "function" ? value.bind(target) : value;
+            const shell: unknown = Object.create(admission); assert.ok(shell instanceof RuntimeAdmission);
+            owner = new Proxy(shell, {
+              get(_shell, property): unknown {
+                const from = Object.hasOwn(overrides, property) ? overrides : admission;
+                const value: unknown = Reflect.get(from, property, from);
+                if (from === overrides) return value;
+                const bound: unknown = typeof value === "function" ? value.bind(admission) : value;
                 return bound;
               },
             });
@@ -426,10 +424,10 @@ async function stoppedProfileFixture() {
   const f = await createBoundProfileFixture(), binding = f.admission.profileBinding;
   try {
     f.admission.release();
-    const operation = f.machine.beginOfflineMaintenance();
+    const operation = f.machine.machine.beginOfflineMaintenance();
     try {
-      const restore = f.machine.admitStoppedProfile(binding.profileId, operation);
-      const recovery = f.machine.admitStoppedProfileRepair(binding.profileId, operation);
+      const restore = f.machine.profiles.admitStoppedProfile(binding.profileId, operation);
+      const recovery = f.machine.profiles.admitStoppedProfileRepair(binding.profileId, operation);
       const paths = credentialPaths(f.machine.stateRoot, f.stateRoot, binding.profileId);
       return {
         paths, binding,

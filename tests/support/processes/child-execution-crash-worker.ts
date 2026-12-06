@@ -26,7 +26,7 @@ const machine = acquireSharedRuntimeAdmission(repoRoot, lifetimeLock);
 stage = "profile";
 const registry = createProfileRegistry(machine), selected = registry.read().activeProfileId;
 assert.ok(selected);
-const admission = machine.admitProfile(selected);
+const admission = machine.profiles.admitProfile(selected);
 const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
   });
 let database: AuthorityDatabase | undefined;
@@ -59,7 +59,7 @@ if (mode === "preview-prepare") {
 if (mode === "attempting") {
   driver.afterCommitClickBeforeTaskSettlement = async () => {
     assert.ok(database);
-    const intents = database.readProfileResourceCustody().writeIntents.filter(intent => intent.status === "attempting");
+    const intents = database.custody.readProfileResourceCustody().writeIntents.filter(intent => intent.status === "attempting");
     assert.equal(intents.length, 1);
     const intent = intents[0]; assert.ok(intent);
     const run = database.authority.runs.get(intent.runId); assert.ok(run && "workerId" in run.lifecycle);
@@ -105,7 +105,6 @@ stage = "compose";
   assert.equal(report.closure, "proved");
   admission.release();
   machine.release();
-  // A worker never closes its lifetime listener; exiting releases it.
   process.send?.({ kind: "terminal", closure: report.closure, done: report.outcomes.filter(outcome => outcome.state === "done").length },
     () => { process.exit(); });
 } catch (error) {

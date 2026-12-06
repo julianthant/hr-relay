@@ -69,7 +69,7 @@ async function fixture(commands = false) {
     async restart() {
       await stop(); await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
       const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-      try { await stopped.upgradeBrowserRoots(input => ({ signal: input.signal, async probe() {} }), systemClock); }
+      try { await stopped.stopped.upgradeBrowserRoots(input => ({ signal: input.signal, async probe() {} }), systemClock); }
       finally { stopped.release(); }
       machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime); closed = false;
     },
@@ -123,7 +123,7 @@ it("refuses deletion after migration retains a shared browser-root archive, befo
     const archiveNames = fs.readdirSync(archives); assert.equal(archiveNames.length, 1); assert.ok(archiveNames[0]);
     const archive = join(archives, archiveNames[0]), bytes = readFileSync(archive), live = readFileSync(f.browserPath);
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
-    assert.throws(() => f.machine.deleteProfileAccount(f.target.profileId, epoch), /account-deletion-retained-installation-backup/u);
+    assert.throws(() => f.machine.machine.deleteProfileAccount(f.target.profileId, epoch), /account-deletion-retained-installation-backup/u);
     assert.deepEqual(fixedLayoutEntries(f.root), root); assert.deepEqual(fixedLayoutEntries(f.otherRoot), other);
     assert.deepEqual(keyWitnesses(), keys); assert.deepEqual(readFileSync(archive), bytes); assert.deepEqual(readFileSync(f.browserPath), live);
     assert.equal(existsSync(f.journal), false); assert.equal(f.machine.readProfileRegistry().profiles.length, 2);

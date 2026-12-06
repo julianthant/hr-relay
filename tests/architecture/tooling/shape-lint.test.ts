@@ -190,6 +190,12 @@ describe("shape lint", () => {
     assert.deepEqual(auditShapeBaseline(baseline, baseline), []);
   });
 
+  it.each([SHAPE_ARM_RULES.effectHooks, SHAPE_ARM_RULES.timerCalls])("names the fix when %s finds a new call", (rule) => {
+    const [line] = auditShapeBaseline({ [rule]: { [FILE]: 1 } }, {});
+    assert.match(line ?? "", /^shape\/[a-z-]+: src\/example\.ts has no baseline entry \(found 1\)\. Derive the value during render, move the .* behind the shared hook that owns it, or use the store's own timing/u);
+    assert.match(auditShapeBaseline({ [rule]: { [FILE]: 2 } }, { [rule]: { [FILE]: 1 } })[0] ?? "", /exceeds its frozen count of 1\. Derive the value/u);
+  });
+
   it("rejects an entry increase offset by another file shrinking", () => {
     const base = { [RULE]: { [FILE]: 2, [MOVED]: 2 } };
     const head = { [RULE]: { [FILE]: 3, [MOVED]: 1 } };

@@ -28,7 +28,6 @@ const AT = "2026-10-21T12:00:00.000Z";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); syncBuiltinESMExports(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-/** A composed profile runtime, signed in, with a re-enrolment whose two methods are proved and staged. */
 async function stagedRuntime() {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "duo-reenrol-fence-")));
   const lifetime = await runtimeLifetimeLock();
@@ -44,7 +43,7 @@ async function stagedRuntime() {
   if (active.state !== "active") throw new Error("synthetic sign-up refused");
   const context = runtime.storage.selectedContext(active.token);
   const duo = () => {
-    const owner = machine.admitProfile(active.profileId);
+    const owner = machine.profiles.admitProfile(active.profileId);
     try { const store = createDuoCredentialStore(owner, clock); return { identity: store.identity(), ready: store.credentials().map(row => row.credentialId) }; }
     finally { owner.release(); }
   };
@@ -56,7 +55,6 @@ async function stagedRuntime() {
   runtime.storage.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
   assert.equal(runtime.storage.session.readDuoReenrol(active.token, opened.operationId).step, "ready");
   const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
-  /** A run start the way the dashboard writes one: inside a transaction that checks the session before and after. */
   const startRun = () => context.database.withAuthorityTransaction(repositories => {
     runtime.storage.assertCurrent(active.token);
     const config = repositories.runtimeConfig.get(); assert.ok(config);
@@ -84,7 +82,7 @@ it("lets runs start while setup is open, refuses commit while one is unsettled, 
   f.startRun();
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   assertCommittable(f);
-  for (const run of f.context.database.readProfileResourceCustody().runs) {
+  for (const run of f.context.database.custody.readProfileResourceCustody().runs) {
     requireLifecycleApplied(f.lifecycle.transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: AT, errorSummary: "RUN_LOGOUT_CANCELLED: synthetic" } }));
   }
@@ -119,11 +117,10 @@ it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker holds a run or a
 });
 
 it("refuses commit with PROFILE_DUO_REENROL_BUSY for an open write intent, a held Duo lease and a pending artifact", async () => {
-  // These facts need a claimed worker run to create; the fence reads them through the same custody read as the activity check.
   for (const facts of [{ writeIntents: [{ status: "attempting" }] }, { duoLeases: [{ state: "held" }] }, { pendingArtifacts: [{}] }]) {
     const f = await stagedRuntime();
-    const read = f.context.database.readProfileResourceCustody.bind(f.context.database);
-    const spy = vi.spyOn(f.context.database, "readProfileResourceCustody").mockImplementation(() => ({ ...read(), ...facts }) as ReturnType<typeof read>);
+    const read = f.context.database.custody.readProfileResourceCustody.bind(f.context.database);
+    const spy = vi.spyOn(f.context.database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...read(), ...facts }) as ReturnType<typeof read>);
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" }, Object.keys(facts)[0]);
     spy.mockRestore();
     assertCommittable(f);
@@ -161,11 +158,10 @@ it("holds the profile closed after an unsettled commit effect: the selected cont
   assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), true);
   assert.throws(() => f.runtime.storage.selectedContext(f.active.token), { code: "PROFILE_SESSION_STALE" });
   assert.throws(() => f.runtime.storage.assertCurrent(f.active.token), { code: "PROFILE_SESSION_STALE" });
-  const runs = f.context.database.readProfileResourceCustody().runs.length;
+  const runs = f.context.database.custody.readProfileResourceCustody().runs.length;
   assert.throws(() => f.startRun(), { code: "PROFILE_SESSION_STALE" });
-  assert.equal(f.context.database.readProfileResourceCustody().runs.length, runs);
+  assert.equal(f.context.database.custody.readProfileResourceCustody().runs.length, runs);
   assert.equal((await f.runtime.storage.session.readCurrentAuthority(f.active.token)).state, "refused");
-  // The failed publication left a re-enrolment stage, which keeps the credential store unreadable until boot removes it.
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
 });
 
@@ -181,18 +177,17 @@ it("boot rolls a recorded commit forward under stopped custody before any sessio
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
   assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), true);
-  // Shutdown cannot prove the store closed while the failed write's stage lingers; the process ends and boot settles it.
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
 
   await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, f.clock);
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   try {
-    assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), []);
+    assert.deepEqual(machine.profiles.readDuoReenrolCommitProfileIds(), []);
     const resumed = runtime.storage.session.resumeSignedInProfile({ at: AT });
     assert.equal(resumed.state, "active");
     if (resumed.state === "active") assert.equal(runtime.storage.session.prepareCurrentStorage(resumed.token).state, "available");
-    const owner = machine.admitProfile(f.active.profileId);
+    const owner = machine.profiles.admitProfile(f.active.profileId);
     try { assert.notEqual(createDuoCredentialStore(owner, f.clock).identity(), f.before.identity); } finally { owner.release(); }
   } finally { await runtime.logout.close("shutdown"); machine.release(); }
 });
@@ -208,20 +203,18 @@ it("boot holds only that person when the recorded commit cannot be proved", asyn
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
-  // Foreign record content: the classifier cannot prove the record against the intent.
   fs.writeFileSync(f.recordFile, "{}", { mode: 0o600 });
 
   await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, f.clock);
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   try {
-    assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), [f.active.profileId]);
+    assert.deepEqual(machine.profiles.readDuoReenrolCommitProfileIds(), [f.active.profileId]);
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
     assert.throws(() => runtime.storage.session.signIn({ email: "fence@ucsd.edu", password: "synthetic-fence-password", at: AT }), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   } finally { await runtime.logout.close("shutdown"); machine.release(); }
 });
 
-/** A signed-up profile whose re-enrolment a process left at `stage`, quitting cleanly or crashing. */
 async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash") {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "duo-reenrol-boot-")));
   cleanups.push(async () => { rmSync(workspace, { recursive: true, force: true }); });
@@ -234,7 +227,7 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
   const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath(fields)));
   if (active.state !== "active") throw new Error("synthetic sign-up refused");
   const duo = (admission: typeof machine) => {
-    const owner = admission.admitProfile(active.profileId);
+    const owner = admission.profiles.admitProfile(active.profileId);
     try { const store = createDuoCredentialStore(owner, clock); return { identity: store.identity(), rows: store.read().credentials }; }
     finally { owner.release(); }
   };
@@ -254,7 +247,6 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
 }
 type Leftover = Awaited<ReturnType<typeof leftoverDraft>>;
 
-/** One real boot: the stopped person passes, then a composed runtime whose recovery runs before any session. */
 async function boot(f: Leftover) {
   await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, f.clock);
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
@@ -326,7 +318,7 @@ it("a sign-in whose leftover discard fails stays signed out with the draft abort
 
 it("a sign-in resumes a leftover discard stopped after its head publish on a record that still holds a ready platform row", async () => {
   const f = await leftoverDraft("proved", "clean");
-  const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime), owner = machine.admitProfile(f.active.profileId);
+  const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime), owner = machine.profiles.admitProfile(f.active.profileId);
   registerBoundProfile(owner, machine);
   const platformId = randomBytes(32).toString("base64url");
   try {

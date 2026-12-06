@@ -51,14 +51,14 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     activity: { hasUnquiescedWork: () => true },
     prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
-  const owner = f.machine.admitProfile(active.profileId);
+  const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-  const binding = database.getMeta(), source = database.capturePendingLogoutSource();
+  const binding = database.getMeta(), source = database.logout.capturePendingLogoutSource();
   const paths = [join(f.stateRoot, "credentials", "protected.json"), join(f.stateRoot, "credentials", "chatgpt-account.json"),
     join(f.machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`),
     join(f.machine.stateRoot, "machine", "credential-keys", `${active.profileId}.json`)];
@@ -81,7 +81,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   const pending = session.logoutOperations()[0]; assert.ok(pending);
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
   const readOperation = () => LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-  if (phase === "incomplete") f.machine.publishProfileOperation({ ...readOperation(), phase });
+  if (phase === "incomplete") f.machine.machine.publishProfileOperation({ ...readOperation(), phase });
   const operation = readOperation();
   assert.equal(operation.sessionGeneration, active.epoch);
   assert.deepEqual(operation.source, source);
@@ -172,7 +172,7 @@ it("settles cold logout after restart and serves authenticated Dashboard reads a
 
 it("closes shared runtime after an ordinary failed cold job while preserving unfinished logout evidence", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open failure");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
     assert.equal(authorized.state, "authorized");
@@ -186,7 +186,7 @@ it("closes shared runtime after an ordinary failed cold job while preserving unf
 
 it("reports an ordinary pre-open cold job failure, permits a fresh login continuation and stops cleanly", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open refusal");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const begin = () => {
       const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
@@ -318,7 +318,7 @@ for (const phase of ["admitted", "cancelling", "incomplete"] as const) it(`finis
 
 it("refuses a second composition under the same live controller before a stopped database open", async () => {
   const f = await fixture(), runtime = composeProfileRuntime({ admission: f.f.machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
-  const resume = vi.spyOn(AuthorityDatabase, "resumePendingLogout");
+  const resume = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout");
   try {
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
     const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
@@ -334,13 +334,13 @@ it("refuses a second composition under the same live controller before a stopped
 for (const dimension of ["sessionGeneration", "source", "operationId"] as const) it(`binds genuine cold boot observation to immutable ${dimension}`, async () => {
   const f = await fixture(), stopped = await f.restart();
   try {
-    stopped.machine.assertColdPendingLogout(f.operation);
+    stopped.machine.machine.assertColdPendingLogout(f.operation);
     const changed = LogoutOperationSchema.parse({ ...f.operation,
       ...(dimension === "sessionGeneration" ? { sessionGeneration: f.operation.sessionGeneration + 1 }
         : dimension === "source" ? { source: { database: { ...f.operation.source.database, inode: (BigInt(f.operation.source.database.inode) + 1n).toString() } } }
           : { operationId: randomUUID() }) });
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
     assert.deepEqual(readFileSync(f.f.path), before); assert.deepEqual(readFileSync(f.operationPath), operation); f.assertRetained();
   } finally { await stopped.close(); }
 });
@@ -360,7 +360,7 @@ it("keeps the actual old database open while revoking its ordinary source-captur
   try {
     assert.equal(f.database.getMeta().profileId, f.active.profileId);
     const operation = readFileSync(f.operationPath), bytes = readFileSync(f.f.path);
-    assert.throws(() => f.database.capturePendingLogoutSource());
+    assert.throws(() => f.database.logout.capturePendingLogoutSource());
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), bytes); f.assertRetained();
     const registry = f.f.machine.readProfileRegistry();
     assert.equal(registry.sessionGeneration, f.operation.sessionGeneration + 1); assert.equal(registry.activeProfileId, null);
@@ -371,10 +371,10 @@ it("does not transfer a genuine boot observation to an operation published after
   const f = await fixture(), stopped = await f.restart();
   try {
     const changed = LogoutOperationSchema.parse({ ...f.operation, at: "2026-10-21T12:02:00.000Z" });
-    stopped.machine.publishProfileOperation(changed);
+    stopped.machine.machine.publishProfileOperation(changed);
     const operation = readFileSync(f.operationPath), bytes = readFileSync(f.f.path);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(f.operation), /profile-logout-cold-source-changed/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(f.operation), /profile-logout-cold-source-changed/u);
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), bytes); f.assertRetained();
   } finally { await stopped.close(); }
 });
