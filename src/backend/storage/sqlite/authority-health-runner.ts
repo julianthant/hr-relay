@@ -1,5 +1,3 @@
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -8,10 +6,8 @@ import { PreflightObservationSchema } from "../../../models/preflight/preflight.
 import { PreflightCheckIdSchema } from "../../../models/preflight/preflight-contract.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { PreflightObservationChangedError } from "../../../rules/preflight/preflight-admission.js";
-import { AuthorityDatabase } from "./authority-database.js";
 import {
   doctorAuthorityStorage,
-  inspectCredentialPresence,
   StorageDoctorObservationChangedError,
   StorageDoctorOptionsSchema,
   type StorageReadinessReport,
@@ -20,37 +16,6 @@ import {
 import type { AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 
 type DoctorOptions = ReturnType<typeof StorageDoctorOptionsSchema.parse>;
-/** One readiness pass per owner and store revision: every preflight scope shares it until the store, its file or its preserved suspects change. */
-const readinessPasses = new WeakMap<AuthorityDatabase, { key: string; pass: Promise<StorageReadinessReport> }>();
-
-function fileKey(path: string): string {
-  const stats = statSync(path, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? "missing" : `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeNs)}:${String(stats.ctimeNs)}`;
-}
-
-function readinessKey(owner: AuthorityDatabase, options: DoctorOptions): string {
-  const suspects = join(options.stateRoot, "backups", "suspects");
-  const entries = fileKey(suspects) === "missing" ? [] : readdirSync(suspects).sort().map(name => `${name}=${fileKey(join(suspects, name))}`);
-  return JSON.stringify([owner.changeKey(), options, fileKey(options.authorityPath), fileKey(suspects), entries]);
-}
-
-async function sharedReadinessPass(owner: AuthorityDatabase, options: DoctorOptions, pass: () => Promise<StorageReadinessReport>): Promise<StorageReadinessReport> {
-  const key = readinessKey(owner, options);
-  const cached = readinessPasses.get(owner);
-  if (cached?.key === key) return cached.pass;
-  const entry = { key, pass: pass() };
-  readinessPasses.set(owner, entry);
-  try {
-    const report = await entry.pass;
-    // A store that moved during the pass leaves no reusable answer.
-    if (readinessPasses.get(owner) === entry && readinessKey(owner, options) !== key) readinessPasses.delete(owner);
-    return report;
-  } catch (error) {
-    if (readinessPasses.get(owner) === entry) readinessPasses.delete(owner);
-    throw error;
-  }
-}
-
 export class AuthorityHealthPreflightRunner implements PreflightRunner {
   readonly check = PreflightCheckIdSchema.parse("authority.health");
   readonly kind = "io" as const;
@@ -68,19 +33,11 @@ export class AuthorityHealthPreflightRunner implements PreflightRunner {
     this.#clock = clock;
   }
 
-  async #readiness(): Promise<StorageReadinessReport> {
-    const pass = () => doctorAuthorityStorage(this.#admission, this.#options, this.#clock, this.#credentials, this.#owner, true);
-    if (!(this.#owner instanceof AuthorityDatabase)) return pass();
-    const report = await sharedReadinessPass(this.#owner, this.#options, pass);
-    // Credentials live outside the store, so their presence is read on every pass.
-    return { ...report, protectedSettings: inspectCredentialPresence(this.#admission, this.#options.stateRoot, this.#credentials) };
-  }
-
   async run(context: PreflightRunnerContext) {
     let report: StorageReadinessReport;
     try {
       if (context.signal.aborted) throw new Error("authority.health preflight was aborted before inspection");
-      report = await this.#readiness();
+      report = await doctorAuthorityStorage(this.#admission, this.#options, this.#clock, this.#credentials, this.#owner, true, context.signal);
       if (context.signal.aborted) throw new Error("authority.health preflight was aborted during inspection");
     } catch (error) {
       if (error instanceof StorageDoctorObservationChangedError) throw new PreflightObservationChangedError({ cause: error });

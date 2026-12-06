@@ -37,7 +37,7 @@ import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
 import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
-import { createHash,randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
 import { basename,dirname,join,resolve } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
@@ -46,7 +46,6 @@ import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/ar
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journal.js";
-import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord } from "../../../models/config/snapshot.js";
@@ -55,11 +54,10 @@ import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from 
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
-import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
+import { TimelinePageRequestSchema, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
@@ -115,7 +113,7 @@ import { RunHeartbeatRequestSchema, type RunAdmission } from "./run-store-contra
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
-import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
+import { appendPredecessorTimelineEvent, createTimelineRepository } from "./timeline-repository.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
@@ -142,7 +140,7 @@ import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository }
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
 import { createAssistantChainRepository } from "./assistant-chains.js";
 import { createAssistantRunWatchRepository } from "./assistant-run-watches.js";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, deriveAuthorityUpgradePlanDigest, isCurrentAuthoritySchemaVersion, migrationTableNames, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, tableClassification } from "./migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, deriveAuthorityUpgradePlanDigest, isCurrentAuthoritySchemaVersion, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
@@ -152,7 +150,8 @@ import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOp
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
-import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
+import { inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
+import { readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot } from "./authority-doctor-reads.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
@@ -1298,114 +1297,12 @@ export class AuthorityDatabase implements Disposable {
   static inspectTimelineReadOnly(admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
     busyTimeoutMs = 250, includeRecoveryEvidence = false) {
     requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
-    let visited = false;
-    let recoveryEvidence: Readonly<{
-      runs: readonly Readonly<{ runId: RunRecord["envelope"]["runId"]; workflow: string; traceId: string; version: number;
-        possibleExternalWrite: boolean; attemptIds: readonly string[]; confirmations: readonly string[] }>[];
-      deleted: readonly DeletedRunRecord[];
-    }> | undefined;
-    const identity = withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
-      const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
-        database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
-      if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
-      // Confirmations survive ordinary retention. Compare their immutable content,
-      // independently of mutable run versions and database-local delivery cursors.
-      const confirmationsByRun = new Map<string, string[]>();
-      const fenced = new Set<string>();
-      const page = database.prepare(`SELECT * FROM run_evidence WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
-      const runPage = database.prepare(`SELECT * FROM run_evidence WHERE run_id = ? AND cursor > ? AND cursor < ?
-        AND kind <> 'run.queued' AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
-      const earlier: EarlierRunEvents = (runId, before, each) => {
-        for (let after = 0; ;) {
-          const rows = runPage.all(runId, after, before);
-          for (const raw of rows) {
-            const record = timelineEventFromRow(raw);
-            after = record.cursor;
-            each(record);
-          }
-          if (rows.length < 500) return;
-        }
-      };
-      for (let after = 0; ;) {
-        const rows = page.all(after);
-        for (const raw of rows) {
-          const record = timelineEventFromRow(raw);
-          after = record.cursor;
-          if (record.payload.kind === "operation-confirmed" && record.scope.kind === "run") {
-            const digest = createHash("sha256").update(timelineAppendContent(record)).digest("hex");
-            const owned = confirmationsByRun.get(record.scope.runId);
-            if (owned === undefined) confirmationsByRun.set(record.scope.runId, [digest]);
-            else owned.push(digest);
-          } else if (record.payload.kind === "span" && record.payload.event.t === "transaction.fenced") fenced.add(record.payload.event.runId);
-          visit(record, earlier);
-        }
-        if (rows.length < 500) break;
-      }
-      visited = true;
-      if (!includeRecoveryEvidence) return;
-      const attempts = database.prepare("SELECT * FROM write_attempts").all().map((row) =>
-        WriteAttemptRecordSchema.parse(nativeOrdinaryRecordFromRow("write_attempts", row)));
-      const attemptsByRun = new Map<string, WriteAttemptRecord[]>();
-      for (const attempt of attempts) {
-        const owned = attemptsByRun.get(attempt.runId);
-        if (owned === undefined) attemptsByRun.set(attempt.runId, [attempt]);
-        else owned.push(attempt);
-      }
-      const runs = Array.from(readRunPages(database), (raw) => {
-        const run = runRecordFromRow(raw);
-        const owned = attemptsByRun.get(run.envelope.runId) ?? [];
-        return { runId: run.envelope.runId, workflow: run.envelope.workflow, traceId: run.envelope.traceId,
-          version: run.version, possibleExternalWrite: owned.length > 0 || fenced.has(run.envelope.runId),
-          attemptIds: owned.map((attempt) => attempt.writeAttemptId),
-          confirmations: confirmationsByRun.get(run.envelope.runId) ?? [] };
-      });
-      const deleted = database.prepare("SELECT * FROM deleted_runs").all().map((row) => deletedRunFromRow(row).receipt);
-      recoveryEvidence = { runs, deleted };
-    }));
-    if (!visited || (includeRecoveryEvidence && recoveryEvidence === undefined)) throw new Error("timeline-read-snapshot-missing");
-    return { ...identity, recoveryEvidence };
+    return withDirectReaderAdmission(admission, () => readTimelineAuthoritySnapshot(path, visit, { busyTimeoutMs, includeRecoveryEvidence }));
   }
 
   /** Recovery evidence of a preserved suspect at any openable schema, from columns every such schema has. */
   static inspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250) {
-    return withAuthorityDatabaseReadOnly(admission, path, (database) => {
-      if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID) throw new TimelineRecordError("preserved authority is not the HR authority store");
-      const version = readIntPragma(database, "user_version");
-      if (!OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)) throw new TimelineRecordError(`preserved authority schema ${String(version)} is not openable`);
-      const names = inspectionTableNames(database), expected = [...migrationTableNames(version)].sort();
-      if (names.length !== expected.length || expected.some((name, index) => names[index] !== name)) {
-        throw new TimelineRecordError(`preserved authority tables do not match schema ${String(version)}`);
-      }
-      const byRun = (rows: readonly Readonly<{ runId: string; value: string }>[]) => {
-        const owned = new Map<string, string[]>();
-        for (const { runId, value } of rows) owned.set(runId, [...owned.get(runId) ?? [], value]);
-        return owned;
-      };
-      const attempts = byRun(database.prepare("SELECT id, run_id FROM write_attempts ORDER BY id").all().map((raw) => {
-        const row = z.object({ id: z.string(), run_id: z.string() }).parse(raw);
-        return { runId: row.run_id, value: row.id };
-      }));
-      // Same digest as the current side: parsed record content without its database-local cursor.
-      const evidence = version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION ? "run_evidence" : "timeline_events";
-      const confirmations = byRun(database.prepare(`SELECT payload_json FROM ${evidence} WHERE kind='operation-confirmed' ORDER BY cursor`).all().flatMap((raw) => {
-        let parsed: ReturnType<typeof TimelineEventRecordSchema.safeParse>;
-        try { parsed = TimelineEventRecordSchema.safeParse(JSON.parse(z.object({ payload_json: z.string() }).parse(raw).payload_json)); }
-        catch { throw new TimelineRecordError(`preserved confirmation unreadable at schema ${String(version)}`); }
-        if (!parsed.success) throw new TimelineRecordError(`preserved confirmation unreadable at schema ${String(version)}`);
-        const record = parsed.data;
-        return record.scope.kind === "run"
-          ? [{ runId: record.scope.runId, value: createHash("sha256").update(timelineAppendContent(record)).digest("hex") }] : [];
-      }));
-      const fenced = new Set(database.prepare(`SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM ${evidence} WHERE kind='transaction.fenced'`)
-        .all().map((raw) => z.object({ run_id: z.string() }).parse(raw).run_id));
-      const runs = database.prepare("SELECT id, workflow, trace_id, version FROM runs ORDER BY id").all().map((raw) => {
-        const row = z.object({ id: RunIdSchema, workflow: z.string(), trace_id: z.string(), version: z.number().int() }).parse(raw);
-        const attemptIds = attempts.get(row.id) ?? [];
-        return { runId: row.id, workflow: row.workflow, traceId: row.trace_id, version: row.version,
-          possibleExternalWrite: attemptIds.length > 0 || fenced.has(row.id), attemptIds, confirmations: confirmations.get(row.id) ?? [] };
-      });
-      return { runs };
-    }, busyTimeoutMs);
+    return withAuthorityDatabaseReadOnly(admission, path, readPreservedRecoveryEvidence, busyTimeoutMs);
   }
 
   getSourceDatabaseIdentity(): string {

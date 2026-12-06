@@ -17,7 +17,6 @@ import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-ident
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-
 /** The live authority files changed while a read-only snapshot was copied or read: an observation race, not damage. */
 export class AuthoritySourceChangedError extends Error {
   constructor() { super("authority-readonly-source-changed"); this.name = "AuthoritySourceChangedError"; }
@@ -114,13 +113,11 @@ try {
 export interface AuthorityImageOwner {
   serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined;
 }
-
 /** pointInTime: an owner image; later changes to the live files do not make it stale. */
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
 const readerImages = new WeakMap<DatabaseSync, ReadonlyAuthorityImage>();
-
 export function readonlyAuthorityImage(database: DatabaseSync): ReadonlyAuthorityImage | undefined {
   return readerImages.get(database);
 }
@@ -311,6 +308,10 @@ function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImag
     // An owner image is one point in time: only a different file at the path makes it stale.
     if (ownerImage !== undefined) {
       if (!existsSync(sourcePath) || !sameDirectory(fileIdentity(), ownerImage)) throw new AuthoritySourceChangedError();
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        const file = inspect(`${sourcePath}${suffix}`);
+        if (suffix === "-journal" && file !== undefined && file.size > 0n) throw new AuthoritySourceChangedError();
+      }
       return;
     }
     for (const source of sources) {
@@ -398,7 +399,6 @@ export function openReadOnlyDatabase(path: string, busyTimeoutMs: number): Datab
     defensive: true,
   });
 }
-
 
 export function withAuthorityDatabaseReadOnly<Result>(admission:RuntimeAdmission,pathInput:string,read:(database:DatabaseSync)=>Result,busyTimeoutMs=250):Result {
  return withOperationProof(() => {

@@ -94,7 +94,7 @@ export function requireStoppedUpgradeSource(admission: RuntimeAdmission, path: s
   assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
 }
 
-export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true): AuthorityCopyInspection {
+export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true, onInspectedImage?: (location: string) => void): AuthorityCopyInspection {
   const parsedPath = z.string().min(1).parse(path);
   if (!existsSync(parsedPath) || statSync(parsedPath).size === 0) {
     throw new Error(`authority database ${parsedPath} is missing or empty`);
@@ -124,6 +124,7 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     const inspection = inspectOpenDatabase(database, false, workbookPayloads);
     database.exec("COMMIT");
     transactionOpen = false;
+    onInspectedImage?.(snapshotCopy.path);
     return inspection;
   } finally {
     try {
@@ -133,7 +134,6 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     }
   }
 }
-
 /** A reader that fails to close keeps its snapshot files with the retained owner. */
 function closeSnapshotReader(database: DatabaseSync, snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot>): void {
   try { database.close(); } catch (error) { throw retainAuthoritySourceClosure([error], { snapshot, database }); }
@@ -156,7 +156,7 @@ export type AuthorityReadIdentitySnapshot = Readonly<{
 export function inspectAuthorityReadIdentityReadOnly(
   path: string,
   busyTimeoutMs: number,
-  readWithinSnapshot?: (database: DatabaseSync) => void,
+  readWithinSnapshot?: (database: DatabaseSync) => void, fingerprint = authorityContentFingerprint,
 ): AuthorityReadIdentitySnapshot {
   const parsedPath = z.string().min(1).parse(path);
   if (!existsSync(parsedPath) || statSync(parsedPath).size === 0) {
@@ -203,7 +203,7 @@ export function inspectAuthorityReadIdentityReadOnly(
     readWithinSnapshot?.(database);
     const snapshot = Object.freeze({
       authorityGeneration: meta.authority_generation,
-      authorityContentFingerprint: FingerprintSchema.parse(authorityContentFingerprint(database)),
+      authorityContentFingerprint: FingerprintSchema.parse(fingerprint(database)),
     });
     database.exec("COMMIT");
     transactionOpen = false;
@@ -281,7 +281,7 @@ function structuralSpanRootIssues(roots: readonly SpanAuthorityRunRoot[]): reado
   return issues;
 }
 
-export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readonly SpanAuthorityRunRoot[], busyTimeoutMs: number): SpanAuthorityReadSnapshot {
+export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readonly SpanAuthorityRunRoot[], busyTimeoutMs: number, fingerprint = authorityContentFingerprint): SpanAuthorityReadSnapshot {
   const roots = z.array(SpanAuthorityRunRootSchema).readonly().parse(rootsInput);
   const rootIssues = structuralSpanRootIssues(roots);
   if (!existsSync(path) || statSync(path).size === 0) throw new Error("span-authority-database-missing-or-empty");
@@ -343,7 +343,7 @@ export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readon
       return SpanAuthorityRunResolutionSchema.parse(mismatches.length === 0 ? {state:"live",runId:root.runId}
         : {state:"malformed",runId:root.runId,table:"runs",summary:mismatches.join("; ")});
     });
-    const snapshot = SpanAuthorityReadSnapshotSchema.parse({authorityGeneration:meta.authority_generation,authorityContentFingerprint:authorityContentFingerprint(database),
+    const snapshot = SpanAuthorityReadSnapshotSchema.parse({authorityGeneration:meta.authority_generation,authorityContentFingerprint:fingerprint(database),
       liveRunCount,tombstoneOrdinalFindings:[],malformedRecords,resolutions,
       missingSpanRunIds:malformedRecords.length === 0 ? missingSpanRunIds : []});
     database.exec("COMMIT");transactionOpen = false;

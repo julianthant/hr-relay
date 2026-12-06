@@ -249,8 +249,9 @@ changes between initial, corpus, run and final snapshots throw `StorageDoctorObs
 `authority.health` maps only that class to the observation-change refusal. Fingerprint drift without
 a generation advance, backwards generations and other unavailable-source transitions remain ordinary
 detector failures.
-With the open store as its owner, `authority.health` shares one readiness pass across preflight scopes
-until the store's change key, its file or its preserved suspects change; credential presence is read on every check.
+Each readiness check for an open store prepares a fresh, private image. A worker thread validates the
+image and reconciles span evidence. The preflight caller checks source custody, credential presence
+and the upgrade journal before accepting the worker's result.
 
 A successful callback resets to neutral entry and proves authentication again. Failure or
 cancellation poison-closes the resource. Failed closure retains poison and refuses reuse;
