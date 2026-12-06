@@ -86,7 +86,7 @@
     "src/backend/storage/sqlite/isolated-history-store.ts": 488,
     "src/backend/storage/sqlite/offline-restore.ts": 772,
     "src/backend/storage/sqlite/profile-local-databases.ts": 771,
-    "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 471,
+    "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 466,
     "src/backend/storage/sqlite/run-search-index.ts": 676,
     "src/backend/storage/sqlite/run-store-contracts.ts": 418,
     "src/backend/storage/sqlite/storage-doctor.ts": 880,
