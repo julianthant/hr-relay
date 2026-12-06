@@ -130,3 +130,38 @@ it("identifies each fresh shared tab before its first navigation", async () => {
     assert.equal(ids.size, 8);
   } finally { await owned?.stop(10_000, true); }
 }, 120_000);
+
+it("revokes a ceremony whose Chromium dies mid-signature and drains the backend signer", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-fast-duo-lost-")));
+  const extension = join(root, "extension");
+  stageFastDuoExtension(realpathSync("fast-duo"), extension, "workflow");
+  let owned: OwnedBrowserProcess | undefined;
+  const context = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: join(root, "profile"), headless: true,
+    extensionDirectory: extension, downloadsPath: root, acceptDownloads: false, viewport: null, timeoutMs: 30_000,
+    ownedProcess: process => { owned = process; } });
+  const config = resolveConfigWithProvenance({}, hostConfigFacts({}), systemClock).config;
+  const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const credential = { rpId: "duosecurity.com" as const, credentialId: Buffer.from("synthetic-id").toString("base64url"),
+    privateKeyPkcs8: keys.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), transport: "usb" as const };
+  let signing: () => void = () => undefined, release: () => void = () => undefined;
+  const started = new Promise<void>(resolve => { signing = resolve; });
+  const source = fixtureDuoSigningSource({ credentials: () => [{ credentialId: credential.credentialId, rpId: credential.rpId,
+    transport: credential.transport, isResidentCredential: false }], async sign(request) {
+    signing();
+    await new Promise<void>(resolve => { release = resolve; });
+    return createDuoAssertion(credential, request, 200);
+  } });
+  try {
+    const page = await context.newPage();
+    const owner = await provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {}, assertSigningScope() {},
+      tabId: await workflowExtensionTabId(context, page, config) });
+    await context.route("https://test.duosecurity.com/**", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><p>Duo</p>" }));
+    await page.goto("https://test.duosecurity.com/login");
+    void page.evaluate(id => navigator.credentials.get({ publicKey: { rpId: "duosecurity.com", challenge: new TextEncoder().encode("synthetic-challenge"),
+      allowCredentials: [{ type: "public-key", id: Uint8Array.from(atob(id), c => c.charCodeAt(0)) }] } }), credential.credentialId).catch(() => undefined);
+    await started;
+    await owned?.stop(10_000, true);
+    release();
+    await owner.stop();
+  } finally { await owned?.stop(10_000, true); }
+}, 120_000);

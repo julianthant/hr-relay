@@ -83,7 +83,10 @@ export async function provisionWorkflowDuo(input: Readonly<{
   await call("install", input.tabId === undefined ? [] : [input.tabId]);
   current();
   let stopping: Promise<void> | undefined;
-  const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined);
+  const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined, async (error: unknown) => {
+    // A broker that still answers refused the stop; one that cannot answer lost its in-memory ceremony with its worker or Chromium.
+    if (await worker.evaluate(() => true).then(() => true, () => false)) throw error;
+  });
   const pump = (async () => {
     while (!stopped) {
       current();
