@@ -1069,19 +1069,19 @@ export class WorkerSessionManager {
       await login.yield(error);
       const retryGate = this.#duoCeremony.openGate(gateInput);
       gate = retryGate;
-      try {
-        const value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, retryGate, loginEnvelope);
-        settled = { state: "returned", value };
-      } catch (retryError) {
-        if (!(retryError instanceof DuoTerminalRefusalError)) throw retryError;
+      const retried = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, retryGate, loginEnvelope)
+        .then(value => ({ state: "returned", value } as const), (retryError: unknown) => ({ state: "threw", error: retryError } as const));
+      if (retried.state === "threw" && !(retried.error instanceof DuoTerminalRefusalError)) throw retried.error;
+      if (retried.state === "threw") {
         const refusedAgain = new Error(
           `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
           + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
-          + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retryError });
+          + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retried.error });
         retryGate.dispose(refusedAgain);
         gate = undefined;
         throw refusedAgain;
       }
+      settled = retried;
     } catch (error) {
       settled = { state: "threw", error };
     }
