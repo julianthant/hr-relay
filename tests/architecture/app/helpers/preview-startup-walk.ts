@@ -13,9 +13,10 @@ const CONSTRUCTORS = new Set([
 
 export type ReadSource = (path: string) => string | undefined;
 interface Effects { readonly loads: string[]; readonly calls: string[] }
+interface PropertyOwner { readonly name: string; readonly builders: string[]; readonly anonymous: boolean }
 interface ModuleFacts { readonly blocks: Map<string, Effects>; readonly imports: Map<string, readonly [string, string]>;
   readonly reexports: string[]; readonly related: string[]; readonly packages: Set<string>; readonly renamed: Map<string, readonly [string, string]>;
-  readonly properties: Map<string, string[]> }
+  readonly properties: Map<string, PropertyOwner> }
 const AT_LOAD = "";
 const MEMBER = ".";
 
@@ -201,6 +202,18 @@ function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFac
   }
 }
 
+function ownerFor(path: string, node: ts.Node, enclosing: string, properties: ModuleFacts["properties"]): string {
+  if (path === PREVIEW_ROOT) return AT_LOAD;
+  const name = functionName(node);
+  const property = propertyName(node);
+  if (property === undefined) return name ?? enclosing;
+  const anonymous = name === undefined;
+  const owner = anonymous ? `${MEMBER}${property}@${node.pos}` : property;
+  const builders = [...properties.get(owner)?.builders ?? [], enclosing];
+  properties.set(owner, { name: property, builders, anonymous });
+  return owner;
+}
+
 function moduleFacts(path: string, text: string | undefined): ModuleFacts {
   const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [], packages: new Set(), renamed: new Map(), properties: new Map() };
   if (text === undefined) return facts;
@@ -209,9 +222,7 @@ function moduleFacts(path: string, text: string | undefined): ModuleFacts {
   const scope = moduleScope(source);
   scope.dynamic.forEach(([specifier, exported], local) => { relativeModule(path, specifier).forEach(target => { facts.imports.set(local, [target, exported]); }); });
   const visit = (node: ts.Node, enclosing: string): void => {
-    const property = path === PREVIEW_ROOT ? undefined : propertyName(node);
-    if (property !== undefined) facts.properties.set(property, [...facts.properties.get(property) ?? [], enclosing]);
-    const owner = path === PREVIEW_ROOT ? AT_LOAD : property ?? functionName(node) ?? enclosing;
+    const owner = ownerFor(path, node, enclosing, facts.properties);
     if (owner !== enclosing) effectsFor(blocks, owner);
     if (ts.isImportDeclaration(node)) recordImport(path, node, facts);
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) recordExport(path, node, facts);
@@ -254,7 +265,10 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
   const imported = member ? undefined : facts.imports.get(name);
   const constructed = [name, ...(imported === undefined ? [] : exportNames(walk.modules, imported))].find(candidate => CONSTRUCTORS.has(candidate));
   if (constructed !== undefined) { walk.violations.add(`${path}: ${constructed}`); return; }
-  if (member) walk.members.add(`${name}#${path}`);
+  if (member) {
+    walk.members.add(name);
+    walk.members.add(`${name}#${path}`);
+  }
   if (imported !== undefined) reach(walk.modules, walk.reached, imported);
   else if (facts.blocks.has(name)) walk.reached.add(`${path}#${name}`);
   else if (!member && !facts.packages.has(name)) walk.globals.add(name);
@@ -264,8 +278,11 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
 function active(walk: Walk, path: string, facts: ModuleFacts, owner: string): boolean {
   const key = `${path}#${owner}`;
   if (walk.reached.has(key) || walk.globals.has(owner)) return true;
-  const built = facts.properties.get(owner)?.some(enclosing => walk.reached.has(`${path}#${enclosing}`) || walk.globals.has(enclosing)) === true;
-  if (!built || !facts.related.some(caller => walk.members.has(`${owner}#${caller}`))) return false;
+  const property = facts.properties.get(owner);
+  if (!property?.builders.some(builder => walk.reached.has(`${path}#${builder}`) || walk.globals.has(builder))) return false;
+  const called = property.anonymous ? walk.members.has(property.name)
+    : facts.related.some(caller => walk.members.has(`${property.name}#${caller}`));
+  if (!called) return false;
   walk.reached.add(key);
   return true;
 }
