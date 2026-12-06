@@ -7,12 +7,12 @@ import { interruptTransition } from "../../../../rules/runs/run-interrupt.js";
 import type { AuthorityRepositories, CanonicalRunClaimOutcome } from "../authority-repositories.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, type RunClaimRequest } from "../run-store-contracts.js";
-import type { AuthorityClaimOperations, AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeReads, AuthorityWriteReads } from "./connection.js";
+import type { AuthorityClaimOperations, AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, AuthorityWriteReads } from "./connection.js";
 
 type RunClaimConnection = Pick<AuthorityConnection, "authorityWrite" | "exec" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
   claims: AuthorityClaimOperations;
   delegation: Pick<AuthorityDelegationOperations, "continuationDelegationGroups" | "getRun">;
-  nativeReads: Pick<AuthorityNativeReads, "appendRunStateFact" | "assertNativeSchema" | "changeLogHighWater" | "readIntPragma">;
+  nativeOperations: Pick<AuthorityNativeOperations, "appendRunStateFact" | "assertNativeSchema" | "changeLogHighWater" | "readIntPragma">;
   runRows: Pick<AuthorityConnection["runRows"], "read" | "write">;
   writeReads: Pick<AuthorityWriteReads, "authenticDescendantHome" | "workerSlot">;
 }>;
@@ -82,9 +82,9 @@ function refreshClaimRoutes(connection: RunClaimConnection): void {
       CREATE TEMP TABLE IF NOT EXISTS claim_route_state(id INTEGER PRIMARY KEY CHECK(id=1),schema_cookie INTEGER NOT NULL,cursor INTEGER NOT NULL);`);
   const prior = z.strictObject({ schema_cookie: z.number(), cursor: z.number() }).optional()
     .parse(connection.prepare("SELECT schema_cookie,cursor FROM temp.claim_route_state WHERE id=1").get());
-  const schemaCookie = connection.nativeReads.readIntPragma("schema_version"), high = connection.nativeReads.changeLogHighWater();
+  const schemaCookie = connection.nativeOperations.readIntPragma("schema_version"), high = connection.nativeOperations.changeLogHighWater();
   if (prior?.schema_cookie === schemaCookie && prior.cursor === high) return;
-  if ((prior?.schema_cookie ?? connection.claims.changeReaderSchemaCookie()) !== schemaCookie) connection.nativeReads.assertNativeSchema();
+  if ((prior?.schema_cookie ?? connection.claims.changeReaderSchemaCookie()) !== schemaCookie) connection.nativeOperations.assertNativeSchema();
   const cursor = prior?.schema_cookie === schemaCookie ? prior.cursor : undefined;
   const reset = routesNeedReset(connection, cursor, high);
   connection.claims.withTemporaryChanges(() => { rebuildClaimRoutes(connection, { reset, cursor, schemaCookie, high }); });
@@ -209,7 +209,7 @@ function writeClaim(connection: RunClaimConnection, request: RunClaimRequest, cu
   });
   connection.runRows.write(claimed, "update");
   connection.authorityWrite("run_state_facts", () => ({ result: undefined,
-    changes: connection.nativeReads.appendRunStateFact(claimed.envelope.runId,
+    changes: connection.nativeOperations.appendRunStateFact(claimed.envelope.runId,
       { kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now }) }));
   return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
 }

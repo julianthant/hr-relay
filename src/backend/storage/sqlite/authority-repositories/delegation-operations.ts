@@ -1,6 +1,6 @@
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import {
-  assertDelegationReplacement, authenticateDelegationDependency, authenticateDelegationGroup, childTerminalSettlement, currentDelegationManifests,
+  assertDelegationReplacement, authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, childTerminalSettlement, currentDelegationManifests,
   delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence, readDelegationReadiness,
   readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
 } from "../delegation-authority.js";
@@ -20,6 +20,7 @@ export function bindDelegationOperations(authority: Authority): AuthorityDelegat
   const operations: AuthorityDelegationOperations = {
     admitDelegationRefresh: bind(authority, admitDelegationRefresh),
     assertDelegationReplacement: bind(authority, assertDelegationReplacement),
+    authenticateCancellationSource: bind(authority, authenticateCancellationSource),
     authenticateDelegationDependency: bind(authority, authenticateDelegationDependency),
     authenticateDelegationGroup: bind(authority, authenticateDelegationGroup),
     continuationDelegationGroups: bind(authority, continuationDelegationGroups),
@@ -39,6 +40,8 @@ export function bindDelegationOperations(authority: Authority): AuthorityDelegat
     continuedDelegation: (envelope, nodeId, edgeId) => AuthenticatedRunContinuation.authenticate(authority(), envelope).delegation(nodeId, edgeId),
     getRun: (runId) => authority().runs.get(runId),
     getCommand: (commandId) => authority().commands.get(commandId),
+    parentRunManifests: (runId) => authority().delegationManifests.listByParentRun(runId),
+    authenticateDependencyGroup: (manifest) => authority().dependencies.authenticateGroup(manifest),
     lifecycleJournal: Object.freeze({
       findAuditByCommand: (commandId: string) => authority().lifecycleJournal.findAuditByCommand(commandId),
       getCommand: (commandId: string) => authority().lifecycleJournal.getCommand(commandId),

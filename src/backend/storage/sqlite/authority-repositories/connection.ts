@@ -4,6 +4,7 @@ import type { ConfirmationPublication } from "../../../../models/events/confirme
 import type { StoredAuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunClaimToken } from "../../../../models/run/worker.js";
+import type { RunId } from "../../../../rules/identity/ids.js";
 import type { DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { WriteAttemptRecord, WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
@@ -19,13 +20,16 @@ import type {
 } from "../authority-run-evidence.js";
 import type { insertNativeCommand, settleNativeCommand } from "../command-record-row.js";
 import type {
-  assertDelegationReplacement, authenticateDelegationDependency, authenticateDelegationGroup, authenticateDescendantHome, childTerminalSettlement, currentDelegationManifests,
+  assertDelegationReplacement, authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, authenticateDescendantHome, childTerminalSettlement, currentDelegationManifests,
   DelegationAuthenticationMemo, delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence,
   readDelegationReadiness, readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
 } from "../delegation-authority.js";
 import type { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
+import type { runIndex } from "../isolated-history-store.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
+import type { executeNativeRunDeletion, prepareNativeRunDeletion } from "../native-run-deletion.js";
 import type { continuationDelegationGroups } from "../run-continuation-delegation.js";
+import type { createRunSearchIndex } from "../run-search-index.js";
 import type { readRunSettlementRow } from "../run-settlement-row.js";
 import type { appendRunStateFact, createRunStateFacts } from "../run-state-facts.js";
 import type { countActivityConfirmations, selectTransactions } from "../transaction-selection.js";
@@ -55,8 +59,8 @@ export type LifecycleLookupRow = Readonly<{
 /** `Read` with its database argument already bound. */
 type Bound<Read> = Read extends (database: never, ...rest: infer Rest) => infer Result ? (...rest: Rest) => Result : never;
 
-/** Readers that need the native handle, bound by the coordinator so repositories never hold it. */
-export interface AuthorityNativeReads {
+/** Operations that need the native handle, bound by the coordinator so repositories never hold it. */
+export interface AuthorityNativeOperations {
   readonly appendRunStateFact: Bound<typeof appendRunStateFact>;
   readonly assertConfirmationPublication: Bound<typeof assertConfirmationPublication>;
   readonly assertNativeSchema: Bound<typeof assertNativeSchema>;
@@ -65,13 +69,17 @@ export interface AuthorityNativeReads {
   readonly authenticatedPublicationDeletion: Bound<typeof authenticatedPublicationDeletion>;
   readonly changeLogHighWater: Bound<typeof changeLogHighWater>;
   readonly countActivityConfirmations: Bound<typeof countActivityConfirmations>;
+  readonly createRunSearchIndex: Bound<typeof createRunSearchIndex>;
+  readonly executeNativeRunDeletion: Bound<typeof executeNativeRunDeletion>;
   readonly insertNativeCommand: Bound<typeof insertNativeCommand>;
+  readonly prepareNativeRunDeletion: Bound<typeof prepareNativeRunDeletion>;
   readonly readAuthorityChanges: Bound<typeof readAuthorityChanges>;
   readonly readConfirmationPublication: Bound<typeof readConfirmationPublication>;
   readonly readDelegationRefreshCommands: Bound<typeof readDelegationRefreshCommands>;
   readonly readIntPragma: Bound<typeof readIntPragma>;
   readonly readRunSettlementRow: Bound<typeof readRunSettlementRow>;
   readonly readTimelineRun: Bound<typeof readTimelineRun>;
+  readonly runIndex: Bound<typeof runIndex>;
   readonly selectTransactions: Bound<typeof selectTransactions>;
   readonly settleNativeCommand: Bound<typeof settleNativeCommand>;
   readonly runCheckpoints: Omit<AuthorityRepositories["runCheckpoints"], "insert">;
@@ -82,6 +90,7 @@ export interface AuthorityNativeReads {
 export interface AuthorityDelegationOperations {
   readonly admitDelegationRefresh: Bound<typeof admitDelegationRefresh>;
   readonly assertDelegationReplacement: Bound<typeof assertDelegationReplacement>;
+  readonly authenticateCancellationSource: Bound<typeof authenticateCancellationSource>;
   readonly authenticateDelegationDependency: Bound<typeof authenticateDelegationDependency>;
   readonly authenticateDelegationGroup: Bound<typeof authenticateDelegationGroup>;
   readonly continuationDelegationGroups: Bound<typeof continuationDelegationGroups>;
@@ -102,6 +111,8 @@ export interface AuthorityDelegationOperations {
   continuedDelegation(envelope: RunRecord["envelope"], nodeId: string, edgeId: string): ReturnType<Dependencies["continuedEvidence"]>;
   readonly getRun: AuthorityRepositories["runs"]["get"];
   readonly getCommand: AuthorityRepositories["commands"]["get"];
+  readonly parentRunManifests: AuthorityRepositories["delegationManifests"]["listByParentRun"];
+  readonly authenticateDependencyGroup: Dependencies["authenticateGroup"];
   readonly lifecycleJournal: Pick<LifecycleJournal, "findAuditByCommand" | "getCommand" | "insertAudit" | "insertCommand">;
   /** Whether `repositories` is this database's own repository object. */
   isOwnAuthority(repositories: AuthorityRepositories): boolean;
@@ -163,6 +174,22 @@ export interface AuthorityClaimOperations {
   changeReaderSchemaCookie(): number | undefined;
 }
 
+/** What the run reads and run deletion need from the coordinator's own state, bound by the coordinator. */
+export interface AuthorityRunQueryOperations {
+  authorityGeneration(): number;
+  /** Whether a history archive is attached to this database. */
+  historyOwned(): boolean;
+  runSummaryWorkflows(): ReturnType<Runs["listWorkflows"]>;
+  assertOpen(): void;
+  /** The change position before temp-table changes are subtracted. */
+  rawChangeKey(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }>;
+  /** Keeps `changes` temp-table row changes out of the change position. */
+  countTemporaryChanges(changes: number): void;
+  afterDeleteStep(runId: string, step: Parameters<NonNullable<Parameters<typeof executeNativeRunDeletion>[2]>>[0]): void;
+  /** Purges the run's log rows after the authority commit. */
+  purgeRunLogs(runId: RunId): void;
+}
+
 interface AuthorityStatement {
   all(...parameters: SqlParameter[]): readonly unknown[];
   get(...parameters: SqlParameter[]): unknown;
@@ -171,7 +198,7 @@ interface AuthorityStatement {
 
 export interface AuthorityConnection {
   readonly admission: RuntimeAdmission;
-  readonly nativeReads: AuthorityNativeReads;
+  readonly nativeOperations: AuthorityNativeOperations;
   now(): Date;
   prepare(sql: string): AuthorityStatement;
   readRecord<Schema extends z.ZodType>(table: TableName, key: string, schema: Schema): z.output<Schema> | undefined;
@@ -207,6 +234,7 @@ export interface AuthorityConnection {
   readonly writeRows: AuthorityWriteRows;
   readonly runRows: AuthorityRunRows;
   readonly claims: AuthorityClaimOperations;
+  readonly runQueries: AuthorityRunQueryOperations;
   /** Runs SQL that returns no rows, such as temp-table setup. */
   exec(sql: string): void;
   /** The active runtime config's generation; undefined before the first activation. */

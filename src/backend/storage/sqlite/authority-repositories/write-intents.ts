@@ -10,11 +10,11 @@ import {
   applyWriteTransition, PermanentWriteResolutionSchema, WriteFenceInputSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema,
   WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
 } from "../write-commit-contracts.js";
-import type { AuthorityConnection, AuthorityNativeReads, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeOperations, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
 
 type WriteIntentConnection = Pick<AuthorityConnection, "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
   writeRows: Omit<AuthorityWriteRows, "requireAttempt">;
-  nativeReads: Pick<AuthorityNativeReads, "assertConfirmationPublication" | "authenticatedPublicationDeletion" | "readConfirmationPublication">;
+  nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "authenticatedPublicationDeletion" | "readConfirmationPublication">;
   writeReads: Pick<AuthorityWriteReads, "getCommand" | "getCommandAudit" | "readRun">;
 }>;
 type WriteRepositories = Pick<AuthorityRepositories, "writeAttempts" | "writeIntents">;
@@ -239,8 +239,8 @@ function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: 
 
 function createWriteIntentRepository(connection: WriteIntentConnection): WriteRepositories["writeIntents"] {
   return Object.freeze({
-    getPublication: (id: string) => { connection.nativeReads.assertConfirmationPublication(id); return connection.nativeReads.readConfirmationPublication(id); },
-    authenticatedDeletion: connection.nativeReads.authenticatedPublicationDeletion,
+    getPublication: (id: string) => { connection.nativeOperations.assertConfirmationPublication(id); return connection.nativeOperations.readConfirmationPublication(id); },
+    authenticatedDeletion: connection.nativeOperations.authenticatedPublicationDeletion,
     listByBusinessKey: (system: unknown, digest: unknown) => connection.writeRows.listByBusinessKey(system, digest),
     recordObservedPresent: (input: unknown) => recordObservedPresent(connection, input),
     fenceAttempt: (input: unknown) => fenceAttempt(connection, input),
