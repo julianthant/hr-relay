@@ -16,7 +16,7 @@ import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js
 import { runRecordFromRow } from "../run-record-row.js";
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
-  admission.assertStoppedProtectedSettingsUpgrade();
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
     const inspection = inspectNativeAuthority(database);
     const plan = collectEvidenceSchemaAdmissions({ descriptors,

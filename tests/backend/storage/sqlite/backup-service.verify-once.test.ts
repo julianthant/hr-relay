@@ -43,8 +43,8 @@ function fixture() {
   }
   const installationId = randomUUID(), profileId = randomUUID(), binding = { installationId, profileId };
   const admission = { stateRoot: root, profileBinding: binding,
-    assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory), checks: { assertStateRoot: () => undefined },
-    authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding }),
+    upgrade: { assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory),
+      authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding }) }, checks: { assertStateRoot: () => undefined },
     verifiedReadOnlyCopy: () => ({ release: () => undefined }) };
   const meta = { authorityGeneration: 7, schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION };
   const source = { getMeta: () => meta, getSourceDatabaseIdentity: () => "unused",

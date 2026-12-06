@@ -98,7 +98,7 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   owner.assertLive();
   return withAuthorityDatabaseReadOnly(owner, path, database => {
-    const inspection = inspectNativeAuthority(database, owner.profileMaintenanceSchemaVersion());
+    const inspection = inspectNativeAuthority(database, owner.upgrade.profileMaintenanceSchemaVersion());
     const binding = inspection.schemaVersion === 6 ? undefined : owner.profileBinding;
     if (inspection.schemaVersion === 6
       ? inspection.installationId !== undefined || inspection.profileId !== undefined
@@ -121,7 +121,7 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
   return withAuthorityDatabaseReadOnly(owner, path, database => {
     const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID
-      || version !== owner.profileMaintenanceSchemaVersion() || meta.schema_version !== version
+      || version !== owner.upgrade.profileMaintenanceSchemaVersion() || meta.schema_version !== version
       || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) {
       throw new Error("profile-maintenance-binding-mismatch");
     }

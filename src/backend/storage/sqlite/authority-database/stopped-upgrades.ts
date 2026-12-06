@@ -113,7 +113,7 @@ export async function prepareStartupLogoutConversion(admission: RuntimeAdmission
 export function consumeStartupLogoutConversion(conversion: StartupLogoutConversion, lease: InstallationLease, convert: ConvertLogout) {
   const source = startupLogoutConversions.get(conversion);
   if (source === undefined) throw new Error("profile-startup-logout-conversion-unissued");
-  source.admission.assertStartupUpgradeLease(lease);
+  source.admission.upgrade.assertStartupUpgradeLease(lease);
   if (canonicalJsonStringify(convert(source.admission, source.operation, source.verifyBackup)) !== canonicalJsonStringify(source.next)) throw new Error("profile-startup-logout-source-changed");
   startupLogoutConversions.delete(conversion);
   return { expected: source.operation, next: source.next };
@@ -121,7 +121,7 @@ export function consumeStartupLogoutConversion(conversion: StartupLogoutConversi
 
 export function convertStartupUpgradeLogout(admission: RuntimeAdmission, operation: LogoutOperation,
   verifyBackup: VerifyBackup, openLayoutSource: OpenLayoutSource): LogoutOperation | undefined {
-  if (canonicalJsonStringify(admission.stoppedUpgradeLogout()) !== canonicalJsonStringify(operation)) throw new Error("profile-startup-upgrade-required");
+  if (canonicalJsonStringify(admission.upgrade.stoppedUpgradeLogout()) !== canonicalJsonStringify(operation)) throw new Error("profile-startup-upgrade-required");
   const context = admission.readInstallationContext();
   if (context === undefined) throw new Error("profile-startup-installation-required");
   const layout = readFixedLayoutIntent(context.workspace), plan = layout?.phase === "complete" ? layout.profiles.find(plan => plan.profileId === operation.profileId) : undefined;
