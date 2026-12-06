@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -8,6 +11,7 @@ import { settingsSetOperations } from "../../../../support/fixtures/settings-ope
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
@@ -69,7 +73,6 @@ it("applies a settings revision and reads it back through the composed runtime's
     const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${String(runtime.port)}` });
     const before = await client.editableSettings();
     assert.equal(before.revision, 1);
-    // The lane's cached store part must not outlive the write.
     assert.deepEqual(await client.editableSettings(), before);
     const patch = settingsSetOperations({ display: { screenWidth: 1980, screenHeight: 1080 } });
     const applied = await client.applySettings({ commandId: "64646464-6464-4464-8464-646464646464", requestedAt: new Date().toISOString(),
@@ -81,4 +84,37 @@ it("applies a settings revision and reads it back through the composed runtime's
     assert.equal(readback.runtimeStatus.state, "current");
     assert.equal(readback.sections.flatMap(section => section.leaves).find(leaf => leaf.path === "display.screenWidth")?.settingsValue, 1980);
   } finally { await runtime.stop(); }
+});
+
+it("names a contended Settings save and preserves the revision for an exact retry", async () => {
+  const h = await harness();
+  const before = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
+  const patch = settingsSetOperations({ display: { screenWidth: 1980 } });
+  const commandId = randomUUID();
+  const save = () => h.app.request("/api/v1/commands", {
+    method: "POST",
+    headers: OPERATOR_JSON_HEADERS,
+    body: JSON.stringify({ commandId, requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "settings-surface", family: "settings", type: "apply-settings",
+      target: { expectedRevision: before.revision },
+      payload: { settingsSchemaHash: before.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }),
+  });
+
+  const writer = new DatabaseSync(join(h.stateRoot, "state.db"));
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    const refused = await save();
+    assert.equal(refused.status, 422);
+    assert.deepEqual(await json(refused), {
+      state: "rejected", commandId, code: "lock-unavailable", message: ERROR_CATALOG.DATABASE_WRITER_UNAVAILABLE.text,
+    });
+    const readback = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
+    assert.deepEqual(readback, before);
+  } finally { writer.close(); }
+
+  const applied = await save();
+  assert.equal(applied.status, 200);
+  const readback = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
+  assert.equal(readback.revision, before.revision + 1);
+  assert.equal(readback.sections.flatMap(section => section.leaves).find(leaf => leaf.path === "display.screenWidth")?.settingsValue, 1980);
 });
