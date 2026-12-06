@@ -174,9 +174,7 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
       const entry = members.find(candidate => candidate.member === member);
       assert.ok(entry, member);
       if (entry.owner === admission) { assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member); continue; }
-      const value: unknown = Reflect.get(entry.owner, member);
-      assert.equal(typeof value, "function", member);
-      try { if (typeof value === "function") Reflect.apply(value, entry.owner, []); } catch (error) { assert.ok(!(error instanceof ReadLaneWriteRefusedError && error.member === member), member); }
+      assertAnswers(entry.owner, member);
     }
     const refused = members.filter(entry => !READ_MEMBERS.includes(entry.member));
     assert.ok(refused.length > 20);
@@ -188,6 +186,15 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
     }
   } finally { admission.release(); }
 });
+
+/** A read member hosted on a facet answers: it may refuse its arguments, never the read lane itself. */
+function assertAnswers(owner: object, member: string): void {
+  const value: unknown = Reflect.get(owner, member);
+  assert.equal(typeof value, "function", member);
+  try { if (typeof value === "function") Reflect.apply(value, owner, []); } catch (error) {
+    assert.ok(!(error instanceof ReadLaneWriteRefusedError && error.member === member), member);
+  }
+}
 
 it("answers writes through both lane connections with a refusal", async () => {
   const { fixture } = await laneFixture();
