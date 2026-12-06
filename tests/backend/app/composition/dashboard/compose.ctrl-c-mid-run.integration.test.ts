@@ -121,8 +121,6 @@ function verifiedShutdownBackup(stateRoot: string) {
   return manifest;
 }
 
-/** The dashboard process with one fixture worker whose first UCPath search holds on the barrier; Ctrl+C arrives while that run is inside its step.
- * Shutdown holds admission and pauses every live run before it stops the worker; the pause cancels the held step, so the run parks while its search is still pending. */
 async function interruptMidRun(emplIds: readonly string[]) {
   const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(false, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
