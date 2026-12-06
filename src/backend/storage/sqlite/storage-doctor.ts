@@ -49,6 +49,7 @@ import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
+import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
@@ -354,8 +355,7 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
     || names.some((name) => !afterNames.includes(name))) {
     throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
   }
-  // A read-only SQLite connection may initialize an empty WAL and shared-memory
-  // cache for a checkpointed copy. Neither carries a new authority transaction.
+  // A read-only SQLite connection may initialize an empty WAL and shared-memory cache for a checkpointed copy; neither carries a new authority transaction.
   for (const name of afterNames.filter((name) => !observed.has(name))) {
     const file = fileStatus(name);
     const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
@@ -693,11 +693,11 @@ function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSna
 }
 
 /** Worker entry: paths refer only to private copies the caller retains until the worker replies or exits. */
-export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest) {
+export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admitted }: ReadinessSnapshotRequest) {
   return withOperationProof(() => {
     let inspectedImage: string | undefined;
-    const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>
-      inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false, location => { inspectedImage = location; }));
+    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => withAdmittedChangePosition(admitted, () =>
+      inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false, location => { inspectedImage = location; })));
     const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
     const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
     const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
@@ -741,7 +741,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
     spanFailure = spanSourceFailure(error);
   }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
-    path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path),
+    path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), admitted: source.image.admitted,
   }, context.signal) : undefined;
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);

@@ -5,6 +5,7 @@ import { StorageDoctorReportSchema } from "./recovery-contracts.js";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
+import { AdmittedChangePositionSchema } from "./admitted-change-position.js";
 
 const PROTOCOL = "relay.storage-doctor.v1";
 const AuthorityReadIdentitySchema = z.strictObject({
@@ -22,6 +23,7 @@ export type AuthorityIdentityRead = z.infer<typeof AuthorityIdentityReadSchema>;
 const ReadinessSnapshotRequestSchema = z.strictObject({
   path: z.string().min(1),
   preserved: z.array(z.string().min(1)).max(128).optional(), busyTimeoutMs: z.number().int().positive(),
+  admitted: AdmittedChangePositionSchema.optional(),
 });
 export type ReadinessSnapshotRequest = z.infer<typeof ReadinessSnapshotRequestSchema>;
 const ReadinessSnapshotEvidenceSchema = z.strictObject({

@@ -12,6 +12,7 @@ import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync
 import { copyAuthorityFiles, copyAuthorityFilesSync, type AuthorityFileCopyResult } from "./readonly-authority-copy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
+import type { AdmittedChangePosition } from "./admitted-change-position.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -38,11 +39,9 @@ function inspect(path: string): BigIntStats | undefined {
   }
 }
 
-export interface AuthorityImageOwner {
-  serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined;
-}
+export interface AuthorityImageOwner { serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array; readonly admitted?: AdmittedChangePosition | undefined } | undefined }
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
-type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers }>;
+type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; admitted?: AdmittedChangePosition | undefined }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
 const readerImages = new WeakMap<DatabaseSync, ReadonlyAuthorityImage>();
 export function readonlyAuthorityImage(database: DatabaseSync): ReadonlyAuthorityImage | undefined {
@@ -136,7 +135,7 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
     scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, scope.owner);
     if (scope.snapshot !== undefined) {
       scope.snapshot.assertUnchanged();
-      return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true });
+      return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, admitted: scope.snapshot.admitted });
     }
     scope.owner = undefined;
   }
@@ -272,7 +271,7 @@ function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnTyp
   } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
   if (image === undefined) { snapshot.dispose(); return undefined; }
   holdOwnerImage(image.identity);
-  return snapshot;
+  return Object.freeze({ ...snapshot, admitted: image.admitted });
 }
 
 function finishFileCopy({ snapshot, sources }: ReturnType<typeof prepareSnapshot>, copy: AuthorityFileCopyResult) {

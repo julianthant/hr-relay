@@ -154,6 +154,7 @@ import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, type AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, startupImageDigest, inspectStoppedTransaction, inspectOpenDatabase, checkInspectionPragmas } from "./authority-inspection.js";
+import { admittedChangePosition } from "./admitted-change-position.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
 import { assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot } from "./authority-stopped-reads.js";
@@ -712,8 +713,9 @@ export class AuthorityDatabase implements Disposable {
     this.#assertOpen();
     if (this.#database.isTransaction) throw new Error("authority-image-inside-transaction");
     if (this.#openedFileIdentity === undefined) return undefined;
+    const admitted = admittedChangePosition(this.#changePositionConnection);
     this.#database.exec("PRAGMA shrink_memory");
-    return Object.freeze({ identity: this.#openedFileIdentity, image: this.#database.serialize() });
+    return Object.freeze({ identity: this.#openedFileIdentity, image: this.#database.serialize(), admitted });
   }
 
   async onlineBackupTo(destinationPath: string): Promise<number> {
@@ -918,9 +920,7 @@ export class AuthorityDatabase implements Disposable {
     if (plannerFailure !== undefined) throw plannerFailure.error;
   }
 
-  [Symbol.dispose](): void {
-    this.close();
-  }
+  [Symbol.dispose](): void { this.close(); }
 
   getMeta(): z.infer<typeof AuthorityMetaSchema> { return getMeta(this.#changePositionConnection); }
 
