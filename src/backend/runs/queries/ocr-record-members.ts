@@ -408,7 +408,7 @@ function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick
     if (waiting !== undefined && (filing?.legacy === true || waiting.run.envelope.runId !== filing?.filing.current.runId)) {
       return { ...row, filing: filing?.filing, childRunIds, status: waiting.status,
         statusLabel: waiting.status === "failed" ? "Failed" : waiting.status === "blocked" ? "Blocked" : "Needs review",
-        target: { ...runLink(repositories, waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+        target: { ...runLink(repositories, waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
     }
     const child = member.child, descriptor = resolve(child.envelope.workflow);
     const exactDescriptor = descriptor?.version === child.envelope.descriptorVersion

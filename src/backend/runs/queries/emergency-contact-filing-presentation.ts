@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { FilingAttemptLinkSchema, type QueueRecordMember } from "../../../models/dashboard/projection.js";
+import { RunDelegatedDryRunPreviewResultSchema, RunDryRunPreviewResultSchema } from "../../../models/run/result.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
@@ -72,8 +74,19 @@ function filingState(repositories: Repositories, slot: Group["children"][number]
   }
 }
 
-function saveLabel(repositories: Repositories, { envelope }: RunRecord): MemberFiling["saveLabel"] {
-  if (envelope.dryRun) return "Save previewed";
+const MemberPreviewResultSchema = z.union([RunDryRunPreviewResultSchema, RunDelegatedDryRunPreviewResultSchema]);
+
+function previewSaveLabel(repositories: Repositories, { envelope }: RunRecord): MemberFiling["saveLabel"] {
+  const result = repositories.runResults.get(envelope.runId);
+  if (result === undefined || result.attempt !== envelope.attempt) return undefined;
+  const step = MemberPreviewResultSchema.parse(result.result.value).steps.find(({ nodeId }) => nodeId === "contact-preview");
+  if (step?.state !== "transaction-preview") return undefined;
+  return step.preview.outcome.state === "already-present" ? "Already present" : "Save previewed";
+}
+
+function saveLabel(repositories: Repositories, member: RunRecord): MemberFiling["saveLabel"] {
+  const { envelope } = member;
+  if (envelope.dryRun) return previewSaveLabel(repositories, member);
   const checkpoint = repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, "contact-preview", envelope.attempt)
     .filter(entry => entry.runId === envelope.runId).at(-1);
   if (checkpoint === undefined || checkpoint.assertion !== undefined) return undefined;

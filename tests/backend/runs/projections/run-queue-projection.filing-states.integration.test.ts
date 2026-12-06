@@ -195,6 +195,21 @@ describe("Emergency Contact filing presentation", () => {
     assert.deepEqual(inherited.history, [filing.envelope.runId]);
   });
 
+  it("keeps a legacy held member's Save Logs apart from the filing attempt link", async () => {
+    const f = await world.fixture({ failures: 0, filingFailures: 1 });
+    const filing = failedFiling(f), memberId = filing.envelope.parent.runId;
+    const held = served(f).member(memberId);
+    assert.equal(held.target.section, "logs");
+    assert.equal(held.filing?.state, "failed");
+    assert.equal(held.filing.current.runId, filing.envelope.runId);
+    assert.equal(f.canonical.kernel.execute(f.runCommand("retry", filing)).state, "applied");
+    const replacement = f.database.authority.runs.listChildren(memberId).find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(replacement);
+    const retrying = served(f).member(memberId);
+    assert.equal(retrying.target.runId, memberId);
+    assert.equal(retrying.filing?.current.runId, replacement.envelope.runId);
+  });
+
   it("keeps legacy retry history without serving the post-finish Stop policy", async () => {
     const f = await world.fixture({ failures: 0, filingFailures: 1 });
     const filing = failedFiling(f);
@@ -217,6 +232,19 @@ describe("Emergency Contact filing presentation", () => {
     assert.equal(member.filing.state, "failed");
     assert.equal(view.detail(filing.envelope.runId).childRetry, undefined);
     assert.equal(view.failure(filing.envelope.runId).retry, undefined);
+  });
+
+  it("leaves a dry run's omitted Save unlabelled beside its filing preview", async () => {
+    const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(({ key }) => key),
+      stepOmissions: [{ workflow: "emergency-contact-member", step: "contact-preview", facts: {} }] }, { dryRun: true });
+    await settle(f);
+    const view = served(f), members = f.children();
+    assert.equal(members.length, 2);
+    for (const { envelope: { runId } } of members) {
+      const member = view.member(runId);
+      assert.equal(member.filing?.state, "previewed");
+      assert.equal(member.filing.saveLabel, undefined);
+    }
   });
 
   it("withholds post-finish Retry from an already-present contact while its saved sibling keeps it", async () => {
