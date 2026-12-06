@@ -605,7 +605,7 @@
       "rule": "account-email",
       "sha256": "52a60cd1ea7108ee226b043c2c03aeac7014db8a641609ab373ee31802b5d3b4",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
@@ -662,7 +662,7 @@
       "rule": "account-email",
       "sha256": "732c7a8b1686440b3eb2a6a8c4a280d0581b72abfe7aa7fe467aefafd4115f34",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
