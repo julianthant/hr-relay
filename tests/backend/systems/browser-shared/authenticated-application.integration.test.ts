@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { assertAuthenticatedApplication, probeSessionCookie } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
+import { BrowserLoginError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { verifyUcsdAuthenticatedApplication } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
 import { verifyNewKronosAuthenticatedApplication } from "../../../../src/backend/systems/new-kronos/session.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
