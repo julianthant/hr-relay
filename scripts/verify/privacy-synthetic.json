@@ -1420,7 +1420,7 @@
       "paths": [
         "src/models/workflows/person-lookup/input.ts",
         "tests/backend/assistant/plugins/registry.integration.test.ts",
-        "tests/backend/runs/start/rerun-values.integration.test.ts",
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts",
         "tests/backend/systems/ucpath/driver/person-match-operation.test.ts",
         "tests/dashboard/surfaces/run-start/run-start-model.test.ts",
         "tests/dashboard/surfaces/run-start/run-start.input-editing.test.ts",
@@ -1613,7 +1613,7 @@
       "rule": "subject-name",
       "sha256": "71767db5869d9d6fa490c415af51e547be0ab46402ee9994ae23f3981072b3d4",
       "paths": [
-        "tests/backend/runs/start/rerun-values.integration.test.ts"
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts"
       ]
     },
     {
