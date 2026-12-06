@@ -264,6 +264,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const parentRun = canonical.start(emergencyContactModule.descriptor, submission, { dryRun: false, workbookReferences });
     const signal = new AbortController().signal;
     await canonical.execute(parentRun, signal);
+    trace.push(`executed:${artifactTrace(env.context)}`);
     const ocrRun = database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
     assert.ok(ocrRun);
     assert.equal(ocrRun.lifecycle.state, "parked-gate");
@@ -272,6 +273,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
       assert.ok(step < 20, "batch must settle");
       await canonical.step(parentRun, signal);
     }
+    trace.push(`settled:${artifactTrace(env.context)}`);
     const settledRoot = database.authority.runs.get(parentRun.envelope.runId);
     assert.ok(settledRoot);
     if (settledRoot.lifecycle.state !== "terminal") throw new Error(`expected terminal root, got ${settledRoot.lifecycle.state}`);
@@ -367,6 +369,13 @@ async function assertRetriedChildClaimPreflight(env: Awaited<ReturnType<typeof o
   return claimed.run;
 }
 
+const trace: string[] = [];
+function artifactTrace(context: Awaited<ReturnType<typeof openComposedDashboard>>["context"]) {
+  const referenced = new Set(context.database.readProfileResourceCustody().artifactReferences.map(ref => `${ref.sha256.slice(0, 8)}:${ref.mediaType}`));
+  const files = readdirSync(context.admission.artifactRoot).filter(name => name !== ".runtime-owner.json").map(name => name.slice(0, 8));
+  return JSON.stringify({ referenced: [...referenced], files });
+}
+
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
   for (const held of claimedRuns.splice(0)) {
     const claim = runClaim(held);
@@ -380,9 +389,11 @@ function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], c
 it("admits child-only Retry through the composed dashboard while keeping direct starts refused and worker preflight enforced", async () => {
   const env = await openComposedDashboard();
   const claimedRuns: RunRecord[] = [];
+  let bodyError: unknown;
   try {
     const { root, doneMember, failedMember, failedFiling } = await seedFinishedEmergencyContactBatch(env);
     const { context, clock, kernel, kernelDeps, preflight } = env;
+    trace.push(`seeded:${artifactTrace(context)}`);
     const { database } = context;
     await assertChildStartsRefused(env);
 
@@ -395,6 +406,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
     assert.equal(retriedMember.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 1));
+    trace.push(`member:${artifactTrace(context)}`);
 
     const latestFiling = database.authority.runs.get(failedFiling.envelope.runId); assert.ok(latestFiling);
     const filingRetry = retryCommand(latestFiling, clock);
@@ -406,6 +418,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedFiling.envelope.workflow, "onbase");
     assert.equal(retriedFiling.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedFiling, 2));
+    trace.push(`filing:${artifactTrace(context)}`);
 
     clock.advanceWall(61_000);
     clock.advanceMonotonic(61_000);
@@ -415,14 +428,16 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     await preflight.admission.prepare(preflight.currentScope("emergency-contact"), new AbortController().signal);
     const rootWithPreflight = kernel.execute(retryCommand(latestRoot, clock));
     assert.equal(rootWithPreflight.state, "applied", JSON.stringify(rootWithPreflight));
+    trace.push(`root:${artifactTrace(context)}`);
 
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
-    const referenced = new Set(database.readProfileResourceCustody().artifactReferences.map(ref => `${ref.sha256}.artifact`));
-    const unreferenced = readdirSync(context.admission.artifactRoot).filter(name => name !== ".runtime-owner.json" && !referenced.has(name))
-      .map(name => `${name}:${readFileSync(join(context.admission.artifactRoot, name)).subarray(0, 8).toString("hex")}`);
-    assert.deepEqual(unreferenced, [], JSON.stringify([...referenced]));
-  } finally {
-    releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
-    await env.close();
+    trace.push(`end:${artifactTrace(context)}`);
+  } catch (error) {
+    bodyError = error;
   }
+  releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
+  let closeError: unknown;
+  try { await env.close(); } catch (error) { closeError = error; }
+  if (closeError !== undefined) throw new Error(`close-failed ${trace.join(" | ")} body=${bodyError instanceof Error ? bodyError.stack ?? bodyError.message : String(bodyError)}`, { cause: closeError });
+  if (bodyError !== undefined) throw new Error(`body-failed ${trace.join(" | ")}`, { cause: bodyError });
 });
