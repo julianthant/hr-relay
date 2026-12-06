@@ -13,6 +13,10 @@ import { checkQueueDaySources, listItemAttemptHistorySources, listQueueItemAttem
   type QueueDayObservation, type QueueDayReadConnection } from "./authority-database/queue-day-reads.js";
 import { getRunSummaries, inspectSchema, queryRunCalendar, queryRunSummaries, readRunSummaries, rebuildRunSearchIndex, registerRunSearchDeclarations,
   runSummaryReadPosition, summaryWorkflows, type RunSummaryReadConnection } from "./authority-database/run-summary-reads.js";
+import { assistantStartedRunIds, browserWorkerOwner, canonicalPerson, heldDuoLeases, nextDuoLeaseExpiry, readManagedArtifactReferences, readProfileResourceCustody,
+  type ProfileCustodyConnection } from "./authority-database/profile-custody.js";
+import { sweepOrdinaryDiagnostics } from "./authority-database/diagnostic-retention.js";
+import { resumeRunDeletionFiles, settleRunDeletionFiles, type RunDeletionFileConnection } from "./authority-database/run-deletion-files.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -54,7 +58,6 @@ import type { FileIdentitySchema } from "../../../models/storage/file-identity.j
 import { createWorkerSlotRepository } from "./worker-slots.js";
 import { stoppedProfileOwnsCredentialCommand } from "../configuration/protected-settings-upgrade.js";
 import type { EvidenceSchemaOwner } from "../../../models/storage/evidence-schema-admission.js";
-import { deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { readRunSettlementRow, runSettlementColumns } from "./run-settlement-row.js";
@@ -66,9 +69,9 @@ import { existsSync,statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
-import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
-import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
+import { CHANGE_LOG_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
@@ -76,15 +79,14 @@ import type { TimelineEventRecord, TimelineRepository } from "../../../models/ev
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import { RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
+import { RunRecordSchema, runClaim, runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
 import { readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema,RunClaimTokenSchema } from "../../../models/run/worker.js";
-import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/trust/diagnostic.js";
+import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema, delegationJoinDisposition } from "../../../rules/workflow/dependencies.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
@@ -93,7 +95,6 @@ import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { inspectArtifactDeletionFile, pendingDiagnosticArtifacts, removeArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
 import { sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
 import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
@@ -104,7 +105,7 @@ import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
 import { createAssistantAuthorizationRepository } from "./assistant-authorization.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
-import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "./command-record-row.js";
+import { commandFromRow } from "./command-record-row.js";
 import { authoritySourceDatabaseIdentity,type AuthorityBackupExpectedSource } from "./database-identity.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
@@ -130,8 +131,8 @@ import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema, settledWriteState, type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { CommandIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
-import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive } from "../../../rules/sessions/duo-ceremony-lease.js";
+import { LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
+import { DuoCeremonyLeaseRecordSchema } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
@@ -141,7 +142,7 @@ import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
 import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
-import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
+import { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
 import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
 import { createAssistantChainRepository } from "./assistant-chains.js";
@@ -876,18 +877,8 @@ export class AuthorityDatabase implements Disposable {
   }
 
   browserWorkerOwner(admission: RuntimeAdmission, workerId: string, stoppedProcess?: ChildProcess) {
-    if (this.#admission !== admission) throw new Error("browser-profile-database-owner-mismatch");
-    this.#assertOpen(); admission.assertProfileRuntime();
-    const slot = this.authority.workerSlots.get(WorkerIdSchema.parse(workerId));
-    if (slot === undefined || slot.retiredAt !== null) throw new Error("browser-profile-worker-owner-mismatch");
-    if (stoppedProcess !== undefined) {
-      if (!(admission.lifetime instanceof RuntimeLifetimeLock)) throw new Error("browser-profile-worker-owner-mismatch");
-      admission.lifetime.assertOwnedChildClosed(stoppedProcess);
-    }
-    admission.lifetime.assertHeld();
-    return Object.freeze({ kind: "worker" as const, workerId: slot.workerId, workflowId: slot.workflow, ordinal: slot.ordinal });
+    return browserWorkerOwner(this.#profileCustodyConnection, admission, workerId, stoppedProcess);
   }
-
 
   capturePendingLogoutSource() {
     this.#assertOpen();
@@ -1012,32 +1003,31 @@ export class AuthorityDatabase implements Disposable {
     return readApplicationActivity(this.#activityReadConnection, runScope);
   }
 
-  #failedReadBackWriteAttempts(activity: Readonly<{ runs: readonly PredecessorRunRecord[]; writeIntents: readonly WriteIntentRecord[] }>) {
-    return failedReadBackWriteAttempts(this.#activityReadConnection, activity);
-  }
+  readonly #profileCustodyConnection: ProfileCustodyConnection = {
+    ownsAdmission: admission => this.#admission === admission,
+    nowMs: () => this.#clock.now().getTime(),
+    prepare: sql => this.#database.prepare(sql),
+    assertOpen: () => this.#assertOpen(),
+    readSnapshot: read => this.#withReadSnapshot(read),
+    authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
+    readActivity: () => this.readApplicationActivity(),
+    failedReadBackAttempts: activity => failedReadBackWriteAttempts(this.#activityReadConnection, activity),
+    authorityGeneration: () => this.getMeta().authorityGeneration,
+    readUpgrades: () => readAuthorityUpgradeRecords(this.#database),
+    listSlots: () => this.authority.workerSlots.list(),
+    readSlot: id => this.authority.workerSlots.get(id),
+    readManagedReferences: () => this.readManagedArtifactReferences(),
+    readArtifactReferences: candidate => readManagedArtifactReferencesFromDatabase(this.#database, this.#admission.artifactRoot, candidate),
+    parseConfigSnapshot: row => this.#parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema),
+    parseDuoLease: row => this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
+    readRun: id => this.authority.runs.get(id),
+    readResult: id => this.authority.runResults.get(id),
+  };
 
-  readProfileResourceCustody() {
-    this.#assertOpen();
-    return this.#withReadSnapshot(() => {
-      const activity = this.readApplicationActivity();
-      const failedReadBackWriteAttempts = this.#failedReadBackWriteAttempts(activity);
-      return Object.freeze({
-        ...activity,
-        ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
-        authorityGeneration: this.getMeta().authorityGeneration,
-        upgrades: readAuthorityUpgradeRecords(this.#database),
-        slots: this.authority.workerSlots.list(),
-        exclusiveSessionLeases: this.#database.prepare("SELECT * FROM exclusive_session_leases ORDER BY id").all().map(exclusiveSessionLeaseFromRow),
-        artifactReferences: this.readManagedArtifactReferences(),
-        configSnapshots: this.#database.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
-          .map(row => this.#parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema)),
-      });
-    });
-  }
+  readProfileResourceCustody() { return readProfileResourceCustody(this.#profileCustodyConnection); }
 
   readManagedArtifactReferences(candidate?: ArtifactRef): readonly ArtifactRef[] {
-    this.#assertOpen();
-    return this.#withReadSnapshot(() => readManagedArtifactReferencesFromDatabase(this.#database, this.#admission.artifactRoot, candidate));
+    return readManagedArtifactReferences(this.#profileCustodyConnection, candidate);
   }
 
   static reclaimStoppedDiagnostics(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
@@ -1046,58 +1036,16 @@ export class AuthorityDatabase implements Disposable {
   }
 
   sweepOrdinaryDiagnostics(now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> {
-    const instant = IsoInstantSchema.parse(now);
-    const due = this.#database.prepare("SELECT * FROM diagnostic_snapshots WHERE retention_kind='ordinary' AND purge_after<=? ORDER BY purge_after,id").all(instant);
-    const purged: string[] = [];
-    let retainedBytes = 0;
-    const evidenceSettled = (runId: string) => {
-      const run = this.authority.runs.get(runId);
-      if (run === undefined) throw new Error("diagnostic-retention-run-missing");
-      return run.lifecycle.state === "terminal" && !this.authority.writeIntents.listByRun(runId).some(intent => intent.status !== "committed");
-    };
-    const refOf = (attachment: DiagnosticBundle["attachments"][number]) => ArtifactRefSchema.parse({ id: attachment.artifactId,
-      sha256: attachment.digest, bytes: attachment.byteLength, mediaType: attachment.mediaType });
-    const readOwned = (bundleId: string) => {
-      const current = this.#readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema);
-      if (current === undefined || current.retention.kind !== "ordinary") throw new Error("diagnostic-retention-owner-changed");
-      return current;
-    };
-    const write = (record: DiagnosticBundle) => sqliteChanges(this.#database.prepare("UPDATE diagnostic_snapshots SET payload_json=? WHERE id=?")
-      .run(canonicalJsonStringify(DiagnosticBundleSchema.parse(record)), record.bundleId).changes);
-    const heldByActivePurge = (ref: ArtifactRef, bundleId: string) => this.#database.prepare(`SELECT DISTINCT s.run_id AS runId
-      FROM diagnostic_files f JOIN diagnostic_snapshots s ON s.id=f.snapshot_id
-      WHERE f.digest=? AND s.id<>? AND json_extract(s.payload_json,'$.availability.state')='purged'`).all(ref.sha256, bundleId)
-      .some(row => !evidenceSettled(z.strictObject({ runId: RunIdSchema }).parse(row).runId));
-    for (const raw of due) {
-      const bundle = this.#parseNativeRow("diagnostic_snapshots", raw, DiagnosticBundleSchema);
-      const marked = this.#authorityWrite("diagnostic_snapshots", () => {
-        if (!evidenceSettled(bundle.runId)) return { result: undefined, changes: 0 };
-        const current = readOwned(bundle.bundleId);
-        if (current.availability !== undefined) return { result: "earlier" as const, changes: 0 };
-        return { result: "now" as const, changes: write({ ...current, availability: { state: "purged", at: instant, reason: "retention" } }) };
-      });
-      if (marked === undefined) continue;
-      const removed = this.#authorityWrite("diagnostic_snapshots", () => {
-        if (!evidenceSettled(bundle.runId)) {
-          if (marked === "earlier") return { result: false, changes: 0 };
-          const { availability: _marker, ...current } = readOwned(bundle.bundleId);
-          return { result: false, changes: write(current) };
-        }
-        for (const attachment of bundle.attachments) {
-          const ref = refOf(attachment);
-          const references = [...this.readManagedArtifactReferences(ref), ...pendingDiagnosticArtifacts(this.#admission, false)];
-          if (references.some(reference => reference.id === ref.id || reference.sha256 === ref.sha256) || heldByActivePurge(ref, bundle.bundleId)) {
-            retainedBytes += ref.bytes;
-            continue;
-          }
-          try { removeArtifactDeletionFile(this.#admission, inspectArtifactDeletionFile(this.#admission, ref)); }
-          catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-        }
-        return { result: true, changes: 0 };
-      });
-      if (removed) purged.push(bundle.bundleId);
-    }
-    return Object.freeze({ purged: Object.freeze(purged), retainedBytes });
+    return sweepOrdinaryDiagnostics({
+      admission: this.#admission,
+      prepare: sql => this.#database.prepare(sql),
+      readRun: id => this.authority.runs.get(id),
+      listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
+      readManagedReferences: ref => this.readManagedArtifactReferences(ref),
+      readBundle: bundleId => this.#readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
+      parseBundle: row => this.#parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
+      write: work => this.#authorityWrite("diagnostic_snapshots", work),
+    }, now);
   }
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
@@ -1184,38 +1132,13 @@ export class AuthorityDatabase implements Disposable {
     if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); }); else publish(mutation);
   }
 
-  canonicalPerson(runId: string) {
-    return this.withAuthorityReadSnapshot(() => {
-      const run=this.authority.runs.get(runId);
-      if(run===undefined) return {state:"unavailable" as const,reason:"canonical-live-run-unavailable"};
-      return deriveCanonicalPerson(run,this.authority.runResults.get(runId) ?? null);
-    });
-  }
+  canonicalPerson(runId: string) { return canonicalPerson(this.#profileCustodyConnection, runId); }
 
-  assistantStartedRunIds(): ReadonlySet<string> {
-    return this.#withReadSnapshot(() => new Set(this.#database.prepare(`SELECT DISTINCT json_extract(target.value,'$.runId') AS run_id FROM commands command,
-      json_each(command.outcome_json,'$.result.affectedTargets') target WHERE command.family='start' AND json_extract(command.request_json,'$.source')='assistant'
-      AND json_extract(command.outcome_json,'$.result.state') IN ('applied','already-applied') AND json_extract(target.value,'$.family')='run'`)
-      .all().map(row => z.string().parse(row.run_id))));
-  }
+  assistantStartedRunIds(): ReadonlySet<string> { return assistantStartedRunIds(this.#profileCustodyConnection); }
 
-  heldDuoLeases(workerId: string) {
-    return this.withAuthorityReadSnapshot(() => this.#database.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId)
-      .map(row => this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema))
-      .filter(lease => isDuoCeremonyLeaseLive(lease, this.#clock.now().getTime())).map(lease => ({ system: lease.holder.system, since: lease.acquiredAt })));
-  }
+  heldDuoLeases(workerId: string) { return heldDuoLeases(this.#profileCustodyConnection, workerId); }
 
-  nextDuoLeaseExpiry(nowMs: number): number {
-    return this.#withReadSnapshot(() => {
-      let next = Infinity;
-      for (const row of this.#database.prepare("SELECT * FROM auth_leases WHERE state='held'").all()) {
-        const lease = this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema);
-        const expiry = Date.parse(lease.expiresAt);
-        if (expiry > nowMs) next = Math.min(next, expiry);
-      }
-      return next;
-    });
-  }
+  nextDuoLeaseExpiry(nowMs: number): number { return nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs); }
 
   withAuthorityReadSnapshot<Result>(read: () => Result): Result {
     return this.#withReadSnapshot(read);
@@ -1516,61 +1439,20 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  resumeRunDeletionFiles(): number {
-    if (this.#transactionDepth !== 0) throw new Error("run-deletion-cleanup-requires-committed-receipt");
-    this.#admission.assertWritable();
-    const pending = this.#database.prepare("SELECT * FROM deleted_runs WHERE cleanup_state='pending' ORDER BY deleted_at,run_id").all()
-      .map(row=>deletedRunFromRow(row).receipt);
-    return this.#settleCommittedRunDeletionFiles(pending.map(receipt => ({runId:receipt.runId,commandId:receipt.commandId})));
-  }
+  readonly #runDeletionFileConnection: RunDeletionFileConnection = {
+    prepare: sql => this.#database.prepare(sql),
+    admission: () => this.#admission,
+    transactionDepth: () => this.#transactionDepth,
+    validateRecordSchemas: () => validateAuthorityRecordSchemas(this.#database),
+    artifactValues: (table, row) => deletionArtifactValues(this.#database, table, row),
+    afterFileRemoved: event => { this.#lifecycleHooks?.afterDeletionFileRemoved?.(event); },
+    write: work => this.#authorityWrite("deleted_runs", work),
+  };
+
+  resumeRunDeletionFiles(): number { return resumeRunDeletionFiles(this.#runDeletionFileConnection); }
 
   settleRunDeletionFiles(input: unknown): "complete" {
-    const request = z.strictObject({runIds:z.array(RunIdSchema),commandId:CommandIdSchema}).parse(input);
-    this.#settleCommittedRunDeletionFiles(request.runIds.map(runId => ({runId,commandId:request.commandId})));
-    return "complete";
-  }
-
-  #settleCommittedRunDeletionFiles(requests: readonly Readonly<{runId:string;commandId:string}>[]): number {
-    if (this.#transactionDepth !== 0) throw new Error("run-deletion-cleanup-requires-committed-receipt");
-    this.#admission.assertWritable();
-    if (requests.length === 0) return 0;
-    return this.#authorityWrite("deleted_runs",()=>{
-      const deletions = requests.map(request => {
-        const raw = this.#database.prepare("SELECT * FROM deleted_runs WHERE run_id=?").get(request.runId);
-        if (raw === undefined) throw new Error("run-deletion-cleanup-receipt-missing");
-        const deletion = deletedRunFromRow(raw);
-        if (deletion.receipt.commandId !== request.commandId) throw new Error("run-deletion-cleanup-command-mismatch");
-        const commandRaw = this.#database.prepare("SELECT * FROM commands WHERE id=?").get(request.commandId);
-        if (commandRaw === undefined) throw new Error("run-deletion-cleanup-command-missing");
-        const command = commandFromRow(commandRaw);
-        const auditRows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=?").all(request.commandId);
-        if (auditRows.length !== 1) throw new Error("run-deletion-cleanup-audit-missing");
-        const audit = NativeCommandAuditSchema.parse(nativeOrdinaryRecordFromRow("command_audits",auditRows[0]));
-        if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-          || z.object({state:z.literal("succeeded"),outcome_json:z.string()}).parse(commandRaw).outcome_json !== canonicalJsonStringify(audit)
-          || !settledRunDeletionIds(audit)?.includes(request.runId)) throw new Error("run-deletion-cleanup-settlement-mismatch");
-        return deletion;
-      });
-      const pending = deletions.filter(deletion => deletion.cleanupState === "pending");
-      if (pending.length > 0) validateAuthorityRecordSchemas(this.#database);
-      const removals = pending.flatMap(deletion => deletion.files.filter(file => file.disposition === "remove").map(file => file.ref));
-      const referenced = new Set<string>(), referencesIn = deletionArtifactReferenceMatcher(removals);
-      if (removals.length > 0) for (const table of AuthorityTableNameSchema.options.filter(table=>table !== "deleted_runs")) {
-        for (const row of this.#database.prepare(`SELECT * FROM ${table}`).iterate()) {
-          for (const value of deletionArtifactValues(this.#database, table, row)) for (const digest of referencesIn(value)) referenced.add(digest);
-        }
-      }
-      for (const deletion of pending) {
-        for (const file of deletion.files.filter(file=>file.disposition === "remove")) {
-          if (referenced.has(file.ref.sha256)) throw new Error("run-deletion-cleanup-file-still-referenced");
-          removeArtifactDeletionFile(this.#admission,file);
-          this.#lifecycleHooks?.afterDeletionFileRemoved?.({runId:deletion.receipt.runId,digest:file.ref.sha256});
-        }
-        const changed = this.#database.prepare("UPDATE deleted_runs SET cleanup_state='complete' WHERE run_id=? AND cleanup_state='pending'").run(deletion.receipt.runId);
-        if (sqliteChanges(changed.changes) !== 1) throw new Error("run-deletion-cleanup-cas-lost");
-      }
-      return {result:deletions.length,changes:pending.length};
-    });
+    return settleRunDeletionFiles(this.#runDeletionFileConnection, input);
   }
 
   commitWriteAttempt(input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
