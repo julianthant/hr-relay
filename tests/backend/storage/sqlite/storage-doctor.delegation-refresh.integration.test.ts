@@ -4,12 +4,27 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { childRevisedMembershipModules, childSettledObservationModules } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1ControlledFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ControlledFailureStores, plan1Leaf, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 
+const independentRoot = compileWorkflow(defineWorkflow({ id: "fixture-child-settled-observation", code: "fso", version: 1, label: "Synthetic review",
+  icon: "Search", category: "operations", input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid", surface: { shape: "single" },
+  enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [], identity: { matchKey: input => input.emplId },
+  presentation: { title: () => "Synthetic review" }, scenarios: ["fixture-plan1/happy"], role: defineWorkflowRole({ kind: "standalone" }),
+  steps: ({ delegate, result }) => ({ steps: [[{ key: "members", label: "Members" }, [delegate({ id: "members", edgeId: "members",
+    target: { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Output }, cardinality: "many", await: "terminal", join: "all-settled",
+    policy: { onChildFailed: "allow-partial", cascadeCancel: "independent", afterChildRetry: "resume-parent", visibility: "inline" } },
+  [], { bind: ({ input }) => [input], deriveChildItemId: (_input, identity) => identity.canonicalItemId })]]],
+  result: result(Plan1Input, [], ({ input }) => input) }),
+}));
+const independentModules = { root: independentRoot,
+  modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(independentRoot, plan1Stores.stores)] };
 const world = createDelegationExecutionWorld(childSettledObservationModules);
 afterEach(world.cleanup);
 
@@ -80,9 +95,8 @@ it("reconciles span authority after a member Retry refreshes a finished parent t
 });
 
 it("reconciles span authority after a finished parent is cancelled while its member Retry waits", async () => {
-  const f = await world.fixture(plan1ControlledFailureStores(() => true), "fail", childSettledObservationModules);
+  const f = await world.fixture(plan1ControlledFailureStores(() => true), "fail", independentModules);
   await f.execution.execute(f.run, world.SIGNAL);
-  await f.execution.step(f.run, world.SIGNAL);
   await f.execution.step(f.run, world.SIGNAL);
   const parent = f.database.authority.runs.get(f.run.envelope.runId);
   assert.ok(parent?.completion?.kind === "done");
