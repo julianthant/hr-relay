@@ -31,8 +31,8 @@ interface MacUpdaterHost {
   defer: boolean;
 }
 
-function releaseAsset(url: URL, { signal }: { signal: AbortSignal }): Promise<Response> {
-  return net.fetch(url.href, { signal, cache: "no-store" });
+function releaseAsset(url: URL, options: RequestInit): Promise<Response> {
+  return net.fetch(url.href, { ...options, cache: "no-store" });
 }
 
 interface PendingUpdate {
