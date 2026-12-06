@@ -2,7 +2,6 @@ import { Checkbox, DateInput, Field, Input, Select, Textarea } from "../../ds/ui
 import type { StepOmissionForm } from "../../../models/workflow/step-omission.js";
 import type { StepOmissionDraft, StepOmissionFactDraft } from "./run-start-model.js";
 
-/** Use declared field controls and schema refusals; do not invent another validation vocabulary. */
 export function StepOmissionFactsForm({
   step,
   form,
@@ -15,18 +14,14 @@ export function StepOmissionFactsForm({
   step: string;
   form: StepOmissionForm;
   draft: StepOmissionDraft;
-  /** field key → the refusal to draw; a key absent from it draws its help line */
   errors: Readonly<Record<string, string>>;
   onChange: (fieldKey: string, next: StepOmissionFactDraft) => void;
-  /** The run is starting; nothing in the form changes. */
   disabled?: boolean;
-  /** Field keys still holding a value copied unedited from the earlier run. */
   copied?: ReadonlySet<string>;
 }) {
   if (form.fields.length === 0) return null;
   return (
     <fieldset className="grid min-w-0 grid-cols-1 gap-[var(--ds-space-cozy)] @md:grid-cols-2">
-      {/* The legend names the group, so a screen reader landing inside it knows which step these boxes belong to. */}
       <legend className="sr-only">{`Manual values for ${step}`}</legend>
       {form.fields.map((field) => {
         const value = draft[field.key];
@@ -61,7 +56,6 @@ export function StepOmissionFactsForm({
                 value={text}
                 onChange={(event) => onChange(field.key, event.target.value)}
               >
-                {/* Do not preselect asserted facts; real-person answers require an explicit operator choice. */}
                 <option value="">Choose a value…</option>
                 {field.values.map((option) => (
                   <option key={option} value={option}>{option}</option>

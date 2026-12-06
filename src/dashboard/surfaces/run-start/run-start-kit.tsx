@@ -20,15 +20,12 @@ import { typedInputMode, typedInputDefaults, inputRunFieldLabel, type RunInputPr
 
 export { StepOmissionFactsForm } from "./run-start-omission-facts.js";
 
-/** The failed spreadsheet list, drawn under its own heading with no empty card. */
 function ReferenceFailure({ locked, onRefresh }: { locked: boolean; onRefresh: () => void }) {
   return <FailureNotice sentence="Couldn't load spreadsheets." {...(locked ? {} : { action: { label: "Retry", onClick: onRefresh } })} />;
 }
 
-/** The approved grey lines under the Lookup rows, by the mode label or control field they describe. */
 const INPUT_NOTES: Readonly<Record<string, string>> = { "Lookup mode": "Search by ID or name, or match on details.", crmCheck: "Cross-check each person against CRM.", effectiveDate: "The day the change takes effect." };
 
-/** The approved Lookup / Input / Parsed input layout, used by the served Run and Rerun dialogs and the design preview alike. */
 export function TypedInput({
   surface,
   workflowId,
@@ -44,9 +41,7 @@ export function TypedInput({
   rowsOwnNotice = false,
 }: {
   rowInput?: ReactNode;
-  /** The row input already shows its own read failure. */
   rowsOwnNotice?: boolean;
-  /** Focus the box on mount; Rerun leaves focus to the dialog, which puts it on Close. */
   autoFocus?: boolean;
   surface: InputRunSurface;
   workflowId: string;
@@ -54,10 +49,8 @@ export function TypedInput({
   onText: (next: string) => void;
   preview: RunInputPreview;
   draft?: TypedInputDraft;
-  /** A start is out; nothing here changes. */
   locked?: boolean;
   onValue?: (field: string, value: string | boolean) => void;
-  /** the dialog's handle on the box, so an exit from a banner can focus it */
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const errorBase = useId();
@@ -123,7 +116,6 @@ export function TypedInput({
 }
 
 export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly worksheets: readonly string[] }
-/** One library spreadsheet that fits the optional check, as the card draws it: its worksheets that map the key field. `pickedSheetIds` is absent while the row is unpicked. */
 export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
   readonly version: number;
@@ -132,7 +124,6 @@ export interface CheckSheet {
 }
 export type ReferenceWorksheet = SheetWorksheet;
 
-/** The reference spreadsheet a run looks people up in: one per run, with the worksheets that carry the key fields. `several` lets more than one be chosen. */
 export interface RunReferenceSheet {
   readonly requiredLabel: string; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
@@ -140,7 +131,6 @@ export interface RunReferenceSheet {
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
 }
 
-/** The served Run and Rerun dialogs' one Spreadsheets field: the reference spreadsheet the run looks people up in and the optional extra spreadsheets it checks each person against. One Add spreadsheet button: it fills the reference first, then adds checks; with no check available it changes the reference. */
 export function RunSpreadsheets({ reference, check, busy: reading, locked = false, catalogError, onRefresh, inspectWorksheets = false }: {
   reference?: RunReferenceSheet | undefined; check?: { readonly sheets: readonly CheckSheet[] } & CheckCallbacks | undefined;
   busy: boolean; locked?: boolean; catalogError: string | null; onRefresh: () => void; inspectWorksheets?: boolean;
@@ -196,7 +186,6 @@ interface CheckCallbacks {
 const checkOptions = (sheets: readonly CheckSheet[]): PickerOption[] => sheets.filter(sheet => sheet.pickedSheetIds === undefined)
   .map(sheet => ({ libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned, disabled: false }));
 
-/** The picked spreadsheets of the optional check, one row each. */
 function CheckPickedRows({ sheets, busy, locked, onSheets, onRemove }: { sheets: readonly CheckSheet[]; busy: boolean; locked: boolean } & Omit<CheckCallbacks, "onAdd">) {
   return <>{sheets.filter(sheet => sheet.pickedSheetIds !== undefined).map(sheet => {
     const picked = sheet.pickedSheetIds ?? [];
