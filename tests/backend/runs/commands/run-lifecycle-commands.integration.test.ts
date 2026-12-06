@@ -200,8 +200,7 @@ async function openComposedDashboard() {
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);
   registerBoundProfile(context.admission, profile.machine);
-  const blockedChecks = new Set<string>();
-  const observedChecks: string[] = [];
+  const blockedChecks = new Set<string>(), observedChecks: string[] = [];
   const preflightRunnerFactory: RuntimePreflightRunnerFactory = input =>
     healthyRuntimePreflightRunners(input).map(runner => ({
       ...runner,
@@ -213,8 +212,7 @@ async function openComposedDashboard() {
         return runner.run(checkContext);
       },
     }));
-  const beforeKernels = composed.kernels.length;
-  const beforePreflights = composed.preflights.length;
+  const beforeKernels = composed.kernels.length, beforePreflights = composed.preflights.length;
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
     dashboard = await composeDashboardRuntime({
@@ -223,16 +221,11 @@ async function openComposedDashboard() {
       backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory,
       workerProcess: { spawn: () => { throw new Error("composition proof must not launch a worker"); }, faultSink: () => undefined },
     });
-    const createdKernels = composed.kernels.slice(beforeKernels);
-    const createdPreflights = composed.preflights.slice(beforePreflights);
-    assert.equal(createdKernels.length, 1);
-    assert.equal(createdPreflights.length, 1);
+    const createdKernels = composed.kernels.slice(beforeKernels), createdPreflights = composed.preflights.slice(beforePreflights);
+    assert.deepEqual([createdKernels.length, createdPreflights.length], [1, 1]);
     return {
-      profile, clock, runtime, context, dashboard,
-      kernel: createdKernels[0].kernel,
-      kernelDeps: createdKernels[0].deps,
-      preflight: createdPreflights[0],
-      blockedChecks, observedChecks,
+      profile, clock, runtime, context, dashboard, blockedChecks, observedChecks,
+      kernel: createdKernels[0].kernel, kernelDeps: createdKernels[0].deps, preflight: createdPreflights[0],
       async close() {
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
         finally { registerBoundProfile(profile.admission, profile.machine); await profile.close(); }
@@ -357,8 +350,7 @@ function approveOcrReview(
   for (const [index, person] of PEOPLE.entries()) {
     const review = database.authority.ocrReviews.latest(ocrRun.envelope.runId); assert.ok(review);
     const record = review.records[index], fields = readings[index]?.corrected;
-    assert.ok(record);
-    assert.ok(fields);
+    assert.ok(record && fields);
     assert.equal(kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "ocr-review", type: "correct-ocr-record", target: { runId: ocrRun.envelope.runId, expectedRevision: index + 1 },
       payload: { recordId: record.recordId, fields, assertedEid: person.emplId } }).state, "applied");
@@ -562,9 +554,24 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
     assert.equal(retriedMember.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 2));
-    releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
-    await assertRunReadsServe(env, [failedMember.envelope.runId, retriedMember.envelope.runId, root.envelope.runId]);
+  } finally {
+    releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
+    await env.close();
+  }
+});
 
+it("serves the original and replacement member Logs after a retried member fails again", async () => {
+  const env = await openComposedDashboard();
+  try {
+    await using batch = await seedFinishedEmergencyContactBatch(env, true);
+    const { root, members: [failedMember] } = batch;
+    const { context: { database }, clock, kernel } = env;
+    assert.ok(failedMember);
+    const applied = kernel.execute(retryCommand(failedMember, clock));
+    assert.equal(applied.state, "applied", JSON.stringify(applied));
+    const retriedMember = database.authority.runs.listChildren(root.envelope.runId).find(child => child.envelope.retryOf === failedMember.envelope.runId);
+    assert.ok(retriedMember);
+    await assertRunReadsServe(env, [failedMember.envelope.runId, retriedMember.envelope.runId, root.envelope.runId]);
     const execution = await batch.step();
     assert.equal(execution.run.envelope.runId, retriedMember.envelope.runId);
     assert.equal(execution.outcome.state, "failed");
@@ -577,10 +584,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     await assertFailedMemberLogs(env, failedMember);
     await assertFailedMemberLogs(env, settledMember);
     await assertDistinctAttemptReads(env, [failedMember.envelope.runId, settledMember.envelope.runId]);
-  } finally {
-    releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
-    await env.close();
-  }
+  } finally { await env.close(); }
 });
 
 it("confirms both same-tab Retry commands when two failed members reopen a shared parent", async () => {
