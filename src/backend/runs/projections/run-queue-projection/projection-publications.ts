@@ -239,7 +239,7 @@ export class QueuePublications {
 
   workerChanges(): RunQueueProjectionChange[] {
     return this.#deps.reader.withRunTreeSnapshot([], () =>
-      this.#publish(new PublicationPass(true), () => liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")), true));
+      this.#publish(new PublicationPass(true), () => this.currentFacts() ?? liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")), true));
   }
 
   foldChanges(runIds: readonly string[], evidenceRunIds: readonly string[]): RunQueueProjectionChange[] {
