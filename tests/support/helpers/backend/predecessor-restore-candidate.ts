@@ -63,7 +63,7 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).manifests[0];
     assert.ok(manifest);
   } finally { database.close(); }
-  const operation = f.admission.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
   operation.consume();
   await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
   const profile = stopped.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));

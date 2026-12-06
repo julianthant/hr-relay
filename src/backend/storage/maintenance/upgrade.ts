@@ -43,14 +43,14 @@ export interface StorageUpgradeInput {
 function requireStopped(admission:RuntimeAdmission,input:StorageUpgradeInput,_clock:Clock,backup=false):void {
   if (backup) admission.assertStoppedAuthorityBackup(join(input.stateRoot,"state.db"),input.processLockRoot);
   else admission.assertStoppedProfileUpgrade(join(input.stateRoot,"state.db"),input.processLockRoot);
-  const operation = admission.maintenanceOperation();
-  admission.assertOfflineMaintenance(operation);
+  const operation = admission.machine.maintenanceOperation();
+  admission.machine.assertOfflineMaintenance(operation);
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);
 }
 export async function backupStoppedAuthority(closure: StoppedBackupClosure, admission:RuntimeAdmission,stateRoot:string,clock:Clock,processLockRoot:string,restore:OfflineMaintenanceOperation, trigger: "schema-migration" | "graceful-drain") {
   const stopped = requireRuntimeAdmission(admission).forStoppedMaintenance(restore);
   const input={stateRoot,processLockRoot,plan:false};
-  const verifyHeld=()=>{ admission.assertOfflineMaintenance(restore); assertOfflineMaintenanceForProcessRoot(restore,processLockRoot); assertStoppedBackupClosure(closure,admission,restore); };
+  const verifyHeld=()=>{ admission.machine.assertOfflineMaintenance(restore); assertOfflineMaintenanceForProcessRoot(restore,processLockRoot); assertStoppedBackupClosure(closure,admission,restore); };
   let operationFailure: { error: unknown } | undefined;
   let result: Awaited<ReturnType<AuthorityBackupService["request"]>> | undefined;
   try {
@@ -88,7 +88,7 @@ export async function backupStoppedAuthority(closure: StoppedBackupClosure, admi
 export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admission:RuntimeAdmission,input:StorageUpgradeInput,clock:Clock,
   restore:OfflineMaintenanceOperation):Promise<StorageUpgradeReport> {
   const sourceAdmission = admission;
-  admission.assertOfflineMaintenance(restore); restore.consume();
+  admission.machine.assertOfflineMaintenance(restore); restore.consume();
   const path=join(input.stateRoot,"state.db");
   let inspection: ReturnType<typeof AuthorityDatabase.inspectStoppedUpgrade> | undefined;
   let result: StorageUpgradeReport | undefined;
@@ -103,7 +103,7 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admi
   const report=(state:StorageUpgradeReport["state"],compaction?:StorageUpgradeReport["compaction"])=>StorageUpgradeReportSchema.parse({state,
     fromSchemaVersion:inspection?.schemaVersion??0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged",...(compaction===undefined?{}:{compaction})});
   if(input.plan)return report("planned");
-  admission.assertOfflineMaintenance(restore);
+  admission.machine.assertOfflineMaintenance(restore);
     requireStopped(admission,input,clock);
     if(inspection!==undefined){
       if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) assertMaintenanceCustodyAvailable("schema-upgrade");
@@ -212,8 +212,8 @@ async function upgradeRegisteredProfile(browserClosure: ProfileBrowserClosure, m
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-stopped-upgrade-installation-required");
   const processLockRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);
-  machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-  const restore = machine.acquireOfflineMaintenance();
+  machine.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
+  const restore = machine.machine.acquireOfflineMaintenance();
   restore.consume();
   let admission: RuntimeAdmission | undefined;
   let result: StorageUpgradeReport | undefined;
@@ -289,7 +289,7 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
   return report("upgraded", failedCompaction(compaction));
 }
 
-type StoppedMachineControl = ReturnType<RuntimeAdmission["beginStoppedMachineControlUpgrade"]>;
+type StoppedMachineControl = ReturnType<RuntimeAdmission["machine"]["beginStoppedMachineControlUpgrade"]>;
 
 export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, input: Readonly<{ plan: boolean; hostFacts: HostConfigFacts }>, clock: Clock,
   composeInventory: (input: Readonly<{ claim: ReturnType<StoppedMachineControl["profileInventory"]>; hostFacts: HostConfigFacts; clock: Clock }>) => { readonly proof: Parameters<StoppedMachineControl["recordProfileInventory"]>[1]; dispose(): void }, createProbe: BrowserProfileProbeFactory) {
@@ -297,16 +297,16 @@ export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, in
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-control-upgrade-machine-membership-unknown");
   const processLockRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);
-  machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-  const restore = machine.maintenanceOperation();
+  machine.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
+  const restore = machine.machine.maintenanceOperation();
   restore.consume();
   const ownsRestore = false;
-  let control: ReturnType<RuntimeAdmission["beginStoppedMachineControlUpgrade"]> | undefined;
+  let control: ReturnType<RuntimeAdmission["machine"]["beginStoppedMachineControlUpgrade"]> | undefined;
   const inventories: Array<{ dispose(): void }> = [];
   let result: Awaited<ReturnType<StoppedMachineControl["run"]>> | undefined;
   let primary: { error: unknown } | undefined;
   try {
-    control = machine.beginStoppedMachineControlUpgrade(restore);
+    control = machine.machine.beginStoppedMachineControlUpgrade(restore);
     await control.prepareBrowserInventory(input.plan, createProbe);
     if (!input.plan && (!control.machineControlCurrent() || control.upgradeIntentPresent())) {
       for (const profileId of control.registeredProfileIds()) {

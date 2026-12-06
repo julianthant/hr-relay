@@ -89,7 +89,7 @@ afterEach(_afterEachFixture0);
     const credentialBytes = readFileSync(credentialPath);
     assert.equal(f.store.read().revision, revision + 1);
     reopened.close();
-    const report = await restoreNewestPersonBackup(f.admission, f.admission.acquireOfflineMaintenance(), f.clock);
+    const report = await restoreNewestPersonBackup(f.admission, f.admission.machine.acquireOfflineMaintenance(), f.clock);
     const restore = { exitCode: 0, output: JSON.stringify(report) };
     assert.equal(restore.exitCode, 0, restore.output);
     const renewed = f.renewAfterRestore();
@@ -144,7 +144,7 @@ function backupFixture(p: Paths, clock = CLOCK) {
 
 async function repairAutomatically(p: Paths, clock = CLOCK) {
   const admission = admissions.get(p.repoRoot); assert.ok(admission);
-  const report = await restoreNewestPersonBackup(admission, admission.acquireOfflineMaintenance(), clock);
+  const report = await restoreNewestPersonBackup(admission, admission.machine.acquireOfflineMaintenance(), clock);
   return { exitCode: 0, output: JSON.stringify(report) };
 }
 

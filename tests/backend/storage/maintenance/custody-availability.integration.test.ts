@@ -143,7 +143,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
   const f = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-refusal" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  let operation: ReturnType<typeof f.admission.acquireOfflineMaintenance> | undefined;
+  let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const directory = join(f.stateRoot, "backups", "authority");
@@ -151,7 +151,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close();
     const manifest = backup.manifests[0]; assert.ok(manifest);
-    operation = f.admission.acquireOfflineMaintenance();
+    operation = f.admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
       authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot),
@@ -324,7 +324,7 @@ it("refuses direct Windows account deletion before credential capture and preser
   syncBuiltinESMExports();
   try {
     let failure: unknown;
-    try { f.machine.deleteProfileAccount(profileId, epoch); } catch (error) { failure = error; }
+    try { f.machine.machine.deleteProfileAccount(profileId, epoch); } catch (error) { failure = error; }
     assert.equal(credentialOpens, 0, "unavailable account deletion must refuse before reading the credential head");
     observed.mockRestore(); syncBuiltinESMExports();
     assert.deepEqual(files(f.workspace), before);
@@ -582,7 +582,7 @@ it("refuses automatic Windows restore before repair admission captures an unsupp
 for (const kind of ["backup admission", "restore context"] as const) it(`refuses direct Windows ${kind} before payload capture`, async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
-  const operation = f.admission.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
   const before = files(f.workspace), spawn = children.spawnSync, open = nativeFs.openSync;
   const keyPath = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
   let captures = 0, credentialOpens = 0, backup: RuntimeAdmission | undefined;
@@ -622,7 +622,7 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
     await new AuthorityBackupService(f.admission, database, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
   } finally { database.close(); }
-  const operation = f.admission.acquireOfflineMaintenance();
+  const operation = f.admission.machine.acquireOfflineMaintenance();
   const processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
   const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
     authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot,

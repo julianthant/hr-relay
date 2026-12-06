@@ -61,7 +61,7 @@ export async function prepareFixedLayoutPublication({ lease, readLocator, machin
   requireRuntimeAdmission(machine).checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
   if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("fixed-layout-root-required");
-  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.readStartupProfileIds();
+  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.machine.readStartupProfileIds();
   if (intent.phase !== "moving" || intent.sourceWorkspace !== context.workspace || intent.operationId !== operation.operationId
     || intent.installationId !== readLocator().installationId || sources.length !== profiles.length
     || intent.profiles.length !== profiles.length

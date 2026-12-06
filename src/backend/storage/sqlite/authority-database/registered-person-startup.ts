@@ -32,9 +32,9 @@ export function matchesStartupCheckpoint<T extends StartupInspectionCheckpoint>(
 }
 
 function registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
-  machine.checks.assertExclusive(); machine.assertOfflineMaintenance(machine.maintenanceOperation());
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const id = z.uuid().parse(profileId);
-  if (!machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
+  if (!machine.machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
   const path = join(machine.stateRoot, "profiles", id, "state.db");
   machine.checks.assertStateRoot(path);
   return path;
@@ -145,7 +145,7 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
     const digest = image?.state === "observed" ? image.digest : undefined;
     const cached = matchesStartupCheckpoint(prior, source, digest) ? prior.inspection : undefined;
     const inspection = cached === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached);
-    machine.assertOfflineMaintenance(machine.maintenanceOperation());
+    machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = stoppedStartupNeedsContinuation(database, machine, id);
     if (source !== undefined && digest !== undefined) {

@@ -34,14 +34,14 @@ it("lets a stopped repair claim a profile whose re-enrolment is uncommitted, and
 
   const repairClaim = () => {
     const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-    try { stopped.admitStoppedProfileRepair(opened.profileId, stopped.maintenanceOperation()).release(); } finally { stopped.release(); }
+    try { stopped.admitStoppedProfileRepair(opened.profileId, stopped.machine.maintenanceOperation()).release(); } finally { stopped.release(); }
   };
   repairClaim();
 
   const exclusive = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   try {
     const operation = DuoReenrolOperationSchema.parse(JSON.parse(readFileSync(join(exclusive.stateRoot, "machine", "operations", `${opened.operationId}.json`), "utf8")));
-    exclusive.publishProfileOperation({ ...operation, commit: { commitId: randomUUID(), accountId: operation.draft.accountId, duoRevision: 1,
+    exclusive.machine.publishProfileOperation({ ...operation, commit: { commitId: randomUUID(), accountId: operation.draft.accountId, duoRevision: 1,
       stagedIds: ["synthetic-staged"], retireIds: ["synthetic-retired"], mac: "c".repeat(64) } });
   } finally { exclusive.release(); }
   assert.throws(repairClaim, /profile-storage-claim-unavailable/u);

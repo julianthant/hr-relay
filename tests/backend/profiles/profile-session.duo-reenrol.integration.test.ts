@@ -211,7 +211,7 @@ describe("abandoning a Duo re-enrolment leaves the profile as it was", () => {
 
     const leftover = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId: alex.profileId,
       createdAt: "2026-09-06T12:31:00.000Z", draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
-    machine.machine.publishProfileOperation(leftover);
+    machine.machine.machine.publishProfileOperation(leftover);
     assert.throws(() => session.deleteLoggedOutAccount(loggedOut.operationId), { code: "PROFILE_DUO_REENROL_OPEN" });
     assert.ok(machine.machine.readProfileRegistry().profiles.some(row => row.profileId === alex.profileId));
   });

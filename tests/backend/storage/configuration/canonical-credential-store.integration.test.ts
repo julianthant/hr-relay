@@ -132,7 +132,7 @@ it("refuses an erase plan/source substitution after key deletion and resumes onl
     assert.equal(original.profileId, profileId); assert.ok(original.onboarding);
     const operation = SignUpOperationSchema.parse({ ...original, onboarding: { ...original.onboarding,
       generation: original.onboarding.generation + 1, abort: { operationId: randomUUID(), generation: original.credentials.generation + 1 } } });
-    f.machine.publishProfileOperation(operation);
+    f.machine.machine.publishProfileOperation(operation);
     assert.deepEqual(SignUpOperationSchema.parse(JSON.parse(readFileSync(join(signupPath, `${operation.operationId}.json`), "utf8"))), operation);
     protectedBytes = readFileSync(protectedPath);
     const entry = new FakeKeyringEntry("Relay", `${f.admission.profileBinding.installationId}:${profileId}`), remove = entry.deletePassword.bind(entry);

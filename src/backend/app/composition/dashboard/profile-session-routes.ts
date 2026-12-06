@@ -258,7 +258,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
     }
     const mounted = selection;
-    const state = await machine.withDashboardRegistryProof(() => {
+    const state = await machine.machine.withDashboardRegistryProof(() => {
       if (transitioning || selection !== mounted) return undefined;
       if (!carries(c.req.raw, mounted.sessionId)) {
         profileRuntime.storage.assertCurrent(mounted.token);
@@ -308,7 +308,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         if (selected.token !== result.token || selected.profileId !== result.profileId || selected.epoch !== result.epoch) {
           throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         }
-        await machine.withDashboardRegistryProof(() => {
+        await machine.machine.withDashboardRegistryProof(() => {
           if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
           profileRuntime.storage.assertCurrent(selected.token);
         });
