@@ -35,8 +35,8 @@ function fixture(firstGeneration = 0, sameInstant = false, withLogs = false,
   const proofs = new Map<string, VerifiedBackup>();
   const clock = manualClock(new Date("2026-11-02T12:00:00.000Z")), digest = createHash("sha256").update("db").digest("hex"), installationId = randomUUID(), profileId = randomUUID();
   const admission = { stateRoot: root, profileBinding: { installationId, profileId },
-    assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory),
-    authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding: { installationId, profileId } }) };
+    upgrade: { assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory),
+      authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding: { installationId, profileId } }) } };
   // @ts-expect-error This pure filesystem test replaces issued admission and native verification.
   const retain = (fresh = newest()) => retainCleanShutdownBackups(admission, clock, fresh);
   const newest = () => { const proof = [...proofs.values()][4]; assert.ok(proof); return proof; };

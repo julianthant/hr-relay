@@ -1087,8 +1087,8 @@ export function createCanonicalCredentials(admission: RuntimeAdmission,
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {
-  admission.assertStoppedProtectedSettingsUpgrade();
-  const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.assertStoppedProtectedSettingsWrite() }, () => admission.assertStoppedProtectedSettingsUpgrade());
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
+  const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.upgrade.assertStoppedProtectedSettingsWrite() }, () => admission.upgrade.assertStoppedProtectedSettingsUpgrade());
   return Object.freeze({
     read: () => owner.readRecord("protected"),
     convert: async (source: CanonicalCredentialRecord, at: string) => {

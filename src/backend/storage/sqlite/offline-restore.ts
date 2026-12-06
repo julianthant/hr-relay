@@ -407,7 +407,7 @@ export class OfflineAuthorityRestoreService {
     const request = OfflineRestoreRequestSchema.parse(input);
     const profile = admission.restore.captureProfileRestore(restoreAdmission);
     assertProfileRestoreDatabaseBinding(this.#authorityPath, profile.binding);
-    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
     if (!existsSync(this.#authorityPath) || statSync(this.#authorityPath).size === 0) {
       throw new Error(`suspect authority database ${this.#authorityPath} is missing or empty`);

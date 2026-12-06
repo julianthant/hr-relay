@@ -40,8 +40,8 @@ export interface StorageUpgradeInput {
   readonly plan: boolean;
 }
 function requireStopped(admission:RuntimeAdmission,input:StorageUpgradeInput,_clock:Clock,backup=false):void {
-  if (backup) admission.assertStoppedAuthorityBackup(join(input.stateRoot,"state.db"),input.processLockRoot);
-  else admission.assertStoppedProfileUpgrade(join(input.stateRoot,"state.db"),input.processLockRoot);
+  if (backup) admission.upgrade.assertStoppedAuthorityBackup(join(input.stateRoot,"state.db"),input.processLockRoot);
+  else admission.upgrade.assertStoppedProfileUpgrade(join(input.stateRoot,"state.db"),input.processLockRoot);
   const operation = admission.machine.maintenanceOperation();
   admission.machine.assertOfflineMaintenance(operation);
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);
@@ -53,7 +53,7 @@ export async function backupStoppedAuthority(closure: StoppedBackupClosure, admi
   let operationFailure: { error: unknown } | undefined;
   let result: Awaited<ReturnType<AuthorityBackupService["request"]>> | undefined;
   try {
-    stopped.assertStoppedAuthorityBackup(join(stateRoot,"state.db"),processLockRoot);stopped.checks.assertStateRoot(stateRoot);
+    stopped.upgrade.assertStoppedAuthorityBackup(join(stateRoot,"state.db"),processLockRoot);stopped.checks.assertStateRoot(stateRoot);
     verifyHeld();
     requireStopped(stopped,input,clock,true);
     assertMaintenanceCustodyAvailable("backup");
@@ -217,8 +217,8 @@ async function upgradeRegisteredProfile(browserClosure: ProfileBrowserClosure, m
   try {
     onStage?.("admission");
     const admissionClosure = input.plan ? browserClosure : reconcileBackupsAfterBrowserClosure(browserClosure, machine, restore);
-    admission = await (purpose === "startup" ? machine.forStartupProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts)
-      : machine.forStoppedProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts));
+    admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts)
+      : machine.upgrade.forStoppedProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts));
     result = await runReadyProfileUpgrade(browserClosure, machine, admission, processLockRoot, restore, input, clock, onStage);
   } catch (error) { primary = { error }; }
   if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) throw retainAuthoritySourceClosure([primary.error], { ...(admission === undefined ? {} : { admission }), restore });
@@ -244,7 +244,7 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
   }
   let inventory = inspectInventory();
   const revalidate = (backup?: VerifiedBackup) => {
-    owner.assertReadyStoppedProfileUpgradeOwner(machine);
+    owner.upgrade.assertReadyStoppedProfileUpgradeOwner(machine);
     const current = inspect();
     if (current.schemaVersion !== initial.schemaVersion || current.authorityGeneration !== initial.authorityGeneration
       || current.authorityContentFingerprint !== initial.authorityContentFingerprint) throw new Error("source-changed: re-plan upgrade");
@@ -257,7 +257,7 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
     fromSchemaVersion: initial.schemaVersion, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged", ...(compaction === undefined ? {} : { compaction }) });
   if (input.plan) return report("planned");
   if (initial.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) {
-    await owner.completeStartupUpgradeLogout();
+    await owner.upgrade.completeStartupUpgradeLogout();
     return report("already-upgraded");
   }
   if (!isUpgradeableAuthoritySchemaVersion(initial.schemaVersion)) throw new Error("profile-stopped-upgrade-version-refused");
@@ -281,7 +281,7 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
   assertReadyUpgradeInventory(inventory, inspectInventory(), path,
     { kind: "upgraded", sourceFingerprint: initial.authorityContentFingerprint, sourceSchemaVersion: initial.schemaVersion }, verified);
   const compaction = AuthorityDatabase.stopped.compactStopped(owner, path, processLockRoot, clock, current);
-  await owner.completeStartupUpgradeLogout();
+  await owner.upgrade.completeStartupUpgradeLogout();
   return report("upgraded", failedCompaction(compaction));
 }
 

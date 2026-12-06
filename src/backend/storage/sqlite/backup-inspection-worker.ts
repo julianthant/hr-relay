@@ -140,7 +140,7 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
   const source = resolve(sourcePathInput), destination = resolve(destinationPathInput);
   const owner = requireRuntimeAdmission(admission);
   owner.checks.assertReadOnlyAuthorityDatabase(source);
-  owner.assertAuthorityBackupWrite(destination);
+  owner.upgrade.assertAuthorityBackupWrite(destination);
   const request = CopyRequestSchema.parse({ protocol: COPY_PROTOCOL, source, destination, busyTimeoutMs: options.busyTimeoutMs ?? 250 });
   await runOnWorkerThread<undefined>(request, options.signal, message => {
     const reply = CopyReplySchema.safeParse(message);
