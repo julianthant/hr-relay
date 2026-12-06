@@ -8,7 +8,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
-  "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
+  "failure-resolution.ts", "generated-artifacts.ts", "history-archive-admission.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
   "isolated-history-store.ts", "log-database-maintenance.ts", "log-database-reconcile.ts", "native-run-deletion.ts",
   "notification-publications.ts", "pre-build-run-deletion.ts", "worker-custody-migration.ts", "ocr-review.ts",
   "profile-local-databases.ts", "readonly-authority-snapshot.ts", "run-checkpoint-reads.ts", "run-record-row.ts", "run-search-index.ts",
@@ -198,6 +198,10 @@ export const EXTRA_SQL = {
   [`${SQLITE}imported-artifacts.ts`]: {
     reason: "Verifies intake identity when persisting imported artifact rows.",
     tables: { artifacts: 5 },
+  },
+  [`${SQLITE}history-archive-admission.ts`]: {
+    reason: "Admits the preview's read-only history archive and reads its retained timeline and cursor.",
+    tables: { history_header: 1, run_evidence: 1, timeline_events: 1 },
   },
   [`${SQLITE}isolated-history-identities.ts`]: {
     reason: "Checks attached history ids against the copy's own rows and admits only source-local checkpoint owners.",

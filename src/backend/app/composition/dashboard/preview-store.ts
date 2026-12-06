@@ -4,10 +4,11 @@ import { profileAccount, PublicProfileStateSchema } from "../../../../models/pro
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { acquireInstallation } from "../../../storage/admission/installation.js";
 import type { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
-import { sameDirectory } from "../../../storage/file-identity.js";
-import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { readLaneSourceIdentity } from "../../../storage/sqlite/read-lane-admission.js";
+import { openReadLane, preparePreviewReadLane, readLaneLogSources } from "../../../storage/sqlite/read-lane-admission.js";
+import { mergePreviewTimeline } from "./preview-timeline.js";
 import type { StartupCleanup } from "./runtime-contracts.js";
+
+export type PreviewStore = Extract<ReturnType<typeof openPreviewStore>, { database: unknown }>;
 
 export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, cleanups: StartupCleanup[]) {
   // An unseeded launcher store still serves the first-run screen, without initializing an installation.
@@ -28,19 +29,16 @@ export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, c
   if (row?.lifecycle !== "ready") throw new Error("preview-profile-not-ready");
   const admission = machine.admitProfile(row.profileId);
   cleanups.push(() => admission.release());
-  const path = join(admission.stateRoot, "state.db");
-  const source = readLaneSourceIdentity(path);
-  // The dashboard read lane's connection: opened read-only, with TEMP paging tables and no migration.
-  const reads = RuntimeAdmission.forReadLane({ stateRoot: admission.stateRoot, path, binding: admission.profileBinding, checkpoint: false,
-    assertSource: () => {
-      admission.assertProfileRuntime();
-      if (!sameDirectory(readLaneSourceIdentity(path), source)) throw new Error("preview-store-source-changed");
-    } });
-  const database = AuthorityDatabase.openReadLaneNative(reads, path, 500, false);
+  const { lane, archiveEvents } = preparePreviewReadLane(admission);
+  const { native: database, history } = openReadLane(lane, 500);
   cleanups.push(() => database.close());
+  const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
+  const logSources = readLaneLogSources(lane.start, 500, retain);
+  const timeline = mergePreviewTimeline(logSources.timeline(), archiveEvents);
+  const logs = { ...logSources, timeline: () => timeline };
   const account = profileAccount(row, () => "unknown");
   const profile = PublicProfileStateSchema.parse({
     state: "active", profileId: row.profileId, duoState: row.duoState, epoch: registry.sessionGeneration, account,
   });
-  return { profile, account, admission, database };
+  return { profile, account, admission, database, history, logs, lane, retain };
 }

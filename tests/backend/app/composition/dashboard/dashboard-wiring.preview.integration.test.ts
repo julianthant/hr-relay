@@ -169,6 +169,8 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const day = searchPartitionDay(now);
     ActivityReportSelectionSchema.parse(await read(`/reports/activity?from=${day}&to=${day}`));
     ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${day}&to=${day}`));
+    const population = ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${archiveDay}&to=${archiveDay}`));
+    assert.ok(population.population.some(row => row.runId === archiveId));
     const notifications = z.array(NotificationWireSchema).parse(await read("/notifications"));
     assert.deepEqual(new Set(notifications.map(notice => notice.notificationId)), new Set([archiveNoticeId, notificationId]));
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));

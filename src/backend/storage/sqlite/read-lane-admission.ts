@@ -7,7 +7,7 @@ import { RuntimeAdmission } from "../admission/admission.js";
 import { fileStatus, sameDirectory } from "../file-identity.js";
 import { privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "./authority-database.js";
-import { historyArchivePath } from "./isolated-history-store.js";
+import { historyArchivePath, readPreviewArchive } from "./isolated-history-store.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { openDashboardLogReader, openTimelineLogReader } from "./profile-local-databases.js";
 
@@ -58,6 +58,40 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
     identity: readLaneSourceIdentity(path), cursorOffset, checkpoint: lane === "navigation",
     ...(archivePath === undefined || archive === undefined ? {} : { historyArchive: { path: archivePath,
       identity: { device: String(archive.dev), inode: String(archive.ino) } } }) });
+}
+
+/** A stopped seed has no writer holding WAL companions or a checkpoint connection. */
+export function preparePreviewReadLane(admission: RuntimeAdmission) {
+  const owner = requireRuntimeAdmission(admission);
+  const { stateRoot, profileBinding: binding } = owner;
+  const path = join(stateRoot, "state.db");
+  owner.checks.assertReadOnlyAuthorityDatabase(path);
+  const identity = readLaneSourceIdentity(path);
+  const archivePath = historyArchivePath(stateRoot);
+  const file = fileStatus(archivePath, true);
+  const archiveIdentity = file === undefined ? undefined : { device: String(file.dev), inode: String(file.ino) };
+  const archive = archiveIdentity === undefined ? undefined : readPreviewArchive(archivePath, binding);
+  const start = ReadLaneStartSchema.parse({ protocol: READ_LANE_PROTOCOL, lane: "search", path, stateRoot, binding,
+    identity, cursorOffset: archive?.offset ?? 0, checkpoint: false,
+    ...(archiveIdentity === undefined ? {} : { historyArchive: { path: archivePath, identity: archiveIdentity } }) });
+  const assertSource = () => {
+    owner.assertProfileRuntime();
+    if (!sameDirectory(readLaneSourceIdentity(path), identity)) throw new Error("preview-store-source-changed");
+    const current = fileStatus(historyArchivePath(stateRoot), true);
+    if (archiveIdentity === undefined ? current !== undefined : current === undefined
+      || !sameDirectory({ device: String(current.dev), inode: String(current.ino) }, archiveIdentity)) {
+      throw new Error("read-lane-history-source-changed");
+    }
+  };
+  assertSource();
+  const lane = { start, assertSource, admission: RuntimeAdmission.forReadLane({ stateRoot, path, binding, assertSource, checkpoint: false }),
+    withProvedSource<T>(read: () => T): T {
+      assertSource();
+      const result = read();
+      assertSource();
+      return result;
+    } };
+  return { lane, archiveEvents: archive?.events ?? [] };
 }
 
 /** Worker thread: validates the start record, re-checks its source and issues this isolate's read-lane admission. */

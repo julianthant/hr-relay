@@ -23,50 +23,54 @@ import { DESCRIPTORS, SERVER_REGISTRY, descriptorSetHash } from "../../registrie
 import { composeDashboardReads } from "./dashboard-reads.js";
 import { composeNotificationRoutes, createHistoryNotificationTarget, notificationDescriptors } from "./notification-wiring.js";
 import { composePreviewPreflight } from "./preview-preflight.js";
-import type { openPreviewStore } from "./preview-store.js";
+import { bindPreviewRunRead } from "./preview-run-read.js";
+import type { PreviewStore } from "./preview-store.js";
 import { createOperatorRunDetail, detailDescriptors } from "./run-detail.js";
 import { PackageVersionSchema, type StartupCleanup } from "./runtime-contracts.js";
 import { composeShellReads } from "./shell-reads.js";
-import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
-
-type PreviewStore = Extract<ReturnType<typeof openPreviewStore>, { database: unknown }>;
 
 const observerUnavailable = (): never => { throw new Error("preview-notification-observer-unavailable"); };
 
+function rebuildPreviewProjection(projection: ReturnType<typeof composeDashboardReads>["projection"]): void {
+  projection.rebuildFromAuthority();
+  projection.rebuildFromTimeline();
+  const degraded = [projection.health(), projection.logHealth()].find(health => health.state === "degraded");
+  if (degraded !== undefined) throw new Error(`preview refused to start over a degraded projection: ${degraded.lastError ?? "unknown"}`);
+}
+
 /** Mounts the installed dashboard's read routes over the seed store; no write, worker or credential owner is composed. */
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
-  const { database, admission, account } = store;
+  const { database, history, admission, account, logs } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
-  const { authority } = database;
+  const { authority } = history;
   const clock = systemClock;
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
   const setHash = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
   const descriptors = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
-  const reader = createRunReadLaneReader(database);
+  const reader = createRunReadLaneReader(history);
   const ledger = createTransactionHistory(authority);
   // The read-only connection cannot report its backup source, so every signed read uses the admitted profile's identity.
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
-  const activityPopulation = createActivityPopulationService({ database, clock, descriptors, ledger, sourceIdentity });
+  const activityPopulation = createActivityPopulationService({ database: history, clock, descriptors, ledger, sourceIdentity });
   const { reports } = activityPopulation;
-  const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history: database, reader, ledger, reports,
-    clock, stateRoot, appVersion, setHash, binding, timeline: foldOnlyTimeline(authority.timelineEvents) });
-  projection.rebuildFromAuthority();
-  const health = projection.health();
-  if (health.state === "degraded") throw new Error(`preview refused to start over a degraded projection: ${health.lastError ?? "unknown"}`);
-  projection.rebuildFromTimeline();
+  const log = logs.timeline();
+  const timeline = { ...authority.timelineEvents, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
+  const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
+    clock, stateRoot, appVersion, setHash, binding, timeline });
+  rebuildPreviewProjection(projection);
   const actorLabel = () => account.name;
-  const runDetail = createOperatorRunDetail({ stateRoot, projection, database, workerMembers, operatorName: () => account.timekeeper,
-    timeline: openMainThreadTimelineLog(authority.timelineEvents, stateRoot, binding, close => cleanups.push(close)),
-    runReader: reader, canonical: { reader, database, descriptors: detailDescriptors }, trust: retainedPreviewTrust(authority) });
-  const notifications = composeNotificationRoutes({ database, clock, lifecycle: reader, descriptors: notificationDescriptors,
+  const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
+    timeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedPreviewTrust(authority) });
+  bindPreviewRunRead(runDetail, store);
+  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors,
     assertCurrent: () => admission.assertProfileRuntime(), notificationReads,
     notificationObserver: { status: () => ({ state: "stopped", pending: 0 }), healthDueAt: observerUnavailable, observe: observerUnavailable,
       observeSources: observerUnavailable, onStatusChange: observerUnavailable, stop: observerUnavailable },
-    notificationTarget: createHistoryNotificationTarget(database, reader, notificationDescriptors),
+    notificationTarget: createHistoryNotificationTarget(history, reader, notificationDescriptors),
   });
   const preflight = composePreviewPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
-  const { routes } = composeShellReads({ database, sourceIdentity, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
-    workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(authority.workbooks, workflows),
+  const { routes } = composeShellReads({ database: history, sourceIdentity, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
+    workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(database.authority.workbooks, workflows),
     preflightReport: preflight.dashboard,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
