@@ -1,6 +1,9 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}crash-recovery.ts`]: { reason: "Checks interrupted run and held session state.", tables: { auth_leases: 2, run_checkpoints: 1, write_intents: 1 } },
+  [`${STOPPED}stored-terminal-dependencies.ts`]: { reason: "Reads checkpoint rows required to prove terminal dependencies.", tables: { run_checkpoints: 2 } },
+  [`${STOPPED}terminal-result-rows.ts`]: { reason: "Records the terminal result and failure in the authority transaction.", tables: { run_failures: 1, run_results: 1 } },
   [`${STOPPED}diagnostic-retention.ts`]: {
     reason: "Sweeps diagnosed artifact files and records their retention state.",
     tables: { diagnostic_files: 1, diagnostic_snapshots: 3 },

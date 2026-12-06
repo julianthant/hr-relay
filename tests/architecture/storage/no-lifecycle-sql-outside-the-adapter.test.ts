@@ -66,6 +66,16 @@ function allowedNativeLifecycleSql(relative: string, node: ts.Node): boolean {
   }
   return false;
 }
+const TERMINAL_RESULT_ROWS = "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts";
+const INSERT_TERMINAL_RESULT = "c43cb53f9d486f62f5432e5831e13140a8f7038f4e6fc54bbdafb106bcefab0f";
+function allowedTerminalResultSql(relative: string, node: ts.Node): boolean {
+  if (relative !== TERMINAL_RESULT_ROWS || !ts.isTemplateExpression(node)
+    || sha256Hex(node.getText()) !== INSERT_TERMINAL_RESULT) return false;
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "insertRunResult";
+  }
+  return false;
+}
 function allowedPredecessorEvidenceSql(relative: string, node: ts.Node): boolean {
   if (relative !== "src/backend/storage/sqlite/authority-upgrades.ts" || !ts.isTemplateExpression(node)
     || node.getText() !== '`INSERT INTO run_results (${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(() => "?").join(",")})`') return false;
@@ -221,7 +231,8 @@ function collectAudit(): readonly string[] {
         const text = node.getText();
         if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
           && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeLifecycleSql(relative, node)
-          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql", node);
+          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
+          && !allowedTerminalResultSql(relative, node)) report("sql", node);
         if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
       }
       ts.forEachChild(node, visit);
@@ -256,6 +267,24 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
     assert.equal(nativeLifecycleSqlFixture("src/backend/transports/http/forged.ts", "removeCommittedDeletionFiles", COMPLETE_DELETION_SQL), false);
     assert.equal(nativeLifecycleSqlFixture(RUN_DELETION_FILES, "forgedDeletion", COMPLETE_DELETION_SQL), false);
     assert.equal(nativeLifecycleSqlFixture(RUN_DELETION_FILES, "removeCommittedDeletionFiles", "DELETE FROM deleted_runs"), false);
+  });
+  it("admits the result insert only in its terminal writer", () => {
+    const sql = ['`INSERT INTO run_results (${Object.keys(columns).join(",")})',
+      '        VALUES (${Object.keys(columns).map(() => "?").join(",")})`'].join("\n");
+    const allowed = (path: string, owner: string, statement: string) => {
+      const source = ts.createSourceFile(path, `function ${owner}() { database.prepare(${statement}); }`, ts.ScriptTarget.Latest, true);
+      let result = false;
+      const visit = (node: ts.Node): void => {
+        if (allowedTerminalResultSql(path, node)) result = true;
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      return result;
+    };
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "insertRunResult", sql), true);
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "otherWriter", sql), false);
+    assert.equal(allowed("src/core/forged.ts", "insertRunResult", sql), false);
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "insertRunResult", sql.replace("INSERT INTO", "INSERT OR REPLACE INTO")), false);
   });
   it("admits only the exact reviewed settlement backfill in migration 20", () => {
     const path = "src/backend/storage/sqlite/migrations.ts";
