@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunLifecycleRefusedError, RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { captureRunContinuation } from "../../../../src/backend/storage/sqlite/run-continuation.js";
+import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety-primitives.js";
 import { testRunLifecycle, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -32,7 +33,7 @@ function enqueueWrite(h: Harness): void {
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
 }
 
-function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer) {
+function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNotes?: RunExecutorDependencies["taskNotes"]) {
   const { database, clock, world, manager } = h;
   const { workerId } = testWorkerLifetime(database, WRITE_FIXTURE_WORKFLOW_ID, 1);
   const claimed = database.authority.runs.claimNext({ workflow: WRITE_FIXTURE_WORKFLOW_ID, workerId, now: clock.now().toISOString() });
@@ -43,6 +44,7 @@ function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer) {
     lifecycle: testRunLifecycle(database, clock), descriptor: writeFixtureDescriptor, stores: buildWriteFixtureRegistry(world),
     authority: database, sessions: manager, emitter: h.emitter.emitter, clock, ids: h.ids, scheduler: h.scheduler,
     taskDeadlineMs: 60_000, log: recordingLogger().log, writeSequencer,
+    ...(taskNotes === undefined ? {} : { taskNotes }),
   };
   const claim = { workerId, claimGeneration: run.claimGeneration };
   return withBoundRunConfigFingerprint(manager, configFingerprint,
@@ -138,4 +140,30 @@ it.each(["exact", "different"] as const)("authenticates a park signal with the %
   assert.equal(authority.runResults.get(WRITE_FIXTURE_RUN_ID), undefined);
   assert.equal(authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, itemId, WRITE_FIXTURE_NODE_ID), undefined);
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+});
+
+it("abandons on transaction owner loss before publishing deferred action notes", async () => {
+  const h = await harness();
+  enqueueWrite(h);
+  let actionRecorded = false;
+  const attemptedNotes: string[] = [];
+  const outcome = await executeNext(h, { ...h.sequencer, async executeTransaction() {
+    actionRecorded = recordBrowserAction("read", "probe-result");
+    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  } }, {
+    emitRunAction({ action }) {
+      attemptedNotes.push(action.targetId);
+      return assert.fail("lost transaction owner attempted to publish a browser action");
+    },
+    emitRunLog() { return assert.fail("lost transaction owner attempted to publish a run note"); },
+  });
+
+  assert.equal(actionRecorded, true);
+  assert.deepEqual(outcome, { state: "abandoned", runId: WRITE_FIXTURE_RUN_ID, reason: "run lifecycle lost" });
+  assert.deepEqual(attemptedNotes, []);
+  const { authority } = h.database;
+  assert.equal(authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state, "running");
+  assert.equal(authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, itemId, WRITE_FIXTURE_NODE_ID), undefined);
+  assert.equal(authority.runResults.get(WRITE_FIXTURE_RUN_ID), undefined);
+  assert.deepEqual(authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
 });
