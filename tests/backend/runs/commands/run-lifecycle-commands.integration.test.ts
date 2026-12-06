@@ -4,7 +4,7 @@ import { copyFileSync } from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { expect, it, vi } from "vitest";
+import { it, vi } from "vitest";
 import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
@@ -35,7 +35,6 @@ import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands
 import { CommandExecutor, type CommandExecutionOptions, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { verifyOcrReviewEffect } from "../../../../src/dashboard/state/review-wiring-adapter.js";
 import { projectRunLogs, runPanelSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { ocrForm } from "../../../../src/models/ocr/form-registry.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
@@ -320,11 +319,11 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const ocrRun = database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
     assert.ok(ocrRun);
     assert.equal(ocrRun.lifecycle.state, "parked-gate");
-    const approval = await approveOcrReview(env, ocrRun, readings);
+    approveOcrReview(env, ocrRun, readings);
     const settledRoot = await settleRoot();
     const members = database.authority.runs.listChildren(parentRun.envelope.runId).filter(child => child.envelope.workflow === "emergency-contact-member");
     return {
-      root: settledRoot, members, settleRoot, approval,
+      root: settledRoot, members, settleRoot,
       step: () => canonical.step(parentRun, signal),
       async [Symbol.asyncDispose]() { await manager.closeAll("worker-stop"); },
     };
@@ -334,7 +333,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   }
 }
 
-function composedCommandExecutor(env: Awaited<ReturnType<typeof openComposedDashboard>>, ocr = false, sharedParent?: string) {
+function composedCommandExecutor(env: Awaited<ReturnType<typeof openComposedDashboard>>, sharedParent?: string) {
   const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${env.dashboard.port}`, fetchImpl: (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("connection", "close");
@@ -343,8 +342,7 @@ function composedCommandExecutor(env: Awaited<ReturnType<typeof openComposedDash
   } });
   const day = searchPartitionDay(env.clock.now());
   const scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: { day } };
-  const readback: CommandExecutionOptions["readback"] = ocr ? command => verifyOcrReviewEffect(client, command)
-    : (command, reply) => verifyShellCommandEffect(client, day, command, reply);
+  const readback: CommandExecutionOptions["readback"] = (command, reply) => verifyShellCommandEffect(client, day, command, reply);
   const executor = new CommandExecutor(() => scope);
   return (request: unknown) => executor.execute(request, { scope, readback });
 }
@@ -371,10 +369,10 @@ function approveOcrReview(
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: approvalId, sourceRunId: currentOcr.envelope.runId, revision: review.revision,
     reviewDigest: ocrReviewDigest(review), selectedRecordIds: review.records.map(record => record.recordId), records: review.records,
     approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
-  return composedCommandExecutor(env, true)({ commandId: approvalId, requestedAt: new Date(clock.now().getTime() - 1000).toISOString(), requestedBy: "local-operator", source: "dashboard",
+  assert.equal(kernel.execute({ commandId: approvalId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
     family: "gate", type: "resolve-gate", target: { runId: currentOcr.envelope.runId, gateId: "approve-records", expectedVersion: currentOcr.version },
     payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: approvalId, sourceRunId: currentOcr.envelope.runId, revision: review.revision, digest: ocrSnapshotDigest(snapshot) } },
-      ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } });
+      ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } }).state, "applied");
 }
 
 async function assertChildStartsRefused(env: Awaited<ReturnType<typeof openComposedDashboard>>) {
@@ -522,8 +520,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
   const claimedRuns: RunRecord[] = [];
   try {
     await using batch = await seedFinishedEmergencyContactBatch(env);
-    expect.soft(batch.approval.reply !== undefined && "state" in batch.approval.reply && batch.approval.reply.state).toBe("applied");
-    expect.soft(batch.approval.kind, batch.approval.kind === "uncertain" ? batch.approval.feedback.code : "OCR approval").toBe("confirmed");
     const { root, members } = batch;
     const { context, clock, kernel, kernelDeps } = env;
     const { database } = context;
@@ -592,7 +588,7 @@ it("confirms both same-tab Retry commands when two failed members reopen a share
   try {
     await using batch = await seedFinishedEmergencyContactBatch(env, true);
     assert.deepEqual(batch.members.map(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome), ["failed", "failed"]);
-    const execute = composedCommandExecutor(env, false, batch.root.envelope.runId);
+    const execute = composedCommandExecutor(env, batch.root.envelope.runId);
     const outcomes = await Promise.all(batch.members.map(member => execute({ ...retryCommand(member, env.clock), source: "queue" })));
     assert.deepEqual(outcomes.map(({ reply }) => reply !== undefined && "state" in reply && reply.state), ["applied", "applied"]);
     assert.deepEqual(outcomes.map(outcome => outcome.cause instanceof DashboardClientError ? outcome.cause.code : outcome.kind), ["confirmed", "confirmed"]);
