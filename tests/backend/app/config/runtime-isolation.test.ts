@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os, { userInfo } from "node:os";
 import { join,resolve,win32 } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -132,6 +132,26 @@ it("refuses unmarked content in a preview store, keeps owned folders outside it 
     assert.deepEqual([existsSync(cache), existsSync(reservation), readdirSync(store).sort()], [false, false, [PREVIEW_FOLDER_MARKERS.store, "kept.txt"]]);
   } finally {
     for (const path of [store, reservation, cache]) rmSync(path, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])("preserves the supplied store when cache creation fails (marked: %s)", marked => {
+  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-"));
+  const preview = { ...previewLaunch, storeDirectory: store };
+  const nonce = store, cache = previewViteCacheDirectory(nonce);
+  const reservation = `${store}.preview-running`, marker = join(store, PREVIEW_FOLDER_MARKERS.store);
+  try {
+    if (marked) writeFileSync(marker, "original marker");
+    mkdirSync(cache);
+    assert.throws(() => reservePreviewFolders(validatePreviewRuntime(preview), nonce), {
+      name: "PreviewRuntimeRefusedError", field: "launch",
+    });
+    assert.deepEqual(readdirSync(store), marked ? [PREVIEW_FOLDER_MARKERS.store] : []);
+    if (marked) assert.equal(readFileSync(marker, "utf8"), "original marker");
+    assert.deepEqual(readdirSync(cache), []);
+    assert.equal(existsSync(reservation), false);
+  } finally {
+    for (const path of [store, cache, reservation]) rmSync(path, { recursive: true, force: true });
   }
 });
 

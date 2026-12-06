@@ -501,11 +501,13 @@ store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts
 construction in the root and in helpers reached during startup.
 
 A store serves one preview at a time. The launcher holds the reservation folder
-`<store>.preview-running` beside the store until both the backend and Vite have closed. A launcher
-that was killed leaves that folder behind, and the next launch names it in its refusal. Each
-preview gets a private Vite optimizer cache in the OS temporary directory. Neither folder is
-inside the store. On stop the launcher removes each of the two only while its marker still names
-that launch. Stop the preview before removing its store directory.
+`<store>.preview-running` beside the store until both the backend and Vite have closed. Each preview
+has a private Vite optimizer cache in the OS temporary directory. On a normal stop the launcher
+removes both folders only while their markers still name its launch. A killed launcher can leave
+both folders behind. The next launch for that store names the remaining folders in its refusal.
+Before removing the named folders, confirm that the preview launcher, backend and Vite have stopped.
+Then launch the preview again using the same store. If reservation or cache creation fails, the store
+keeps its original contents and any existing marker. Stop the preview before removing its store directory.
 
 ### Environment and private test inputs
 
