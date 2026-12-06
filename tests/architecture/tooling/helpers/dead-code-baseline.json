@@ -350,7 +350,7 @@
     "tests/perf/storage-read-fixture.ts": 1,
     "tests/support/fixtures/advisory-prompt-fixtures.ts": 3,
     "tests/support/fixtures/backend/dashboard-lane-build-refused.ts": 1,
-    "tests/support/fixtures/child-execution-workflows.ts": 4,
+    "tests/support/fixtures/child-execution-workflows.ts": 3,
     "tests/support/fixtures/dashboard/activity-sample.ts": 1,
     "tests/support/fixtures/dashboard/assistant-proposal-sample.ts": 1,
     "tests/support/fixtures/dashboard/fixture-day.ts": 11,
