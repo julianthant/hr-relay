@@ -23,11 +23,13 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
+import type { DuoCeremonyScope } from "../../../../src/backend/runtime/browser/workflow-duo-provider.js";
+import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
 import { LISTED_SSO } from "../../../support/fixtures/sign-in-refusal-probes.js";
 import { scaledMs } from "../../../support/time-scale.js";
 
 const SSO = LISTED_SSO;
-const PASSWORD = `synthetic-password-${randomUUID()}`;
+const PASSWORD = `synthetic-password-${randomUUID()}`, SESSION = `synthetic-session-${randomUUID()}`;
 const FORM = `<form action="${SSO}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;
 // Diagnostic switches that print Playwright protocol frames or Node IPC internals in a process that keeps them.
 const DIAGNOSTICS = { DEBUG: "pw:*", PWDEBUG: "1", NODE_DEBUG: "child_process,net,stream", DEBUG_COLORS: "0" };
@@ -86,12 +88,14 @@ const WORKER = `
     if (route.request().method() === "POST") {
       posted = new URLSearchParams(route.request().postData() ?? "").get("password");
       await route.fulfill({ contentType: "text/html", body: "Awaiting native MFA" });
-    } else await route.fulfill({ contentType: "text/html", body: input.form });
+    } else await route.fulfill({ contentType: "text/html", body: input.form, headers: { "set-cookie": "relay-session=" + input.session + "; Path=/; Secure" } });
   });
   await page.goto(input.sso);
   await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: input.password }), () => {}, 10000,
     "/tritON/profile/SAML2/Redirect/SSO");
-  const result = { kind: "result", pages: context.pages().length, body: await page.locator("body").textContent(), posted: posted === input.password, refusals };
+  const cookies = await context.cookies(input.sso);
+  const result = { kind: "result", pages: context.pages().length, body: await page.locator("body").textContent(), posted: posted === input.password,
+    session: cookies.some(cookie => cookie.value === input.session), refusals };
   await worker.close();
   process.send(result, () => process.exit(0));
 `;
@@ -115,7 +119,7 @@ async function launchSharedChromium(profileDirectory: string) {
   return { host, pipe: shared, owned };
 }
 
-it("submits the guarded login across the production host and worker bootstraps with diagnostics requested, keeping the password out of every output", async () => {
+it("submits the guarded login across the production host and worker bootstraps with diagnostics requested, keeping the password and session cookie out of every output", async () => {
   const profileDirectory = mkdtempSync(join(tmpdir(), "relay-shared-sso-"));
   // The normal development launcher hands the backend the operator's environment; the worker bootstrap filters it.
   const requested = { ...process.env, ...DIAGNOSTICS, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" }, workerEnvironment = workerBootstrapEnvironment(requested);
@@ -128,7 +132,7 @@ it("submits the guarded login across the production host and worker bootstraps w
     host.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
       if (frame.kind === "failed") { failures.push(["host", frame["error"]]); worker.process.kill("SIGKILL"); }
-      else if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, sso: SSO, form: FORM });
+      else if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, session: SESSION, sso: SSO, form: FORM });
       else if (frame.kind === "finished") title = frame["title"];
       else worker.process.send(frame);
     });
@@ -147,14 +151,16 @@ it("submits the guarded login across the production host and worker bootstraps w
   const plain = [...host.output, ...worker.output].join("").split("\n").filter(line => !/^(pw:|NET |STREAM |CHILD_PROCESS |\s|\d{4}-)/u.test(line));
   assert.deepEqual(failures, [], `${JSON.stringify(failures)}\n${plain.join("\n").slice(-2000)}`);
   // Protocol refusals such as a context lost to navigation are expected; they must only never carry the password.
-  assert.deepEqual({ ...result, refusals: undefined }, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: undefined });
-  assert.equal(JSON.stringify(result).includes(PASSWORD), false, "no refusal carried the password");
+  assert.deepEqual({ ...result, refusals: undefined }, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, session: true, refusals: undefined });
+  for (const marker of [PASSWORD, SESSION]) assert.equal(JSON.stringify(result).includes(marker), false, "no refusal carried a credential");
   assert.equal(title, "Other system", "the other system's tab is untouched");
   assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
   assert.ok(host.output.join("").includes("pw:"), "the backend's requested Playwright diagnostics were active");
   for (const [name, output] of [["backend", host.output], ["worker", worker.output]] as const) {
-    const text = output.join(""), at = text.indexOf(PASSWORD);
-    assert.equal(at, -1, `password leaked into ${name} output: ${text.slice(Math.max(0, at - 200), at).replaceAll(/\s+/gu, " ")}`);
+    for (const [kind, marker] of [["password", PASSWORD], ["session cookie", SESSION]] as const) {
+      const text = output.join(""), at = text.indexOf(marker);
+      assert.equal(at, -1, `${kind} leaked into ${name} output: ${text.slice(Math.max(0, at - 200), at).replaceAll(/\s+/gu, " ")}`);
+    }
   }
   assert.deepEqual(worker.output, [], "the worker process printed no diagnostics");
 }, 120_000);
@@ -216,9 +222,11 @@ function fakeHost() {
   const deadlines = new Set<{ at: number; run(): void }>(), faults: unknown[] = [];
   const launches: { closed: boolean; crash(): void }[] = [];
   const attachments: { tab: FakeTab; closed: boolean; disconnected(): void }[] = [];
+  const duo: { scope: DuoCeremonyScope; stops: number }[] = [];
   const config = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
-  const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void> } = {
-    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase"]) };
+  const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
+    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; discards: number } = {
+    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 };
   const chrome: WorkflowBrowserChromium<FakeTab> = {
     profileDirectory: PROFILE,
     async launch() {
@@ -233,25 +241,30 @@ function fakeHost() {
       await control.attach?.();
       const entry = { tab, closed: false, disconnected: input.disconnected };
       attachments.push(entry);
-      return { revision: 1, send() {}, async close() { entry.closed = true; } };
+      return { revision: 1, send() {}, async close() { entry.closed = true; return control.detach; } };
     },
-    async startDuo() { return { async stop() {} }; },
-    async discard() {},
+    async startDuo(_tab, _config, scope) {
+      const entry = { scope, stops: 0 };
+      duo.push(entry);
+      await control.install?.();
+      return { async stop() { entry.stops++; } };
+    },
+    async discard() { control.discards++; },
     closeTab: tab => control.closeTab(tab),
   };
   const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} },
     config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 } }, clock,
     scheduler: { schedule(at, run) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } },
-    leases: { get: () => undefined }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
+    leases: { get: () => control.lease }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
     authorize(workerId, system) {
-      if (workerId !== "worker-one" || !control.scope.has(system)) throw new Error("Shared browser system is outside the worker's workflow");
-      return config;
+      if (workerId !== "worker-one" || control.identity === undefined || (system !== undefined && !control.scope.has(system))) throw new Error("Shared browser effect is outside the worker's authority");
+      return { config, identity: control.identity };
     } });
   const expire = (ms: number) => {
     clock.advanceMonotonic(ms);
     for (const deadline of [...deadlines]) if (deadline.at <= clock.monotonicMs()) { deadlines.delete(deadline); deadline.run(); }
   };
-  return { server, control, launches, attachments, faults, expire };
+  return { server, control, launches, attachments, duo, faults, expire, navigationMs: config.timeouts.navigationMs };
 }
 
 /** One worker's IPC pair: frames are serialized and delivered on a later turn, as child.send does. */
@@ -411,4 +424,119 @@ it("still closes the shared browser when worker handoff fails and reports both f
   assert.deepEqual(failed.errors, [handoff, closure]);
   const alone = fakeHost();
   await assert.rejects(closingSharedBrowser({ stopAll: () => Promise.reject(handoff) }, alone.server).stopAll("shutdown"), error => error === handoff);
+});
+
+it("settles a worker's exit on the native close proof when Chromium dies under its tab detachment, and holds it when that proof fails", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  assert.equal((await worker.request(open("onbase"))).kind, "workflow-browser-response");
+  host.control.detach = "browser-lost";
+  host.control.closeTab = async () => { throw new Error("a lost Chromium closes no tab"); };
+  worker.kill();
+  await worker.release();
+  assert.equal(host.launches[0]?.closed, true, "the lost generation proved its native closure");
+  assert.deepEqual(host.faults, []);
+  await host.server.close();
+  const unproved = fakeHost(), held = workerPipe(unproved.server);
+  held.raw();
+  assert.equal((await held.request(open("onbase"))).kind, "workflow-browser-response");
+  unproved.control.detach = "browser-lost";
+  unproved.control.closeBrowser = () => Promise.reject(new Error("native closure unproved"));
+  held.kill();
+  await assert.rejects(held.release(), BrowserSessionClosureUnprovedError);
+});
+
+it("reports a pipe that closes under a pending detachment as a lost browser and withholds page data from the dashboard's own session", async () => {
+  const sent: { id: number; method: string }[] = [], received: object[] = [];
+  const upstream: ConnectOverCDPTransport = { send: message => { sent.push(z.object({ id: z.number(), method: z.string() }).parse(message)); }, close() {} };
+  const pipe = createSharedCdpPipe(upstream);
+  pipe.host.onmessage = message => { received.push(message); };
+  const attaching = pipe.attach({ targetId: "tab", cookieHost: () => "leased.example", deliver() {}, disconnected() {} });
+  upstream.onmessage?.({ id: sent[0]?.id, result: { sessionId: "root" } });
+  const closing = (await attaching).close();
+  await settleAll();
+  assert.equal(sent.at(-1)?.method, "Target.detachFromTarget");
+  upstream.onclose?.("Chromium exited");
+  assert.equal(await closing, "browser-lost");
+  const navigated = { method: "Page.frameNavigated", sessionId: "host-page", params: { frame: { id: "main" } } };
+  const native: ConnectOverCDPTransport = { send() {}, close() {} };
+  createSharedCdpPipe(native).host.onmessage = message => { received.push(message); };
+  for (const method of ["Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo", "Fetch.requestPaused", "Runtime.consoleAPICalled", "Log.entryAdded"]) {
+    native.onmessage?.({ method, sessionId: "host-page", params: { headers: { cookie: SESSION } } });
+  }
+  native.onmessage?.(navigated);
+  assert.deepEqual(received, [navigated]);
+});
+
+const lease = (): DuoCeremonyLeaseRecord => DuoCeremonyLeaseRecordSchema.parse({ credentialKey: FINGERPRINT, generation: 1, holder: { workerId: "worker-one", system: "crm" },
+  state: "held", acquiredAt: "2026-12-05T12:00:00.000Z", expiresAt: "2026-12-05T12:10:00.000Z", version: 1, createdAt: "2026-12-05T12:00:00.000Z", updatedAt: "2026-12-05T12:00:00.000Z" });
+
+it("signs nothing until the worker admits the Duo landing", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  host.control.lease = lease();
+  const opened = await worker.request(open("crm"));
+  assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "admit-duo", attachment: opened.id })).kind, "workflow-browser-refused", "no ceremony is open yet");
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: 1 })).kind, "workflow-browser-done");
+  const scope = host.duo[0]?.scope;
+  assert.ok(scope?.admitted);
+  let admitted = false;
+  void scope.admitted.then(() => { admitted = true; });
+  scope.assertOwner();
+  assert.throws(() => { scope.assertSigningScope(); }, /not admitted/u);
+  await settleAll();
+  assert.equal(admitted, false, "the broker keeps requests queued");
+  assert.equal((await worker.request({ type: "admit-duo", attachment: opened.id })).kind, "workflow-browser-done");
+  scope.assertSigningScope();
+  assert.equal(admitted, true);
+  await host.server.close();
+  assert.equal(host.duo[0]?.stops, 1);
+});
+
+it("abandons a stalled Duo installation at its deadline and revokes one whose lease left right after it installed", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  host.control.lease = lease();
+  const opened = await worker.request(open("crm"));
+  assert.ok(opened.kind === "workflow-browser-response");
+  host.control.install = () => new Promise(() => {});
+  const stalled = worker.request({ type: "start-duo", attachment: opened.id, generation: 1 });
+  while (host.duo.length === 0) await settle();
+  host.expire(host.navigationMs);
+  assert.equal((await stalled).kind, "workflow-browser-refused");
+  assert.equal(host.duo[0]?.scope.signal?.aborted, true, "the abandoned installation is told to revoke itself");
+  host.control.install = async () => { host.control.lease = undefined; };
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: 1 })).kind, "workflow-browser-refused");
+  await settleAll();
+  assert.equal(host.duo[1]?.stops, 1, "the installed broker is stopped");
+  host.control.install = () => new Promise(() => {});
+  host.control.lease = lease();
+  void worker.request({ type: "start-duo", attachment: opened.id, generation: 1 }).catch(() => undefined);
+  while (host.duo.length < 3) await settle();
+  worker.kill();
+  await worker.release();
+  await host.server.close();
+  assert.equal(host.launches[0]?.closed, true, "a stalled installation does not block native teardown");
+});
+
+it("refuses a tab whose claim changed during the wait and a profile discard without a claim or admitted control", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  host.control.attach = async () => undefined;
+  const first = await worker.request(open("crm"));
+  assert.ok(first.kind === "workflow-browser-response");
+  const waiting = worker.request(open("crm"));
+  await settleAll();
+  host.control.identity = "claim-two";
+  assert.equal((await worker.request({ type: "release", attachment: first.id, closeTab: false })).kind, "workflow-browser-done");
+  assert.equal((await waiting).kind, "workflow-browser-refused", "the tab was granted to a claim that no longer holds");
+  assert.equal(host.control.attachCalls, 1, "the stale claim never attaches");
+  host.control.identity = undefined;
+  assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE })).kind, "workflow-browser-refused");
+  assert.equal(host.control.discards, 0);
+  host.control.identity = "claim-two";
+  assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE })).kind, "workflow-browser-done");
+  assert.equal(host.control.discards, 1);
+  await host.server.close();
 });

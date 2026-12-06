@@ -87,7 +87,13 @@ it("binds a shared-browser ceremony to the leased tab the host identified and re
     let count = 100;
     const source = fixtureDuoSigningSource({ credentials: () => [{ credentialId: credential.credentialId, rpId: credential.rpId,
       transport: credential.transport, isResidentCredential: false }], async sign(request) { return createDuoAssertion(credential, request, ++count); } });
-    owner = await provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {}, assertSigningScope() {}, tabId: leasedId });
+    // An owner that leaves right after installation is revoked: the next ceremony can install on the same tab.
+    let ownerChecks = 0;
+    await assert.rejects(provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertSigningScope() {}, tabId: leasedId,
+      assertOwner() { if (++ownerChecks === 3) throw new Error("lease lost after install"); } }), /lease lost after install/u);
+    const admitted = Promise.withResolvers<void>();
+    owner = await provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {}, assertSigningScope() {}, tabId: leasedId,
+      admitted: admitted.promise });
     await context.route("https://test.duosecurity.com/**", route => route.fulfill({ contentType: "text/html",
       body: '<!doctype html><input autocomplete="username" value="alex"><button>Yes, this is my device</button>' }));
     const sign = (page: typeof leased) => page.evaluate(async id => {
@@ -101,7 +107,11 @@ it("binds a shared-browser ceremony to the leased tab the host identified and re
     await Promise.all([leased.goto("https://test.duosecurity.com/login"), other.goto("https://test.duosecurity.com/login")]);
     assert.equal(await sign(other), "refused");
     assert.equal(count, 100, "another tab never reaches the signer");
-    assert.equal(await sign(leased), "signed");
+    const queued = sign(leased);
+    await leased.waitForTimeout(500);
+    assert.equal(count, 100, "the leased tab's request stays queued until its Duo landing is admitted");
+    admitted.resolve();
+    assert.equal(await queued, "signed");
     assert.equal(count, 101);
   } finally { try { await owner?.stop(); } finally { await context.close(); } }
 });

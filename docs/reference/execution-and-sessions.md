@@ -355,10 +355,12 @@ transaction check is separate from authentication and browser reuse.
 ### 6.2 Observed closure
 
 The dashboard starts bundled Chromium on demand in a persistent workflow profile. A worker attaches
-over its parent IPC channel and receives CDP access to its system's tab. Before any tab effect the
-dashboard checks that the worker is a live pool member whose workflow, with its delegated children,
-opens that system. Chromium launches with the settings the worker's claimed run retained, or the
-active settings when no run is claimed. A request whose launch settings differ waits for the host to
+over its parent IPC channel and receives CDP access to its system's tab. Before a tab opens or the
+workflow profile is discarded, the dashboard checks that the worker is running and holds a claimed
+run or a browser control the dashboard sent it and still awaits. The workflow, with its delegated
+children, must open the system. Chromium launches with the settings the claimed run retained; a
+control uses the active settings. After waiting for a busy tab the dashboard checks the same claim
+again and refuses the tab when it changed. A request whose launch settings differ waits for the host to
 relaunch. With `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the
 manual Duo prompt runs in the tab. A second UCPath attachment
 waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
@@ -367,12 +369,18 @@ accepts Duo requests only from the native tab the host identified when it opened
 request that arrives before its ceremony, including one from another tab while a ceremony is open, is
 refused and recorded for its own tab. Installing a ceremony reloads only that tab so Duo asks again
 inside the scope. A failed reload revokes the ceremony before installation fails and keeps the retry
-record. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
+record. The broker signs nothing until the worker reports an admitted Duo landing on the tab; until
+then requests stay queued, so a Duo page reached any other way is never answered. Installation is
+bounded by the navigation budget. An installation abandoned at that deadline, or whose lease left
+right after it, is revoked and never delays tab or Chromium closure. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
 needs no reply; the host then proves closure through the native process. Each worker installs the UCSD sign-in form guard on its own
 attachment, so the guard keys stay in the worker that submits credentials. A worker's page CDP
 sessions use browser sessions filtered to its tab; the shared Chromium exposes no browser-wide
 endpoint. Page sessions cannot run context-wide cookie or cache commands, and cookie reads return
-only the tab's host cookies.
+only the tab's host cookies. The dashboard's own Playwright session receives no network, fetch, log,
+audit, console or exception events from any tab, so its protocol diagnostics print no request,
+header, cookie or body. Stored sign-in credentials are read when a recipe submits the sign-in form
+and never on a Duo-first sign-in.
 
 Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
 arrives after a refusal is closed. Shutdown and logout close the shared Chromium after the worker pool drains and before profile
@@ -382,7 +390,9 @@ failures are reported.
 Run settlement detaches the worker after its browser operations settle. For a healthy tab the
 host preserves its authenticated state. An OnBase release also proves page closure before releasing
 the durable identity lease. A worker's exit settles only after the host detaches and closes its tabs;
-an unproved closure fails the settlement and holds the worker's leases. A Chromium disconnect
+an unproved closure fails the settlement and holds the worker's leases. When Chromium is lost while
+a tab detaches, the tab settles on that Chromium's native close proof and stays held when the proof
+fails. A Chromium disconnect
 invalidates its attachments and interrupts the owning workers so the existing claim recovery can
 settle the interrupted work.
 

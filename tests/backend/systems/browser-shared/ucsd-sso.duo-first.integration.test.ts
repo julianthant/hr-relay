@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, it } from "vitest";
+import { withDuoAdmission } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { installNativeSsoGuard } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { BrowserLandingStallError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { crmLoginRecipe } from "../../../../src/backend/systems/crm/session.js";
@@ -31,9 +32,10 @@ const DUO_PROMPT = "https://api-fixture.duosecurity.com/frame/v4/auth/prompt";
 for (const [system, recipe, link] of [
   ["crm", crmLoginRecipe, undefined], ["kuali", kualiLoginRecipe, undefined], ["new-kronos", newKronosLoginRecipe, undefined],
   ["ucpath", ucpathLoginRecipe, "Log in to UCPath"], ["i9", i9LoginRecipe, "Tracker I-9 Complete Application"],
-  ["onbase", onbaseLoginRecipe, undefined],
+  // UCPath's entry navigation can itself land on Duo, where the portal has no log-in control to click.
+  ["onbase", onbaseLoginRecipe, undefined], ["ucpath", ucpathLoginRecipe, undefined],
 ] as const) {
-  it(`${system} goes straight to Duo clearance without credentials when an SSO session skips the form`, async () => {
+  it(`${system} goes straight to Duo clearance without credentials when an SSO session skips the form${link === undefined ? "" : " behind its portal link"}`, async () => {
     const browserContext = await guardedContext();
     try {
       const page = await browserContext.newPage();
@@ -72,7 +74,7 @@ it("signs in to Kuali through a Duo-first redirect without reading credentials",
     const application = new URL("/app/fixture", context.config.urls.kuali.prod.entry).href;
     const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 5 },
       urls: { ...context.config.urls, kuali: { prod: { entry: SSO } } } };
-    let credentialReads = 0;
+    let credentialReads = 0, admissions = 0;
     await browserContext.route("**/*", route => {
       const url = route.request().url();
       if (url === SSO) return route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${DUO_PROMPT}">` });
@@ -81,8 +83,11 @@ it("signs in to Kuali through a Duo-first redirect without reading credentials",
       return route.abort();
     });
     const result = await kualiLoginRecipe({ ...context, page, config,
+      // The shared browser's signing scope: the broker signs only after this admission reaches the host.
+      withDuoSigningScope: (_token, run) => withDuoAdmission(page, async () => { admissions++; }, run),
       get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
     assert.equal(result, "logged-in");
+    assert.equal(admissions, 1, "the proved Duo landing opened signing once");
     assert.equal(credentialReads, 0);
     assert.equal(evidence()[0]?.url, application);
   } finally { await browserContext.close(); }
@@ -96,7 +101,7 @@ it("refuses a Duo landing reached through an unrelated page and reads no credent
     const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href, unrelated = "https://unrelated.fixture.invalid/hop";
     const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
       urls: { ...context.config.urls, kuali: { prod: { entry } } } };
-    let credentialReads = 0, posts = 0;
+    let credentialReads = 0, posts = 0, admissions = 0, scopes = 0;
     await browserContext.route("**/*", async route => {
       const url = route.request().url();
       if (route.request().method() === "POST") { posts++; await route.abort(); return; }
@@ -106,9 +111,12 @@ it("refuses a Duo landing reached through an unrelated page and reads no credent
       await route.abort();
     });
     const signing = kualiLoginRecipe({ ...context, page, config,
+      withDuoSigningScope: (_token, run) => { scopes++; return withDuoAdmission(page, async () => { admissions++; }, run); },
       get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
     await assert.rejects(signing, error => !(error instanceof BrowserLandingStallError && error.step === "duo-clearance"));
     assert.equal(page.url(), DUO_PROMPT, "the unrelated chain did reach Duo");
+    assert.equal(scopes, 1, "the settle timeout reached the signing scope");
+    assert.equal(admissions, 0, "the unproved Duo landing never opened signing, so the broker answered nothing");
     assert.equal(credentialReads, 0);
     assert.equal(posts, 0);
   } finally { await browserContext.close(); }
