@@ -65,7 +65,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
     assert.equal(saved.length, 3);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
     stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-    assert.equal(await stopped.upgradeBrowserRoots(probe, systemClock), "deferred");
+    assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "deferred");
     const result = await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
     assert.equal(result.state, "upgraded"); assert.equal(result.profileCount, 0); assert.equal(existsSync(intent), false);
     assert.equal(BrowserRootsSchema.safeParse(read(browsers)).success, false);
@@ -74,7 +74,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
       assert.deepEqual(readFileSync(join(archives, savedFile.name)), savedFile.bytes);
       assert.equal(fs.lstatSync(join(archives, savedFile.name)).ino, savedFile.inode);
     }
-    assert.equal(await stopped.upgradeBrowserRoots(probe, systemClock), "upgraded");
+    assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "upgraded");
     stopped.release(); stopped = undefined;
     const currentMachine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime);
     try { assert.deepEqual(currentMachine.readProfileRegistry().profiles, []); assert.equal(BrowserRootsSchema.parse(read(browsers)).schemaVersion, 3); }

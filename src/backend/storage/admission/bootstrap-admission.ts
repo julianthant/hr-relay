@@ -21,7 +21,7 @@ export async function acquireDashboardEntrypointAdmission(browserClosure: Profil
   }
   admission.release();
   const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-  try { await stopped.startCleanFlatStore(browserClosure); }
+  try { await stopped.stopped.startCleanFlatStore(browserClosure); }
   catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: stopped });
     try { stopped.release(); }

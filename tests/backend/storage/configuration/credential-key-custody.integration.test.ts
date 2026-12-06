@@ -181,7 +181,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
       assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
       const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
-      const child = maintenance.forStoppedIncompleteProfileInventory(f.profileId);
+      const child = maintenance.stopped.forStoppedIncompleteProfileInventory(f.profileId);
       try {
         const current = captureStoppedIncompleteCredentials(child), document = authenticateDocument(current.record.value);
         assert.equal(document.record.entries.ucpathUserId?.value, historicalIncompleteProfileFields.email);

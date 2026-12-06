@@ -286,10 +286,10 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   let coldLifetime = f.lifetime;
   if (browserFormat === "predecessor") { await f.lifetime.close(); coldLifetime = await RuntimeLifetimeLock.acquire(0); }
   let cold = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
-  if (browserFormat === "predecessor") assert.equal(await cold.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "deferred");
+  if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "deferred");
   const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
   assert.equal(recovered.state, "upgraded"); assert.equal(recovered.runtimeAccess, "onboarding-incomplete"); assert.equal(recovered.profileCount, 1);
-  if (browserFormat === "predecessor") assert.equal(await cold.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
+  if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
   assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
   cold.release();
   cold = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);

@@ -178,7 +178,7 @@ export function prepareUnpublishedDraftAbort(control: string, locator: Installat
   };
 }
 
-type DraftLease = Parameters<RuntimeAdmission["readIncompleteProfileRegistration"]>[0];
+type DraftLease = Parameters<RuntimeAdmission["stopped"]["readIncompleteProfileRegistration"]>[0];
 
 type DraftPublication = Readonly<{
   control: string;
@@ -196,7 +196,7 @@ function reclassifyDraft({ control, resolvedLocator: locator, mode, assertHeld, 
   mutate(() => {
     assertHeld();
     if (mode !== "exclusive") fail("profile-incomplete-stopped-authority-required");
-    const before = readRegistry(), capture = requireRuntimeAdmission(profile).readIncompleteProfileRegistration(owner);
+    const before = readRegistry(), capture = requireRuntimeAdmission(profile).stopped.readIncompleteProfileRegistration(owner);
     const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
     const priorVerifiers = readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
     const intent = ProfilePublicationSchema.parse({ kind: "incomplete-profile-draft", schemaVersion: 1, installationId: locator.installationId, prior, capture,
@@ -204,7 +204,7 @@ function reclassifyDraft({ control, resolvedLocator: locator, mode, assertHeld, 
         sessionGeneration: before.sessionGeneration + 1 }), priorVerifiers,
       verifiers: { ...priorVerifiers, profiles: priorVerifiers.profiles.filter(row => row.profileId !== capture.operation.profileId) } });
     if (intent.kind !== "incomplete-profile-draft") fail("profile-incomplete-reclassification-invalid");
-    if (canonicalJsonStringify(profile.readIncompleteProfileRegistration(owner, capture.operation)) !== canonicalJsonStringify(capture)) fail("profile-incomplete-source-changed");
+    if (canonicalJsonStringify(profile.stopped.readIncompleteProfileRegistration(owner, capture.operation)) !== canonicalJsonStringify(capture)) fail("profile-incomplete-source-changed");
     atomicJson(join(control, "profile-publication.json"), intent);
     prepareIncompleteProfileDraft(control, locator, intent)();
     readRegistry(false); assertHeld();

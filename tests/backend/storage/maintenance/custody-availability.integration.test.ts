@@ -370,7 +370,7 @@ it("refuses Windows flat-store migration before hashing the legacy source", asyn
   try {
     host.platform = "win32";
     let failure: unknown;
-    try { await machine.startCleanFlatStore(profileBrowserClosure); } catch (error) { failure = error; }
+    try { await machine.stopped.startCleanFlatStore(profileBrowserClosure); } catch (error) { failure = error; }
     assert.equal(sourceOpens, 0, "flat-store refusal must precede source capture, including UNKNOWN receipts");
     observed.mockRestore(); syncBuiltinESMExports();
     assert.deepEqual(files(f.workspace), before);
