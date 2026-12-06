@@ -40,7 +40,7 @@ async function delegatedBatch() {
   const claimNext = (workflow: string) => {
     const runtime = database.authority.runtimeConfig.get();
     assert.ok(runtime);
-    const { workerId } = testAdmittedWorker(database, h.deps.clock, { path, workflow, poolIndex: 0,
+    const { workerId } = testAdmittedWorker(database, h.deps.clock, { path, workflow, poolIndex: 1,
       browserSystems: h.deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
     const claimed = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: { generation: runtime.generation,
       settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
