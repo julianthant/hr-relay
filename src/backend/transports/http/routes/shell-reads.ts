@@ -11,7 +11,6 @@ import { PositiveIntegerTextSchema, rawRouteQuery } from "./request-parameters.j
 import { parseCrossDateSearchRouteQuery } from "./search-schema.js";
 import type { ShellRouteDeps } from "./shell-types.js";
 
-// One day, and at most one open run whose panel rides the stream.
 const StreamQuerySchema = z.strictObject({
   topics: z.string().regex(/^dashboard-day:\d{4}-\d{2}-\d{2}(?:,run:[^,]+)?$/u, "events-topics-invalid")
     .transform(topics => {

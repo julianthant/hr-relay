@@ -5,7 +5,6 @@ import { authoritySourceDatabaseIdentity } from "../../../storage/sqlite/databas
 import type { PreviewStore } from "./preview-store.js";
 import { runDetailLane } from "./run-detail.js";
 
-/** Preview requests execute the run reader in the BFF, under the same read-only snapshot as a hosted lane. */
 export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore): void {
   const { database: native, history, logs, lane, presentationTimeline, retain } = store;
   const { start } = lane;

@@ -30,7 +30,6 @@ interface RunPanelProjection {
 /** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
-  /** The HTTP failure mapper the run-detail routes answer with, so a refused panel matches its route. */
   describeRefusal: typeof failureStatus;
   committedNotes?: {
     subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;

@@ -38,7 +38,6 @@ function rebuildPreviewProjection(projection: ReturnType<typeof composeDashboard
   if (degraded !== undefined) throw new Error(`preview refused to start over a degraded projection: ${degraded.lastError ?? "unknown"}`);
 }
 
-/** Mounts the installed dashboard's read routes over the seed store; no write, worker or credential owner is composed. */
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
   const { database, history, admission, account, presentationTimeline, logs } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
@@ -49,7 +48,6 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const descriptors = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
   const reader = createRunReadLaneReader(history);
   const ledger = createTransactionHistory(authority);
-  // The read-only connection cannot report its backup source, so every signed read uses the admitted profile's identity.
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
   const activityInput = { database: history, timing: logs.timeline(), clock, descriptors, ledger, sourceIdentity };
   const activityPopulation = createActivityPopulationService(activityInput);
@@ -73,7 +71,6 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
     preflightReport: preflight.dashboard,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
-    // The route failure mapper loads the browser owners the preview may not reach; a refused panel reads as failed.
     runPanels: { read: (runId, signal) => readRunPanel(runDetail, runId, signal), describeRefusal: () => { throw new Error("preview-run-panel-refusal-undescribed"); } },
     backfillGaps: { detected: async input => ({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
   });
@@ -90,7 +87,6 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   registerActivityRoutes(app, { activityPopulation, activity: reports });
 }
 
-// The seed's retained receipts only; the preview derives none.
 function retainedPreviewTrust(authority: PreviewStore["database"]["authority"]) {
   const failures = createFailureResolutionQuery(authority);
   return {

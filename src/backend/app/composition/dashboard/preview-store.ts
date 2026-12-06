@@ -10,11 +10,9 @@ import type { StartupCleanup } from "./runtime-contracts.js";
 export type PreviewStore = Extract<ReturnType<typeof openPreviewStore>, { database: unknown }>;
 
 export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, cleanups: StartupCleanup[]) {
-  // An unseeded launcher store still serves the first-run screen, without initializing an installation.
   if (lstatSync(join(workspace, ".tracker"), { throwIfNoEntry: false }) === undefined) {
     return { profile: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: true }) };
   }
-  // Bind custody without running the installed profile’s startup recovery or cleanup.
   lock.initializeWorkspace(workspace, () => lock.assertStartupWorkspace(workspace));
   const machine = RuntimeAdmission.fromInstallationLease(acquireInstallation(workspace, "shared", lock, {
     machine: true, readonlyControl: true,

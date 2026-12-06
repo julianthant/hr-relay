@@ -113,7 +113,6 @@ describe("preview root isolation", () => {
         [at("planted-owner")]: 'import { AsyncLocalStorage } from "node:async_hooks";\nconst operationProof = new AsyncLocalStorage<number>();\n'
           + "export function boot(statement: { run(): void }) { statement.run(); return operationProof.run(1, () => 0); }",
         [at("planted-loader")]: 'import "./planted-upgrade.js";', [at("planted-upgrade")]: workerMember("StoppedUpgrade", "run") } },
-    // Known limit: member calls reach only the caller's own and imported modules, so this injected method is not followed.
     { title: "does not follow a method reached only through injection from a module the caller does not import",
       suffix: 'import { Service } from "./planted-service.js";\nimport { boot } from "./planted-owner.js";\nboot(new Service());', expected: [], modules: {
         [at("planted-owner")]: "export function boot(service: { spawn(): unknown }) { return service.spawn(); }",

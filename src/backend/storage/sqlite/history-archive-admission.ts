@@ -50,7 +50,6 @@ function readArchiveTimeline(archive: DatabaseSync): readonly TimelineEventRecor
   }
 }
 
-/** A seed's history is published before the preview starts, with its archived events still in this file. */
 export function readPreviewArchive(path: string, binding: ProfileDatabaseBinding) {
   assertArchiveFile(path);
   const uri = pathToFileURL(path);

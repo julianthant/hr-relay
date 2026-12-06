@@ -33,10 +33,8 @@ interface DashboardReadInput {
   startupPending?: (workflowId: string) => boolean;
 }
 
-/** The queue, worker-card and notification readers the installed dashboard and the seeded preview share. */
 export function composeDashboardReads(input: DashboardReadInput) {
   const { database, history, reader, clock, stateRoot, readLanes } = input;
-  // A copy profile serves its sample runs and Sessions cards from the history archive; production never attaches one.
   const samples = history === database ? undefined : createCopySamples({
     stored: readCopySeedSamples(historyArchivePath(stateRoot), input.binding),
     realSlots: () => database.authority.workerSlots.list(),

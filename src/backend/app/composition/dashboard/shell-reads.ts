@@ -16,7 +16,6 @@ export type ShellReadInput = Pick<BootstrapQueryDeps,
   "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility">
   & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase; sourceIdentity: string };
 
-/** Shell bootstrap, search and calendar reads; the lane serves calendar and search pages when the installed dashboard has one. */
 export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8Array = randomBytes(32),
   lane?: Pick<ShellRouteDeps, "searchPage"> & { calendar: NonNullable<ShellRouteDeps["calendar"]> }) {
   const { database, clock, sourceIdentity } = input;

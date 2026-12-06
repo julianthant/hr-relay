@@ -219,7 +219,6 @@ function readNativePage(native: Timeline, request: TimelinePage, offset: number,
   return rows;
 }
 
-/** Archive rows precede the native log. Mirror rows for archived runs belong to the archive view. */
 function mergePreviewTimeline(native: Timeline, events: readonly TimelineEventRecord[]): Timeline {
   if (events.length === 0) return native;
   const offset = events.at(-1)?.cursor ?? 0;
