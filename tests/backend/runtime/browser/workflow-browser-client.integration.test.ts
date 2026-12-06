@@ -86,7 +86,6 @@ function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
   return { server, control, launches, attachments, discarded, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
 }
 
-/** One worker's IPC pair: frames are serialized and delivered on a later turn, as child.send does. */
 function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
   const listeners = { parent: new Set<(message: unknown, handle: unknown) => void>(), child: new Set<(message: unknown, handle: unknown) => void>() };
   const endpoint = (side: keyof typeof listeners): IpcEndpoint => ({
@@ -114,7 +113,7 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
       deliver("parent", { kind: "workflow-browser-request", id, operation });
       for (let turn = 0; turn < 50; turn++) {
         await settle();
-        const response = responses.find(entry => "id" in entry && entry.id === id);
+        const response = responses.find(entry => entry.kind !== "workflow-browser-waiting" && "id" in entry && entry.id === id);
         if (response !== undefined) return response;
       }
       throw new Error("no shared browser response");
@@ -385,7 +384,6 @@ it("renews the second UCPath acquisition deadline while a one-worker limit keeps
   first.raw();
   const held = await first.request(open("ucpath"));
   assert.ok(held.kind === "workflow-browser-response");
-  // The worker's own acquisition deadline, renewed by each heartbeat as the worker's session acquisition does.
   const acquisition = new AbortController();
   const arm = () => host.scheduler.schedule(host.clock.monotonicMs() + 1_000, () => { acquisition.abort(new Error("acquisition deadline")); });
   let deadline = arm();

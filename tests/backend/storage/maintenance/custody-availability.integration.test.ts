@@ -250,10 +250,13 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
   const failure = kind === "aggregate-close" ? new AggregateError([refusal, new Error("injected close failure")])
     : kind === "unproved-native-close" ? new AggregateError([refusal, new AuthoritySourceClosureUnprovedError([new Error("injected native close failure")])])
     : new RuntimeCustodyUncertainError([refusal]);
+  const exited = new Error("dashboard exited");
+  const exit = vi.fn((_status: number): never => { throw exited; });
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   let fault: { mockRestore(): void } | undefined;
   try {
     await assert.rejects(runSecureEnvironmentBootstrap(["cli", "dashboard"], {
-      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined,
+      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined, exit,
       runCli: async (_admission, take) => {
         const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
           isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
@@ -268,10 +271,12 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
         } else fault = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValue(failure);
         take?.(); await application.stop();
       },
-    }), error => error instanceof RuntimeCustodyUncertainError);
+    }), error => error === exited);
+    assert.deepEqual(exit.mock.calls, [[1]]);
+    assert.ok(stderr.mock.calls.some(([line]) => typeof line === "string" && line.startsWith('{"code":"RUNTIME_CUSTODY_UNCERTAIN",')));
     f.lifetime.assertHeld();
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
-  } finally { fault?.mockRestore(); await f.close(); }
+  } finally { fault?.mockRestore(); stderr.mockRestore(); await f.close(); }
 });
 
 for (const pending of [undefined, "storage"] as const) it(`keeps Windows current-profile startup and no-work retirement usable (pending draft: ${pending !== undefined})`, async () => {
