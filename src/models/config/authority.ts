@@ -75,10 +75,8 @@ export const AuthorityTableNameSchema = z.enum([
   "run_evidence",
 ]);
 
-/** The change log every connection reads after another connection commits; derived, never evidence: outside the registry, fingerprints and inspection lists, and rebaselined at open. */
 export const RETIRED_WORKBOOK_TABLES = ["workbook_library_history", "workbook_library_snapshots"] as const;
 export const CHANGE_LOG_TABLE = "authority_changes";
-/** Which rows name which run inside their JSON, derived from those rows by triggers; outside the registry like the change log. */
 export const RUN_REFERENCES_TABLE = "run_references";
 export const CHANGE_TRACKING_TABLES = deepFreeze([CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE] as const);
 export const RUN_SEARCH_FTS_TABLES = deepFreeze(["run_search_fts", "run_search_fts_config", "run_search_fts_content",
@@ -155,7 +153,6 @@ export type ProjectionTableName = z.infer<typeof ProjectionTableNameSchema>;
 export type TableName = z.infer<typeof TableNameSchema>;
 export type TableSpec = z.infer<typeof TableSpecSchema>;
 
-/** The two phases a build writes: `baseline` when a database is created, `settled` when an upgrade commits. */
 export const AuthorityUpgradePhaseSchema = z.enum(["baseline", "settled"]);
 
 const AuthorityUpgradeRecordBaseSchema = z.strictObject({
@@ -206,7 +203,6 @@ export const ProtectedSettingsEntrySchema = z.strictObject({
   updatedAt: IsoInstantSchema,
 });
 
-/** The protected document's journal identity; never a value, digest, or length. */
 export const ProtectedSettingsCurrentRecordSchema = z.strictObject({
   revision: PositiveIntSchema,
   commandId: CommandIdSchema,
@@ -233,7 +229,6 @@ export const ProtectedSettingsCurrentRecordSchema = z.strictObject({
 });
 export type ProtectedSettingsCurrentRecord = z.infer<typeof ProtectedSettingsCurrentRecordSchema>;
 
-/** Evidence cannot manufacture a lifecycle row. */
 export const RunExistenceSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), runId: RunIdSchema }),
   z.strictObject({
@@ -245,13 +240,12 @@ export const RunExistenceSchema = z.discriminatedUnion("state", [
 ]);
 export type RunExistence = z.infer<typeof RunExistenceSchema>;
 
-/** Expected refusals are data; storage failures still propagate. */
 export const RunRecordRefusalSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("conflict"), currentVersion: PositiveIntSchema }),
   z.strictObject({ reason: z.literal("identity-conflict"), field: z.enum(["runId", "attempt", "runNumber", "itemId", "sessionId"]) }),
   z.strictObject({ reason: z.literal("illegal-transition"), from: RunStateSchema, to: RunStateSchema, message: z.string().min(1) }),
   z.strictObject({ reason: z.literal("worker-busy"), runId: RunIdSchema }),
-  z.strictObject({ reason: z.literal("none-eligible"), notBefore: IsoInstantSchema.optional() }),
+  z.strictObject({ reason: z.literal("none-eligible"), notBefore: IsoInstantSchema.optional(), cancellationSettled: z.literal(true).optional() }),
   z.strictObject({ reason: z.literal("tree-non-terminal"), runId: RunIdSchema }),
   z.strictObject({ reason: z.literal("schema-mismatch"), digest: FingerprintSchema }),
   z.strictObject({ reason: z.enum([

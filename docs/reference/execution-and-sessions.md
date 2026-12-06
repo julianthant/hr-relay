@@ -426,6 +426,10 @@ aggregated cleanup preserves the runtime error.
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
+Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
+closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
+Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
+and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
 runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown.
@@ -596,9 +600,17 @@ acknowledging startup.
 Mutating controls require this supervisor's live child with matching member, PID, and lease start.
 External leases grant no control or adoption. Restart does not reconstruct ownership from PIDs.
 Dashboard boot restores capacity only for runnable queued work. A settled crash triggers a supervised
-replacement while the home workflow has runnable work. A member that crashes before reporting a claimed run gets
-one replacement; a crash after a reported claim fails that run and triggers another, so replacements stay bounded by the queue. A run waiting on a join or
-held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
+replacement while the home workflow has runnable work. Losing the worker's IPC channel uses that
+same recovery path after its exit is observed. A member that crashes without a durable claim at exit
+gets one replacement. A crash with a durable claim settles that run and can trigger another
+replacement, bounded by the queue. A reported missing run or OCR authority refusal holds the slot
+against automatic replacement, and automatic starts use a healthy stopped slot instead. A ready,
+queued cancellation settles through the canonical transition before browser preparation or a
+claim. That claim pass commits the cancellation alone, and the worker claims again at once. A
+member that faults before it reports ready and has no observed exit fails its start with
+`WORKER_EXIT_UNOBSERVED` when the observation window closes.
+
+A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
 close after five idle minutes, and a new request waits for the prior process to close before restarting it.
@@ -612,6 +624,8 @@ SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL. Observe
 are a timestamped prefix of that policy. An initial acknowledgement records only the graceful
 request, not future signals or exit. Failed delivery and uncertain stop effects remain visible.
 During shutdown, final exit observation is bounded by `WORKER_EXIT_OBSERVATION_TIMEOUT_MS = 5_000`.
+Waiting for exit settlement, including an explicit Restart after failed settlement, is bounded by
+`WORKER_EXIT_SETTLEMENT_TIMEOUT_MS = 60_000`.
 
 ### 11.2 Durable worker and browser controls
 

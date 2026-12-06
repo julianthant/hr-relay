@@ -113,7 +113,6 @@ describe("a crashed pool member is respawned while queued work remains", () => {
       assert.ok(child);
       const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
       assert.ok(claimed.state === "claimed");
-      // Replacements decide from the durable claim alone: one unwinds to idle as a flush timeout does, the next exits without any activity.
       if (index === 1) child.emit({ kind: "worker-activity", activity: { state: "idle" } });
       child.emit({ kind: "worker-failed", code: "WORKER_LOG_CHANNEL_FAILED" });
       child.exit(1, null);
@@ -153,5 +152,24 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     assert.equal(view(h).exit?.outcome, "crashed");
     const views = await h.workers.pool.stopAll("shutdown");
     assert.deepEqual(views.map(member => member.exit?.outcome), ["crashed"]);
+  });
+
+  it("finishes shutdown with WORKER_EXIT_UNOBSERVED after a pre-readiness fault whose exit never arrives", async () => {
+    const h = await openControlHarness({ ready: false });
+    assert.equal((await launchCommands(h).submit(dashboardLaunch(h).request)).state, "applied");
+    await settleMicrotasks();
+    const child = h.children[0]; assert.ok(child);
+    Object.assign(child, { kill: (signal: string | undefined) => { child.kills.push(signal); return true; } });
+    child.emit({ kind: "not-a-worker-message" });
+    await settleMicrotasks();
+    assert.equal(view(h).state, "stopping");
+    const stopping = h.workers.pool.stopAll("shutdown").then(() => [], (error: unknown): unknown[] => error instanceof AggregateError ? error.errors.map((item: unknown) => item) : [error]);
+    h.clock.advanceMonotonic(600_000);
+    for (const entry of h.scheduler.pending()) if (!entry.cancelled() && entry.deadlineMonotonicMs <= h.clock.monotonicMs()) entry.fire();
+    const failures: unknown[] = [...await stopping, ...h.detachedStartupFailures];
+    assert.equal(view(h).held, "exit-unobserved");
+    assert.equal(child.exited, false);
+    const codes = (error: unknown): unknown[] => error instanceof Error ? ["code" in error ? error.code : undefined, ...codes(error.cause)] : [];
+    assert.ok(failures.flatMap(codes).includes("WORKER_EXIT_UNOBSERVED"), String(failures));
   });
 });
