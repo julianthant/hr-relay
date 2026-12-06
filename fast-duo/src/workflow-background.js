@@ -8,15 +8,20 @@ export function createWorkflowWorker(api) {
   let active;
   let waiter;
   const pending = new Map();
+  // Duo tabs whose sign request arrived before a ceremony; installing reloads them so Duo retries inside the scope.
+  const early = new Set();
   const current = (ceremony = active) => {
     if (!ceremony || ceremony !== active) throw new Error('DUO_SESSION_UNAVAILABLE');
     return ceremony;
   };
   function requireSender(sender, ceremony) {
     current(ceremony);
+    requireDuoSender(sender, ceremony.tabId);
+  }
+  function requireDuoSender(sender, tabId) {
     if (sender.id !== api.runtime.id || !isDuoOrigin(sender.url) || sender.origin !== new URL(sender.url).origin
       || !Number.isInteger(sender.tab?.id) || sender.tab.id < 0 || !Number.isInteger(sender.frameId) || sender.frameId < 0
-      || (ceremony.tabId !== undefined && sender.tab.id !== ceremony.tabId)
+      || (tabId !== undefined && sender.tab.id !== tabId)
       || sender.documentLifecycle !== 'active' || typeof sender.documentId !== 'string' || !/^[a-f0-9]{32}$/i.test(sender.documentId)) throw new Error('DUO_REQUEST_REFUSED');
   }
   async function observe(sender, requestId, ceremony) {
@@ -54,8 +59,16 @@ export function createWorkflowWorker(api) {
       if (tabId !== undefined && (!Number.isInteger(tabId) || tabId < 0)) throw new Error('DUO_REQUEST_REFUSED');
       active = { tabId };
       installed = true;
+      const retry = [...early].filter(id => tabId === undefined || id === tabId);
+      early.clear();
+      return Promise.all(retry.map(id => api.tabs.reload(id))).then(() => undefined);
     },
     async receive(message, sender) {
+      if (!active && message?.type === 'DUO_AUTOPILOT_SIGN') {
+        requireDuoSender(sender, undefined);
+        if (early.size < 20) early.add(sender.tab.id);
+        throw new Error('DUO_SESSION_UNAVAILABLE');
+      }
       const ceremony = current();
       requireSender(sender, ceremony);
       if (message.type === 'DUO_WORKFLOW_ABORT') {
@@ -109,6 +122,7 @@ export function createWorkflowWorker(api) {
     stop() {
       active = undefined;
       installed = true;
+      early.clear();
       for (const id of pending.keys()) reject(id);
       if (waiter) { waiter(null); waiter = undefined; }
     },

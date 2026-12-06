@@ -6,7 +6,7 @@ import { describe, it } from "vitest";
 
 interface Request { id: string; request: Record<string, unknown> }
 interface WorkflowWorker {
-  install(tabId?: number): void;
+  install(tabId?: number): Promise<void>;
   receive(message: unknown, sender: unknown): Promise<Record<string, unknown>>;
   next(): Promise<Request | null>;
   assertContext(id: string): Promise<void>;
@@ -26,18 +26,20 @@ function world() {
   const nativeFrame = { url: sender.url, documentId: sender.documentId, documentLifecycle: "active" };
   let topUrl = sender.url;
   let afterObservation: (() => void) | undefined;
+  const reloads: number[] = [];
   const worker = createWorkflowWorker({ runtime: { id: "owned" },
     get storage() { throw new Error("Workflow must never touch storage"); },
-    tabs: { get: async (id: number) => ({ id, url: topUrl }), sendMessage: async () => { const value = structuredClone(observation); afterObservation?.(); return value; } },
+    tabs: { get: async (id: number) => ({ id, url: topUrl }), sendMessage: async () => { const value = structuredClone(observation); afterObservation?.(); return value; },
+      reload: async (id: number) => { reloads.push(id); } },
     webNavigation: { getFrame: async () => ({ ...nativeFrame }) },
   });
-  return { worker, observation, nativeFrame, top: (url: string) => { topUrl = url; },
+  return { worker, observation, nativeFrame, reloads, top: (url: string) => { topUrl = url; },
     onObservation: (change: () => void) => { afterObservation = change; } };
 }
 
 describe("credential-free workflow broker", () => {
   it("installs without storage and forwards only public ceremony data, selecting no browser credential", async () => {
-    const w = world(); w.worker.install();
+    const w = world(); await w.worker.install();
     const message = sign();
     const result = w.worker.receive(message, sender);
     const request = await w.worker.next(); assert.ok(request);
@@ -48,8 +50,30 @@ describe("credential-free workflow broker", () => {
     w.worker.stop();
   });
 
+  it("refuses a sign request that arrives before the ceremony and has Duo retry it inside the installed scope", async () => {
+    const w = world();
+    await assert.rejects(w.worker.receive(sign(), sender), /DUO_SESSION_UNAVAILABLE/u);
+    await assert.rejects(w.worker.receive(sign(), { ...sender, url: "https://evil.invalid/" }), /DUO_REQUEST_REFUSED/u);
+    assert.deepEqual(w.reloads, [], "nothing retries before the scope opens");
+    await w.worker.install(sender.tab.id);
+    assert.deepEqual(w.reloads, [sender.tab.id], "installing reloads the Duo tab once so Duo asks again");
+    const retried = w.worker.receive(sign(), sender);
+    const request = await w.worker.next(); assert.ok(request);
+    await w.worker.reply(request.id, { ok: true, value: { ok: true, signature: "public-assertion" } });
+    assert.deepEqual(await retried, { ok: true, signature: "public-assertion" });
+    w.worker.stop();
+  });
+
+  it("retries only the installed ceremony's tab", async () => {
+    const w = world();
+    await assert.rejects(w.worker.receive(sign(), { ...sender, tab: { id: 9 } }));
+    await w.worker.install(sender.tab.id);
+    assert.deepEqual(w.reloads, []);
+    w.worker.stop();
+  });
+
   it("refuses unavailable, foreign, inactive or malformed senders and enrollment", async () => {
-    const w = world(); await assert.rejects(w.worker.receive(sign(), sender)); w.worker.install();
+    const w = world(); await assert.rejects(w.worker.receive(sign(), sender)); await await w.worker.install();
     for (const changed of [{ id: "foreign" }, { url: "https://evil.invalid/" }, { url: "https://test.duosecurity.com:444/login" },
       { frameId: -1 }, { documentLifecycle: "cached" }, { documentId: "short" }, { tab: { id: -1 } }]) {
       await assert.rejects(w.worker.receive(sign(), { ...sender, ...changed }));
@@ -61,10 +85,10 @@ describe("credential-free workflow broker", () => {
 
   it("preserves the complete stable account snapshot independently of page-supplied usernames", async () => {
     for (const names of [["invalid name"]]) {
-      const w = world(); w.worker.install(); w.observation.accountNames = names;
+      const w = world(); await w.worker.install(); w.observation.accountNames = names;
       await assert.rejects(w.worker.receive(sign(), sender)); w.worker.stop();
     }
-    const w = world(); w.worker.install();
+    const w = world(); await w.worker.install();
     const result = w.worker.receive({ ...sign(), usernames: ["forged"] }, sender);
     const request = await w.worker.next(); assert.ok(request);
     assert.deepEqual(request.request.accountNames, ["alex"]);
@@ -80,7 +104,7 @@ describe("credential-free workflow broker", () => {
       (w: ReturnType<typeof world>) => { w.nativeFrame.documentLifecycle = "cached"; },
       (w: ReturnType<typeof world>) => { w.top(`${origin}/changed`); },
       (w: ReturnType<typeof world>) => { w.observation.documentActive = false; }]) {
-      const w = world(); w.worker.install();
+      const w = world(); await w.worker.install();
       const result = w.worker.receive(sign(), sender); const rejected = assert.rejects(result);
       const request = await w.worker.next(); assert.ok(request); mutate(w);
       await assert.rejects(w.worker.reply(request.id, { ok: true, value: { signature: "late" } }));
@@ -89,7 +113,7 @@ describe("credential-free workflow broker", () => {
   });
 
   it("drains pending requests and rejects cancellations and late replies without storage cleanup", async () => {
-    const w = world(); w.worker.install(); const message = sign();
+    const w = world(); await w.worker.install(); const message = sign();
     const result = w.worker.receive(message, sender); const rejected = assert.rejects(result);
     const request = await w.worker.next(); assert.ok(request);
     await w.worker.receive({ type: "DUO_WORKFLOW_ABORT", requestId: message.request.requestId }, sender);
@@ -142,7 +166,7 @@ describe("credential-free workflow broker", () => {
   });
 
   it("supports a legitimate Duo child frame without treating the parent URL as its origin", async () => {
-    const w = world(); w.worker.install(); w.top("https://sso.example.invalid/login");
+    const w = world(); await w.worker.install(); w.top("https://sso.example.invalid/login");
     const result = w.worker.receive(sign(), { ...sender, frameId: 2 });
     const request = await w.worker.next(); assert.ok(request);
     await w.worker.reply(request.id, { ok: true, value: { passThrough: true } });
@@ -150,14 +174,14 @@ describe("credential-free workflow broker", () => {
   });
 
   it("refuses an observation which changes during the native sender checks", async () => {
-    const w = world(); w.worker.install(); w.onObservation(() => { w.observation.accountRevision++; });
+    const w = world(); await w.worker.install(); w.onObservation(() => { w.observation.accountRevision++; });
     await assert.rejects(w.worker.receive(sign(), sender)); w.worker.stop();
   });
 });
 
 it("accepts empty and short/email alias snapshots for exact IDs and settings without preselecting credentials", async () => {
   for (const names of [[], ["alex", "alex@other.example.org"]]) {
-    const w = world(); w.worker.install(); w.observation.accountNames = names;
+    const w = world(); await w.worker.install(); w.observation.accountNames = names;
     assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
     const result = w.worker.receive(sign(), sender);
     const request = await w.worker.next(); assert.ok(request);
