@@ -36,6 +36,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
   `console.*` in `src/`. Add failure codes and display text together in
   `src/models/failures/error-catalog.ts`.
 - Generate derived files through their source, never by hand.
+- Write no comments. When you touch a file, delete the comments in it. Keep a one-line comment only for a verified fact the code cannot show (an external system's contract, a vendor or platform quirk, or a required ordering), and name where you verified it in the PR body. Before deleting a comment that states required behaviour, enforce that behaviour with a test, type or lint rule in the same PR. Tool directives (lint and type suppressions with their reason, shebangs) are not comments. Reviewers flag every added or kept comment that is not one of these exceptions.
 
 ### Code shape
 
