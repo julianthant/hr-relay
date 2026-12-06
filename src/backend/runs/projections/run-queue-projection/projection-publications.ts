@@ -22,10 +22,73 @@ interface PublicationRead {
   readonly affected: ReadonlySet<string>;
 }
 
+type RunReader = QueueProjectionReadDeps["reader"];
+
+function addAncestors(ids: Set<string>, runId: string, runs: ReadonlyMap<string, RunRecord>): void {
+  const path = new Set<string>();
+  let current = runs.get(runId);
+  while (current?.envelope.parent !== undefined) {
+    if (path.has(current.envelope.runId)) throw new ProjectionDegradedError("delegation-ancestry-cycle");
+    path.add(current.envelope.runId);
+    const parentId = current.envelope.parent.runId;
+    ids.add(parentId);
+    current = runs.get(parentId);
+  }
+}
+
+function queueRunOrder(left: RunRecord, right: RunRecord): number {
+  return Number(left.envelope.priority === "bulk") - Number(right.envelope.priority === "bulk")
+    || Date.parse(left.envelope.enqueuedAt) - Date.parse(right.envelope.enqueuedAt)
+    || left.envelope.runId.localeCompare(right.envelope.runId);
+}
+
+/** Canonical membership at the last admitted Queue journal position. */
+class PublicationRunIndex {
+  readonly runs = new Map<string, RunRecord>();
+  readonly #children = new Map<string, Map<string, RunRecord>>();
+
+  constructor(runs: readonly RunRecord[]) {
+    for (const run of runs) this.#replace(run.envelope.runId, run);
+  }
+
+  refresh(runIds: readonly string[], reader: RunReader): Set<string> {
+    const affected = new Set(runIds);
+    // A removed row no longer tells us which ancestor used to include it.
+    for (const id of runIds) addAncestors(affected, id, this.runs);
+    for (const id of affected) {
+      const current = reader.read(id);
+      this.#replace(id, current.state === "present" && current.disposition === "live" ? current.run : undefined);
+      addAncestors(affected, id, this.runs);
+    }
+    return affected;
+  }
+
+  childrenOf(id: string): readonly RunRecord[] {
+    return [...(this.#children.get(id)?.values() ?? [])].sort(queueRunOrder);
+  }
+
+  #replace(id: string, run: RunRecord | undefined): void {
+    const formerParent = this.runs.get(id)?.envelope.parent?.runId;
+    if (formerParent !== undefined) {
+      const siblings = this.#children.get(formerParent);
+      siblings?.delete(id);
+      if (siblings?.size === 0) this.#children.delete(formerParent);
+    }
+    if (run === undefined) { this.runs.delete(id); return; }
+    this.runs.set(id, run);
+    const parent = run.envelope.parent?.runId;
+    if (parent === undefined) return;
+    const siblings = this.#children.get(parent) ?? new Map<string, RunRecord>();
+    siblings.set(id, run);
+    this.#children.set(parent, siblings);
+  }
+}
+
 /** What one refresh decided to publish. */
 class PublicationPass {
   snapshotNeeded: boolean;
   batchChanged = false;
+  dependentRowsChanged = false;
   crossDay = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
@@ -39,18 +102,27 @@ class PublicationPass {
 function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRecord>,
   children: ReadonlyMap<string, readonly RunRecord[]>): Set<string> {
   const affected = new Set(runIds);
-  for (const runId of runIds) {
-    const path = new Set<string>();
-    let current = byId.get(runId);
-    while (current?.envelope.parent !== undefined) {
-      if (path.has(current.envelope.runId)) throw new ProjectionDegradedError("delegation-ancestry-cycle");
-      path.add(current.envelope.runId);
-      affected.add(current.envelope.parent.runId);
-      current = byId.get(current.envelope.parent.runId);
-    }
-  }
+  for (const id of runIds) addAncestors(affected, id, byId);
   for (const runId of [...affected]) for (const child of children.get(runId) ?? []) affected.add(child.envelope.runId);
   return affected;
+}
+
+function scopedPublicationRead(deps: QueueProjectionReadDeps, index: PublicationRunIndex, affected: ReadonlySet<string>): PublicationRead {
+  const children = new Map<string, readonly RunRecord[]>();
+  const nearby = new Map<string, RunRecord>();
+  for (const id of affected) {
+    const run = index.runs.get(id);
+    if (run === undefined) continue;
+    nearby.set(id, run);
+    const direct = index.childrenOf(id);
+    children.set(id, direct);
+    for (const child of direct) nearby.set(child.envelope.runId, child);
+  }
+  const runs = [...nearby.values()];
+  const envelopes = runs.flatMap(run => run.envelope.parent === undefined ? [] : [run.envelope]);
+  const parents = envelopes.length === 0 ? undefined : deps.authority.queueParents(envelopes);
+  const read = openQueueRowRead(deps, { runs, parents, cacheReview: true });
+  return { byId: index.runs, children, read, affected };
 }
 
 /** Whether a holder above the run, up to its linked parent, sits on another day. */
@@ -75,6 +147,7 @@ interface QueuePublicationPorts {
 /** The rows the Queue last published and the patches or snapshot a refresh publishes next. */
 export class QueuePublications {
   readonly #rows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
+  #index?: PublicationRunIndex;
   readonly #deps: QueueProjectionReadDeps;
   readonly #workers: QueueWorkerAuthority;
   readonly #ports: QueuePublicationPorts;
@@ -87,6 +160,12 @@ export class QueuePublications {
 
   clear(): void {
     this.#rows.clear();
+  }
+
+  rebaseline(): readonly RunRecord[] {
+    const runs = listCanonicalRuns(this.#deps.reader, "live");
+    this.#index = new PublicationRunIndex(runs);
+    return runs;
   }
 
   /** Worker authority can publish a run's new status before its spans arrive. */
@@ -108,12 +187,20 @@ export class QueuePublications {
       const read = openQueueRowRead(this.#deps, { runs });
       const scope: PublicationRead = { byId, children, read, affected: affectedRuns(runIds, byId, children) };
       const pass = new PublicationPass(workerChanged);
-      for (const runId of scope.affected) this.#refresh(pass, runId, scope);
-      return this.#publish(pass, runs, workerChanged);
+      for (const runId of scope.affected) this.#refresh(pass, runId, scope, false);
+      return this.#publish(pass, () => runs, workerChanged);
     });
   }
 
-  #refresh(pass: PublicationPass, runId: string, scope: PublicationRead): void {
+  foldChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
+    const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
+    const scope = scopedPublicationRead(this.#deps, index, index.refresh(runIds, this.#deps.reader));
+    const pass = new PublicationPass(false);
+    for (const id of scope.affected) this.#refresh(pass, id, scope, true);
+    return this.#publish(pass, () => [...index.runs.values()].sort(queueRunOrder), false);
+  }
+
+  #refresh(pass: PublicationPass, runId: string, scope: PublicationRead, incremental: boolean): void {
     const run = scope.byId.get(runId);
     if (run === undefined) {
       this.#retire(pass, runId);
@@ -121,7 +208,8 @@ export class QueuePublications {
     }
     const previous = this.#rows.get(runId);
     const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-    const replacement = projectQueueRow({ run, children: scope.children.get(runId) ?? [], read: scope.read, deps: this.#deps }).surface;
+    const children = scope.children.get(runId) ?? [];
+    const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps }).surface;
     if (this.#batchMoved(replacement)) {
       // A row refresh can beat the poll. Its batch facts must move together
       // for all members, never leak a new revision through one row patch.
@@ -132,6 +220,8 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
+    // A holder's changes can affect its children's links and actions. Serve those together in the day read.
+    if (incremental && children.some(child => !scope.affected.has(child.envelope.runId))) pass.dependentRowsChanged = true;
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {
@@ -157,10 +247,10 @@ export class QueuePublications {
     pass.snapshotNeeded = true;
   }
 
-  #publish(pass: PublicationPass, runs: readonly RunRecord[], workerChanged: boolean): RunQueueProjectionChange[] {
-    const snapshotOnly = pass.batchChanged || pass.crossDay || pass.patches.length > 1;
+  #publish(pass: PublicationPass, runs: () => readonly RunRecord[], workerChanged: boolean): RunQueueProjectionChange[] {
+    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || pass.patches.length > 1;
     if (snapshotOnly) pass.snapshotNeeded = true;
-    if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs);
+    if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());
     // Each emitted change takes its own cursor, in emission order.
     const position = this.#ports.position();
     const changes: RunQueueProjectionChange[] = snapshotOnly ? []

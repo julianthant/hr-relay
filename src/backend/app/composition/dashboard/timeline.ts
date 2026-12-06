@@ -96,6 +96,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   const reader = createDashboardBackgroundReader(lanes);
   const stopping = new AbortController();
   let pending: Promise<void> | undefined, stopped = false, checkAfterRead = false, initialRead = true;
+  let scheduledCheck: NodeJS.Immediate | undefined;
   const startRead = (now: number, workersAtStart: number | undefined) => {
     const observation = initialRead ? startStartupObservation("timeline-observer") : undefined;
     const workerRevisionState = () => {
@@ -134,6 +135,8 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
     return pending;
   };
   function check() {
+    clearImmediate(scheduledCheck);
+    scheduledCheck = undefined;
     if (stopped) return;
     try {
       const now = clock.nowMs(), elapsed = clock.monotonicMs();
@@ -171,13 +174,18 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
     }
   }
   void startRead(lastWall, startupWorkers);
-  const unsubscribe = input.logs?.onTimelineCommitted(check);
+  const unsubscribe = input.logs?.onTimelineCommitted(() => { scheduledCheck ??= setImmediate(check); });
   const timelineTimer = setInterval(check, TIMELINE_POLL_MS);
   timelineTimer.unref();
-  const settled = async () => { while (pending !== undefined) await pending; };
+  const settled = async () => {
+    if (scheduledCheck !== undefined) check();
+    while (pending !== undefined) await pending;
+  };
   const stopTimeline = async () => {
     stopped = true;
     unsubscribe?.();
+    clearImmediate(scheduledCheck);
+    scheduledCheck = undefined;
     clearInterval(timelineTimer);
     stopping.abort(new Error("dashboard-background-read-cancelled"));
     await settled();

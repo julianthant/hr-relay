@@ -75,7 +75,7 @@ it("folds one changed lookup in a 122-run batch without rebuilding its siblings"
     const projected = vi.fn(() => undefined);
     Object.assign(authority, { recordMembers: projected });
     const parents = vi.spyOn(authority, "queueParents");
-    authority.put({ ...target, version: 2, displayName: "Renamed lookup" });
+    authority.put(runRecordOf({ seed: 63, parentSeed: 1, version: 2, displayName: "Renamed lookup" }));
     position += 1;
     projection.ingestAuthority();
 

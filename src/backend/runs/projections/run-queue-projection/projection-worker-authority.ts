@@ -82,8 +82,8 @@ export class QueueWorkerAuthority {
     this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#capture(runs, true) };
   }
 
-  rebaseline(): void {
-    this.#fingerprint = this.#capture();
+  rebaseline(runs?: readonly RunRecord[]): void {
+    this.#fingerprint = this.#capture(runs);
   }
 
   clearForeground(): void {

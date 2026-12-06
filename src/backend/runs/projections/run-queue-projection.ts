@@ -65,8 +65,11 @@ export class RunQueueProjection {
   constructor(deps: RunQueueProjectionDeps) {
     this.#deps = deps;
     this.#fold = new QueueAuthorityFold(deps, {
-      changed: runIds => this.#notify({ runIds, workerChanged: false }),
-      rebaseline: () => this.#workers.rebaseline(),
+      changed: runIds => {
+        this.#dayCache.invalidate(runIds);
+        for (const change of this.#publications.foldChanges(runIds)) this.#emit(change);
+      },
+      rebaseline: () => this.#workers.rebaseline(deps.replica === true ? undefined : this.#publications.rebaseline()),
       reset: () => {
         this.#dayCache.clear();
         this.#publications.clear();
