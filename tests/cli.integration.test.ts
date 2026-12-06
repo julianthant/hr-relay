@@ -102,11 +102,13 @@ function createScratchRepoRoot(backendPort: number = rebuildRuntimeIsolation.bac
   const isolationSource = readFileSync(isolationPath, "utf8");
   assert.ok(isolationSource.includes(`backendPort: ${String(rebuildRuntimeIsolation.backendPort)}`));
   assert.ok(isolationSource.includes(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`));
-  assert.ok(isolationSource.includes("homeDirectory: userInfo().homedir"));
   writeFileSync(isolationPath, isolationSource
     .replace(`backendPort: ${String(rebuildRuntimeIsolation.backendPort)}`, `backendPort: ${String(backendPort)}`)
-    .replace(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`, `lockPort: ${String(lockPort)}`)
-    .replace("homeDirectory: userInfo().homedir", `homeDirectory: ${JSON.stringify(join(root, "app-data-home"))}`));
+    .replace(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`, `lockPort: ${String(lockPort)}`));
+  const workspacePath = join(root, "src", "backend", "app", "config", "launch-workspace.ts");
+  const workspaceSource = readFileSync(workspacePath, "utf8");
+  assert.ok(workspaceSource.includes("homeDirectory: userInfo().homedir"));
+  writeFileSync(workspacePath, workspaceSource.replace("homeDirectory: userInfo().homedir", `homeDirectory: ${JSON.stringify(join(root, "app-data-home"))}`));
   const isolationSchemaPath = join(root, "src", "models", "config", "define-runtime-isolation.ts");
   const isolationSchemaSource = readFileSync(isolationSchemaPath, "utf8");
   assert.ok(isolationSchemaSource.includes(`backendPort: z.literal(${String(rebuildRuntimeIsolation.backendPort)})`));
