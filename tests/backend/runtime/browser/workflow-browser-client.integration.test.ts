@@ -128,12 +128,19 @@ it("submits the guarded login across the production host and worker bootstraps w
   // PWDEBUG opens Playwright's interactive inspector rather than printing, so the unattended backend keeps every printing switch.
   const host = child(HOST, { ...requested, PWDEBUG: undefined }, profileDirectory), worker = child(WORKER, workerEnvironment);
   let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown, attachment: unknown, listening = false;
-  const failures: unknown[] = [];
+  const failures: unknown[] = [], seen: string[] = [];
+  const tail = (output: string[]) => output.join("").slice(-1500);
+  // A hang otherwise ends at the test timeout with no evidence of the stalled side.
+  const deadline = setTimeout(() => {
+    failures.push(["deadline", seen.slice(-12), { host: tail(host.output), worker: tail(worker.output) }]);
+    for (const process_ of [host.process, worker.process]) process_.kill("SIGKILL");
+  }, scaledMs(40_000));
   // Node drops IPC messages that arrive before the child's listener, so start waits for both sides.
   const start = () => { if (listening && attachment !== undefined) worker.process.send({ kind: "start", attachment, password: PASSWORD, session: SESSION, sso: SSO, form: FORM }); };
   try {
     host.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
+      seen.push(`host:${frame.kind}`);
       if (frame.kind === "failed") { failures.push(["host", frame["error"]]); worker.process.kill("SIGKILL"); }
       else if (frame.kind === "ready") { attachment = frame["attachment"]; start(); }
       else if (frame.kind === "finished") title = frame["title"];
@@ -142,12 +149,14 @@ it("submits the guarded login across the production host and worker bootstraps w
     worker.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
       ipcCarriedPassword ||= JSON.stringify(frame).includes(PASSWORD);
+      seen.push(`worker:${frame.kind}`);
       if (frame.kind === "failed") { failures.push(["worker", frame["error"]]); host.process.send({ kind: "finish" }); }
       else if (frame.kind === "listening") { listening = true; start(); }
       else if (frame.kind === "result") { result = frame; host.process.send({ kind: "finish" }); } else host.process.send(frame);
     });
     await Promise.all([once(worker.process, "exit"), once(host.process, "exit")]);
   } finally {
+    clearTimeout(deadline);
     for (const process_ of [host.process, worker.process]) if (process_.exitCode === null && process_.signalCode === null) process_.kill("SIGKILL");
     rmSync(profileDirectory, { recursive: true, force: true });
   }
