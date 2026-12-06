@@ -6,7 +6,7 @@ import { createRowWait } from "./run-wiring-adapter.js";
 
 export type ReviewDraft = { revision: number; fields: Record<string, Record<string, string>>; includes: Record<string, boolean> };
 export type ReviewCapture = Pick<ReviewDraft, "fields" | "includes">;
-export type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: ReviewCapture;
+type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: ReviewCapture;
   state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
 type OwedRefresh = { readonly stop: () => void };
 export interface ReviewMemory {

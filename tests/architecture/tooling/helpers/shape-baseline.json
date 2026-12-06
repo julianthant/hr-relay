@@ -298,7 +298,7 @@
     "src/dashboard/state/inbox-wiring-adapter.ts": 5,
     "src/dashboard/state/person-preferences-model.ts": 1,
     "src/dashboard/state/queue-wiring-adapter.ts": 1,
-    "src/dashboard/state/review-wiring-adapter.ts": 6,
+    "src/dashboard/state/review-wiring-adapter.ts": 5,
     "src/dashboard/state/run-log-adapter.ts": 7,
     "src/dashboard/state/run-wiring-adapter.ts": 6,
     "src/dashboard/state/spreadsheet-draft.ts": 1,
