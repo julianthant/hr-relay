@@ -13,6 +13,7 @@ export const BrowserHostOperation = z.discriminatedUnion("type", [
     fingerprint: FingerprintSchema, profileDirectory: z.string().min(1) }),
   z.strictObject({ type: z.literal("release"), attachment: Id, closeTab: z.boolean() }),
   z.strictObject({ type: z.literal("start-duo"), attachment: Id, generation: PositiveIntSchema }),
+  z.strictObject({ type: z.literal("admit-duo"), attachment: Id }),
   z.strictObject({ type: z.literal("stop-duo"), attachment: Id }),
   z.strictObject({ type: z.literal("discard"), profileDirectory: z.string().min(1) }),
 ]);

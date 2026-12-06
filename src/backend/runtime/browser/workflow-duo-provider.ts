@@ -53,10 +53,18 @@ export async function workflowExtensionTabId(context: BrowserContext, page: Page
   } finally { await page.evaluate(() => { document.title = ""; }); }
 }
 
-export async function provisionWorkflowDuo(input: Readonly<{
-  context: BrowserContext; config: Config; source: DuoSigningSource; accountName: string;
+/** A ceremony's authority: who owns it, when it may sign, and when its installation must stop waiting. */
+export type DuoCeremonyScope = Readonly<{
   assertOwner(): void;
   assertSigningScope(): void;
+  /** Settles once the tab's Duo landing is proved; until then the broker keeps every request queued and nothing is signed. */
+  admitted?: Promise<void>;
+  /** Aborting abandons an installation that has not answered and revokes whatever part of it took effect. */
+  signal?: AbortSignal;
+}>;
+
+export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
+  context: BrowserContext; config: Config; source: DuoSigningSource; accountName: string;
   /** The native tab a shared-browser ceremony is confined to. */
   tabId?: number;
 }>): Promise<Readonly<{ assertCurrent(): void; stop(): Promise<void> }>> {
@@ -80,14 +88,27 @@ export async function provisionWorkflowDuo(input: Readonly<{
     const result: unknown = await Reflect.apply(operation, owner, command.args);
     return result;
   }, { method, args });
-  await call("install", input.tabId === undefined ? [] : [input.tabId]);
-  current();
   let stopping: Promise<void> | undefined;
   const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined, async (error: unknown) => {
     // A broker that still answers refused the stop; one that cannot answer lost its in-memory ceremony with its worker or Chromium.
     if (await worker.evaluate(() => true).then(() => true, () => false)) throw error;
   });
+  const halted = Promise.withResolvers<void>();
+  let answered = false;
+  try {
+    await abortable(call("install", input.tabId === undefined ? [] : [input.tabId]), input.signal);
+    answered = true;
+    current();
+  } catch (error) {
+    // The broker revokes an installation it refuses. One that was abandoned unanswered, or whose owner left right after it,
+    // may have taken effect, so it is revoked here: nothing stays installed without a stop handle.
+    if (!answered && input.signal?.aborted !== true) throw error;
+    try { await stopWorker(); }
+    catch (stopError) { throw new AggregateError([error, stopError], "duo-broker-stop-unproved", { cause: stopError }); }
+    throw error;
+  }
   const pump = (async () => {
+    await Promise.race([input.admitted, halted.promise]);
     while (!stopped) {
       current();
       const raw = await call("next");
@@ -123,10 +144,21 @@ export async function provisionWorkflowDuo(input: Readonly<{
   });
   return Object.freeze({ assertCurrent: current, async stop() {
     stopped = true;
+    halted.resolve();
     const outcomes = await Promise.allSettled([stopWorker(), pump]);
     const errors: unknown[] = [];
     for (const result of outcomes) if (result.status === "rejected") { const reason: unknown = result.reason; errors.push(reason); }
     if (hasUnprovedSourceClosure(failure) && !errors.includes(failure)) errors.push(failure);
     if (errors.length > 0) throw new AggregateError(errors, "duo-broker-stop-unproved");
   } });
+}
+
+function abortable<Value>(work: Promise<Value>, signal: AbortSignal | undefined): Promise<Value> {
+  if (signal === undefined) return work;
+  signal.throwIfAborted();
+  return new Promise<Value>((resolve, reject) => {
+    const abort = () => { reject(new Error("duo-install-cancelled")); };
+    signal.addEventListener("abort", abort, { once: true });
+    void work.finally(() => { signal.removeEventListener("abort", abort); }).then(resolve, reject);
+  });
 }

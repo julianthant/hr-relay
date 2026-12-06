@@ -19,7 +19,7 @@ import {
 } from "./native-browser.js";
 import { fitNativeWindow } from "./native-viewport.js";
 import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
-import { provisionWorkflowDuo, workflowExtensionTabId } from "./workflow-duo-provider.js";
+import { provisionWorkflowDuo, workflowExtensionTabId, type DuoCeremonyScope } from "./workflow-duo-provider.js";
 
 type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
 interface Options {
@@ -74,14 +74,13 @@ class WorkflowChromium {
     return { ...connection, revision: native.revision };
   }
 
-  async startDuo(page: Page, config: Config, assertScope: () => void) {
+  async startDuo(page: Page, config: Config, scope: DuoCeremonyScope) {
     const native = this.#tabs.get(page);
     if (native?.tabId === undefined || !config.features.duoWebAuthn) throw new DuoProvisioningError();
     return await provisionWorkflowDuo({
       config, context: native.context, source: this.#options.duo,
       accountName: requireSecret("ucpathUserId", this.#options.secrets),
-      assertOwner: assertScope, assertSigningScope: assertScope,
-      tabId: native.tabId,
+      ...scope, tabId: native.tabId,
     });
   }
 

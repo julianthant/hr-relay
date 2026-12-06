@@ -4,6 +4,7 @@ import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { BrowserSystemId, Fingerprint } from "../../../rules/identity/ids.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
+import { withDuoAdmission } from "../../systems/browser-shared/authenticated-application.js";
 import { installNativeSsoGuard } from "../../systems/browser-shared/ucsd-sso-guard.js";
 import type { IpcRouter } from "../workers/worker-ipc-router.js";
 import { workerCdpCommand } from "./shared-cdp-pipe.js";
@@ -126,7 +127,8 @@ async function attachBrowser(input: Readonly<{
       },
       async withDuo<Result>(token: DuoCeremonyLeaseToken, run: () => Promise<Result>): Promise<Result> {
         await request({ type: "start-duo", attachment: id, generation: token.generation });
-        try { return await run(); } finally { await request({ type: "stop-duo", attachment: id }); }
+        try { return await withDuoAdmission(page, async () => { await request({ type: "admit-duo", attachment: id }); }, run); }
+        finally { await request({ type: "stop-duo", attachment: id }); }
       },
     });
   } catch (error) {

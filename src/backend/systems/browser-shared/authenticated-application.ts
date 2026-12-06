@@ -78,6 +78,26 @@ export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
   })).then(() => undefined, async () => await new Promise<never>(() => undefined));
 }
 
+/**
+ * Runs a signing scope and reports the page's first admitted Duo landing through `admit`. The broker signs nothing before
+ * that report, so a Duo page reached any other way is never answered.
+ */
+export async function withDuoAdmission<Result>(page: Page, admit: () => Promise<void>, run: () => Promise<Result>): Promise<Result> {
+  let admitting: Promise<void> | undefined;
+  const observe = (frame: Frame): void => {
+    if (admitting !== undefined || frame !== page.mainFrame() || !isAdmittedDuoLanding(page)) return;
+    admitting = admit();
+    void admitting.then(undefined, () => { /* Surfaces below once the scope's own work has settled. */ });
+  };
+  page.on("framenavigated", observe);
+  try {
+    observe(page.mainFrame());
+    const result = await run();
+    await admitting;
+    return result;
+  } finally { page.off("framenavigated", observe); }
+}
+
 function describeCause(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
