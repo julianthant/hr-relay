@@ -201,7 +201,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   const observeExit = (record: MemberRecord): void => {
     record.timers.push(after(timeouts.exitObservationMs, () => {
       if (record.state === "exited") return;
-      record.held ??= "exit-unobserved";
+      record.held ??= "exit-unobserved"; record.ready?.(new WorkerPoolError("WORKER_EXIT_UNOBSERVED")); record.ready = undefined;
       changed(record);
       record.resolveExited();
     }));
