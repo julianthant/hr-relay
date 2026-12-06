@@ -117,7 +117,7 @@ async function serveWorld(state: WorldState, url: string, init: RequestInit | un
       result: lookup === "mismatched-result" ? { ...value.result, commandId: "00000000-0000-4000-8000-000000000996" } : value.result });
   }
   const hosted = state.hosted;
-  return Response.json(hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(state.runVersion)));
+  return Response.json(hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(state.deliveredVersion)));
 }
 
 function worldBinding(state: WorldState, client: DashboardClient): DashboardCommandBinding {
