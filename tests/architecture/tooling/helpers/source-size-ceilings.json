@@ -18,7 +18,7 @@
     "src/backend/app/composition/explain-compose.ts": 260,
     "src/backend/app/composition/profile-credential-inventory.ts": 330,
     "src/backend/app/composition/runtime-composition.ts": 348,
-    "src/backend/app/composition/worker-compose.ts": 774,
+    "src/backend/app/composition/worker-compose.ts": 773,
     "src/backend/app/registries/test-target-registry.ts": 742,
     "src/backend/assistant/chains.ts": 472,
     "src/backend/assistant/service.ts": 752,

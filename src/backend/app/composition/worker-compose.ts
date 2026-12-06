@@ -751,8 +751,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   if (runtimeError !== undefined) {
     if (setupRefusal !== undefined && launch !== undefined) await sendWorkerExitMessage({ kind: "worker-setup-refused", code: setupRefusal.code });
-    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError
-      || runtimeError instanceof WorkerPoolError && runtimeError.code === "RUN_READ_UNAVAILABLE") && process.connected)
+    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError || runtimeError instanceof WorkerPoolError && runtimeError.code === "RUN_READ_UNAVAILABLE") && process.connected)
       await sendWorkerExitMessage({ kind: "worker-failed", code: runtimeError.code }, runtimeError);
     if (runtimeError instanceof Error) throw runtimeError;
     throw new Error(`worker ${workerId} failed with a non-Error value`, { cause: runtimeError });
