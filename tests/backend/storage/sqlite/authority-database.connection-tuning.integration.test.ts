@@ -20,7 +20,6 @@ async function seededStore() {
     undefined, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   let seed = 0;
-  /** Enqueues `count` runs in one transaction: a burst of writes. */
   const enqueue = (count: number) => database.withAuthorityTransaction(() => {
     for (let index = 0; index < count; index += 1) database.authority.runs.enqueue(runRecordOf({ seed: ++seed, workflow: "person-lookup" }));
   });
@@ -32,7 +31,7 @@ describe("authority connection tuning", () => {
   it("persists planner statistics on a fresh store's first close", async () => {
     const bound = await createBoundProfileFixture({ pending: "storage" });
     cleanups.push(() => bound.close());
-    AuthorityDatabase.initializeProfile(bound.admission);
+    AuthorityDatabase.stopped.initializeProfile(bound.admission);
 
     using reader = new DatabaseSync(bound.path, { readOnly: true });
     expect(reader.prepare("SELECT count(*) AS count FROM sqlite_stat1").get()?.count).toBeGreaterThan(0);
@@ -65,7 +64,6 @@ describe("authority connection tuning", () => {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const walBytes = () => statSync(`${bound.path}-wal`).size;
     const copy = copyAuthorityOffThread(bound.admission, bound.path, join(directory, `.authority-${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}.sqlite.tmp`), {});
-    // A read snapshot held across the burst, as a copy's read transaction holds one: no checkpoint can reset the WAL meanwhile.
     const snapshot = new DatabaseSync(bound.path, { readOnly: true });
     try {
       snapshot.exec("BEGIN");
@@ -78,7 +76,6 @@ describe("authority connection tuning", () => {
     } finally { snapshot.close(); }
     await copy;
     expect(walBytes()).toBeGreaterThan(AUTHORITY_WAL_SIZE_LIMIT_BYTES);
-    // The first commit runs the automatic checkpoint; the next restarts the WAL from its start.
     enqueue(1);
     enqueue(1);
     expect(walBytes()).toBeLessThanOrEqual(AUTHORITY_WAL_SIZE_LIMIT_BYTES);

@@ -253,7 +253,7 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
     },
     ...registryPublication,
     publishProfileRegistration(operation: z.infer<typeof SignUpOperationSchema>, profile: RuntimeAdmission, proof?: StartupRegistrationProof) {
-      publishRegistration(operation, scope => requireRuntimeAdmission(profile, scope).readProfileRegistration(this, operation, scope, proof));
+      publishRegistration(operation, scope => requireRuntimeAdmission(profile, scope).profiles.readProfileRegistration(this, operation, scope, proof));
     },
 
     readInstallationContext: custody.readInstallationContext,

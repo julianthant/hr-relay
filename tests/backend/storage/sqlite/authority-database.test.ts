@@ -77,7 +77,7 @@ credentials: unchanged`, exitCode: 0 });
     const pinned = await writer.stageDiagnostic(Buffer.from("protected pending"), { mediaType: "application/json" }, "pinned"); pinned.publish();
     const before = readdirSync(artifactRoot).sort();
     const databasePath = join(stateRoot, "state.db"), databaseBytes = readFileSync(databasePath);
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(admission, databasePath);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, databasePath);
     const plan = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, { ...input, plan: true }, clock, operation));
     assert.equal(plan.state, "planned"); assert.equal(plan.diagnostics, undefined);
     assert.deepEqual(readdirSync(artifactRoot).sort(), before); assert.deepEqual(readFileSync(databasePath), databaseBytes);
@@ -94,7 +94,7 @@ credentials: unchanged`, exitCode: 0 });
 credentials: unchanged
 diagnostic stages: 0 reclaimed, 1 retained; retained evidence remains budget-accounted`, exitCode: 0 });
     assert.deepEqual(readFileSync(databasePath), databaseBytes);
-    const after = AuthorityDatabase.inspectExistingReadOnly(admission, databasePath);
+    const after = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, databasePath);
     assert.equal(after.authorityGeneration, inspection.authorityGeneration);
     assert.equal(after.authorityContentFingerprint, inspection.authorityContentFingerprint);
     try { admission.release(); profile.machine.release(); }

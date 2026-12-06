@@ -56,7 +56,6 @@ it("checks mounted dashboard registry evidence without synchronous filesystem re
       return Reflect.apply(read, fs, args);
     });
     syncBuiltinESMExports();
-    // The fixture has more than eight present evidence paths per request, so 32 requests exceed Koffi's 256-call capacity.
     const reads = Array.from({ length: 32 }, () => f.machine.machine.withDashboardRegistryProof(check));
     try { await Promise.all(reads); }
     finally {
@@ -205,7 +204,7 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const setup = f.machine.profiles.admitProfile(claim);
     assert.throws(() => AuthorityDatabase.open(setup, { path: join(setup.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
     assert.throws(() => setup.checks.assertAuthorityDatabase(":memory:"), /outside admission/u);
-    AuthorityDatabase.initializeProfile(setup);
+    AuthorityDatabase.stopped.initializeProfile(setup);
     setup.release();
     const path = join(f.machine.stateRoot, "machine", "operations", `${operation.operationId}.json`);
     const bytes = readFileSync(path);
@@ -272,14 +271,14 @@ it("binds real pending logout snapshots to the exact native operation and refuse
       f.closeLogoutSource();
       const restore = f.machine.machine.acquireOfflineMaintenance();
       try {
-        assert.throws(() => f.machine.forStoppedLogoutSettlement(child, LogoutOperationSchema.parse({ ...operation, operationId: randomUUID() }), restore));
-        const stopped = f.machine.forStoppedLogoutSettlement(child, operation, restore);
+        assert.throws(() => f.machine.logout.forStoppedLogoutSettlement(child, LogoutOperationSchema.parse({ ...operation, operationId: randomUUID() }), restore));
+        const stopped = f.machine.logout.forStoppedLogoutSettlement(child, operation, restore);
         try {
           assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
-          const copy = stopped.capturePendingLogoutSnapshot();
+          const copy = stopped.logout.capturePendingLogoutSnapshot();
           try { copy.admission.checks.assertReadOnlyAuthorityDatabase(copy.snapshot.path); assert.notEqual(copy.snapshot.path, join(child.stateRoot, "state.db")); }
           finally { copy.dispose(); }
-          restore.release(); assert.throws(() => stopped.capturePendingLogoutSnapshot(), /offline-maintenance-unissued/u);
+          restore.release(); assert.throws(() => stopped.logout.capturePendingLogoutSnapshot(), /offline-maintenance-unissued/u);
         } finally { stopped.release(); }
       } finally { restore.release(); }
       assert.deepEqual(readFileSync(path), before);
@@ -342,21 +341,21 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     const publication = f.machine.profiles.admitProfilePublication(operation.operationId);
     const publicationStore = createCredentialStore({ admission: publication, stateRoot: publication.stateRoot });
     assert.throws(() => publicationStore.verifyReplay(request), /profile-setup-operation-not-current/u);
-    const publish = () => f.machine.publishProfileRegistration(publication, operation);
-    assert.throws(() => Reflect.apply(f.machine.publishProfileRegistration.bind(f.machine), f.machine, [{ ...publication }, operation]), TypeError);
-    assert.throws(() => f.machine.publishProfileRegistration(publication, SignUpOperationSchema.parse({ ...operation, writeId: randomUUID() })));
+    const publish = () => f.machine.profiles.publishProfileRegistration(publication, operation);
+    assert.throws(() => Reflect.apply(f.machine.profiles.publishProfileRegistration, f.machine.profiles, [{ ...publication }, operation]), /missing or released admission/u);
+    assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, SignUpOperationSchema.parse({ ...operation, writeId: randomUUID() })));
     const protectedPath = join(publication.stateRoot, "credentials", "protected.json");
     const source = readFileSync(protectedPath), operationBefore = readFileSync(operationPath), registryBefore = f.registry.read();
-    await assert.rejects(f.machine.captureStartupRegistrationProofs());
+    await assert.rejects(f.machine.profiles.captureStartupRegistrationProofs());
     const maintenance = f.machine.machine.acquireOfflineMaintenance();
-    let proofs: Awaited<ReturnType<RuntimeAdmission["captureStartupRegistrationProofs"]>>;
-    try { proofs = await f.machine.captureStartupRegistrationProofs(); }
+    let proofs: Awaited<ReturnType<RuntimeAdmission["profiles"]["captureStartupRegistrationProofs"]>>;
+    try { proofs = await f.machine.profiles.captureStartupRegistrationProofs(); }
     finally { maintenance.release(); }
     const proof = proofs.find(proof => proof.operationId === operation.operationId); assert.ok(proof);
-    assert.throws(() => f.machine.publishProfileRegistration(publication, operation, { ...proof }), /profile-startup-registration-proof-changed/u);
+    assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, operation, { ...proof }), /profile-startup-registration-proof-changed/u);
     const heldProtected = join(f.workspace, "held-protected-source");
     renameSync(protectedPath, heldProtected); copyFileSync(heldProtected, protectedPath);
-    try { assert.throws(() => f.machine.publishProfileRegistration(publication, operation, proof), /profile-startup-registration-proof-changed/u); }
+    try { assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, operation, proof), /profile-startup-registration-proof-changed/u); }
     finally { rmSync(protectedPath); renameSync(heldProtected, protectedPath); }
     assert.deepEqual(readFileSync(protectedPath), source);
     assert.deepEqual(readFileSync(operationPath), operationBefore);
@@ -718,7 +717,7 @@ it("refuses foreign stopped diagnostic references before deleting any retained s
   try {
     copyFileSync(foreign.path,f.path);
     const bytes=readFileSync(f.path);
-    assert.throws(()=>AuthorityDatabase.reclaimStoppedDiagnostics(stopped,f.path,
+    assert.throws(()=>AuthorityDatabase.stopped.reclaimStoppedDiagnostics(stopped,f.path,
       join(f.workspace,rebuildRuntimeIsolation.processLockRoot),systemClock,operation), /profile-maintenance-binding-mismatch/u);
     assert.deepEqual(fs.readdirSync(root).sort(),before);
     assert.deepEqual(readFileSync(f.path),bytes);

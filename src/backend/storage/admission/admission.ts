@@ -1,24 +1,19 @@
 import { AuthorityEvidenceSchemaUpgradeRecordSchema } from "../../../models/config/authority.js";
-import type { inspectProtectedSettingsSource } from "../configuration/protected-settings-upgrade.js";
 import { fileModified, fileChanged, fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { createHmac,timingSafeEqual,randomUUID } from "node:crypto";
-import { existsSync,readdirSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
+import { existsSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
 import { basename,dirname,isAbsolute,join,resolve } from "node:path";
 import { z } from "zod";
-import { DuoCredentialRecordSchema } from "../../../models/config/duo-credential-store.js";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { assertFinishedProfileOnboarding,LogoutOperationSchema,ProfileOperationSchema,ProfileVerifierDocumentSchema,SignUpOperationSchema,type LogoutOperation,type ProfileDatabaseBinding,type ProfileRegistryDocument,type SignUpOperation } from "../../../models/profiles/profile.js";
+import { ProfileVerifierDocumentSchema,SignUpOperationSchema,type LogoutOperation,type ProfileDatabaseBinding,type ProfileRegistryDocument,type SignUpOperation } from "../../../models/profiles/profile.js";
 import { systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
-import { captureCanonicalCredentialPublication,captureStoppedStartupCredentialPublication,captureStoppedIncompleteCredentials } from "../configuration/canonical-credential-store.js";
-import { sameDirectory,fileIdentityObservation,privateFileNumber,noSymlinkAncestry,readPrivateFile,unpublishedDraftAbortMembership,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
+import { captureStoppedIncompleteCredentials } from "../configuration/canonical-credential-store.js";
+import { fileIdentityObservation,privateFileNumber,noSymlinkAncestry,readPrivateFile,unpublishedDraftAbortMembership,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { authenticateDocument } from "../configuration/credential-store.js";
-import { validateDuoKeyPair } from "../configuration/duo-signing.js";
 import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { profileAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
@@ -26,7 +21,6 @@ import { requireFixedLayoutProfileClaim,type FixedLayoutActivation,type FixedLay
 import type { ProfileBrowserClosure,StoppedBackupClosure } from "../maintenance/profile-inventory.js";
 import { privatePathRejects } from "../private-path.js";
 import { assertSourceClosuresProved,AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly } from "../sqlite/backup-inspection.js";
 import type { AuthorityBackupExpectedSource } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
@@ -37,7 +31,8 @@ import { assertCurrentProfileAccess,READ_LANE_MEMBERS,ReadLaneWriteRefusedError 
 import { assertSyntheticDirectory, createChecks, stoppedControlBackupPath, type AdmissionChecks } from "./admission/path-checks.js";
 import { AuthorityBackupWriteName,bindRecord,within,type AdmissionAuthority,type AdmissionRecord,type AdmissionScope,type IssueAdmissionInput,type ReadyProfileUpgrade } from "./admission/admission-record.js";
 import { createBrowserRegistry, type AdmissionBrowserRegistry } from "./admission/browser-registry.js";
-import { assertMachineRuntime, createMachine, exclusiveInstallationLease, stoppedMachineMaintenance, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
+import { createMachine, exclusiveInstallationLease, stoppedMachineMaintenance, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
+import { createLogout, type AdmissionLogout } from "./admission/pending-logout.js";
 import { captureProfileAccess } from "./admission/profile-access.js";
 import { createProfiles, type AdmissionProfiles } from "./admission/profile-issuance.js";
 import { createRestore, type AdmissionRestore } from "./admission/profile-restore.js";
@@ -47,6 +42,7 @@ import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOp
 import { assertOfflineMaintenanceForProcessRoot } from "./process-root.js";
 
 export { ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
+export type { StartupRegistrationProof } from "./admission/profile-registration.js";
 
 export class ProfileFlatStoreMigrationError extends Error {
   readonly code = "PROFILE_FLAT_STORE_MIGRATION_FAILED";
@@ -55,21 +51,13 @@ export class ProfileFlatStoreMigrationError extends Error {
 
 const issuanceToken = Symbol("runtime-admission-issuance");
 
-const StartupRegistrationProofSchema = z.strictObject({ operationId: z.uuid() });
-export type StartupRegistrationProof = z.infer<typeof StartupRegistrationProofSchema>;
-const startupRegistrationProofs = new WeakMap<StartupRegistrationProof, {
-  lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; installationId: string; operation: string;
-  source: ReturnType<typeof captureCanonicalCredentialPublication>["source"];
-  document: ReturnType<typeof inspectProtectedSettingsSource>;
-}>();
-
-/** A lifetime-bound, path-specific authority to open this installation's physical storage. */
 export class RuntimeAdmission {
   readonly #r: AdmissionRecord;
   declare readonly checks: AdmissionChecks;
   declare readonly machine: AdmissionMachine;
   declare readonly browserRegistry: AdmissionBrowserRegistry;
   declare readonly profiles: AdmissionProfiles;
+  declare readonly logout: AdmissionLogout;
   declare readonly restore: AdmissionRestore;
 
   private constructor(token: typeof issuanceToken, authority: AdmissionAuthority, stateRoot: string, artifactRoot: string,
@@ -89,6 +77,7 @@ export class RuntimeAdmission {
     Object.defineProperty(this, "browserRegistry", { value: createBrowserRegistry(this) });
     Object.defineProperty(this, "profiles", { value: createProfiles(this, RuntimeAdmission.#issue) });
     Object.defineProperty(this, "restore", { value: createRestore(this, RuntimeAdmission.#issue) });
+    Object.defineProperty(this, "logout", { value: createLogout(this, RuntimeAdmission.#issue, snapshot => this.#verifiedReadOnlyCopy(snapshot.path, undefined, snapshot)) });
     if (scope === "read-lane") {
       for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {
         if (member === "constructor" || READ_LANE_MEMBERS.has(member)) continue;
@@ -104,7 +93,6 @@ export class RuntimeAdmission {
     new RuntimeAdmission(issuanceToken, input.authority, input.stateRoot, input.artifactRoot, input.authorityDatabasePaths,
       input.scope, input.mode, input.locator, input.binding, input.profileParent, input.pendingLogout, input.readyUpgrade, input.flatBackup);
 
-  /** A worker thread's read-only authority over one profile store, issued from a start record its host already admitted. */
   static forReadLane(input: Readonly<{ stateRoot: string; path: string; binding: ProfileDatabaseBinding; assertSource: () => void; checkpoint: boolean }>): RuntimeAdmission {
     if (!isAbsolute(input.stateRoot) || resolve(input.path) !== join(resolve(input.stateRoot), "state.db")) throw new Error("read-lane-path-refused");
     const authority: AdmissionAuthority = { assertHeld: input.assertSource, assertProfileRuntime: input.assertSource, release() {} };
@@ -217,13 +205,12 @@ export class RuntimeAdmission {
     try {
       const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
       assertUnpublishedSource();
-      // Close the first inspection copy before the browser and backup inventory stages.
-      const before = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
+      const before = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
       const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../maintenance/profile-inventory.js");
       assertUnpublishedSource();
       await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
       (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: this, admission, clock, hostFacts, browserClosure });
-      const after = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
+      const after = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
       if (before.schemaVersion !== observed.schemaVersion || before.authorityGeneration !== after.authorityGeneration
         || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
       qualification.current = { kind: "qualified", sourceFingerprint: before.authorityContentFingerprint };
@@ -309,7 +296,7 @@ export class RuntimeAdmission {
     if (operation?.settlement === undefined || upgrade?.purpose !== "startup") return;
     assertMaintenanceCustodyAvailable("schema-upgrade");
     const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-    const conversion = await AuthorityDatabase.prepareStartupLogoutConversion(this, operation);
+    const conversion = await AuthorityDatabase.stopped.prepareStartupLogoutConversion(this, operation);
     if (conversion !== undefined) upgrade.capture.settleLogout(conversion);
   }
   assertProfileMigration(path: string, sourceVersion: number, sourceFingerprint?: string): "ready" | "setup" {
@@ -410,7 +397,6 @@ export class RuntimeAdmission {
   }
   observeDashboardReadCustody(path: string): (() => boolean) | undefined {
     if (this.#r.scope !== "profile" || path !== join(this.#r.stateRoot, "state.db")) throw new Error("profile-database-open-source-changed");
-    // Windows access checks use native ACLs and reparse checks beyond lstat metadata.
     if (process.platform === "win32") return undefined;
     const parent = this.#r.profileParent;
     if (parent === undefined) return undefined;
@@ -476,181 +462,6 @@ export class RuntimeAdmission {
     }
     return (this.#r.authority as InstallationLease).readProfileRegistry();
   }
-  publishProfileRegistration(profile: RuntimeAdmission, operation: SignUpOperation, proof?: StartupRegistrationProof): void {
-    assertMachineRuntime(this);
-    if (profile.#r.profileParent !== this) throw new Error("profile-publication-owner-required");
-    try { (this.#r.authority as InstallationLease).publishProfileRegistration(operation, profile, proof); }
-    catch (error) {
-      if (hasUnprovedSourceClosure(error)) retainUnprovedSourceOwners(error, { admission: { machine: this, profile } });
-      throw error;
-    }
-  }
-  readProfileRegistration(lease: InstallationLease, operation: SignUpOperation, publication: ProfilePublicationRead, proof?: StartupRegistrationProof) {
-    requireRuntimeAdmission(this, publication);
-    const machine = this.#r.profileParent;
-    if (machine === undefined || machine.#r.authority !== lease || !(lease.lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-publication-owner-required");
-    assertFinishedProfileOnboarding(operation);
-    const captured = captureCanonicalCredentialPublication(machine, this, operation, publication), frame = captured.records.protected;
-    if (frame === undefined) throw new Error("profile-registration-credentials-required");
-    const staged = proof === undefined ? undefined : startupRegistrationProofs.get(proof);
-    if (proof !== undefined && (staged === undefined || staged.lifetime !== machine.lifetime || staged.installationId !== machine.locator.installationId
-      || staged.operation !== canonicalJsonStringify(operation) || canonicalJsonStringify(staged.source) !== canonicalJsonStringify(captured.source))) throw new Error("profile-startup-registration-proof-changed");
-    const document = staged?.document ?? authenticateDocument(frame.value), latest = document.latestRequest;
-    const schemaHash = staged?.document.record.protectedSchemaHash ?? PROTECTED_SETTINGS_SCHEMA_HASH;
-    if (document.record.revision !== frame.revision || latest?.kind !== "apply" || operation.expectedRevision === undefined
-      || latest.request.commandId !== operation.commandId || latest.request.writeId !== operation.writeId
-      || latest.request.commandFingerprint !== operation.commandFingerprint || latest.request.updatedAt !== operation.createdAt
-      || latest.request.expectedRevision !== operation.expectedRevision || latest.request.protectedSchemaHash !== schemaHash
-      || document.record.revision !== operation.expectedRevision + 1 || document.history.length !== 1 || document.historyBaseRevision !== 1
-      || document.retiredLegacy.commandIds.length !== 0 || document.retiredLegacy.writeIds.length !== 0 || document.retiredLegacy.valueIds.length !== 0) throw new Error("profile-registration-receipt-invalid");
-    const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
-    if (email === undefined || password === undefined) throw new Error("profile-registration-input-required");
-    const draft = operation.onboarding, key = draft?.attempts.findLast(attempt => attempt.generation === draft.generation && attempt.method === "key");
-    const duo = DuoCredentialRecordSchema.parse(captured.records.duo?.value), credential = duo.credentials.find(credential => credential.state === "ready" && credential.credentialId === key?.ceremony?.credentialId);
-    if (credential === undefined || key?.scope === undefined || canonicalJsonStringify(credential.scope) !== canonicalJsonStringify(key.scope)
-      || captured.head.retired.includes(credential.credentialId) || captured.head.counters.some(counter => counter.credentialId === credential.credentialId && counter.publicKeySpki !== credential.publicKeySpki)) throw new Error("profile-registration-duo-required");
-    validateDuoKeyPair(credential.privateKeyPkcs8, credential.publicKeySpki);
-    machine.assertCanonicalCredentialCreation(this, operation, publication);
-    const login = operation.relay === undefined
-      ? { kind: "legacy" as const, email, password }
-      : { kind: "relay" as const, ...operation.relay };
-    return { revision: frame.revision, credentials: captured.source, login };
-  }
-  assertStoppedStartupRegistrationInspection(input: SignUpOperation) {
-    this.checks.assertExclusive(); this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
-    if (this.#r.scope !== "installation") throw new Error("profile-startup-registration-machine-required");
-    const operation = SignUpOperationSchema.parse(input);
-    assertFinishedProfileOnboarding(operation);
-    const file = readPrivateFile(join(this.#r.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-    if (operation.phase !== "publishing" || file === undefined
-      || canonicalJsonStringify(SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) !== canonicalJsonStringify(operation)) throw new Error("profile-startup-registration-operation-changed");
-    const binding = { installationId: this.locator.installationId, profileId: operation.profileId }, profileRoot = join(this.#r.stateRoot, "profiles", operation.profileId);
-    assertCanonicalProfileBinding(join(profileRoot, "state.db"), binding);
-    return { operation, binding, machineRoot: this.#r.stateRoot, profileRoot };
-  }
-  readPendingLogoutProfileIds(): readonly string[] {
-    this.assertReadable();
-    if (this.#r.scope !== "installation") throw new Error("profile-logout-machine-required");
-    const directory = join(this.#r.stateRoot, "machine", "operations");
-    if (!existsSync(directory)) return [];
-    return readdirSync(directory).filter(name => name.endsWith(".json")).flatMap(name => {
-      const file = readPrivateFile(join(directory, name), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined) throw new Error("profile-logout-operation-missing");
-      const operation = ProfileOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-      return operation.kind === "logout" && operation.phase !== "complete" ? [operation.profileId] : [];
-    });
-  }
-  /** Profiles whose Duo re-enrolment recorded a commit intent that boot must reconcile before any session. */
-  readDuoReenrolCommitProfileIds(): readonly string[] {
-    this.assertReadable();
-    if (this.#r.scope !== "installation") throw new Error("profile-duo-reenrol-machine-required");
-    const directory = join(this.#r.stateRoot, "machine", "operations");
-    if (!existsSync(directory)) return [];
-    return readdirSync(directory).filter(name => name.endsWith(".json")).flatMap(name => {
-      const file = readPrivateFile(join(directory, name), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined) throw new Error("profile-duo-reenrol-operation-missing");
-      const operation = ProfileOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-      return operation.kind === "duo-reenrol" && operation.commit !== undefined ? [operation.profileId] : [];
-    });
-  }
-  async captureStartupRegistrationProofs(): Promise<readonly StartupRegistrationProof[]> {
-    this.checks.assertExclusive(); this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
-    if (this.#r.scope !== "installation") throw new Error("profile-startup-registration-machine-required");
-    const directory = join(this.#r.stateRoot, "machine", "operations"), proofs: StartupRegistrationProof[] = [];
-    if (!existsSync(directory)) return proofs;
-    const { inspectProtectedSettingsSource } = await import("../configuration/protected-settings-upgrade.js");
-    for (const name of readdirSync(directory).filter(name => name.endsWith(".json"))) {
-      const file = readPrivateFile(join(directory, name), { label: "lock", maxBytes: 1_048_576 });
-      if (file === undefined) throw new Error("profile-startup-registration-operation-missing");
-      const operation = ProfileOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-      if (operation.kind !== "sign-up" || operation.onboarding?.finish === undefined) continue;
-      const captured = captureStoppedStartupCredentialPublication(this, operation), frame = captured.records.protected;
-      if (frame === undefined) throw new Error("profile-startup-registration-credentials-missing");
-      const document = inspectProtectedSettingsSource(frame.value);
-      if (document.record.revision !== frame.revision) throw new Error("profile-startup-registration-revision-invalid");
-      if (document.schemaVersion === 4 && document.record.entries.timekeeperName?.value !== `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase()) throw new Error("profile-startup-registration-name-invalid");
-      const proof = Object.freeze(StartupRegistrationProofSchema.parse({ operationId: operation.operationId }));
-      startupRegistrationProofs.set(proof, { lifetime: this.lifetime, installationId: this.locator.installationId,
-        operation: canonicalJsonStringify(operation), source: captured.source, document });
-      proofs.push(proof);
-    }
-    return proofs;
-  }
-  assertPendingLogoutNativeClose(machine: RuntimeAdmission, input: LogoutOperation): void {
-    this.assertLive(); requireRuntimeAdmission(machine);
-    if (this.#r.profileParent !== machine || this.#r.scope !== "profile" || machine.#r.scope !== "installation"
-      || this.#r.profileBinding?.profileId !== input.profileId) throw new Error("profile-logout-native-owner-mismatch");
-    const operation = LogoutOperationSchema.parse(input), document = machine.readProfileRegistry();
-    const row = document.profiles.find(profile => profile.profileId === operation.profileId);
-    if (document.sessionGeneration !== operation.sessionGeneration + 1 || document.activeProfileId !== null || row?.lifecycle !== "cancelling") throw new Error("profile-logout-native-epoch-changed");
-    const file = readPrivateFile(join(machine.#r.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-    if (file === undefined || canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) !== canonicalJsonStringify(operation)) throw new Error("profile-logout-native-operation-changed");
-    const lifetime = machine.lifetime;
-    if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-native-controller-required");
-    lifetime.assertRuntimeAvailable();
-  }
-  forStoppedLogoutSettlement(owner: RuntimeAdmission, input: LogoutOperation, restore: OfflineMaintenanceOperation): RuntimeAdmission {
-    this.assertLive(); requireRuntimeAdmission(owner);
-    if (this.#r.scope !== "installation" || owner.#r.profileParent !== this || owner.#r.profileBinding?.profileId !== input.profileId
-      || owner.#r.scope !== "profile" && owner.#r.scope !== "profile-settlement") throw new Error("profile-logout-settlement-owner-mismatch");
-    const lifetime = this.lifetime, context = this.readInstallationContext();
-    if (!(lifetime instanceof RuntimeLifetimeLock) || context === undefined) throw new Error("profile-logout-settlement-controller-required");
-    lifetime.assertOfflineMaintenance(restore, context.workspace);
-    assertOfflineMaintenanceForProcessRoot(restore, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
-    const operation = deepFreeze(LogoutOperationSchema.parse(input)), lease = this.#r.authority as InstallationLease;
-    const state = { operation, restore, witness: lease.capturePendingProfileLogout(operation) };
-    const held = (publication?: ProfilePublicationRead) => {
-      this.assertLive(); owner.assertLive();
-      lifetime.assertOfflineMaintenance(restore, context.workspace); state.witness.assertHeld(publication);
-    };
-    held();
-    const admission = new RuntimeAdmission(issuanceToken, { assertHeld: held, readInstallationContext: () => this.readInstallationContext(),
-      retainSourceClosure: error => this.retainSourceClosure(error), release() {} }, owner.#r.stateRoot, owner.#r.artifactRoot,
-      [join(owner.#r.stateRoot, "state.db")], "profile-pending-logout-inventory", "exclusive", this.#r.locator, owner.#r.profileBinding, this,
-      { owner, operation: canonicalJsonStringify(operation) });
-    admission.#r.stoppedLogout = state;
-    return admission;
-  }
-  assertPendingLogoutPublicationOwner(lease: InstallationLease, restore: OfflineMaintenanceOperation, publication: ProfilePublicationRead): void {
-    this.assertLive(publication);
-    if (this.#r.stoppedLogout?.restore !== restore || (this.#r.profileParent === undefined || this.#r.profileParent.#r.authority !== lease)) throw new Error("profile-logout-publication-owner-mismatch");
-  }
-  commitPendingLogoutSettlement(next: LogoutOperation, source: AuthorityDatabase): void {
-    const current = this.assertPendingLogoutSettlementDatabase(join(this.#r.stateRoot, "state.db"));
-    const state = this.#r.stoppedLogout, parent = this.#r.profileParent;
-    if (state === undefined || parent === undefined) throw new Error("profile-logout-settlement-required");
-    const lease = parent.#r.authority as InstallationLease;
-    try {
-      lease.publishStoppedLogoutSettlement(this, current, next, state.restore, source);
-      state.operation = deepFreeze(LogoutOperationSchema.parse(next));
-      state.witness = lease.capturePendingProfileLogout(state.operation);
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) { this.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: this, restore: state.restore, database: source }); }
-      throw error;
-    }
-  }
-  assertPendingLogoutInspectionDatabase(path: string): void {
-    this.checks.assertReadOnlyAuthorityDatabase(path);
-    if (this.#r.scope !== "profile-pending-logout-inventory" || this.#r.pendingLogout?.copyPath !== path) throw new Error("profile-logout-inspection-copy-required");
-  }
-  completePendingLogout(source: AuthorityDatabase): void {
-    const state = this.#r.stoppedLogout, parent = this.#r.profileParent;
-    assertSourceClosuresProved(this.#r.sourceFailures);
-    if (this.#r.released || this.#r.scope !== "profile-pending-logout-inventory" || state?.operation.settlement?.phase !== "done" || parent === undefined) throw new Error("profile-logout-completion-owner-required");
-    (parent.#r.authority as InstallationLease).completeStoppedLogout(this, state.operation, state.restore, source);
-  }
-  assertPendingLogoutCompletionOwner(lease: InstallationLease, operation: LogoutOperation, restore: OfflineMaintenanceOperation): void {
-    assertSourceClosuresProved(this.#r.sourceFailures);
-    if (this.#r.released || this.#r.stoppedLogout?.restore !== restore || this.#r.stoppedLogout.operation.settlement?.phase !== "done"
-      || this.#r.profileParent === undefined || this.#r.profileParent.#r.authority !== lease
-      || canonicalJsonStringify(this.#r.stoppedLogout.operation) !== canonicalJsonStringify(operation)) throw new Error("profile-logout-completion-owner-required");
-  }
-  assertPendingLogoutSettlementDatabase(path: string): LogoutOperation {
-    this.assertLive();
-    if (this.#r.scope !== "profile-pending-logout-inventory" || this.#r.stoppedLogout === undefined || this.#r.pendingLogout?.copyPath !== undefined
-      || resolve(path) !== path || path !== join(this.#r.stateRoot, "state.db")) throw new Error("profile-logout-settlement-required");
-    return this.#r.stoppedLogout.operation;
-  }
   assertStoppedProtectedSettingsUpgrade(): void {
     this.assertLive();
     if (this.#r.scope !== "profile-maintenance" || this.#r.mode !== "exclusive" || this.#r.profileParent === undefined
@@ -670,7 +481,7 @@ export class RuntimeAdmission {
       this.machine.assertOfflineMaintenance(operation);
       assertStoppedBackupClosure(closure, this, operation);
       const backup = verifyStoppedBackupManifestAtPath(this, backupManifestPath).manifest;
-      const source = AuthorityDatabase.inspectStoppedUpgrade(this, join(this.#r.stateRoot, "state.db"), processLockRoot, clock);
+      const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(this, join(this.#r.stateRoot, "state.db"), processLockRoot, clock);
       if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
         || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
       return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };
@@ -755,33 +566,6 @@ export class RuntimeAdmission {
     if (this.#r.scope === "verified-copy" || this.#r.scope === "synthetic-verified-copy"
      ) throw new Error("runtime-admission: verification is read-only");
   }
-  assertCanonicalCredentialCreation(profile: RuntimeAdmission, input: SignUpOperation, publication?: ProfilePublicationRead) {
-    assertMachineRuntime(this);
-    if (profile.#r.released || profile.#r.profileParent !== this || profile.#r.scope !== "profile-initialization"
-      || profile.#r.profileBinding?.profileId !== input.profileId || profile.#r.profileBinding.installationId !== this.#r.locator?.installationId
-      || profile.#r.stateRoot !== join(this.#r.stateRoot, "profiles", input.profileId)) throw new Error("profile-credential-creation-owner-mismatch");
-    if (publication !== undefined) publication.assertOperation(this.#r.stateRoot, input.operationId);
-    assertCurrentProfileAccess(profile, publication);
-    const operation = SignUpOperationSchema.parse(input);
-    if (operation.onboarding?.abort !== undefined) throw new Error("profile-credential-creation-aborted");
-    const file = readPrivateFile(join(this.#r.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-    if (file === undefined || canonicalJsonStringify(SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)))) !== canonicalJsonStringify(operation)) throw new Error("profile-credential-creation-changed");
-    return { operation, binding: profile.#r.profileBinding, machineRoot: this.#r.stateRoot, profileRoot: profile.#r.stateRoot };
-  }
-
-  assertCanonicalCredentialErasure(profile: RuntimeAdmission, input: SignUpOperation) {
-    assertMachineRuntime(this); profile.assertLive();
-    if (profile.#r.released || profile.#r.profileParent !== this || profile.#r.scope !== "profile-initialization"
-      || profile.#r.profileBinding?.profileId !== input.profileId || profile.#r.profileBinding.installationId !== this.#r.locator?.installationId
-      || profile.#r.stateRoot !== join(this.#r.stateRoot, "profiles", input.profileId)) throw new Error("profile-credential-erasure-owner-mismatch");
-    const operation = SignUpOperationSchema.parse(input), document = this.readProfileRegistry();
-    if (operation.phase !== "applying" || operation.onboarding?.abort === undefined || operation.onboarding.finish !== undefined
-      || document.activeProfileId !== null || document.profiles.some(row => row.profileId === operation.profileId)) throw new Error("profile-credential-erasure-operation-required");
-    const file = readPrivateFile(join(this.#r.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-    if (file === undefined || canonicalJsonStringify(SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)))) !== canonicalJsonStringify(operation)) throw new Error("profile-credential-erasure-changed");
-    return { operation, binding: profile.#r.profileBinding, machineRoot: this.#r.stateRoot, profileRoot: profile.#r.stateRoot };
-  }
-
   retainSourceClosure(error: unknown): void {
     if (!rememberUnprovedSourceClosure(this.#r.sourceFailures, error)) return;
     retainUnprovedSourceOwners(error, { admission: this });
@@ -837,44 +621,6 @@ export class RuntimeAdmission {
     return new RuntimeAdmission(issuanceToken, { assertHeld: () => this.assertLive(), readInstallationContext: () => this.readInstallationContext(), release() {} },
       this.#r.stateRoot, this.#r.artifactRoot, [resolve(path)], this.#r.scope === "synthetic" ? "synthetic-stopped-staged" : "stopped-staged", "exclusive", this.#r.locator, this.#r.profileBinding);
   }
-
-  capturePendingLogoutSnapshot() {
-    const path = join(this.#r.stateRoot, "state.db");
-    const operation = this.assertPendingLogoutSettlementDatabase(path);
-    const checkSource = () => {
-      this.assertPendingLogoutSettlementDatabase(path);
-      const file = fileStatus(path);
-      if (!file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(path, file, "owner")
-        || !sameDirectory({ device: file.dev, inode: file.ino }, operation.source.database)) throw new Error("profile-logout-native-source-changed");
-    };
-    checkSource();
-    let snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined, admission: RuntimeAdmission | undefined;
-    try {
-      snapshot = createReadonlyAuthoritySnapshot(path);
-      checkSource();
-      admission = this.#verifiedReadOnlyCopy(snapshot.path, undefined, snapshot);
-      const ownedSnapshot = snapshot, copy = admission;
-      let disposalFailure: { error: unknown } | undefined;
-      return Object.freeze({ snapshot: ownedSnapshot, admission: copy, dispose: () => {
-        if (disposalFailure !== undefined) throw disposalFailure.error;
-        try { copy.release(); ownedSnapshot.dispose(); }
-        catch (error) {
-          this.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { owner: this, copy }, snapshot: ownedSnapshot });
-          disposalFailure = { error }; throw error;
-        }
-      } });
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        this.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { owner: this, admission }, snapshot }); throw error;
-      }
-      try { admission?.release(); snapshot?.dispose(); }
-      catch (cleanup) {
-        const failure = retainAuthoritySourceClosure([error, cleanup], { admission: { owner: this, admission }, snapshot });
-        this.retainSourceClosure(failure); throw failure;
-      }
-      throw error;
-    }
-  }
   verifiedReadOnlyCopy(path: string, expectedSha256: string): RuntimeAdmission {
     if (this.#r.pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
     return this.#verifiedReadOnlyCopy(path, expectedSha256);
@@ -892,7 +638,7 @@ export class RuntimeAdmission {
   #prepareCopyAdmission(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
     this.assertReadable();
     if (snapshot !== undefined) {
-      this.assertPendingLogoutSettlementDatabase(join(this.#r.stateRoot, "state.db"));
+      this.logout.assertPendingLogoutSettlementDatabase(join(this.#r.stateRoot, "state.db"));
       if (snapshot.path !== path) throw new Error("profile-logout-inspection-copy-refused");
       snapshot.assertUnchanged();
     }
@@ -1047,7 +793,7 @@ export class RuntimeAdmission {
       { sourcePath: path, processLockRoot });
     try {
       const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-      if (!lease.flatStoreMigrationPending()) AuthorityDatabase.readFlatArchiveInventory(path, restore);
+      if (!lease.flatStoreMigrationPending()) AuthorityDatabase.stopped.readFlatArchiveInventory(path, restore);
       return child;
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: child });
@@ -1097,7 +843,7 @@ export class RuntimeAdmission {
     if (lease.resumeIncompleteProfileDraft(profileId, restore)) return;
     const admission = this.forStoppedIncompleteProfileInventory(profileId);
     try {
-      if (!AuthorityDatabase.readIncompleteOnboardingInventory(admission).empty) throw new Error("profile-incomplete-activity-present");
+      if (!AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty) throw new Error("profile-incomplete-activity-present");
       lease.reclassifyIncompleteProfile(admission);
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) { this.retainSourceClosure(error); admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { owner: this, admission } }); throw error; }
@@ -1199,7 +945,6 @@ export class RuntimeAdmission {
     return RuntimeAdmission.fromInstallationLease(lease);
   }
 
-  /** Bounded synthetic authority for tests; never accepts an installation or checkout path. */
   static syntheticFixture(databasePath: string): RuntimeAdmission {
     if (databasePath !== ":memory:") {
       assertSyntheticDirectory(dirname(databasePath));

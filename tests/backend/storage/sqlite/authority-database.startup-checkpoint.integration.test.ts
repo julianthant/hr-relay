@@ -176,7 +176,7 @@ it("carries the registered startup inspection through the second startup pass an
   cleanups.push(() => lifetime.close());
   const inspect = () => {
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
-    try { return AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); }
+    try { return AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
     finally { machine.release(); }
   };
   const first = inspect();
@@ -187,7 +187,7 @@ it("carries the registered startup inspection through the second startup pass an
     try {
       expect(scansRuns(() => AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250,
         migrationOwner: "startup-resume" }).close())).toBe(false);
-      expect(scansRuns(() => AuthorityDatabase.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
+      expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
     } finally { profile.release(); }
   } finally { machine.release(); }
 });
@@ -200,13 +200,12 @@ it("reuses a verified stopped image across a fresh copy of the same source bytes
   cleanups.push(() => lifetime.close());
   const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
   try {
-    await AuthorityDatabase.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(async () => {
-      const first = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+    await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(async () => {
+      const first = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
       const read = () => withReadonlyAuthoritySnapshot(f.profile.path, database => inspectNativeAuthority(database));
       writeFileSync(f.profile.path, readFileSync(f.profile.path));
       expect(scansRuns(() => expect(read()).toMatchObject({ authorityContentFingerprint: first.authorityContentFingerprint }))).toBe(false);
 
-      // A clean close removes the WAL; opening the store again can leave an empty one.
       expect(existsSync(f.profile.path + "-wal")).toBe(false);
       writeFileSync(f.profile.path + "-wal", "", { mode: 0o600 });
       expect(scansRuns(() => expect(read()).toMatchObject({ authorityContentFingerprint: first.authorityContentFingerprint }))).toBe(false);
@@ -215,11 +214,11 @@ it("reuses a verified stopped image across a fresh copy of the same source bytes
       renameSync(f.profile.path + ".copy", f.profile.path);
       expect(scansRuns(() => expect(read()).toMatchObject({ authorityContentFingerprint: first.authorityContentFingerprint }))).toBe(true);
 
-      AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+      AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
       f.edit("UPDATE runs SET id=id");
       expect(scansRuns(read)).toBe(true);
 
-      AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId);
+      AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
       writeFileSync(f.profile.path, readFileSync(f.profile.path));
       const serialize = vi.spyOn(DatabaseSync.prototype, "serialize").mockReturnValueOnce(Buffer.from("different private copy"));
       try { expect(scansRuns(read)).toBe(true); } finally { serialize.mockRestore(); }
@@ -293,9 +292,9 @@ it("carries inspection through production startup recovery and checks the recove
   cleanups.push(() => lifetime.close());
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const fullScan = "SELECT * FROM runs ORDER BY id";
-  const openRecovery = AuthorityDatabase.openStoppedStartupRecovery.bind(AuthorityDatabase);
+  const openRecovery = AuthorityDatabase.stopped.openStoppedStartupRecovery.bind(AuthorityDatabase);
   const recoveryScans: boolean[] = [];
-  vi.spyOn(AuthorityDatabase, "openStoppedStartupRecovery").mockImplementation((...args) => {
+  vi.spyOn(AuthorityDatabase.stopped, "openStoppedStartupRecovery").mockImplementation((...args) => {
     const start = prepare.mock.calls.length;
     const db = openRecovery(...args);
     recoveryScans.push(prepare.mock.calls.slice(start).some(([sql]) => sql === fullScan));

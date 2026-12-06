@@ -167,7 +167,7 @@ describe("atomic write authority commit", () => {
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
       assert.equal(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
         checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration), undefined);
-      assert.equal(AuthorityDatabase.inspectExistingReadOnly(path).invariants.state, "valid");
+      assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(path).invariants.state, "valid");
     });
   }
 
