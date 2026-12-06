@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { withOperationProof } from "../../../../../src/backend/storage/configura
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { seedPreviewHistory } from "../../../../../src/backend/storage/maintenance/isolated-history-import.js";
 import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { openPreviewReadLane } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { ActivityPopulationSelectionSchema, ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
@@ -99,6 +100,25 @@ function seedTimelineNote(fixture: Pick<Awaited<ReturnType<typeof createBoundPro
     notes.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message });
   } finally { log.close(); }
 }
+
+it.skipIf(process.platform === "win32")("refuses a linked timeline database before copying the preview seed", async () => {
+  const fixture = await createBoundProfileFixture();
+  const source = join(fixture.stateRoot, "timeline.db");
+  const saved = join(fixture.stateRoot, "timeline-fixture.db");
+  const resources: Array<{ close(): void }> = [];
+  try {
+    openLogDatabases(fixture.path, fixture.stateRoot).close();
+    renameSync(source, saved);
+    try {
+      symlinkSync(saved, source);
+      assert.throws(() => openPreviewReadLane(fixture.admission, resource => resources.push(resource)), /preview-seed-file-unsafe: timeline\.db/u);
+    } finally {
+      for (const resource of resources.reverse()) resource.close();
+      if (lstatSync(source, { throwIfNoEntry: false }) !== undefined) unlinkSync(source);
+      renameSync(saved, source);
+    }
+  } finally { await fixture.close(); }
+});
 
 it("serves seeded profile, queue, run detail, shell and notices without making Start eligible", async () => {
   const fixture = await createBoundProfileFixture();
