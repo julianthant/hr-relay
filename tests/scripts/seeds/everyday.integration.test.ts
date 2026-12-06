@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { demoPeople } from "../../../scripts/profiles/demo-runs.js";
-import { seedDemoContent } from "../../../scripts/profiles/demo-store.js";
+import { demoPeople } from "../../../scripts/seeds/everyday-runs.js";
+import { seedDemoContent } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -25,7 +25,7 @@ async function openDemo() {
     const at = now.toISOString(), { chats } = authority.assistantHistory.list(at);
     return { chats, kinds: chats.flatMap(({ id }) => authority.assistantHistory.conversation(id, at)?.messages ?? []).map(row => row.kind) };
   };
-  return { authority, profileId, chat, seed: (now: Date, target = authority) => seedDemoContent(target, { now, profileId, epoch: 1 }) };
+  return { authority, profileId, chat, seed: (now: Date, target = authority) => seedDemoContent(target, { now, profileId }) };
 }
 
 it("replaces the workbooks and chat an earlier demo seed left", async () => {

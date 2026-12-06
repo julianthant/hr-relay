@@ -75,8 +75,7 @@ function storeAdmissionRefusal(workspace: string): string | undefined {
   return undefined;
 }
 
-export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
-  const workspace = launch.storeDirectory;
+export function validatePreviewStoreDirectory(workspace: string, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): void {
   try {
     const temporary = realpathSync(tmpdir());
     if (!isAbsolute(workspace) || workspace === temporary || !within(temporary, workspace)
@@ -89,6 +88,10 @@ export function validatePreviewRuntime(launch: PreviewRuntime, host: Application
   } catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }
+}
+
+export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
+  validatePreviewStoreDirectory(launch.storeDirectory, host);
   return launch;
 }
 
