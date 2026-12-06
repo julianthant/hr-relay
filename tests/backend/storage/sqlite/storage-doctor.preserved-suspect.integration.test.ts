@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -111,6 +113,24 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
     for (const observation of await readiness(f)) assert.equal(observation.state, "healthy", observation.summary);
+  });
+
+  it("captures a preserved suspect for live readiness without waiting synchronously for its copy process", async () => {
+    const f = await fixture();
+    const { path } = migrateSuspect(f, CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+    const copying = vi.spyOn(childProcesses, "spawnSync");
+    syncBuiltinESMExports();
+    try {
+      const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+      const observation = await runner.run(context);
+      assert.equal(observation.state, "healthy", observation.summary);
+      const waitedForCopy = copying.mock.calls.some(([, args]) =>
+        Array.isArray(args) && args.some(arg => typeof arg === "string" && arg.includes(JSON.stringify(path))));
+      assert.equal(waitedForCopy, false, "live readiness synchronously waited for the preserved snapshot copy");
+    } finally {
+      copying.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("still reports a schema-21 suspect run the current store neither retains nor tombstones", async () => {
