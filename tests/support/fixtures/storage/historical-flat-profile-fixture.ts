@@ -115,7 +115,7 @@ export async function createHistoricalFlatProfileFixture(options: { unknownWrite
   }
   const protectedPath = join(credentials, "protected.json");
   writeFileSync(protectedPath, JSON.stringify({ schemaVersion: 2, record, history }), { mode: 0o600 });
-  const machine = RuntimeAdmission.acquireInitial(workspace, lifetime, (pair, inspection) => {
+  const machine = RuntimeAdmission.issue.acquireInitial(workspace, lifetime, (pair, inspection) => {
     const facts = withAuthorityDatabaseReadOnly(inspection, databasePath, database => inspectNativeAuthority(database, 6));
     return { kind: "verified-existing", pair, authorityGeneration: facts.authorityGeneration, databaseIdentity: facts.authorityContentFingerprint };
   }, () => { throw new Error("existing flat fixture must never initialize fresh data"); });

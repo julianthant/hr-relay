@@ -629,7 +629,7 @@ describe("offline exact-backup restore", () => {
 
     const current = maintenanceOperation(root);
     await assert.rejects(service().restore({ manifestPath }, { ...current }), /offline-maintenance-unissued/u);
-    assert.throws(() => RuntimeAdmission.acquireMachine(context.workspace, "shared", lifetime), /offline-maintenance-unissued/u);
+    assert.throws(() => RuntimeAdmission.issue.acquireMachine(context.workspace, "shared", lifetime), /offline-maintenance-unissued/u);
     await assert.rejects(RuntimeLifetimeLock.acquire(lifetime.port), RuntimeAlreadyRunningError);
     assert.equal(existsSync(suspects), false); assert.deepEqual(readFileSync(authorityPath), before);
     current.release();

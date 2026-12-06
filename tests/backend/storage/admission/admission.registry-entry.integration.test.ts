@@ -14,7 +14,7 @@ it("keeps registry entry admission freshness and scope refusal precedence", asyn
     const directory = join(profile.workspace, ".tracker", "control");
     const before = readdirSync(directory);
     const lease = acquireInstallation(profile.workspace, "shared", profile.lifetime);
-    const admission = RuntimeAdmission.fromInstallationLease(lease);
+    const admission = RuntimeAdmission.issue.fromInstallationLease(lease);
     try {
       assert.equal(admission.readProfileRegistry().profiles[0]?.profileId, profile.admission.profileBinding.profileId);
       assert.deepEqual(readdirSync(directory), before, "admission does not publish per-process lease files");
@@ -54,7 +54,7 @@ it("reopens byte-identical closed registry replacement through logical authority
     f.admission.release(); f.machine.release();
     const stage = `${registryPath}.${randomUUID()}.test`;
     writeFileSync(stage, bytes, { mode: 0o600, flag: "wx" }); renameSync(stage, registryPath);
-    const reopened = RuntimeAdmission.fromInstallationLease(acquireInstallation(f.workspace, "shared", f.lifetime));
+    const reopened = RuntimeAdmission.issue.fromInstallationLease(acquireInstallation(f.workspace, "shared", f.lifetime));
     try {
       assert.equal(reopened.readProfileRegistry().profiles.length, 1);
       assert.deepEqual(readFileSync(registryPath), bytes);
@@ -91,7 +91,7 @@ it("keeps logical operation membership and content fences after closed byte-iden
     const path = join(root, "machine", "operations", `${operationId}.json`), bytes = readFileSync(path);
     f.admission.release(); f.machine.release();
     const stage = `${path}.test`; writeFileSync(stage, bytes, { mode: 0o600, flag: "wx" }); renameSync(stage, path);
-    const reopened = RuntimeAdmission.fromInstallationLease(acquireInstallation(f.workspace, "shared", f.lifetime));
+    const reopened = RuntimeAdmission.issue.fromInstallationLease(acquireInstallation(f.workspace, "shared", f.lifetime));
     try { assert.equal(reopened.readProfileRegistry().profiles.length, 1); }
     finally { reopened.release(); }
     writeFileSync(path, JSON.stringify({ ...operation, at: "2026-11-01T00:00:01.000Z" }));

@@ -175,7 +175,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
   try {
     writeStoppedProfileControlPredecessor(f, 1); entry.deletePassword();
     const before = snapshot([f.keyPath, f.protectedPath, f.registryPath, f.verifierPath, f.databasePath]);
-    const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       unchanged(before); assert.equal(entry.getPassword(), null);
       assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
@@ -220,7 +220,7 @@ for (const change of ["key", "keyId", "filename", "inode", "witness", "registry"
       const native = vi.spyOn(FakeKeyringEntry.prototype, "setPassword");
       try {
         await assert.rejects(async () => {
-          maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+          maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
           await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
         });
         assert.equal(native.mock.calls.length, 0); unchanged(before); assert.equal(entry.getPassword(), null); assert.equal(statSync(path).ino, identity.ino);

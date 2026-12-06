@@ -20,7 +20,7 @@ const probe = (input: { signal: AbortSignal }) => ({ signal: input.signal, async
 async function upgrade(workspace: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   try {
-    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
       return await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
     } finally { stopped.release(); }
@@ -37,7 +37,7 @@ it.each([
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     const machineRoot = await (async () => {
       try {
-        const machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime);
+        const machine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime);
         try { return join(machine.stateRoot, "machine"); } finally { machine.release(); }
       } finally { await lifetime.close(); }
     })();
