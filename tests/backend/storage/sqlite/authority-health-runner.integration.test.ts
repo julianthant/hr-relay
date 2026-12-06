@@ -202,7 +202,7 @@ describe("live readiness with an attached owner", () => {
       paths.forEach((path, index) => seen.push({ path, atStart: atStart[index] === true, atReply: existsSync(path) }));
       return reply;
     };
-    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore).run(CONTEXT);
+    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
     assert.equal(observation.state, "healthy", observation.summary);
     assert.ok(seen.length > 0, "readiness handed the worker no image");
     for (const image of seen) {
