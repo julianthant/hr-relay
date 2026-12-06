@@ -182,7 +182,7 @@ function configureConnection(handle: NativeHandle, existingVersion: number | und
   if (existed && purpose === "ordinary" && existingVersion === undefined) runMigrations(database, admission, clock);
 }
 
-type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody(): void };
+type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody: () => void };
 
 function inspectOpenedDatabase(handle: NativeHandle, { clock, laneImage, holdCheckpointCustody }: FinishOpenOptions, dataVersion: number) {
   const { database, options } = handle;
