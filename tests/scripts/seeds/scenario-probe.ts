@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
@@ -15,6 +16,22 @@ export const scenarioProbePath = fileURLToPath(import.meta.url);
 
 const now = new Date("2026-11-24T20:00:00.000Z");
 
+async function readProfile(origin: string, proof: string) {
+  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
+    const headers = new Headers(init?.headers);
+    if (new URL(url).pathname === "/api/v1/profile/resume") headers.set("x-relay-resume", proof);
+    return fetch(url, { ...init, headers });
+  } });
+  if ((await client.resumeProfile()).state !== "active") throw new Error("scenario profile did not resume");
+  const day = await client.dashboardDay(searchPartitionDay(now));
+  const workbooks = await client.workbookCatalog();
+  assert.ok(client.assistantHistory !== undefined && client.assistantConversation !== undefined);
+  const { selectedId } = await client.assistantHistory();
+  const messages = selectedId === null ? [] : (await client.assistantConversation(selectedId)).messages;
+  const notices = await client.notificationSnapshot();
+  return { rows: day.queueSurfaces, workbooks, messages, notices };
+}
+
 async function readDashboard(directory: string) {
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
@@ -30,18 +47,7 @@ async function readDashboard(directory: string) {
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const proof = createProfileVerifiers(machine.stateRoot).issueResumeProof({ installationId, profileId, epoch, origin });
-        const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-          const headers = new Headers(init?.headers);
-          if (new URL(url).pathname === "/api/v1/profile/resume") headers.set("x-relay-resume", proof);
-          return fetch(url, { ...init, headers });
-        } });
-        if ((await client.resumeProfile()).state !== "active") throw new Error("scenario profile did not resume");
-        const day = await client.dashboardDay(searchPartitionDay(now));
-        const workbooks = await client.workbookCatalog();
-        const { selectedId } = await client.assistantHistory();
-        const messages = selectedId === null ? [] : (await client.assistantConversation(selectedId)).messages;
-        const notices = await client.notificationSnapshot();
-        return { rows: day.queueSurfaces, workbooks, messages, notices };
+        return await readProfile(origin, proof);
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
@@ -54,7 +60,9 @@ if (isDirectExecution(import.meta.url)) {
   await seed(directory, now);
   const { rows, workbooks, messages, notices } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
-    rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
+    rows: rows.map(({ runId, workflowId, status, displayName }) => ({
+      runId, workflowId, status, displayName: displayName.state === "present" ? displayName.value : null,
+    })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
     notices,

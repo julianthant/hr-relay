@@ -16,7 +16,7 @@ const run = promisify(execFile);
 const workflowSources = WorkflowSourcePolicySchema.parse(sources);
 const servedWorkflows = WORKFLOW_MODULES.map(({ descriptor }) => descriptor.id).filter(id => servesWorkflowRuns(workflowSources[id]));
 const ReadbackSchema = z.strictObject({
-  rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: z.string().nullish() })),
+  rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: z.string().nullable() })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
 });
 
@@ -54,7 +54,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
     expect(notices).toEqual(expect.arrayContaining([
       expect.objectContaining({ trigger: "failed" }),
       expect.objectContaining({ trigger: "write-parked", link: { kind: "run", runId: write?.runId } }),
-      expect.objectContaining({ trigger: "storage", sourceEvent: expect.objectContaining({ kind: "storage-degraded" }) }),
+      expect.objectContaining({ trigger: "storage", sourceEvent: { state: "available", kind: "storage-degraded" } }),
     ]));
   }
 });
