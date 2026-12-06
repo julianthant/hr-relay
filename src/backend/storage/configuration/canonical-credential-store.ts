@@ -654,7 +654,7 @@ export function readStoppedProtectedRecord(admissionInput: RuntimeAdmission, pur
   const admission = requireRuntimeAdmission(admissionInput), path = join(admission.stateRoot, "state.db");
   const current = () => {
     if (purpose === "layout") admission.assertFixedLayoutDatabase(path);
-    else if (purpose === "startup-recovery") admission.assertStoppedStartupRecoveryDatabase(path);
+    else if (purpose === "startup-recovery") admission.profiles.assertStoppedStartupRecoveryDatabase(path);
     else admission.assertPendingLogoutSettlementDatabase(path);
   };
   current();

@@ -116,7 +116,7 @@ async function legacyFixture() {
                 stateRoot: observed.stateRoot,
                 readInstallationContext: () => context,
                 assertStoppedIncompleteProfileInventory: assertHeld,
-                assertStoppedStartupRecoveryDatabase: assertHeld,
+                profiles: Object.freeze({ ...admission.profiles, assertStoppedStartupRecoveryDatabase: assertHeld }),
               } : {}),
             } satisfies Partial<RuntimeAdmission>;
             owner = new Proxy(admission, {
@@ -428,8 +428,8 @@ async function stoppedProfileFixture() {
     f.admission.release();
     const operation = f.machine.machine.beginOfflineMaintenance();
     try {
-      const restore = f.machine.admitStoppedProfile(binding.profileId, operation);
-      const recovery = f.machine.admitStoppedProfileRepair(binding.profileId, operation);
+      const restore = f.machine.profiles.admitStoppedProfile(binding.profileId, operation);
+      const recovery = f.machine.profiles.admitStoppedProfileRepair(binding.profileId, operation);
       const paths = credentialPaths(f.machine.stateRoot, f.stateRoot, binding.profileId);
       return {
         paths, binding,

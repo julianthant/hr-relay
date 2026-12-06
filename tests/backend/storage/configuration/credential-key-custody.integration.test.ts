@@ -178,7 +178,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
     const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       unchanged(before); assert.equal(entry.getPassword(), null);
-      assert.throws(() => maintenance.admitProfile(f.profileId));
+      assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
       const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
       const child = maintenance.forStoppedIncompleteProfileInventory(f.profileId);

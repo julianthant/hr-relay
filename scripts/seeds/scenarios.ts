@@ -79,7 +79,7 @@ async function seedPreview(directory: string, now: Date, content: Content): Prom
 
 async function seedPersonStore(machine: RuntimeAdmission, directory: string, now: Date, content: Content): Promise<void> {
   const profileId = await signUpSeedProfile(machine, now.toISOString());
-  const admission = machine.admitProfile(profileId);
+  const admission = machine.profiles.admitProfile(profileId);
   try {
     const seed = { now, profileId, epoch: machine.readProfileRegistry().sessionGeneration };
     withOperationProof(() => withSeedDatabase(admission, seed, database => content.populate?.(database, seed)));

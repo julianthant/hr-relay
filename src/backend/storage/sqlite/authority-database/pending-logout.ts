@@ -76,7 +76,7 @@ export async function resumePendingLogout(
   let database: AuthorityDatabase | undefined, snapshot: LogoutInspection["snapshot"] | undefined;
   try {
     machine.machine.assertColdPendingLogout(operation);
-    owner = machine.admitProfileSettlement(operation.operationId);
+    owner = machine.profiles.admitProfileSettlement(operation.operationId);
     admission = machine.forStoppedLogoutSettlement(owner, operation, restore);
     const path = join(admission.stateRoot, "state.db");
     const inspection = admission.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copy = inspection.admission;

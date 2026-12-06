@@ -55,7 +55,7 @@ async function refusalOf(admission: RuntimeAdmission, workspace: string, profile
 
 async function attemptWith(machine: RuntimeAdmission, workspace: string): Promise<string> {
   const profileId = await signUpSeedProfile(machine, now.toISOString());
-  const admission = machine.admitProfile(profileId);
+  const admission = machine.profiles.admitProfile(profileId);
   try { return await refusalOf(admission, workspace, profileId); } finally { admission.release(); }
 }
 
@@ -65,7 +65,7 @@ async function attemptShared(directory: string, workspace: string, lifetime: Run
   try { profileId = await signUpSeedProfile(exclusive, now.toISOString()); } finally { exclusive.release(); }
   const machine = acquireEntrypointAdmission(directory, "shared", lifetime);
   try {
-    const admission = machine.admitProfile(profileId);
+    const admission = machine.profiles.admitProfile(profileId);
     try { return await refusalOf(admission, workspace, profileId); } finally { admission.release(); }
   } finally { machine.release(); }
 }

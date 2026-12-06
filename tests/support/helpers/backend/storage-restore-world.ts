@@ -195,7 +195,7 @@ export function createStorageRestoreTestWorld() {
       workspace = receipt.workspace;
       lifetimeLock = await RuntimeLifetimeLock.acquire(port);
       machine = acquireEntrypointAdmission(receipt.workspace, 'exclusive', lifetimeLock);
-      admission = machine.admitProfile(receipt.profileId);
+      admission = machine.profiles.admitProfile(receipt.profileId);
       assert.equal(admission.stateRoot, receipt.stateRoot);
       assert.equal(admission.profileBinding.installationId, receipt.installationId);
       registerBoundProfile(admission, machine); registered = true;
@@ -215,14 +215,14 @@ export function createStorageRestoreTestWorld() {
         processLockRoot: receipt.processLockRoot, renewAfterRestore() {
           unregisterBoundProfile(heldAdmission); heldAdmission.release();
           createProfileRegistry(heldMachine).advanceSession(receipt.profileId);
-          heldAdmission = heldMachine.admitProfile(receipt.profileId);
+          heldAdmission = heldMachine.profiles.admitProfile(receipt.profileId);
           registerBoundProfile(heldAdmission, heldMachine);
         }, recoverAtStartup: async (clock) => {
           unregisterBoundProfile(heldAdmission); heldAdmission.release(); heldMachine.release();
           await initializeRegisteredPersonStores(receipt.workspace, heldLifetime, { primaryDisplay: null }, clock);
           heldMachine = acquireEntrypointAdmission(receipt.workspace, "exclusive", heldLifetime);
           createProfileRegistry(heldMachine).advanceSession(receipt.profileId);
-          heldAdmission = heldMachine.admitProfile(receipt.profileId);
+          heldAdmission = heldMachine.profiles.admitProfile(receipt.profileId);
           registerBoundProfile(heldAdmission, heldMachine);
         } };
       database = open(paths);

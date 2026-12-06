@@ -30,7 +30,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     }).parse((await once(process, "message"))[0]);
     const clock = manualClock(new Date(request.now));
     const machine = acquireSharedRuntimeAdmission(request.workspace, lifetime);
-    const admission = machine.admitProfile(request.profileId);
+    const admission = machine.profiles.admitProfile(request.profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path: request.path, busyTimeoutMs: 5000, migrationOwner: "owner-image-heartbeat-peer" },
       clock, undefined, undefined, undefined, credentials);

@@ -274,7 +274,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let protectedAuthority: ReturnType<typeof createCredentialStore>;
   try {
     selected.assertCurrent();
-    issued = machine.admitProfile(selected.profileId);
+    issued = machine.profiles.admitProfile(selected.profileId);
     selected.assertCurrent();
     protectedAuthority = createCredentialStore({ admission: issued, stateRoot });
   } catch (error) {

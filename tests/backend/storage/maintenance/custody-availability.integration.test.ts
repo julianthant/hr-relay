@@ -598,8 +598,8 @@ for (const kind of ["backup admission", "restore context"] as const) it(`refuses
     host.platform = "win32";
     let failure: unknown;
     try {
-      if (kind === "backup admission") backup = f.machine.admitStoppedProfileBackup(profileId, operation);
-      else stopped.captureProfileRestore(operation);
+      if (kind === "backup admission") backup = f.machine.profiles.admitStoppedProfileBackup(profileId, operation);
+      else stopped.restore.captureProfileRestore(operation);
     } catch (error) { failure = error; }
     backup?.release(); backup = undefined;
     assert.equal(captures, 0, "unavailable maintenance admission must not capture source payloads");

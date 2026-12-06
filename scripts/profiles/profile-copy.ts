@@ -61,7 +61,7 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
   try {
     const { activeProfileId } = machine.readProfileRegistry();
     if (activeProfileId === null) throw new ProfileCopyRefusedError("destination-sign-in-required", "Sign in to the isolated profile and quit the dashboard without signing out.");
-    const admission = machine.admitProfile(activeProfileId);
+    const admission = machine.profiles.admitProfile(activeProfileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, {

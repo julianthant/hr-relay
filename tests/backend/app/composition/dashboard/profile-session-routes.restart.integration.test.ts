@@ -53,7 +53,7 @@ for (const mode of ["signin", "resume"] as const) for (const fault of ["username
         ? (await f.signUp(f.open(), signup)).profileId
         : await selectUnupgradedProfile(f, signup);
       const save = (entries: ProtectedSettingsApplyInput["entries"]) => {
-        const owner = f.machine.admitProfile(profileId);
+        const owner = f.machine.profiles.admitProfile(profileId);
         try {
           const store = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot });
           assert.equal(store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(),
