@@ -10,7 +10,6 @@
     "src/models/systems/kuali/verify-separation-finalization.ts": 31,
     "src/workflows/separations/steps/identity-check/step.ts": 35,
     "src/workflows/separations/steps/kuali-finalization/step.ts": 35,
-    "tests/architecture/app/secrets-single-source.test.ts": 48,
     "tests/architecture/runs/atomic-write-outbox.test.ts": 33,
     "tests/architecture/runs/control-command-single-path.test.ts": 86,
     "tests/architecture/runs/start-plan-contract.test.ts": 38,
