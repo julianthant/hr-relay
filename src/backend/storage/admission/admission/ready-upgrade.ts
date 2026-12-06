@@ -1,3 +1,4 @@
+import type { BigIntStats, Stats } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion } from "../../../../models/config/authority-schema-versions.js";
@@ -28,7 +29,7 @@ type ReadyInput = Readonly<{ browserClosure: ProfileBrowserClosure; profileId: s
   clock: Clock | undefined; hostFacts: HostConfigFacts | undefined; purpose: Purpose }>;
 type ReadySource = Readonly<{ lease: ExclusiveInstallationLease; claim: ProfileAccess | undefined; workspace: string; processLockRoot: string;
   restore: OfflineMaintenanceOperation; root: string; artifacts: string; path: string; id: string; schemaVersion: MaintenanceAuthoritySchemaVersion;
-  ancestry: Map<string, DirectoryIdentity>; physical: ReturnType<typeof fileStatus>; capture: ReadyProfileUpgrade["capture"]; clock: Clock; hostFacts: HostConfigFacts }>;
+  ancestry: Map<string, DirectoryIdentity>; physical: Stats | BigIntStats; capture: ReadyProfileUpgrade["capture"]; clock: Clock; hostFacts: HostConfigFacts }>;
 type Qualification = ReadyProfileUpgrade["qualification"];
 type Inspection = Readonly<{ admission: RuntimeAdmission; source: ReadySource; purpose: Purpose; browserClosure: ProfileBrowserClosure; assertHeld: () => void }>;
 
