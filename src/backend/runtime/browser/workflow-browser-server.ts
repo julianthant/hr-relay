@@ -108,7 +108,7 @@ type WorkerChild = Readonly<{ connected: boolean; send(message: BrowserHostRespo
 
 /** The pool the profile runtime drains: the shared Chromium closes after every worker settles, also when settlement failed. */
 export function closingSharedBrowser<Pool extends Readonly<{ stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> }>>(
-  pool: Pool, browser: Pick<ReturnType<typeof serveWorkflowBrowser>, "close">): Pool {
+  pool: Pool, browser: Pick<ReturnType<typeof serveWorkflowBrowser>, "close">): Omit<Pool, "stopAll"> & Readonly<{ stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> }> {
   return Object.freeze({ ...pool, async stopAll(reason: WorkerStopReason) {
     const failures: unknown[] = [];
     let views: readonly WorkerMemberView[] = [];

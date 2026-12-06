@@ -13,7 +13,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 type Resolve = (workflowId: string) => AnyWorkflowDescriptor | undefined;
 
 /** The systems a workflow and its delegated children open, the set the worker's execution registry admits. */
-function workflowSystems(resolve: Resolve, workflowId: string, systems = new Set<BrowserSystemId>(), seen = new Set<string>()): Set<BrowserSystemId> {
+function workflowSystems(resolve: Resolve, workflowId: string, systems = new Set<string>(), seen = new Set<string>()): Set<string> {
   const descriptor = resolve(workflowId);
   if (descriptor === undefined || seen.has(workflowId)) return systems;
   seen.add(workflowId);

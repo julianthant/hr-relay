@@ -35,8 +35,11 @@ const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const Frame = z.looseObject({ kind: z.string() });
 
 // The BFF side: the shared Chromium and its CDP pipe, relaying one leased tab over Node IPC as the host does.
+const REPORT = `process.on("uncaughtException", error => { process.send({ kind: "failed", error: String(error?.stack ?? error) }, () => process.exit(1)); });
+  process.on("unhandledRejection", error => { process.send({ kind: "failed", error: String(error?.stack ?? error) }, () => process.exit(1)); });`;
 const HOST = `
   import { randomUUID } from "node:crypto";
+  ${REPORT}
   import { DEFAULT_BROWSER_LAUNCHER } from "./src/backend/runtime/browser/native-browser.ts";
   let owned, shared;
   const directory = process.argv.at(-1);
@@ -62,6 +65,7 @@ const HOST = `
 // The worker side: Playwright over the leased tab, submitting the guarded login.
 const WORKER = `
   import { chromium } from "playwright";
+  ${REPORT}
   import { workerCdpCommand } from "./src/backend/runtime/browser/shared-cdp-pipe.ts";
   import { installNativeSsoGuard } from "./src/backend/systems/browser-shared/ucsd-sso-guard.ts";
   import { submitPinnedUcsdSsoCredentials } from "./src/backend/systems/browser-shared/ucsd-sso.ts";
@@ -119,24 +123,30 @@ it("submits the guarded login across the production host and worker bootstraps w
   // PWDEBUG opens Playwright's interactive inspector rather than printing, so the unattended backend keeps every printing switch.
   const host = child(HOST, { ...requested, PWDEBUG: undefined }, profileDirectory), worker = child(WORKER, workerEnvironment);
   let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown;
+  const failures: unknown[] = [];
   try {
     host.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
-      if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, sso: SSO, form: FORM });
+      if (frame.kind === "failed") { failures.push(["host", frame["error"]]); worker.process.kill("SIGKILL"); }
+      else if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, sso: SSO, form: FORM });
       else if (frame.kind === "finished") title = frame["title"];
       else worker.process.send(frame);
     });
     worker.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
       ipcCarriedPassword ||= JSON.stringify(frame).includes(PASSWORD);
-      if (frame.kind === "result") { result = frame; host.process.send({ kind: "finish" }); } else host.process.send(frame);
+      if (frame.kind === "failed") { failures.push(["worker", frame["error"]]); host.process.send({ kind: "finish" }); }
+      else if (frame.kind === "result") { result = frame; host.process.send({ kind: "finish" }); } else host.process.send(frame);
     });
     await Promise.all([once(worker.process, "exit"), once(host.process, "exit")]);
   } finally {
     for (const process_ of [host.process, worker.process]) if (process_.exitCode === null && process_.signalCode === null) process_.kill("SIGKILL");
     rmSync(profileDirectory, { recursive: true, force: true });
   }
-  assert.deepEqual(result, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: [] }, [...host.output, ...worker.output].join(""));
+  // Diagnostic frames are expected in the backend's output; the failure message keeps only the rest.
+  const plain = [...host.output, ...worker.output].join("").split("\n").filter(line => !/^(pw:|NET |STREAM |CHILD_PROCESS |\s|\d{4}-)/u.test(line));
+  assert.deepEqual(failures, [], plain.join("\n").slice(-4000));
+  assert.deepEqual(result, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: [] }, plain.join("\n").slice(-4000));
   assert.equal(title, "Other system", "the other system's tab is untouched");
   assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
   assert.ok(host.output.join("").includes("pw:"), "the backend's requested Playwright diagnostics were active");
