@@ -5,7 +5,7 @@ import { createServer as createSecureServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 import { afterAll, beforeAll, it, vi } from "vitest";
 import { installNativeSsoGuard, withPinnedSsoPost } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { assertAuthenticatedApplication, probeSessionCookie } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
@@ -711,14 +711,16 @@ it.each(["application", "duo", "embedded-duo"] as const)("binds terminal refusal
 });
 
 it("waits through a client redirect and a delayed ready form before acquiring credentials", async () => {
-  const context = await guardedContext();
-  let acquisitions = 0, submissions = 0;
-  await context.route("**/*", async route => {
-    if (route.request().method() === "POST") submissions++;
-    await route.fulfill({ contentType: "text/html", body: "<main>Loading</main>" });
-  });
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
   try {
+    context = await browser.newContext();
+    await installNativeSsoGuard(context);
+    let acquisitions = 0, submissions = 0;
+    await context.route("**/*", async route => {
+      if (route.request().method() === "POST") submissions++;
+      await route.fulfill({ contentType: "text/html", body: "<main>Loading</main>" });
+    });
+    const page = await context.newPage();
     await page.goto("https://duo.ucsd.edu/");
     const signing = (async () => {
       assert.equal(await waitForUcsdDuoSignIn(page, () => undefined, 1000), "sso-form");
@@ -737,14 +739,16 @@ it("waits through a client redirect and a delayed ready form before acquiring cr
     await page.locator("#ssopassword").evaluate(element => { if (element instanceof HTMLInputElement) element.disabled = false; });
     await signing;
     assert.equal(acquisitions, 1); assert.equal(submissions, 1);
-  } finally { await context.close(); }
+  } finally { await context?.close(); }
 });
 
 it("waits at duo.ucsd.edu for a delayed client redirect to the exact a5 form", async () => {
-  const context = await guardedContext();
-  await context.route("**/*", route => route.fulfill({ contentType: "text/html", body: route.request().url() === SSO ? form() : "<main>Loading</main>" }));
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
   try {
+    context = await browser.newContext();
+    await installNativeSsoGuard(context);
+    await context.route("**/*", route => route.fulfill({ contentType: "text/html", body: route.request().url() === SSO ? form() : "<main>Loading</main>" }));
+    const page = await context.newPage();
     await page.goto("https://duo.ucsd.edu/");
     const landing = waitForUcsdDuoSignIn(page, () => undefined, 1000);
     void landing.catch(() => undefined);
@@ -752,18 +756,20 @@ it("waits at duo.ucsd.edu for a delayed client redirect to the exact a5 form", a
     assert.equal(await landing, "sso-form");
     assert.equal(page.url(), SSO);
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
-  } finally { await context.close(); }
+  } finally { await context?.close(); }
 });
 
 it("reports redirect and form timeouts without acquiring or sending credentials", async () => {
-  const context = await guardedContext();
-  let submissions = 0;
-  await context.route("**/*", async route => {
-    if (route.request().method() === "POST") submissions++;
-    await route.fulfill({ contentType: "text/html", body: form() });
-  });
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
   try {
+    context = await browser.newContext();
+    await installNativeSsoGuard(context);
+    let submissions = 0;
+    await context.route("**/*", async route => {
+      if (route.request().method() === "POST") submissions++;
+      await route.fulfill({ contentType: "text/html", body: form() });
+    });
+    const page = await context.newPage();
     for (const url of ["https://elsewhere.invalid/", SSO.replace("/tritON/", "/idp/"), SSO.replace("a5.ucsd.edu", "a5.ucsd.edu.invalid")]) {
       await page.goto(url);
       await assert.rejects(waitForUcsdDuoSignIn(page, () => undefined, 100), { message: "UCSD_SSO_REDIRECT_TIMEOUT" });
@@ -773,18 +779,20 @@ it("reports redirect and form timeouts without acquiring or sending credentials"
     await page.locator("#ssopassword").evaluate(element => { if (element instanceof HTMLInputElement) element.disabled = true; });
     await assert.rejects(waitForUcsdDuoSignIn(page, () => undefined, 100), { message: "UCSD_SSO_FORM_TIMEOUT" });
     assert.equal(submissions, 0);
-  } finally { await context.close(); }
+  } finally { await context?.close(); }
 });
 
 it("hands a direct Duo landing back without treating a page on another host as an SSO form", async () => {
-  const context = await guardedContext();
-  let submissions = 0;
-  await context.route("**/*", async route => {
-    if (route.request().method() !== "GET") submissions++;
-    await route.fulfill({ contentType: "text/html", body: form() });
-  });
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
   try {
+    context = await browser.newContext();
+    await installNativeSsoGuard(context);
+    let submissions = 0;
+    await context.route("**/*", async route => {
+      if (route.request().method() !== "GET") submissions++;
+      await route.fulfill({ contentType: "text/html", body: form() });
+    });
+    const page = await context.newPage();
     for (const url of ["https://duosecurity.com/", "https://test.duosecurity.com/"]) {
       await page.goto(url);
       assert.equal(await waitForUcsdDuoSignIn(page, () => undefined, 100), "duo");
@@ -795,7 +803,7 @@ it("hands a direct Duo landing back without treating a page on another host as a
       await assert.rejects(waitForUcsdDuoSignIn(page, () => undefined, 100), { message: "UCSD_SSO_REDIRECT_TIMEOUT" });
     }
     assert.equal(submissions, 0);
-  } finally { await context.close(); }
+  } finally { await context?.close(); }
 });
 
 it("submits the exact UCSD form once and refuses wrong origin, action, fields and authority before secrets", async () => {
