@@ -865,10 +865,10 @@ export function browserSignInFingerprint(config: Config, secrets: ProtectedSecre
 
 // UCSD systems share an SSO realm and credential pair, but hold distinct application sessions.
 function readSsoCredentials(source: ProtectedSecretSource): SsoCredentials {
-  return {
-    userId: requireSecret("ucpathUserId", source),
-    get password() { return requireSecret("ucpathPassword", source); }, // Read at guarded form submission only; a Duo-first sign-in never reads it.
-  };
+  let record: unknown;
+  const captured: ProtectedSecretSource = { read: () => record ??= source.read() }; // One authentication sees one stored record.
+  return { userId: requireSecret("ucpathUserId", captured),
+    get password() { return requireSecret("ucpathPassword", captured); } }; // Read at guarded form submission only; a Duo-first sign-in never reads it.
 }
 
 export class OnbaseSessionHeldError extends Error {
