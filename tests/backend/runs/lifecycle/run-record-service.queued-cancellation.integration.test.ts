@@ -12,7 +12,7 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-it("settles a queued cancellation after a child crash without preparing or claiming the parent", async () => {
+it("settles a queued cancellation after a child crash and claims the next runnable run in the same selection", async () => {
   const { root: { descriptor }, modules } = childPolicyModules("cascade");
   const h = await world.executorHarness({ descriptor, stores: plan1Stores });
   const { database, clock, path, profile } = h.authority;
@@ -23,7 +23,7 @@ it("settles a queued cancellation after a child crash without preparing or claim
   const workerId = testWorkerLifetime(database, descriptor.id, 1).workerId;
   const active = database.authority.runtimeConfig.get(); assert.ok(active);
   const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
-  const claim = (prepare?: () => void) => lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId,
+  const claim = (prepare?: Parameters<typeof lifecycle.claimNext>[1]) => lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId,
     runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } }, prepare);
   const child = requireLifecycleApplied(claim());
   assert.equal(child.envelope.parent?.runId, root.envelope.runId);
@@ -37,8 +37,11 @@ it("settles a queued cancellation after a child crash without preparing or claim
   const lock = profile.machine.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
   requireLifecycleApplied(lifecycle.recoverCrash({ commandId: randomUUID(), runId: child.envelope.runId, expectedVersion: requested.version,
     claim: { workerId, claimGeneration: child.claimGeneration }, now }, lock));
-  assert.deepEqual(claim(() => assert.fail("cancelled work must not enter preparation")),
-    { state: "refused", refusal: { reason: "none-eligible" } });
+  const next = execution.start(descriptor, { emplId: "10800001", text: "next", mode: "ok" }, { dryRun: false });
+  const prepared: string[] = [];
+  const claimed = requireLifecycleApplied(claim(run => { prepared.push(run.envelope.runId); }));
+  assert.equal(claimed.envelope.runId, next.envelope.runId);
+  assert.deepEqual(prepared, [next.envelope.runId], "cancelled work must not enter preparation");
   const settled = database.authority.runs.get(root.envelope.runId);
   assert.deepEqual(settled?.lifecycle, { state: "terminal", outcome: "cancelled", endedAt: now });
   assert.equal(settled?.claimGeneration, queuedParent.claimGeneration);

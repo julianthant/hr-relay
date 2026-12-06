@@ -31,7 +31,7 @@
     "src/backend/runs/explain/explain-run.ts": 450,
     "src/backend/runs/exports/operator-xlsx-workbook.ts": 435,
     "src/backend/runs/lifecycle/delegation-admission.ts": 545,
-    "src/backend/runs/lifecycle/run-record-service.ts": 1228,
+    "src/backend/runs/lifecycle/run-record-service.ts": 1226,
     "src/backend/runs/provenance/evidence-receipt.ts": 1893,
     "src/backend/runs/provenance/task-provenance.ts": 453,
     "src/backend/runs/queries/activity-analytics.ts": 398,
