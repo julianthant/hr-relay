@@ -348,7 +348,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
 | `tests/architecture/logs/helpers/redaction-surface-audit/` | The redaction audit uses private schema, custody, settings, census and canary modules. Catalogs own declarations for Assistant, workbook and intake, command results, Run Detail, run start, Queue and stream, workflow definitions, operator administration, reporting, run evidence, and notifications. The notification catalog derives publication origins. The Assistant plugin registry test uses the schema walker directly. |
-| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. |
+| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. `control-command-single-path.test.ts` checks the command journal and transaction path. `control-command-audit-reads.test.ts` exercises the allowed audit-read exceptions. |
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
@@ -436,6 +436,7 @@ shared contact expansion. Its fixture-backed selectors are pending live read-onl
 
 `tests/support/helpers/dashboard/mock-world/` holds fixture servers and the sample dashboard composition.
 `tests/support/fixtures/dashboard/workflow-mocks/` holds the sample workflow runs, Queue, review and Records models.
+`tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts` assembles the ordered sample Logs catalog from fixture groups in the same folder.
 Fixture servers that serve built frontend files validate the regular dashboard bundle.
 The state gallery is under `tests/smoke/`.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
