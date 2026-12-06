@@ -54,7 +54,7 @@ type WorldState = { runVersion: number; page: ReviewPage; delegated: boolean; ho
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
   lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number };
 
-function editablePage(state: WorldState, ocr: OcrReview): ReviewPage {
+function editablePage(state: WorldState, ocr: Omit<OcrReview, "digest"> & { digest: string }): ReviewPage {
   return ReviewPageSchema.parse({ ...state.page, ocr: { ...ocr, editing: { state: "available", runVersion: state.runVersion },
     ...(state.delegated ? { approval: { runId: state.page.runId, gateId: "approve-records", expectedVersion: state.runVersion } } : {}) } });
 }
