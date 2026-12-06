@@ -1,26 +1,24 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
-import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
-import { commandFromRow } from "./command-record-row.js";
+import type { readDelegationRefreshCommands } from "./authority-run-evidence.js";
 import { DelegationRefreshRequestSchema } from "./delegation-contracts.js";
 
-type TerminalReopen = Readonly<{ recordedAtMs: number; claimGeneration: number }>;
+export type TerminalReopen = Readonly<{ recordedAtMs: number; claimGeneration: number }>;
 export type TerminalReopens = ReadonlyMap<string, readonly TerminalReopen[]>;
 
-export function readTerminalReopens(database: DatabaseSync): TerminalReopens {
-  const reopens = new Map<string, TerminalReopen[]>();
-  const rows = database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND state='succeeded'
-    AND json_extract(request_json,'$.operation')='delegation-refresh' AND json_extract(request_json,'$.request.phase')='admit'
-    AND json_extract(request_json,'$.request.previous.kind')='terminal' ORDER BY id`).all();
-  for (const row of rows) {
-    const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
+export function terminalReopensOf(commands: ReturnType<typeof readDelegationRefreshCommands>): TerminalReopen[] {
+  return commands.flatMap((command) => {
     const request = DelegationRefreshRequestSchema.parse(command.request);
-    if (request.phase !== "admit" || request.previous.kind !== "terminal") throw new Error("terminal-reopen-command-mismatch");
-    const owned = reopens.get(request.runId) ?? [];
-    owned.push({ recordedAtMs: Date.parse(command.recordedAt), claimGeneration: request.claimGeneration });
-    reopens.set(request.runId, owned.sort((left, right) => left.recordedAtMs - right.recordedAtMs));
-  }
-  return reopens;
+    return request.phase === "admit" && request.previous.kind === "terminal"
+      ? [{ recordedAtMs: Date.parse(command.recordedAt), claimGeneration: request.claimGeneration }] : [];
+  }).sort((left, right) => left.recordedAtMs - right.recordedAtMs);
+}
+
+export function loadTerminalReopens(memo: Map<string, readonly TerminalReopen[]>, event: Exclude<SpanEventWire, RunQueuedWire>,
+  pending: TerminalReopen[], refreshes?: (runId: string) => ReturnType<typeof readDelegationRefreshCommands>): void {
+  if (refreshes === undefined || event.t !== "span.ended" || event.kind !== "run" || memo.has(event.runId)) return;
+  const loaded = terminalReopensOf(refreshes(event.runId));
+  memo.set(event.runId, loaded);
+  pending.push(...loaded);
 }
 
 export function pendingTerminalReopens(reopens: TerminalReopens, runId: string): TerminalReopen[] {

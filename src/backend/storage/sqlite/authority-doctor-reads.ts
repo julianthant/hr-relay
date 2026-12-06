@@ -6,13 +6,15 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { TimelineEventRecordSchema, timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
+import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
+import type { RunRecord } from "../../../models/run/record.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, type WriteAttemptRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { fileChanged, fileModified, fileStatus, privateFileNumber } from "../file-identity.js";
 import { inspectionTableNames, readIntPragma } from "./authority-connection.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
-import { INSPECTED_TIMELINE_KINDS, readRunPages } from "./authority-run-evidence.js";
+import { INSPECTED_TIMELINE_KINDS, readDelegationRefreshCommands, readRunPages } from "./authority-run-evidence.js";
 import { inspectAuthorityReadIdentityReadOnly } from "./authority-stopped-reads.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { AUTHORITY_APPLICATION_ID, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, migrationTableNames } from "./migrations.js";
@@ -29,13 +31,15 @@ export function fingerprintForInspectedImage(location: string | undefined, finge
   };
 }
 
-export function readTimelineAuthoritySnapshot(path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
-  { busyTimeoutMs, includeRecoveryEvidence, fingerprint, prepare }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean;
-    fingerprint?: (database: DatabaseSync) => string; prepare?: (database: DatabaseSync) => void }>) {
+export type TimelineAuthorityVisit = (record: TimelineEventRecord, earlier: EarlierRunEvents, refreshes: (runId: string) => ReturnType<typeof readDelegationRefreshCommands>) => void;
+export function readTimelineAuthoritySnapshot(path: string, visit: TimelineAuthorityVisit, { busyTimeoutMs, includeRecoveryEvidence, fingerprint }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean; fingerprint?: (database: DatabaseSync) => string }>) {
   let visited = false;
-  let recoveryEvidence: ReturnType<typeof readTimelineRecovery> | undefined;
+  let recoveryEvidence: Readonly<{
+    runs: readonly Readonly<{ runId: RunRecord["envelope"]["runId"]; workflow: string; traceId: string; version: number;
+      possibleExternalWrite: boolean; attemptIds: readonly string[]; confirmations: readonly string[] }>[];
+    deleted: readonly DeletedRunRecord[];
+  }> | undefined;
   const identity = inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
-    prepare?.(database);
     const writeEvidence = visitStoredTimeline(database, visit);
     visited = true;
     if (includeRecoveryEvidence) recoveryEvidence = readTimelineRecovery(database, writeEvidence);
@@ -44,7 +48,7 @@ export function readTimelineAuthoritySnapshot(path: string, visit: (record: Time
   return { ...identity, recoveryEvidence };
 }
 
-function visitStoredTimeline(database: DatabaseSync, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void) {
+function visitStoredTimeline(database: DatabaseSync, visit: TimelineAuthorityVisit) {
   const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
     database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
   if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
@@ -75,7 +79,7 @@ function visitStoredTimeline(database: DatabaseSync, visit: (record: TimelineEve
         owned.push(digest);
         confirmationsByRun.set(record.scope.runId, owned);
       } else if (record.payload.kind === "span" && record.payload.event.t === "transaction.fenced") fenced.add(record.payload.event.runId);
-      visit(record, earlier);
+      visit(record, earlier, (runId) => readDelegationRefreshCommands(database, runId));
     }
     if (rows.length < 500) break;
   }

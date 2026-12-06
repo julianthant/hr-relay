@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { fileModified, fileChanged, fileStatus, privateFileNumber } from "../file-identity.js";
 import { existsSync, readdirSync, statSync, type Stats, type BigIntStats } from "node:fs";
 import { basename,join,relative,resolve } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -17,7 +16,7 @@ import { withOperationProof } from "../configuration/credential-safe-file.js";
 import { observeCredentialPresence } from "../configuration/credential-store.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "./authority-database.js";
-import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory, withStateRootWorkingDirectory } from "./authority-doctor-reads.js";
+import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, type TimelineAuthorityVisit, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory, withStateRootWorkingDirectory } from "./authority-doctor-reads.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 import { verifyBackupManifestAtPath } from "./backup-service.js";
 import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
@@ -37,7 +36,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { consumeTerminalReopen, pendingTerminalReopens, readTerminalReopens, type TerminalReopens } from "./terminal-reopen-authority.js";
+import { consumeTerminalReopen, loadTerminalReopens, pendingTerminalReopens, type TerminalReopens } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -217,22 +216,23 @@ function immutableSpanRoot(root: MutableSpanAuthorityRoot): SpanAuthorityRunRoot
 }
 
 function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
-  let reopens: TerminalReopens = known ?? new Map();
+  const reopens = new Map(known);
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
   const pending = new Map<string, number>();
-  const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord): void => {
+  const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord, refreshes?: Parameters<TimelineAuthorityVisit>[2]): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
+    loadTerminalReopens(reopens, row.payload.event, root.pendingReopens, refreshes);
     validateRunEventAgainstRoot(root, row.payload.event, `timeline:${row.workflow}:${row.retentionDate}`,
       row.cursor, attempts, row.source.kind === "native");
   };
-  const visit = (row: TimelineEventRecord, earlier: EarlierRunEvents): void => {
+  const visit = (row: TimelineEventRecord, earlier: EarlierRunEvents, refreshes?: Parameters<TimelineAuthorityVisit>[2]): void => {
     if (row.payload.kind !== "span" || !("runId" in row.payload.event)) return;
     const event = row.payload.event;
     if (event.t !== "run.queued") {
       const root = firstRoot.get(event.runId);
-      if (root !== undefined) validate(root, row);
+      if (root !== undefined) validate(root, row, refreshes);
       else pending.set(event.runId, row.cursor);
       return;
     }
@@ -276,8 +276,7 @@ function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
       } else addStreamIssue(root, "run.queued appears after prior run event(s) without authority-reconstruction repair");
     }
   };
-  return { visit, roots: () => roots.map(immutableSpanRoot), reopens: () => reopens,
-    prepare: (database: DatabaseSync) => { reopens = readTerminalReopens(database); } };
+  return { visit, roots: () => roots.map(immutableSpanRoot), reopens: (): TerminalReopens => reopens };
 }
 
 function assertDirectAuthorityName(name: string) {
@@ -291,7 +290,7 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
-  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence, authority.prepare);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();
@@ -676,7 +675,7 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
 
 function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
   const fold = spanAuthorityFold();
-  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, prepare: fold.prepare, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
   const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
     candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
