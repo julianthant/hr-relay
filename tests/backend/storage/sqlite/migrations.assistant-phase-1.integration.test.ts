@@ -71,7 +71,7 @@ it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d his
       for (const table of tables) assert.equal(upgraded.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0);
     }
 
-    const admission = profile.machine.admitProfile(profileId);
+    const admission = profile.machine.profiles.admitProfile(profileId);
     try {
       const directory = join(profile.stateRoot, "backups", "authority");
       const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));

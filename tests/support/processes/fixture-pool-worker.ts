@@ -40,7 +40,7 @@ const controller = new AbortController();
 const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Number(portRaw)), () => { controller.abort(new Error("fixture-parent-disconnected")); });
 try {
   const machine = acquireSharedRuntimeAdmission(lock.workspace, lock);
-  const selected = captureSelectedProfileStorage(machine), profile = machine.admitProfile(selected.profileId);
+  const selected = captureSelectedProfileStorage(machine), profile = machine.profiles.admitProfile(selected.profileId);
   const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" }, systemClock,
     undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
   try {

@@ -196,7 +196,7 @@ async function serve() {
   const { captureSelectedProfileStorage } = await import("../../../profiles/profile-runtime.js");
   const selected = captureSelectedProfileStorage(machine);
   if (selected.profileId !== profileId || selected.epoch !== epoch) throw unavailable();
-  const admitted = machine.admitProfile(profileId);
+  const admitted = machine.profiles.admitProfile(profileId);
   release.push(() => admitted.release(), () => machine.release());
   const credentials = createCredentialStore({ admission: admitted, stateRoot: admitted.stateRoot });
   const protectedSettings = role === "editor" ? createProtectedSettingsRuntimeReader(credentials) : undefined;

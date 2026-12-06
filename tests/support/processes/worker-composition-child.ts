@@ -32,11 +32,11 @@ const clock = manualClock(new Date(z.string().datetime().parse(process.argv[4]))
 const controller = new AbortController();
 const lifetimeLock = await receiveRuntimeLifetimeLock(z.coerce.number().int().positive().parse(process.argv[5]), () => controller.abort(new Error("fixture-parent-disconnected")));
 const machine = acquireSharedRuntimeAdmission(root, lifetimeLock);
-let child: ReturnType<typeof machine.admitProfile> | undefined, database: AuthorityDatabase | undefined;
+let child: ReturnType<typeof machine.profiles.admitProfile> | undefined, database: AuthorityDatabase | undefined;
 let entered = false, proved = false;
 try {
   const selected = captureSelectedProfileStorage(machine);
-  child = machine.admitProfile(selected.profileId);
+  child = machine.profiles.admitProfile(selected.profileId);
   const credentials = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
     });
   database = AuthorityDatabase.open(child, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "worker-composition-child" },

@@ -59,6 +59,13 @@ export interface AdmissionRecord {
   readonly flatBackup: FlatBackupSource | undefined;
 }
 
+export type IssueAdmissionInput = Readonly<{
+  authority: AdmissionAuthority; stateRoot: string; artifactRoot: string; authorityDatabasePaths: readonly string[];
+  scope: AdmissionScope; mode: AdmissionRecord["mode"]; locator?: RuntimeLocator; binding?: ProfileDatabaseBinding; profileParent?: RuntimeAdmission;
+  pendingLogout?: PendingLogoutSource; readyUpgrade?: ReadyProfileUpgrade; flatBackup?: FlatBackupSource;
+}>;
+export type IssueAdmission = (input: IssueAdmissionInput) => RuntimeAdmission;
+
 const records = new WeakMap<RuntimeAdmission, AdmissionRecord>();
 
 export function bindRecord(admission: RuntimeAdmission, record: AdmissionRecord): void {

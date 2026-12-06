@@ -67,7 +67,7 @@ it("admits both disposable copy types with intact protected authority and refuse
         await initializeRegisteredPersonStores(workspace, lifetime, hostConfigFacts({}));
         machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
         assert.equal(machine.readProfileRegistry().activeProfileId, binding.profileId);
-        admission = machine.admitProfile(binding.profileId);
+        admission = machine.profiles.admitProfile(binding.profileId);
         assert.deepEqual(admission.profileBinding, binding);
         const clone = createCanonicalCredentials(admission);
         assert.deepEqual(clone.readRecord("protected"), protectedRecord);

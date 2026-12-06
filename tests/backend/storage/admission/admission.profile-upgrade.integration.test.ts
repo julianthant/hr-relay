@@ -30,7 +30,7 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
   try {
     const operation = machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Alex", lastName: "Rivera",
       createdAt: IsoInstantSchema.parse("2026-09-06T12:00:00.000Z"), commandFingerprint: "b".repeat(64) });
-    const setup = machine.admitProfile(operation.profileId);
+    const setup = machine.profiles.admitProfile(operation.profileId);
     const path = join(setup.stateRoot, "state.db");
     const store = createCredentialStore({ admission: setup, stateRoot: setup.stateRoot });
     const request = ProtectedSettingsApplyInputSchema.parse({ commandId: operation.commandId, writeId: operation.writeId,

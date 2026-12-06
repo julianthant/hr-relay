@@ -227,7 +227,7 @@ export async function runPreloginRehearsal(options: { readonly workspace?: strin
     if (lock === undefined) throw new Error("prelogin-lifetime-missing");
     machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lock);
     for (const profile of machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready")) {
-      const owner = machine.admitProfile(profile.profileId);
+      const owner = machine.profiles.admitProfile(profile.profileId);
       try {
         const current = readCurrentConfig(owner.stateRoot);
         write(`SCHEMA user_version=${String(current.schema)}`);

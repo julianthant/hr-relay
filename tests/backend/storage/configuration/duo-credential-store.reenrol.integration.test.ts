@@ -124,7 +124,7 @@ it("renames one key across a restart and recovers removal of only the selected k
       const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", lifetime);
       try {
         signInBoundProfileFixture(machine);
-        const admission = machine.admitProfile(profileId);
+        const admission = machine.profiles.admitProfile(profileId);
         try {
           const reopened = createDuoCredentialStore(admission, clock);
           const removed = { revision: renamed.revision + 1, keys: [renamed.keys[0]] };
@@ -328,11 +328,11 @@ it("removes a draft write's stage at boot so sign-in and the active set survive 
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(w.f.workspace, "exclusive", lifetime);
-  let admission: ReturnType<typeof machine.admitProfile> | undefined;
+  let admission: ReturnType<typeof machine.profiles.admitProfile> | undefined;
   try {
     assert.deepEqual(reenrolStages(w), []);
     signInBoundProfileFixture(machine);
-    admission = machine.admitProfile(binding.profileId);
+    admission = machine.profiles.admitProfile(binding.profileId);
     const reopened = createDuoCredentialStore(admission, w.clock);
     assert.equal(reopened.identity(), identity);
     assert.equal(reopened.read().credentials.find(row => row.credentialId === w.fresh[0].credentialId)?.state, "pending");
@@ -448,11 +448,11 @@ it("removes re-enrolment stages at boot and rolls a commit forward across a real
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(w.f.workspace, "exclusive", lifetime);
-  let admission: ReturnType<typeof machine.admitProfile> | undefined;
+  let admission: ReturnType<typeof machine.profiles.admitProfile> | undefined;
   try {
     assert.deepEqual(reenrolStages(w), []);
     signInBoundProfileFixture(machine);
-    admission = machine.admitProfile(binding.profileId);
+    admission = machine.profiles.admitProfile(binding.profileId);
     const reopened = createDuoCredentialStore(admission, w.clock);
     assert.deepEqual(reopened.inspectReenrolCommit(intent), { head: "not-applied", record: "not-applied" });
     reopened.commitReenrol(intent);

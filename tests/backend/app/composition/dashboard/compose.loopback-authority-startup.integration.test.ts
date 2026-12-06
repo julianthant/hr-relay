@@ -50,7 +50,7 @@ function selectedProfile(fixture: Awaited<ReturnType<typeof createBoundProfileFi
   const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("startup fixture sign-in refused");
-  const admission = machine.admitProfile(active.profileId);
+  const admission = machine.profiles.admitProfile(active.profileId);
   storage.admission = admission;
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
     });
@@ -453,7 +453,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
         at: clock.now().toISOString() });
       assert.equal(signedIn.state, "active");
       if (signedIn.state !== "active") throw new Error("corruption-fixture-signin-refused");
-      const admission = owner.machine.admitProfile(signedIn.profileId);
+      const admission = owner.machine.profiles.admitProfile(signedIn.profileId);
       storage.admission = admission;
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
         });

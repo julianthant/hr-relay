@@ -8,10 +8,7 @@ const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
 const METHODS = [
-  "admitProfile", "admitProfileAbort", "admitProfilePublication",
-  "admitProfileSettlement", "admitStoppedProfile", "admitStoppedProfileBackup",
-  "admitStoppedProfileRepair", "admitStoppedProfileSettingsUpgrade", "assertAuthorityBackupSource",
-  "assertAuthorityBackupWrite", "assertAuthorityRestoreCurrent", "assertCanonicalCredentialCreation",
+  "assertAuthorityBackupSource", "assertAuthorityBackupWrite", "assertCanonicalCredentialCreation",
   "assertCanonicalCredentialErasure", "assertEvidenceSchemaConversion", "assertFixedLayoutDatabase",
   "assertLive", "assertPendingLogoutCompletionOwner", "assertPendingLogoutInspectionDatabase",
   "assertPendingLogoutNativeClose", "assertPendingLogoutPublicationOwner", "assertPendingLogoutSettlementDatabase",
@@ -20,22 +17,20 @@ const METHODS = [
   "assertReleasedProfileInitialization", "assertStartupUpgradeLease", "assertStoppedAuthorityBackup",
   "assertStoppedIncompleteProfileInventory", "assertStoppedProfile", "assertStoppedProfileUpgrade",
   "assertStoppedProtectedSettingsUpgrade", "assertStoppedProtectedSettingsWrite", "assertStoppedRestoreProjection",
-  "assertStoppedStartupRecoveryDatabase", "assertStoppedStartupRegistrationInspection", "assertWritable",
-  "authorityBackupExpectedSource", "beginAuthorityRestore", "capturePendingLogoutSnapshot",
-  "captureProfileRestore", "captureStartupRegistrationProofs", "commitPendingLogoutSettlement",
+  "assertStoppedStartupRegistrationInspection", "assertWritable", "authorityBackupExpectedSource",
+  "capturePendingLogoutSnapshot", "captureStartupRegistrationProofs", "commitPendingLogoutSettlement",
   "completePendingLogout", "completeStartupUpgradeLogout", "fixedLayoutActivation",
   "flatBackupTiming", "forStartupProfileUpgrade", "forStoppedFlatBackup",
   "forStoppedIncompleteProfileInventory", "forStoppedLogoutSettlement", "forStoppedMaintenance",
-  "forStoppedProfileLayout", "forStoppedProfileUpgrade", "hasCapturedAuthorityRestore",
-  "observeDashboardReadCustody", "preservesUnfinishedProfileState", "profileMaintenanceSchemaVersion",
-  "publishProfileRegistration", "qualifyStoppedProtectedSettingsUpgrade", "readAuthorityRestore",
-  "readDuoReenrolCommitProfileIds", "readIncompleteProfileRegistration", "readInstallationContext",
-  "readPendingLogoutProfileIds", "readProfileRegistration", "readProfileRegistry",
-  "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft", "release",
-  "resumeProfileAuthorityRestore", "retainSourceClosure", "sealStoppedEvidenceSchemaConversion",
-  "settleAuthorityRestore", "startCleanFlatStore", "stoppedRestoreProjection",
-  "stoppedStagedAuthority", "stoppedUpgradeLogout", "upgradeBrowserRoots",
-  "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
+  "forStoppedProfileLayout", "forStoppedProfileUpgrade", "observeDashboardReadCustody",
+  "preservesUnfinishedProfileState", "profileMaintenanceSchemaVersion", "publishProfileRegistration",
+  "qualifyStoppedProtectedSettingsUpgrade", "readDuoReenrolCommitProfileIds", "readIncompleteProfileRegistration",
+  "readInstallationContext", "readPendingLogoutProfileIds", "readProfileRegistration",
+  "readProfileRegistry", "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft",
+  "release", "retainSourceClosure", "sealStoppedEvidenceSchemaConversion",
+  "startCleanFlatStore", "stoppedRestoreProjection", "stoppedStagedAuthority",
+  "stoppedUpgradeLogout", "upgradeBrowserRoots", "verifiedReadOnlyCopy",
+  "verifiedReadOnlyCopyAsync",
 ];
 const FACETS = {
   checks: [
@@ -58,6 +53,16 @@ const FACETS = {
     "assertAutomaticRestoreBrowserRegistry", "assertBrowserRegistryCleanup", "assertBrowserRegistryCustody",
     "assertBrowserRegistryLaunch", "assertBrowserRegistryMaintenance", "captureBrowserRegistryContext",
     "hasCurrentBrowserRegistry",
+  ],
+  profiles: [
+    "admitProfile", "admitProfileAbort", "admitProfilePublication",
+    "admitProfileSettlement", "admitStoppedProfile", "admitStoppedProfileBackup",
+    "admitStoppedProfileRepair", "admitStoppedProfileSettingsUpgrade", "assertStoppedStartupRecoveryDatabase",
+  ],
+  restore: [
+    "assertAuthorityRestoreCurrent", "beginAuthorityRestore", "captureProfileRestore",
+    "hasCapturedAuthorityRestore", "readAuthorityRestore", "resumeProfileAuthorityRestore",
+    "settleAuthorityRestore",
   ],
 };
 const STATICS = [

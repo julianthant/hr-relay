@@ -454,7 +454,7 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture();
   f.admission.release();
 
-  const admission=f.machine.admitProfile(f.profileId);
+  const admission=f.machine.profiles.admitProfile(f.profileId);
   closers.push(()=>admission.release());
   assert.throws(()=>AuthorityDatabase.open(admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},clock),/profile-bound-authority-required/u);
   assert.equal((await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, f.input, clock, operation))).state,"upgraded");

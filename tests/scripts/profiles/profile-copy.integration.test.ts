@@ -75,7 +75,7 @@ it("imports the newest production workbook library into the independently signed
 
   const machine = acquireEntrypointAdmission(destinationWorkspace, "exclusive", lock);
   try {
-    const admission = machine.admitProfile(binding.profileId);
+    const admission = machine.profiles.admitProfile(binding.profileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "profile-copy-test" },
