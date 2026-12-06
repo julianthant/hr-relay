@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
+import { get } from "node:http";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { it, vi } from "vitest";
@@ -430,13 +431,27 @@ function assertMemberRetryHeldBehindFiling(env: Awaited<ReturnType<typeof openCo
   assert.notEqual(database.authority.runs.get(retriedFiling.envelope.runId)?.lifecycle.state, "terminal");
 }
 
+function freshGet(url: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    get(url, { agent: false, headers }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+      response.on("end", () => {
+        if (response.statusCode === undefined) reject(new Error(`no status for ${url}`));
+        else resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") });
+      });
+      response.on("error", reject);
+    }).on("error", reject);
+  });
+}
+
 async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly string[]) {
   const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
   const failures: string[] = [];
   const read = async (path: string, check: (value: unknown) => void) => {
     try {
-      const response = await fetch(`${origin}${path}`, { headers: { origin, connection: "close" } });
-      const body = await response.text();
+      const response = await freshGet(`${origin}${path}`, { origin });
+      const body = response.body;
       if (response.status !== 200) throw new Error(`status ${String(response.status)}: ${body}`);
       const parsed: unknown = JSON.parse(body);
       check(parsed);
@@ -469,10 +484,8 @@ async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openCompose
 async function assertDistinctAttemptReads(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly [string, string]) {
   const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
   const reads = await Promise.all(runIds.map(async runId => {
-    const response = await fetch(`${origin}/api/v1/runs/${runId}`, {
-      headers: { origin, connection: "close", "x-relay-tab": overlappingReads.tab },
-    });
-    return { runId, status: response.status, body: await response.text() };
+    const response = await freshGet(`${origin}/api/v1/runs/${runId}`, { origin, "x-relay-tab": overlappingReads.tab });
+    return { runId, ...response };
   }));
   for (const read of reads) {
     assert.equal(read.status, 200, read.body);
