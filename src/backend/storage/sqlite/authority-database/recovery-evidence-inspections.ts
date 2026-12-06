@@ -44,6 +44,7 @@ function visitTimelinePages(database: DatabaseSync, visit: (record: TimelineEven
   // independently of mutable run versions and database-local delivery cursors.
   const confirmationsByRun = new Map<string, string[]>();
   const fenced = new Set<string>();
+  const visited: VisitedTimeline = { confirmationsByRun, fenced };
   const page = database.prepare(`SELECT * FROM run_evidence WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
   const runPage = database.prepare(`SELECT * FROM run_evidence WHERE run_id = ? AND cursor > ? AND cursor < ?
         AND kind <> 'run.queued' AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
@@ -63,12 +64,12 @@ function visitTimelinePages(database: DatabaseSync, visit: (record: TimelineEven
     for (const raw of rows) {
       const record = timelineEventFromRow(raw);
       after = record.cursor;
-      noteRecoveryEvent(record, { confirmationsByRun, fenced });
+      noteRecoveryEvent(record, visited);
       visit(record, earlier);
     }
     if (rows.length < 500) break;
   }
-  return { confirmationsByRun, fenced };
+  return visited;
 }
 
 function readRecoveryEvidence(database: DatabaseSync, { confirmationsByRun, fenced }: VisitedTimeline): RecoveryEvidence {

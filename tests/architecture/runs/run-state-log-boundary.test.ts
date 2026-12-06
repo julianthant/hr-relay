@@ -67,7 +67,6 @@ const logDatabaseReaders = new Set([
   "backend/runs/queries/run-detail/read-lane.ts",
   "backend/storage/events/log-writer-thread.ts",
   "backend/storage/maintenance/isolated-library-import.ts",
-  "backend/storage/sqlite/authority-database.ts",
   "backend/storage/sqlite/authority-database/read-only-inspections.ts",
   "backend/storage/sqlite/backup-inspection.ts",
   "backend/storage/sqlite/log-database-maintenance.ts",
