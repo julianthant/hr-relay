@@ -146,7 +146,7 @@ it("rechecks the actual native schema after priming its immutable expected ident
 for (const fault of ["missing", "copied", "foreign", "expired", "census-changed"] as const) it(`refuses ${fault} stopped backup closure before backup IO`, async () => {
   const f = await fixture(), other = fault === "foreign" ? await fixture() : undefined;
   let operation = f.admission.machine.acquireOfflineMaintenance();
-  let foreignOperation: ReturnType<typeof f.admission.acquireOfflineMaintenance> | undefined;
+  let foreignOperation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
     const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, f.processLockRoot);
     const before = readFileSync(f.path);

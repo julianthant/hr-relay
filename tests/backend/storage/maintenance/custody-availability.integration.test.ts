@@ -143,7 +143,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
   const f = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-refusal" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  let operation: ReturnType<typeof f.admission.acquireOfflineMaintenance> | undefined;
+  let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const directory = join(f.stateRoot, "backups", "authority");

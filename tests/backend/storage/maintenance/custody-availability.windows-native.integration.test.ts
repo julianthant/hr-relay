@@ -174,7 +174,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     const f = await createBoundProfileFixture();
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
-    let operation: ReturnType<typeof f.admission.acquireOfflineMaintenance> | undefined;
+    let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       const unknown = parkUnknown(database, f.path, f.stateRoot);
