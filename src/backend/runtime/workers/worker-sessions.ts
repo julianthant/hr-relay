@@ -1079,6 +1079,7 @@ export class WorkerSessionManager {
           + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
           + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retryError });
         retryGate.dispose(refusedAgain);
+        gate = undefined;
         throw refusedAgain;
       }
     } catch (error) {

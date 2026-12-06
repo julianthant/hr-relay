@@ -220,8 +220,7 @@ describe("single-flight login", () => {
     } finally {
       controller.abort();
       refusing.resolve();
-      await Promise.allSettled([recovered, waiter]);
-      await recovering.closeAll("worker-stop");
+      await Promise.allSettled([recovered, waiter, recovering.closeAll("worker-stop")]);
     }
   });
 });

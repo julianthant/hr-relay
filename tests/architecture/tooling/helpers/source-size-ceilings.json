@@ -57,7 +57,7 @@
     "src/backend/runtime/execution/run-executor.ts": 501,
     "src/backend/runtime/workers/worker-loop.ts": 546,
     "src/backend/runtime/workers/worker-pool.ts": 479,
-    "src/backend/runtime/workers/worker-sessions.ts": 1260,
+    "src/backend/runtime/workers/worker-sessions.ts": 1261,
     "src/backend/runtime/writes/receipt-derivation-binding.ts": 460,
     "src/backend/runtime/writes/write-resolution-binding.ts": 479,
     "src/backend/storage/admission/admission.ts": 1007,
