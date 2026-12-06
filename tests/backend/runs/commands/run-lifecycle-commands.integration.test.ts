@@ -385,16 +385,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     const { database } = context;
     await assertChildStartsRefused(env);
 
-    const memberRetry = retryCommand(failedMember, clock);
-    const memberApplied = kernel.execute(memberRetry);
-    assert.equal(memberApplied.state, "applied", JSON.stringify(memberApplied));
-    assert.equal(kernel.execute(memberRetry).state, "already-applied");
-    const retriedMember = database.authority.runs.listChildren(root.envelope.runId).find(child => child.envelope.retryOf === failedMember.envelope.runId);
-    assert.ok(retriedMember);
-    assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
-    assert.equal(retriedMember.lifecycle.state, "queued");
-    claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 1));
-
     const latestFiling = database.authority.runs.get(failedFiling.envelope.runId); assert.ok(latestFiling);
     const filingRetry = retryCommand(latestFiling, clock);
     const filingApplied = kernel.execute(filingRetry);
@@ -404,7 +394,17 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.ok(retriedFiling);
     assert.equal(retriedFiling.envelope.workflow, "onbase");
     assert.equal(retriedFiling.lifecycle.state, "queued");
-    claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedFiling, 2));
+    claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedFiling, 1));
+
+    const memberRetry = retryCommand(failedMember, clock);
+    const memberApplied = kernel.execute(memberRetry);
+    assert.equal(memberApplied.state, "applied", JSON.stringify(memberApplied));
+    assert.equal(kernel.execute(memberRetry).state, "already-applied");
+    const retriedMember = database.authority.runs.listChildren(root.envelope.runId).find(child => child.envelope.retryOf === failedMember.envelope.runId);
+    assert.ok(retriedMember);
+    assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
+    assert.equal(retriedMember.lifecycle.state, "queued");
+    claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 2));
 
     clock.advanceWall(61_000);
     clock.advanceMonotonic(61_000);
