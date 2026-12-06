@@ -4,7 +4,6 @@ import * as admissionModule from "../../../../src/backend/storage/admission/admi
 
 const { RuntimeAdmission } = admissionModule;
 
-// The current class surface. Each #2039 facet PR moves names from these lists into its facet's list; only EXPORTS stays fixed.
 const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
