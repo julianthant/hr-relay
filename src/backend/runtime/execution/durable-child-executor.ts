@@ -72,10 +72,15 @@ export function resolveExecutableChildOutput(evidence: DelegationTerminalEvidenc
   return resolution;
 }
 
+/** A claim heartbeat changes only these fields, and it can land while the batch awaits its diagnostics flush. */
+function withoutHeartbeat(run: RunRecord): string {
+  const { version: _version, updatedAt: _updatedAt, lifecycle, ...rest } = run;
+  return canonicalJsonStringify({ ...rest, lifecycle: Object.fromEntries(Object.entries(lifecycle).filter(([key]) => key !== "heartbeatAt")) });
+}
+
 function assertHeldParent(context: Pick<ChildRunContext, "run" | "claim">, parent: RunRecord): void {
   const held = runClaim(parent);
-  if (parent.version !== context.run.version || canonicalJsonStringify(parent.envelope) !== canonicalJsonStringify(context.run.envelope)
-    || canonicalJsonStringify(parent.input) !== canonicalJsonStringify(context.run.input)
+  if (parent.version < context.run.version || withoutHeartbeat(parent) !== withoutHeartbeat(context.run)
     || parent.cancelRequested === true || held?.workerId !== context.claim.workerId
     || held.claimGeneration !== context.claim.claimGeneration) throw new Error("delegation-parent-claim-stale");
 }
