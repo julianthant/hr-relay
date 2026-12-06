@@ -376,7 +376,7 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
   const completed = new Map<string, ReturnType<typeof profileAuthorityFileWitnesses>>();
   for (const plan of intent.profiles) {
     machine.machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
-    const admission = RuntimeAdmission.forFixedLayoutProfile(machine, issueFixedLayoutProfile(machine, operation, plan));
+    const admission = RuntimeAdmission.issue.forFixedLayoutProfile(machine, issueFixedLayoutProfile(machine, operation, plan));
     let retain = false;
     try {
       const manifestPath = join(admission.stateRoot, "backups", "authority", `${plan.backupFileName}.manifest.json`);

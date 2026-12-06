@@ -38,11 +38,11 @@ export function syntheticStateRoot(root: string): RuntimeAdmission {
   const stateRoot = resolve(root);
   const profile = findProfileFixtureAdmission(stateRoot);
   if (profile !== undefined) return profile;
-  return RuntimeAdmission.syntheticRoots(stateRoot, join(stateRoot, "artifacts"));
+  return RuntimeAdmission.issue.syntheticRoots(stateRoot, join(stateRoot, "artifacts"));
 }
 
 function readAdmission(path: string): RuntimeAdmission {
-  return findProfileFixtureAdmission(backupRoot(path)) ?? RuntimeAdmission.syntheticFixture(path);
+  return findProfileFixtureAdmission(backupRoot(path)) ?? RuntimeAdmission.issue.syntheticFixture(path);
 }
 
 function backupRoot(path: string): string {
@@ -65,7 +65,7 @@ export class OfflineAuthorityRestoreService extends RealOfflineAuthorityRestoreS
     clock?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[4],
     files?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[5],
     credentials?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[6]) {
-    super(browserClosure, RuntimeAdmission.syntheticFixture((input as { authorityPath: string }).authorityPath), input, rebuild, clock, files, credentials);
+    super(browserClosure, RuntimeAdmission.issue.syntheticFixture((input as { authorityPath: string }).authorityPath), input, rebuild, clock, files, credentials);
   }
 }
 
@@ -91,14 +91,14 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, inpu
 
 export async function doctorAuthorityStorage(options: Parameters<typeof realDoctorAuthorityStorage>[1], clock?: Parameters<typeof realDoctorAuthorityStorage>[2]) {
   const authorityPath = resolve((options as { authorityPath: string }).authorityPath);
-  const admission = findProfileFixtureAdmission(dirname(authorityPath)) ?? RuntimeAdmission.syntheticFixture(authorityPath);
+  const admission = findProfileFixtureAdmission(dirname(authorityPath)) ?? RuntimeAdmission.issue.syntheticFixture(authorityPath);
   return realDoctorAuthorityStorage(admission, options, clock);
 }
 
 export class AuthorityHealthPreflightRunner extends RealAuthorityHealthPreflightRunner {
   constructor(input: ConstructorParameters<typeof RealAuthorityHealthPreflightRunner>[1],
     clock?: ConstructorParameters<typeof RealAuthorityHealthPreflightRunner>[2]) {
-    super(RuntimeAdmission.syntheticFixture((input as {authorityPath:string}).authorityPath),input,clock);
+    super(RuntimeAdmission.issue.syntheticFixture((input as {authorityPath:string}).authorityPath),input,clock);
   }
 }
 

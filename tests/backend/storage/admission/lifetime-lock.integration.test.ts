@@ -172,7 +172,7 @@ it("keeps machine publication with the controller and creates no PID lease or ad
       import { WorkerRuntimeLifetimeLock } from ${JSON.stringify(lockSource)};
       import { RuntimeAdmission } from ${JSON.stringify(admissionSource)};
       const lock = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[1]), () => process.exit(1));
-      const worker = RuntimeAdmission.acquireWorker(process.argv[2], lock);
+      const worker = RuntimeAdmission.issue.acquireWorker(process.argv[2], lock);
       assert.deepEqual(worker.readProfileRegistry().profiles, []);
       assert.throws(() => worker.machine.publishProfileOperation("00000000-0000-4000-8000-000000000001"), /worker-machine-control-read-only/);
       worker.release();
@@ -287,7 +287,7 @@ it("refuses handle sharing during exclusive admission and exclusive admission un
       import { RuntimeAdmission } from ${JSON.stringify(admissionSource)};
       process.send({ kind: "waiting" });
       const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[1]), () => process.exit(1));
-      const admission = RuntimeAdmission.acquireWorker(process.argv[2], lifetime);
+      const admission = RuntimeAdmission.issue.acquireWorker(process.argv[2], lifetime);
       const document = admission.readProfileRegistry();
       process.on("message", async input => {
         if (input !== "close") throw new Error("unexpected fixture command");
@@ -506,7 +506,7 @@ for (const capability of ["foreign-workspace", "retained-child"] as const) it(`r
       vi.spyOn(fs, "unlinkSync"), vi.spyOn(fs, "renameSync"), vi.spyOn(fs, "linkSync")];
     syncBuiltinESMExports();
     const writers: (() => unknown)[] = [
-      () => RuntimeAdmission.acquireStoppedMachineControlMaintenance(directory, lock),
+      () => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(directory, lock),
       () => resumePendingAutomaticRestore(directory, lock),
       () => runOfflineQueuedRunCancellation(profileBrowserClosure, directory, ["--apply", "--capture", "a".repeat(64)], lock),
     ];

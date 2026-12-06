@@ -8,7 +8,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 describe("task, store, session, provider, and artifact seams", () => {
 
   it("rejects relative fixture roots and symlinked storage roots", async () => {
-    assert.throws(() => RuntimeAdmission.syntheticRoots("relative-workspace", "relative-workspace/artifacts"),
+    assert.throws(() => RuntimeAdmission.issue.syntheticRoots("relative-workspace", "relative-workspace/artifacts"),
       /fixture path must be absolute/);
 
     const workspace = await mkdtemp(join(tmpdir(), "hrauto-artifact-symlink-"));
@@ -17,12 +17,12 @@ describe("task, store, session, provider, and artifact seams", () => {
     try {
       const workspaceAlias = join(aliasRoot, "workspace");
       await symlink(workspace, workspaceAlias, "dir");
-      assert.throws(() => RuntimeAdmission.syntheticRoots(join(workspaceAlias, ".tracker"), join(workspaceAlias, ".tracker/data/artifacts")),
+      assert.throws(() => RuntimeAdmission.issue.syntheticRoots(join(workspaceAlias, ".tracker"), join(workspaceAlias, ".tracker/data/artifacts")),
         /unsafe synthetic fixture ancestor/);
 
       await mkdir(join(workspace, ".tracker"));
       await symlink(outside, join(workspace, ".tracker/data"), "dir");
-      assert.throws(() => RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+      assert.throws(() => RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
         /unsafe synthetic fixture ancestor/);
     } finally {
       await rm(workspace, { recursive: true, force: true });
