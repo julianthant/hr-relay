@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { reconcileExitedWorker, reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -121,5 +121,22 @@ it("releases only the crashed worker's Duo lease when its exit is settled", asyn
     assert.equal(f.database.authority.duoCeremonyLeases.get(peer)?.state, "held");
     const released = f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_CRASH_RESOURCES_RELEASED");
     assert.equal(released.length, 1);
+  } finally { await f.dispose(); }
+});
+
+it("settles an exited worker from its own claims without decoding every run", async () => {
+  const f = await ownedWorkerLifetimeFixture(world);
+  try {
+    const queued = world.created(f.service, f.request);
+    const others = [1, 2, 3].map(n => world.created(f.service, { ...f.request, commandId: randomUUID(), matchKey: `synthetic-item-${String(n)}` }));
+    const claimed = f.database.authority.runs.claimNext({ workflow: f.slot.workflow, workerId: f.slot.workerId, now: f.now });
+    assert.ok(claimed.state === "claimed" && claimed.run.envelope.runId === queued.envelope.runId);
+    await f.dispose();
+    f.clock.advanceWall(2_000); f.clock.advanceMonotonic(2_000);
+    const fullScan = vi.spyOn(f.database, "readProfileResourceCustody");
+    reconcileExitedWorker({ ...f, lifecycle: f.service, lock: f.lifetime, workerId: f.slot.workerId });
+    assert.equal(fullScan.mock.calls.length, 0);
+    assert.equal(f.database.authority.runs.get(queued.envelope.runId)?.lifecycle.state, "terminal");
+    for (const run of others) assert.deepEqual(f.database.authority.runs.get(run.envelope.runId), run);
   } finally { await f.dispose(); }
 });

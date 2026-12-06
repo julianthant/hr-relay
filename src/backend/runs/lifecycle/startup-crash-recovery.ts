@@ -79,8 +79,9 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(() => {
-      const facts = database.readProfileResourceCustody();
-      for (const run of facts.runs) {
+      // A worker exit reads only that worker's claims; a boot scans every run for stale queues too.
+      const runs = workerId === undefined ? database.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
+      for (const run of runs) {
         const claim = runClaim(run);
         if (claim !== undefined) {
           if (workerId !== undefined && claim.workerId !== workerId) continue;
