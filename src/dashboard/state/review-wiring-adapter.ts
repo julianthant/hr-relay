@@ -160,9 +160,9 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
   }
 }
 export function useOcrReviewEditor(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined) {
-  const resource = useRunReview(client, selection, binding);
-  const memory = useMemo(() => reviewMemory(client, selection.row.runId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day),
-    [client, selection.row.runId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day]);
+  const resource = useRunReview(client, selection, binding), reviewRunId = resource.page?.runId ?? selection.row.runId;
+  const memory = useMemo(() => reviewMemory(client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day),
+    [client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day]);
   const snapshot = useCallback(() => memory.version, [memory]);
   useSyncExternalStore(memory.subscribe, snapshot, snapshot);
   useEffect(() => { memory.binding = binding; }, [memory, binding]);
