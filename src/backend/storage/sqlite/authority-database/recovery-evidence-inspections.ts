@@ -27,6 +27,15 @@ type RecoveryEvidence = Readonly<{
 }>;
 type VisitedTimeline = Readonly<{ confirmationsByRun: Map<string, string[]>; fenced: Set<string> }>;
 
+function noteRecoveryEvent(record: TimelineEventRecord, { confirmationsByRun, fenced }: VisitedTimeline): void {
+  if (record.payload.kind === "operation-confirmed" && record.scope.kind === "run") {
+    const digest = createHash("sha256").update(timelineAppendContent(record)).digest("hex");
+    const owned = confirmationsByRun.get(record.scope.runId);
+    if (owned === undefined) confirmationsByRun.set(record.scope.runId, [digest]);
+    else owned.push(digest);
+  } else if (record.payload.kind === "span" && record.payload.event.t === "transaction.fenced") fenced.add(record.payload.event.runId);
+}
+
 function visitTimelinePages(database: DatabaseSync, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): VisitedTimeline {
   const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
     database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
@@ -54,12 +63,7 @@ function visitTimelinePages(database: DatabaseSync, visit: (record: TimelineEven
     for (const raw of rows) {
       const record = timelineEventFromRow(raw);
       after = record.cursor;
-      if (record.payload.kind === "operation-confirmed" && record.scope.kind === "run") {
-        const digest = createHash("sha256").update(timelineAppendContent(record)).digest("hex");
-        const owned = confirmationsByRun.get(record.scope.runId);
-        if (owned === undefined) confirmationsByRun.set(record.scope.runId, [digest]);
-        else owned.push(digest);
-      } else if (record.payload.kind === "span" && record.payload.event.t === "transaction.fenced") fenced.add(record.payload.event.runId);
+      noteRecoveryEvent(record, { confirmationsByRun, fenced });
       visit(record, earlier);
     }
     if (rows.length < 500) break;

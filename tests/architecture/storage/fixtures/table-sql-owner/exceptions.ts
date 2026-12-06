@@ -92,7 +92,7 @@ export const EXTRA_SQL = {
       diagnostic_snapshots: 3, exclusive_session_leases: 1, run_checkpoints: 3, run_failures: 2, run_receipts: 2,
       run_references: 2, run_results: 3, run_search: 1, run_state_facts: 1, runs: 16, settings_snapshots: 1, write_intents: 2,
     },
-    dynamic: "4775391eb9e343cd2beb4fa472616e12b570b335da37f07e835761421b0d28b9",
+    dynamic: "0d0065e229e34c0c19e19e827c0b8ecea4b807e5eb082b3eb1fec7f23900133a",
   },
   ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-inspection.ts`]: {
