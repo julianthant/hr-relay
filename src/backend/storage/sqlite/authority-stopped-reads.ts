@@ -65,7 +65,7 @@ export function maintenanceInventory(database: DatabaseSync, inspection: ReturnT
   return Object.freeze({ authorityGeneration: inspection.authorityGeneration, ...browserProfiles, runs, writeIntents, duoLeases, exclusiveSessionLeases, pendingArtifacts, upgrades: readAuthorityUpgradeRecords(database), artifactReferences: readManagedArtifactReferencesFromDatabase(database, artifactRoot) });
 }
 
-export function flatQueuedRunCancellationInventory(database: DatabaseSync, artifactRoot: string, assertResourcesClosed: (facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) => void) {
+export function flatQueuedRunCancellationInventory(database: DatabaseSync, artifactRoot: string, assertResourcesClosed: (facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) => void) {
   const inspection = inspectNativeAuthority(database, 6);
   if (inspection.installationId !== undefined || inspection.profileId !== undefined) throw new Error("queued-run-cancellation-binding-refused");
   const facts = maintenanceInventory(database, inspection, artifactRoot);
@@ -388,6 +388,5 @@ export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync
           }
         }
       }
-      // Table scans return rows in storage order, which a rebuild can change; inventories compare this list, so order it by content.
       return Object.freeze([...references.values()].sort((a, b) => a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0).map(reference => Object.freeze(reference)));
 }

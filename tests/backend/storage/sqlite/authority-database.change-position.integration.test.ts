@@ -9,18 +9,18 @@ afterEach(cleanup);
 describe("polled change position", () => {
   it("returns the same key while nothing commits and follows the captured key after a commit", async () => {
     const database = await openDatabase();
-    const first = database.pollCapturedChangeKey();
-    assert.deepEqual(first, database.capturedChangeKey());
-    assert.equal(database.pollCapturedChangeKey(), first);
+    const first = database.changes.pollCapturedChangeKey();
+    assert.deepEqual(first, database.changes.capturedChangeKey());
+    assert.equal(database.changes.pollCapturedChangeKey(), first);
     prepareRunning(database);
-    const second = database.pollCapturedChangeKey();
+    const second = database.changes.pollCapturedChangeKey();
     assert.ok(second.changeLogSeq > first.changeLogSeq);
-    assert.deepEqual(second, database.capturedChangeKey());
-    assert.equal(database.pollCapturedChangeKey(), second);
+    assert.deepEqual(second, database.changes.capturedChangeKey());
+    assert.equal(database.changes.pollCapturedChangeKey(), second);
     database.withAuthorityTransaction(() => {
-      assert.deepEqual(database.pollCapturedChangeKey(), database.capturedChangeKey());
+      assert.deepEqual(database.changes.pollCapturedChangeKey(), database.changes.capturedChangeKey());
     });
     database.close();
-    assert.throws(() => database.pollCapturedChangeKey(), /authority database is closed/u);
+    assert.throws(() => database.changes.pollCapturedChangeKey(), /authority database is closed/u);
   });
 });

@@ -101,8 +101,8 @@ export function composeShell(input: Omit<ShellReadInput, "sourceIdentity">
     descriptors: Parameters<typeof createAuthorityCrossDateSearchService>[0]["descriptors"] }
 ): ShellRouteDeps {
   const { clock, ids, artifacts } = input;
-  const database = input.database.dashboardHistory();
-  input.database.registerRunSearchDeclarations(WORKFLOW_MODULES.map(({ descriptor }) => ({
+  const database = input.database.history.dashboardHistory();
+  input.database.dashboard.registerRunSearchDeclarations(WORKFLOW_MODULES.map(({ descriptor }) => ({
     workflow: descriptor.id, version: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
     subjectProjection: descriptor.subjectProjection ?? null,
   })));

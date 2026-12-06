@@ -10,7 +10,7 @@ import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/writ
 import { NOW, UUID_1, UUID_6, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
-const empty: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> = {
+const empty: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> = {
   authorityGeneration: 0, upgrades: [], slots: [], runs: [], writeIntents: [], duoLeases: [],
   exclusiveSessionLeases: [], pendingArtifacts: [], artifactReferences: [], configSnapshots: [],
 };

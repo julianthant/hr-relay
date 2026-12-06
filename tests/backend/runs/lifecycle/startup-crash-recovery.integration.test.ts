@@ -66,7 +66,6 @@ for (const mode of ["none", "attempting", "parked"] as const) it(`recovers an in
   assert.equal(f.database.authority.duoCeremonyLeases.get(credentialKey)?.state, "released");
   const notifications = f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
   assert.equal(notifications.filter(note => note.title === "RUN_CRASH_RESOURCES_RELEASED").length, 1);
-  // A crash-ended run is announced once by the canonical failure publisher, so recovery adds only the unresolved-write notice.
   assert.equal(notifications.some(note => note.title === "RUN_INTERRUPTED_BY_CRASH"), false);
   assert.equal(notifications.some(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED"), intent !== undefined);
   reconcile();
@@ -80,9 +79,9 @@ it("refuses other unfinished write states and rolls back all cleanup", async () 
   f.database.authority.writeIntents.settleRetryable({ writeIntentId: intent.writeIntentId, generation: intent.generation,
     expectedVersion: intent.version, now, settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId,
       generation: intent.generation, operator: "local-operator", confirmedAt: now } });
-  const before = f.database.readProfileResourceCustody();
+  const before = f.database.custody.readProfileResourceCustody();
   assert.throws(() => reconcileStartupCrash({ ...f, lifecycle: f.service }), StartupCrashRecoveryRefusedError);
-  assert.deepEqual(f.database.readProfileResourceCustody(), before);
+  assert.deepEqual(f.database.custody.readProfileResourceCustody(), before);
   assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), []);
 });
 
@@ -96,7 +95,7 @@ it("refuses a closed controller without consuming a run", async () => {
 
 it("refuses an unrelated held controller before changing any interrupted run or resource", async () => {
   const f = await world.interruptedFixture(), unrelated = await RuntimeLifetimeLock.acquire(0);
-  const before = f.database.readProfileResourceCustody(), generation = f.database.getMeta().authorityGeneration;
+  const before = f.database.custody.readProfileResourceCustody(), generation = f.database.getMeta().authorityGeneration;
   try {
     assert.throws(() => reconcileStartupCrash({ ...f, lock: unrelated, lifecycle: f.service }), error => {
       assert.ok(error instanceof StartupCrashRecoveryRefusedError);
@@ -104,7 +103,7 @@ it("refuses an unrelated held controller before changing any interrupted run or 
       assert.equal(error.cause.message, "crash-recovery-controller-mismatch");
       return true;
     });
-    assert.deepEqual(f.database.readProfileResourceCustody(), before);
+    assert.deepEqual(f.database.custody.readProfileResourceCustody(), before);
     assert.equal(f.database.getMeta().authorityGeneration, generation);
     assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), []);
     f.lifetime.assertHeld();
@@ -114,6 +113,6 @@ it("refuses an unrelated held controller before changing any interrupted run or 
 it("preserves the source-closure error identity for composition custody retention", async () => {
   const f = await world.interruptedFixture();
   const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic unclosed reader")]);
-  vi.spyOn(f.database, "readProfileResourceCustody").mockImplementationOnce(() => { throw failure; });
+  vi.spyOn(f.database.custody, "readProfileResourceCustody").mockImplementationOnce(() => { throw failure; });
   assert.throws(() => reconcileStartupCrash({ ...f, lifecycle: f.service }), error => error === failure);
 });

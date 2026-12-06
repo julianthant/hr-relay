@@ -60,7 +60,6 @@ const clock = manualClock(new Date("2026-11-23T12:00:00.000Z"));
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); } });
 const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
-/** Named indexes on the tables the archive carries; the archive's own id and owner lookups are not native. */
 const queryIndexes = (db: DatabaseSync) => db.prepare(`SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL
   AND tbl_name IN (SELECT name FROM sqlite_master WHERE type='table') ORDER BY name`).all().map(row => String(row.name)).filter(name => !/_(lookup|owner)$/u.test(name));
 const invocationPlan = (db: DatabaseSync) => db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM commands WHERE family='run-lifecycle'
@@ -206,13 +205,11 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
     "runs", "run_batches", "deleted_runs", "run_delegations", "delegation_dependencies", "run_search",
     "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "run_evidence", "notifications",
   ].map(name => [name, db.prepare(name === "run_evidence" && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='run_evidence'").get() === undefined
-    // A backup older than schema 57 holds its run evidence in timeline_events.
     ? `SELECT count(*) AS count FROM timeline_events WHERE ${RUN_EVIDENCE_SQL}` : `SELECT count(*) AS count FROM ${name}`).get()?.count])));
   expect(counts(historyPath)).toEqual(counts(backupPath));
   expect(withReadonlyAuthoritySnapshot(historyPath, database => database.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
     .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
   expect(report.history).toMatchObject({ write_intents: 1, write_attempts: 1, notifications: 1 });
-  // The archive answers the native statements, so it seeks where the native store seeks.
   const archived = new DatabaseSync(historyPath, { readOnly: true }), native = new DatabaseSync(join(copy.stateRoot, "state.db"), { readOnly: true });
   try {
     const carried = new Set(archived.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => String(row.name)));
@@ -222,7 +219,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
     expect(queryIndexes(archived)).toEqual(expected);
     expect(invocationPlan(archived)).toMatch(/SEARCH commands USING INDEX commands_manifest_idx/u);
   } finally { archived.close(); native.close(); }
-  const history = copy.database.dashboardHistory();
+  const history = copy.database.history.dashboardHistory();
   const range = { from: "0001-01-01", to: "9999-12-31" };
   expect(createTransactionHistory(history.authority).query(range).rows).toEqual(source.history.query(range).rows);
   expect(history.authority.notifications.listByActor("local-operator")).toEqual(source.database.authority.notifications.listByActor("local-operator"));
@@ -377,7 +374,6 @@ it("archives a schema-56 backup's historical step notes from its state.db timeli
   try {
     restoreSchema56LogTables(predecessor);
     const sequence = Number(predecessor.prepare("SELECT seq FROM sqlite_sequence WHERE name='timeline_events'").get()?.seq);
-    // A schema-56 state.db holds the note among its timeline rows.
     const columns = timelineEventColumns({ ...note, cursor: PositiveIntSchema.parse(sequence + 1) });
     predecessor.prepare(`INSERT INTO timeline_events(${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(name => `:${name}`).join(",")})`).run(columns);
   } finally { predecessor.close(); }
@@ -472,7 +468,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   source.database.authority.runs.enqueue(runRecordOf({ seed: 597, enqueuedAt: clock.now().toISOString() }));
   expect((await refresh()).history.runs).toBe(2);
   expect(copy.database.authority.runs.listNonTerminal()).toEqual([local]);
-  expect(copy.database.dashboardHistory().authority.runs.listByWorkflow("person-lookup")).toHaveLength(3);
+  expect(copy.database.history.dashboardHistory().authority.runs.listByWorkflow("person-lookup")).toHaveLength(3);
   source.database.authority.runs.enqueue(runRecordOf({ seed: 598, enqueuedAt: clock.now().toISOString() }));
   await expect(refresh()).rejects.toThrow("isolated-history-local-id-collision: runs");
   const lifecycle = new RunRecordService({ database: copy.database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
@@ -536,7 +532,7 @@ it("keeps imported timeline folds through background polling and recovery", asyn
   await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
     binding: source.admission.profileBinding }, destination: copy.admission.profileBinding }, clock);
 
-  const database = copy.database, history = database.dashboardHistory();
+  const database = copy.database, history = database.history.dashboardHistory();
   const reader = new RunRecordService({ database: history, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   const projection = createOperatorProjection({ database: history, reader, clock, stateRoot: copy.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
@@ -632,7 +628,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
     }
     archive.prepare("UPDATE history_header SET schema_version=?").run(version);
   } finally { archive.close(); }
-  const history = copy.database.dashboardHistory();
+  const history = copy.database.history.dashboardHistory();
   expect(withReadonlyAuthoritySnapshot(archivePath, db => db.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
     .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
   for (const planId of plans) {

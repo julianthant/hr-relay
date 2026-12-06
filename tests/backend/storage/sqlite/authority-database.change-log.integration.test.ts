@@ -13,7 +13,6 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 afterEach(() => { vi.restoreAllMocks(); });
 
-/** A statement only the whole-store check prepares: its walk over every run row. */
 const WHOLE_STORE_COVERAGE = "SELECT * FROM runs ORDER BY id";
 
 function prepared(work: () => void): readonly string[] {
@@ -45,7 +44,6 @@ async function store(runs = 3) {
   for (let seed = 1; seed <= runs; seed += 1) writer.authority.runs.enqueue(runRecordOf({ seed, workflow: "person-lookup" }));
   const peer = open("change-log-peer");
   const runIds = z.array(z.object({ id: z.string() })).parse(new DatabaseSync(profile.path, { readOnly: true }).prepare("SELECT id FROM runs ORDER BY id").all()).map(({ id }) => id);
-  /** One raw connection's committed edit, as another process writes it. */
   const raw = (sql: string, ...values: string[]) => {
     const database = new DatabaseSync(profile.path);
     try { database.exec("PRAGMA foreign_keys=OFF"); database.prepare(sql).run(...values); } finally { database.close(); }
@@ -61,7 +59,7 @@ describe("authority change log reader", () => {
     try {
       const [first, second] = f.runIds;
       assert.ok(first !== undefined && second !== undefined);
-      for (const reader of f.readers()) assert.equal(refusal(() => reader.summaryWorkflows()), undefined);
+      for (const reader of f.readers()) assert.equal(refusal(() => reader.dashboard.summaryWorkflows()), undefined);
       const edits = [
         { edit: () => { f.raw("UPDATE run_search SET workflow='forged' WHERE run_id=?", first); },
           repair: () => { f.raw("UPDATE run_search SET workflow='person-lookup' WHERE run_id=?", first); } },
@@ -73,19 +71,19 @@ describe("authority change log reader", () => {
       ];
       for (const { edit, repair } of edits) {
         edit();
-        for (const reader of f.readers()) assert.match(refusal(() => reader.summaryWorkflows()) ?? "", /run-search-index-rebuild-required/u);
+        for (const reader of f.readers()) assert.match(refusal(() => reader.dashboard.summaryWorkflows()) ?? "", /run-search-index-rebuild-required/u);
         repair();
-        for (const reader of f.readers()) assert.equal(refusal(() => reader.summaryWorkflows()), undefined);
+        for (const reader of f.readers()) assert.equal(refusal(() => reader.dashboard.summaryWorkflows()), undefined);
       }
       const database = new DatabaseSync(f.path);
       const row = z.record(z.string(), z.union([z.string(), z.number(), z.null()])).parse(database.prepare("SELECT * FROM run_search WHERE run_id=?").get(first));
       database.close();
       f.raw("DELETE FROM run_search WHERE run_id=?", first);
-      for (const reader of f.readers()) assert.match(refusal(() => reader.summaryWorkflows()) ?? "", /run-search-source-coverage-invalid/u);
+      for (const reader of f.readers()) assert.match(refusal(() => reader.dashboard.summaryWorkflows()) ?? "", /run-search-source-coverage-invalid/u);
       const columns = Object.keys(row);
       const restore = new DatabaseSync(f.path);
       try { restore.exec("PRAGMA foreign_keys=OFF"); restore.prepare(`INSERT INTO run_search(${columns.join(",")}) VALUES(${columns.map(() => "?").join(",")})`).run(...Object.values(row)); } finally { restore.close(); }
-      for (const reader of f.readers()) assert.equal(refusal(() => reader.summaryWorkflows()), undefined);
+      for (const reader of f.readers()) assert.equal(refusal(() => reader.dashboard.summaryWorkflows()), undefined);
     } finally { await f.close(); }
   });
 
@@ -94,39 +92,38 @@ describe("authority change log reader", () => {
     try {
       const [first] = f.runIds;
       assert.ok(first !== undefined);
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
       f.raw("DROP TRIGGER run_search_change_update");
-      assert.match(refusal(() => f.peer.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- .*schema/u);
+      assert.match(refusal(() => f.peer.dashboard.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- .*schema/u);
       f.raw("UPDATE run_search SET workflow='forged' WHERE run_id=?", first);
-      assert.match(refusal(() => f.peer.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- .*run_search/u);
+      assert.match(refusal(() => f.peer.dashboard.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- .*run_search/u);
       const trigger = CHANGE_LOG_MIGRATION.statements.find(statement => statement.startsWith("CREATE TRIGGER run_search_change_update "));
       assert.ok(trigger);
       f.raw(trigger);
-      // The schema matches again, but the edit made while the trigger was gone left no entry: only the whole-store check finds it.
       let refused: string | undefined;
-      assert.ok(prepared(() => { refused = refusal(() => f.peer.summaryWorkflows()); }).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(prepared(() => { refused = refusal(() => f.peer.dashboard.summaryWorkflows()); }).includes(WHOLE_STORE_COVERAGE));
       assert.match(refused ?? "", /run-search-index-rebuild-required/u);
       f.raw("UPDATE run_search SET workflow='person-lookup' WHERE run_id=?", first);
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
     } finally { await f.close(); }
   });
 
   it("refuses every read after any other schema object changes while every row stays valid, until the schema matches again", async () => {
     const f = await store();
     try {
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
       const database = new DatabaseSync(f.path, { readOnly: true });
       const guard = z.object({ sql: z.string() }).parse(database.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='command_audits_immutable'").get()).sql;
       database.close();
       f.raw("DROP TRIGGER command_audits_immutable");
       for (const reader of f.readers()) for (let attempt = 0; attempt < 2; attempt += 1) {
-        assert.match(refusal(() => reader.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- authority-native-schema-shape-mismatch/u);
+        assert.match(refusal(() => reader.dashboard.summaryWorkflows()) ?? "", /run-search-index-rebuild-required <- authority-native-schema-shape-mismatch/u);
       }
       f.raw("CREATE TRIGGER extra_runtime_trigger BEFORE INSERT ON notifications BEGIN SELECT 1; END");
       f.raw(guard);
-      assert.match(refusal(() => f.peer.summaryWorkflows()) ?? "", /authority-native-schema-shape-mismatch/u);
+      assert.match(refusal(() => f.peer.dashboard.summaryWorkflows()) ?? "", /authority-native-schema-shape-mismatch/u);
       f.raw("DROP TRIGGER extra_runtime_trigger");
-      for (const reader of f.readers()) assert.equal(refusal(() => reader.summaryWorkflows()), undefined);
+      for (const reader of f.readers()) assert.equal(refusal(() => reader.dashboard.summaryWorkflows()), undefined);
     } finally { await f.close(); }
   });
 
@@ -135,18 +132,18 @@ describe("authority change log reader", () => {
     try {
       const [first] = f.runIds;
       assert.ok(first !== undefined);
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
       f.raw("UPDATE run_search SET workflow=workflow WHERE run_id=?", first);
-      assert.ok(!prepared(() => { f.peer.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(!prepared(() => { f.peer.dashboard.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
       f.raw("UPDATE run_search SET workflow=workflow WHERE run_id=?", first);
       f.raw("DELETE FROM authority_changes WHERE seq=(SELECT max(seq) FROM authority_changes)");
-      assert.ok(prepared(() => { f.peer.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(prepared(() => { f.peer.dashboard.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
       f.raw("UPDATE run_search SET workflow=workflow WHERE run_id=?", first);
-      assert.ok(!prepared(() => { f.peer.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(!prepared(() => { f.peer.dashboard.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
       f.raw("UPDATE run_search SET workflow=workflow WHERE run_id=?", first);
       f.raw("UPDATE run_search SET workflow=workflow WHERE run_id=?", first);
       f.raw("DELETE FROM authority_changes WHERE seq=(SELECT max(seq)-1 FROM authority_changes)");
-      assert.ok(prepared(() => { f.peer.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(prepared(() => { f.peer.dashboard.summaryWorkflows(); }).includes(WHOLE_STORE_COVERAGE));
     } finally { await f.close(); }
   });
 
@@ -155,25 +152,25 @@ describe("authority change log reader", () => {
     try {
       const [first] = f.runIds;
       assert.ok(first);
-      f.peer.summaryWorkflows();
+      f.peer.dashboard.summaryWorkflows();
       f.raw(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2500)
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'notifications','["absent"]','update','[]' FROM n`);
       f.raw("UPDATE run_search SET workflow='forged' WHERE run_id=?", first);
       let refused: string | undefined;
-      const statements = prepared(() => { refused = refusal(() => f.peer.summaryWorkflows()); });
+      const statements = prepared(() => { refused = refusal(() => f.peer.dashboard.summaryWorkflows()); });
       assert.match(refused ?? "", /run-search-index-rebuild-required/u);
       const reads = statements.filter(statement => statement.includes("SELECT seq,table_name,row_key,op,keys_json FROM authority_changes"));
       assert.ok(reads.length > 1 && reads.every(statement => /\bLIMIT\b/u.test(statement)));
       assert.ok(!statements.includes(WHOLE_STORE_COVERAGE));
       f.raw("UPDATE run_search SET workflow='person-lookup' WHERE run_id=?", first);
-      f.peer.summaryWorkflows();
+      f.peer.dashboard.summaryWorkflows();
     } finally { await f.close(); }
   });
 
   it("prunes all but the newest 10,000 entries at most once a minute inside its own writes; a reader below the floor runs the whole-store check", async () => {
     const f = await store();
     try {
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
       const floor = () => {
         const database = new DatabaseSync(f.path, { readOnly: true });
         try { return z.object({ low: z.number(), high: z.number() }).parse(database.prepare("SELECT min(seq) AS low, max(seq) AS high FROM authority_changes").get()); }
@@ -181,7 +178,6 @@ describe("authority change log reader", () => {
       };
       f.raw(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10010)
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'notifications','["absent"]','update','[]' FROM n`);
-      // The seeding writes pruned at this instant already; the next prune is due a minute later.
       f.clock.advanceWall(60_000);
       f.writer.authority.runs.enqueue(runRecordOf({ seed: 50, workflow: "person-lookup" }));
       const pruned = floor();
@@ -194,10 +190,10 @@ describe("authority change log reader", () => {
       f.writer.authority.runs.enqueue(runRecordOf({ seed: 52, workflow: "person-lookup" }));
       const later = floor();
       assert.equal(later.high - later.low + 1, 10_000);
-      const statements = prepared(() => { f.peer.summaryWorkflows(); });
+      const statements = prepared(() => { f.peer.dashboard.summaryWorkflows(); });
       assert.ok(statements.includes(WHOLE_STORE_COVERAGE));
       assert.ok(!statements.some(statement => statement.includes("SELECT seq,table_name,row_key,op,keys_json FROM authority_changes")));
-      assert.equal(refusal(() => f.writer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.writer.dashboard.summaryWorkflows()), undefined);
     } finally { await f.close(); }
   });
 
@@ -214,17 +210,15 @@ describe("authority change log reader", () => {
       const fill = (entries: number) => f.raw(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${entries})
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'notifications','["absent"]','update','[]' FROM n`);
       fill(20_000);
-      // An enqueue inside the same minute does not prune; it measures how many entries one enqueue appends.
       const measured = high();
       f.writer.authority.runs.enqueue(runRecordOf({ seed: 59, workflow: "person-lookup" }));
       const appended = high() - measured;
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
       const cursor = high();
       const snapshot = new DatabaseSync(f.path, { readOnly: true });
       try {
         snapshot.exec("BEGIN");
         const before = count(snapshot, "SELECT count(*) AS n FROM authority_changes");
-        // After the next enqueue the floor lands exactly on the peer's cursor: every entry above it must survive.
         fill(10_000 - appended);
         f.clock.advanceWall(60_000);
         f.writer.authority.runs.enqueue(runRecordOf({ seed: 60, workflow: "person-lookup" }));
@@ -237,11 +231,11 @@ describe("authority change log reader", () => {
       finally { live.close(); }
       f.raw("UPDATE run_search SET workflow='forged' WHERE run_id=?", first);
       let refused: string | undefined;
-      const statements = prepared(() => { refused = refusal(() => f.peer.summaryWorkflows()); });
+      const statements = prepared(() => { refused = refusal(() => f.peer.dashboard.summaryWorkflows()); });
       assert.match(refused ?? "", /run-search-index-rebuild-required/u);
       assert.ok(!statements.includes(WHOLE_STORE_COVERAGE));
       f.raw("UPDATE run_search SET workflow='person-lookup' WHERE run_id=?", first);
-      assert.equal(refusal(() => f.peer.summaryWorkflows()), undefined);
+      assert.equal(refusal(() => f.peer.dashboard.summaryWorkflows()), undefined);
     } finally { await f.close(); }
   });
 });

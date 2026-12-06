@@ -30,7 +30,7 @@ export interface ServedSummaryQueries {
   activity(from: string, to: string): ActivityReportWire;
 }
 
-type CheckQueueDaySources = AuthorityDatabase["checkQueueDaySources"];
+type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources"];
 
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries };

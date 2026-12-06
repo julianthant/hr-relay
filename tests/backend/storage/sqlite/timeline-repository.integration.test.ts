@@ -126,8 +126,8 @@ describe("native logging authority", () => {
     try {
       const run = f.create(830);
       const logs = captureLogs(f.database);
-      const timeline = f.database.trackAuthorityTables(["run_evidence"]);
-      const runs = f.database.trackAuthorityTables(["runs", "run_results", "run_failures"]);
+      const timeline = f.database.changes.trackAuthorityTables(["run_evidence"]);
+      const runs = f.database.changes.trackAuthorityTables(["runs", "run_results", "run_failures"]);
       const before = { timeline: timeline(), runs: runs(), cursor: f.database.authority.timelineEvents.highWaterMark() };
       createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.world.clock, build: "test" })
         .emit({ category: "worker", phase: "failed", correlationId: "run-scoped" }, { kind: "run", runId: run.envelope.runId }, run.envelope.workflow);

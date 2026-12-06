@@ -12,7 +12,6 @@ function normalizeSql(sql: string): string {
 
 const COMMAND_GROUP_READ = /^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u;
 
-/** The sorted command ids each scoped command-group read is bound to while `work` runs, in call order. */
 function commandGroupBindings(work: () => unknown): readonly (readonly string[])[] {
   const bindings: string[][] = [];
   const all = Object.getOwnPropertyDescriptor(StatementSync.prototype, "all");
@@ -33,7 +32,7 @@ describe("list index plans", () => {
     const store = await seedCheckClosureStore();
     const peer = new DatabaseSync(store.databasePath);
     try {
-      const track = store.database.trackAuthorityTables(["commands"]);
+      const track = store.database.changes.trackAuthorityTables(["commands"]);
       track();
       const entries = 2 * CHANGE_LOG_PAGE_ENTRIES + 1, from = logCursor(peer);
       peer.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)

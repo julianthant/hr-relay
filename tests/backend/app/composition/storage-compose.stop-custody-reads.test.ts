@@ -12,13 +12,17 @@ function stop(initial: Partial<Facts> = {}) {
   const reads = { custody: 0, activity: 0 }, paused: { runId: string; expectedVersion: number }[] = [];
   let changeOnRead: number | undefined;
   const database = {
-    readProfileResourceCustody: () => {
-      reads.custody++;
-      return Object.freeze({ ...facts, changed: reads.custody === changeOnRead });
+    custody: {
+      readProfileResourceCustody: () => {
+        reads.custody++;
+        return Object.freeze({ ...facts, changed: reads.custody === changeOnRead });
+      },
     },
-    readApplicationActivity: () => {
-      reads.activity++;
-      return Object.freeze({ runs: facts.runs, writeIntents: facts.writeIntents, duoLeases: facts.duoLeases, pendingArtifacts: facts.pendingArtifacts });
+    dashboard: {
+      readApplicationActivity: () => {
+        reads.activity++;
+        return Object.freeze({ runs: facts.runs, writeIntents: facts.writeIntents, duoLeases: facts.duoLeases, pendingArtifacts: facts.pendingArtifacts });
+      },
     },
     withAuthorityTransaction: <Result>(work: (repositories: unknown) => Result): Result => work({
       runs: { admission: () => ({ state: "held" }), holdAdmission() { throw new Error("admission is already held"); } },
