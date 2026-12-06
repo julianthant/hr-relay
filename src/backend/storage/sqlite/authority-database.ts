@@ -7,6 +7,11 @@ import { bindNativeOperations } from "./authority-repositories/native-operations
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createRunQueryRepository } from "./authority-repositories/run-queries.js";
 import { createRunMutationRepository } from "./authority-repositories/run-mutations.js";
+import { cancelQueuedRunsNative6 } from "./authority-database/flat-queued-run-cancellation.js";
+import {
+  readFlatArchiveInventory, readFlatQueuedRunCancellation, readIncompleteOnboardingInventory, readProfileMaintenanceInventory,
+  readProfileRestoreBrowserInventory, readRestoreCandidateInventory, readStoppedBrowserInventory,
+} from "./authority-database/stopped-inventories.js";
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
 import { createWriteRepositories } from "./authority-repositories/write-intents.js";
@@ -33,13 +38,12 @@ import { deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, readRunSettlementRow, runSettlementColumns } from "./run-settlement-row.js";
-import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
 import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
-import { basename,dirname,join,resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
@@ -60,7 +64,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
 import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
-import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
+import { RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
@@ -74,12 +78,10 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema, delegationJoinDisposition, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
-import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
-import { RuntimeLifetimeLock,offlineMaintenanceWorkspace,type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { inspectArtifactDeletionFile,pendingDiagnosticArtifacts,reclaimDiagnosticStages,removeArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
 import { fileIdentityObservation,sameDirectory,type DirectoryIdentity, clearOperationProofSlots,outermostOperationProof,readPrivateFile,revalidateOperationProof,withOperationProof } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
@@ -93,7 +95,7 @@ import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSou
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
 import { createAssistantAuthorizationRepository } from "./assistant-authorization.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
-import { NativeCommandAuditSchema, commandFromRow, insertNativeCommand, settleNativeCommand, settledRunDeletionIds } from "./command-record-row.js";
+import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "./command-record-row.js";
 import { authoritySourceDatabaseIdentity,type AuthorityBackupExpectedSource } from "./database-identity.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
@@ -107,7 +109,7 @@ import { createNotificationMetadataRepositories,validateNotificationMetadata } f
 import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
-import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
+import { withNativeRecordReadScope, runRecordFromRow, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
 import { runStateFactFromRow } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
@@ -115,24 +117,23 @@ import { RunHeartbeatRequestSchema, type RunAdmission } from "./run-store-contra
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
-import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
+import { TimelineRecordError, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
-import { hasOnlyInitialWorkbookType } from "./workbook-migrations.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
 import { CommandIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
-import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
+import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteAttemptRecord,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { assertWorkflowRunResultAuthorization, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
+import { assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
 import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { type DelegationAuthenticationMemo, currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
@@ -150,10 +151,10 @@ import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedPa
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
-import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
+import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
 import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
-import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
+import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
 
@@ -566,229 +567,29 @@ export class AuthorityDatabase implements Disposable {
       undefined, undefined, undefined, undefined, "ordinary", undefined, withHistory ? "capture" : undefined);
   }
 
-  static readIncompleteOnboardingInventory(admission: RuntimeAdmission) {
-    const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-    owner.assertStoppedIncompleteProfileInventory();
-    return withAuthorityDatabaseReadOnly(owner, path, database => {
-      const inspection = inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION), binding = owner.profileBinding;
-      if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-incomplete-inventory-binding-mismatch");
-      const names = inspectionTableNames(database), expected = AUTHORITY_TABLE_REGISTRY.map(table => table.name).sort();
-      if (canonicalJsonStringify(names) !== canonicalJsonStringify(expected)) throw new Error("profile-incomplete-inventory-schema-mismatch");
-      const counts = Object.freeze(AUTHORITY_TABLE_REGISTRY.map(table => Object.freeze({ table: table.name,
-        count: z.strictObject({ count: z.number().int().safe().nonnegative() }).parse(database.prepare(`SELECT COUNT(*) AS count FROM ${table.name}`).get()).count })));
-      const artifactReferenceCount = readManagedArtifactReferencesFromDatabase(database, owner.artifactRoot).length;
-      const initialWorkbookTypeOnly = hasOnlyInitialWorkbookType(database);
-      const pristineTable = (row: typeof counts[number]) => row.table === "database_states" || row.table === "database_upgrades"
-        || (row.table === "workbook_types" ? initialWorkbookTypeOnly : row.count === 0);
-      let empty = counts.every(pristineTable) && artifactReferenceCount === 0;
-      const initializationTables = new Set<AuthorityTableName>(["settings", "commands", "command_audits", "settings_snapshots"]);
-      if (!empty && artifactReferenceCount === 0
-        && counts.every(row => pristineTable(row) || initializationTables.has(row.table))
-        && counts.every(row => !["settings", "commands", "command_audits"].includes(row.table) || row.count === 1)) {
-        const settings = readAppSettings(database), active = settings?.active;
-        if (settings !== undefined && settings.saved === null && active != null
-          && canonicalJsonStringify(settings.initialization.settings) === canonicalJsonStringify(initialSettingsFileRecord())
-          && active.settingsRevision === 1 && active.settingsFingerprint === settings.initialization.settings.settingsFingerprint) {
-          const initial = settings.initialization;
-          const command = z.object({ parent_id: z.null(), state: z.literal("succeeded"), outcome_json: z.string() })
-            .parse(database.prepare("SELECT * FROM commands WHERE id=?").get(initial.commandId));
-          const audit = nativeOrdinaryRecordFromRow("command_audits", database.prepare("SELECT * FROM command_audits WHERE id=?").get(initial.auditId));
-          if (canonicalJsonStringify(JSON.parse(command.outcome_json)) !== canonicalJsonStringify(audit)) throw new Error("profile-incomplete-inventory-initialization-mismatch");
-          const snapshots = database.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
-            .map(row => ConfigSnapshotRecordSchema.parse(nativeOrdinaryRecordFromRow("settings_snapshots", row)));
-          const endpoints = new Set([initial.configSnapshotId, active.configSnapshotId]);
-          for (const snapshot of snapshots) {
-            // Intermediate startup snapshots have no retained activation authority.
-            if (!endpoints.has(snapshot.configSnapshotId)) throw new Error("profile-incomplete-inventory-snapshot-unbound");
-            if (snapshot.revision !== 1 || snapshot.capturedBy !== LOCAL_OPERATOR_ACTOR_ID
-              || snapshot.configSnapshotId === initial.configSnapshotId && (snapshot.fingerprint !== initial.configFingerprint || snapshot.capturedAt !== initial.initializedAt)
-              || snapshot.configSnapshotId === active.configSnapshotId && (snapshot.fingerprint !== active.configFingerprint || snapshot.capturedAt !== active.activatedAt)) {
-              throw new Error("profile-incomplete-inventory-snapshot-mismatch");
-            }
-          }
-          empty = snapshots.length === endpoints.size && active.generation === snapshots.length;
-        }
-      }
-      owner.assertStoppedIncompleteProfileInventory();
-      return Object.freeze({ authorityGeneration: inspection.authorityGeneration, counts, artifactReferenceCount, empty });
-    });
-  }
+  static readIncompleteOnboardingInventory(admission: RuntimeAdmission) { return readIncompleteOnboardingInventory(admission); }
 
-  static readProfileMaintenanceInventory(admission: RuntimeAdmission) {
-    const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-    owner.assertLive();
-    return withAuthorityDatabaseReadOnly(owner, path, database => {
-      const inspection = inspectNativeAuthority(database, owner.profileMaintenanceSchemaVersion());
-      const binding = inspection.schemaVersion === 6 ? undefined : owner.profileBinding;
-      if (inspection.schemaVersion === 6
-        ? inspection.installationId !== undefined || inspection.profileId !== undefined
-        : inspection.installationId !== binding?.installationId || inspection.profileId !== binding?.profileId) throw new Error("profile-maintenance-binding-mismatch");
-      return maintenanceInventory(database, inspection, owner.artifactRoot);
-    });
-  }
+  static readProfileMaintenanceInventory(admission: RuntimeAdmission) { return readProfileMaintenanceInventory(admission); }
 
   static readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
-    const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-    const assertHeld = () => {
-      owner.assertStoppedProfile(restore);
-      const context = owner.readInstallationContext();
-      if (context === undefined) throw new Error("profile-restore-context-required");
-      owner.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-      assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
-    };
-    assertHeld();
-    return withAuthorityDatabaseReadOnly(owner, path, database => {
-      const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
-      if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID
-        || version !== owner.profileMaintenanceSchemaVersion() || meta.schema_version !== version
-        || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) {
-        throw new Error("profile-maintenance-binding-mismatch");
-      }
-      const custody = Object.freeze(browserProfileInventory(database, version));
-      assertHeld();
-      return custody;
-    });
+    return readProfileRestoreBrowserInventory(admission, processLockRoot, restore);
   }
 
   static readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-    owner.assertStoppedProfile(operation); copy.assertReadOnlyAuthorityDatabase(path);
-    return withAuthorityDatabaseReadOnly(copy, path, database => {
-      const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
-      if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID || !OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)
-        || meta.schema_version !== version || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) throw new Error("restore-candidate-binding-mismatch");
-      const facts = Object.freeze(browserProfileInventory(database, version));
-      owner.assertStoppedProfile(operation); return facts;
-    });
+    return readRestoreCandidateInventory(owner, copy, path, operation);
   }
 
   static readStoppedBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, clock: Clock) {
-    return withOperationProof(() => {
-      const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-      requireStoppedUpgradeSource(owner, path, processLockRoot, clock, true);
-      return withAuthorityDatabaseReadOnly(owner, path, database => {
-        const inspection = inspectNativeAuthority(database, readIntPragma(database, "user_version"));
-        if (inspection.installationId !== undefined && (inspection.installationId !== owner.profileBinding.installationId
-          || inspection.profileId !== owner.profileBinding.profileId)) throw new Error("profile-maintenance-binding-mismatch");
-        return Object.freeze(browserProfileInventory(database, inspection.schemaVersion));
-      });
-    });
+    return readStoppedBrowserInventory(admission, processLockRoot, clock);
   }
 
-  static async readFlatQueuedRunCancellation(path: string) {
-    return withReadonlyAuthoritySnapshot(path, database => flatQueuedRunCancellationInventory(database, join(dirname(path), "artifacts"), assertCredentialCopyResourcesClosed));
-  }
+  static async readFlatQueuedRunCancellation(path: string) { return readFlatQueuedRunCancellation(path); }
 
-  // This finite native6 command cannot grant ordinary profile runtime authority.
   static async cancelQueuedRunsNative6(browserClosure: ProfileBrowserClosure, lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock) {
-    const { assertInstallationLease: assertLease, inspectFlatOfflineRunMaintenance } = await import("../admission/installation.js");
-    const assertInstallationLease: typeof import("../admission/installation.js").assertInstallationLease = assertLease;
-    const { probeFlatBrowserInventoryClosed } = await import("../maintenance/profile-inventory.js");
-    assertInstallationLease(lease);
-    if (lease.mode !== "exclusive") throw new Error("queued-run-cancellation-exclusive-required");
-    const workspace = lease.readInstallationContext().workspace;
-    const installation = inspectFlatOfflineRunMaintenance(workspace);
-    const stateRoot = lease.locator.stateRoot, path = join(stateRoot, "state.db");
-    const assertHeld = () => {
-      lease.assertHeld(); assertOfflineMaintenanceForProcessRoot(restore, installation.processLockRoot);
-      lease.assertOfflineMaintenance(restore);
-      if (canonicalJsonStringify(inspectFlatOfflineRunMaintenance(workspace)) !== canonicalJsonStringify(installation)
-        || lease.locator.installationId !== installation.installationId) throw new Error("queued-run-cancellation-installation-changed");
-    };
-    assertHeld(); requireDatabaseSourcePath(path);
-    const initial = await AuthorityDatabase.readFlatQueuedRunCancellation(path);
-    if (initial.digest !== expectedDigest) throw new Error("queued-run-cancellation-capture-changed");
-    await probeFlatBrowserInventoryClosed(lease, restore, stateRoot, clock, browserClosure);
-    assertHeld();
-    const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, allowExtension: false, timeout: 5000 });
-    let runIds: string[] | undefined;
-    let failure: { error: unknown } | undefined;
-    try {
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        const inventory = flatQueuedRunCancellationInventory(database, join(dirname(path), "artifacts"), assertCredentialCopyResourcesClosed);
-        if (inventory.digest !== expectedDigest) throw new Error("queued-run-cancellation-capture-changed");
-        const now = clock.now().toISOString();
-        for (const current of inventory.candidates) {
-          const commandId = randomUUID();
-          const lifecycle = { state: "terminal" as const, outcome: "cancelled" as const, endedAt: now,
-            errorSummary: "cancelled offline: stale queued run" };
-          const request = { commandId, runId: current.envelope.runId, expectedVersion: current.version, lifecycle };
-          const command = RunLifecycleCommandRecordSchema.parse({ kind: "run-lifecycle", commandId, operation: "transition", request,
-            requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0transition\0${canonicalJsonStringify(request)}`),
-            fence: { kind: "version", expectedVersion: current.version }, recordedAt: now });
-          // The terminal transition drops pause, so the paused-run refusal reads the current record.
-          if (Object.hasOwn(current, "pause")) throw new Error("queued-run-cancellation-pause-refused");
-          const updated = transitionStoredRun(current, PredecessorRunRecordSchema.parse({ ...current, lifecycle }), now, PredecessorRunRecordSchema);
-          const entries = Object.entries(runRecordColumns(updated, PredecessorRunRecordSchema)).filter(([key]) => key !== "id" && key !== "pause_state");
-          const changes = Number(database.prepare(`UPDATE runs SET ${entries.map(([key]) => `${key} = ?`).join(",")} WHERE id = ? AND version = ?`)
-            .run(...entries.map(([, value]) => value), updated.envelope.runId, current.version).changes);
-          if (changes !== 1) throw new Error("run-version-fence-lost");
-          insertNativeCommand(database, command);
-          const audit = RunLifecycleCommandAuditRecordSchema.parse({ kind: "run-lifecycle", auditId: commandId, request: command,
-            result: { kind: "run", runId: current.envelope.runId, appliedVersion: updated.version, terminal: { outcome: "cancelled", endedAt: now } }, completedAt: now });
-          database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
-            .run(commandId, commandId, canonicalJsonStringify(audit), now);
-          settleNativeCommand(database, audit);
-          const result = createRunTerminalEvidenceResult(updated, { kind: "lifecycle-evidence", outcome: "cancelled", commandId: command.commandId,
-            auditId: audit.auditId, requestFingerprint: command.requestFingerprint, appliedVersion: updated.version });
-          database.prepare("INSERT INTO run_results(run_id,workflow,attempt,result_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
-            .run(result.runId, result.workflowId, result.attempt, result.resultDigest, canonicalJsonStringify(result), result.createdAt);
-          appendPredecessorTimelineEvent(database, { schemaVersion: 1, eventId: lifecycleCommandId("timeline-lifecycle", commandId), workflow: updated.envelope.workflow,
-              scope: { kind: "run", runId: updated.envelope.runId }, occurredAt: now, recordedAt: now, retentionDate: localDatePart(clock.now()),
-              source: { kind: "native" }, payload: { kind: "span", event: { t: "span.ended", kind: "run", outcome: "cancelled",
-                pid: process.pid, ts: now, workflow: updated.envelope.workflow, runId: updated.envelope.runId, attempt: updated.envelope.attempt,
-                traceId: updated.envelope.traceId, spanPath: updated.envelope.traceId } } });
-        }
-        if (inventory.candidates.length > 0) database.prepare("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=NULL,search_state='invalid',updated_at=? WHERE id=1").run(now);
-        inspectNativeAuthority(database, 6); assertHeld();
-        database.exec("COMMIT");
-        runIds = inventory.candidates.map(run => run.envelope.runId);
-      } catch (error) {
-        try { database.exec("ROLLBACK"); }
-        catch (rollback) { throw retainAuthoritySourceClosure([error, rollback], { database, admission: lease, restore }); }
-        throw error;
-      }
-    } catch (error) { failure = { error }; }
-    try { database.close(); }
-    catch (error) { throw retainAuthoritySourceClosure(failure === undefined ? [error] : [failure.error, error], { database, admission: lease, restore }); }
-    if (failure !== undefined) throw failure.error;
-    if (runIds === undefined) throw new Error("queued-run-cancellation-result-unavailable");
-    return runIds;
+    return cancelQueuedRunsNative6({ browserClosure, lease, restore, expectedDigest, clock });
   }
 
-  static readFlatArchiveInventory(path: string, restore: OfflineMaintenanceOperation) {
-    const workspace = offlineMaintenanceWorkspace(restore), root = join(workspace, rebuildRuntimeIsolation.stateRoot);
-    const assertHeld = () => {
-      assertOfflineMaintenanceForProcessRoot(restore, join(workspace, rebuildRuntimeIsolation.processLockRoot));
-      if (path !== join(root, "state.db") && (dirname(path) !== join(root, "backups", "authority")
-        || !/^authority-g\d+-\d+-[0-9a-f-]{36}\.sqlite$/u.test(basename(path)))) throw new Error("flat-archive-database-path-refused");
-      requireDatabaseSourcePath(path);
-    };
-    assertHeld();
-    return withReadonlyAuthoritySnapshot(path, database => {
-      if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID || readIntPragma(database, "user_version") !== 6) throw new Error("flat-backup-schema-refused");
-      assertNativeSchema(database, 6);
-      QuickCheckRowSchema.parse(database.prepare("PRAGMA quick_check(1)").get());
-      if (database.prepare("PRAGMA foreign_key_check").all().length !== 0) throw new Error("flat-archive-integrity-refused");
-      const meta = readMetaRow(database);
-      if (meta.schema_version !== 6 || meta.installation_id !== undefined || meta.profile_id !== undefined) throw new Error("flat-backup-schema-refused");
-      const settings = readAppSettings(database, convertSettingsRecordRow);
-      const configSnapshots = database.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
-        .map(row => ConfigSnapshotRecordSchema.parse(nativeOrdinaryRecordFromRow("settings_snapshots", convertSettingsRecordRow("settings_snapshots", row))));
-      const expectedPaths = { stateRoot: root, artifactRoot: join(root, "artifacts"), browserProfileRoot: join(root, "browsers"),
-        duoCredential: join(root, "credentials", "duo-webauthn.json"), reportsDir: join(workspace, "data", "reports"),
-        downloadsDir: join(workspace, "data", "downloads"), onboardingDocsDir: join(workspace, "data", "onboarding"),
-        i9CheckTrackerPath: join(workspace, "data", "reports", "i9-check-tracker.xlsx") };
-      if (configSnapshots.some(snapshot => {
-        const { duoExtensionDir: _extension, ...paths } = snapshot.config.paths;
-        return canonicalJsonStringify(paths) !== canonicalJsonStringify(expectedPaths);
-      }) || settings !== undefined && Object.keys((settings.saved?.settings ?? settings.initialization.settings.settings).paths ?? {}).length !== 0) throw new Error("existing-data-flat-custom-paths-unsupported");
-      if (settings !== undefined && (settings.active === null || !configSnapshots.some(snapshot => snapshot.configSnapshotId === settings.active?.configSnapshotId
-        && snapshot.fingerprint === settings.active.configFingerprint))) throw new Error("existing-data-flat-settings-unavailable");
-      assertHeld();
-      return { settings: settings === undefined ? initialSettingsFileRecord().settings : settings.saved?.settings ?? settings.initialization.settings.settings };
-    });
-  }
+  static readFlatArchiveInventory(path: string, restore: OfflineMaintenanceOperation) { return readFlatArchiveInventory(path, restore); }
 
   static openStoppedStartupRecovery(admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {
     admission.assertStoppedStartupRecoveryDatabase(join(admission.stateRoot, "state.db"));

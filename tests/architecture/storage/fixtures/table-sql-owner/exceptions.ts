@@ -5,7 +5,8 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
-  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/flat-queued-run-cancellation.ts",
+  "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -22,19 +23,15 @@ export const EXTRA_SQL = {
     reason: "Reads every registered predecessor or native table to assess protected credential retirement.",
     dynamic: "71aa30d99ebbd385545cac5e7a26ad5f836bfa4447a36ee036ca1a67405e394c",
   },
-  [`${SQLITE}assistant-attachments.ts`]: {
-    reason: "Checks conversation ownership and links retained attachment rows to their messages.",
-    tables: { assistant_conversations: 3, assistant_messages: 1 },
-  },
+  [`${SQLITE}assistant-attachments.ts`]: { reason: "Checks conversation ownership and links retained attachment rows to their messages.",
+    tables: { assistant_conversations: 3, assistant_messages: 1 } },
   [`${SQLITE}assistant-authorization.ts`]: {
     reason: "Validates action and chat authority against the bound profile and transactional command audit.",
     tables: { assistant_actions: 4, assistant_chats: 2, command_audits: 1, database_states: 2 },
     dynamic: "4042ecafccb91a7d5af78bf77f46e47539d248003ea0715554cc13513b097718",
   },
-  [`${SQLITE}assistant-chains.ts`]: {
-    reason: "Resolves the active conversation, proposal, and claim before advancing a chain step.",
-    tables: { assistant_conversations: 5, assistant_proposals: 2, assistant_session_claims: 2 },
-  },
+  [`${SQLITE}assistant-chains.ts`]: { reason: "Resolves the active conversation, proposal, and claim before advancing a chain step.",
+    tables: { assistant_conversations: 5, assistant_proposals: 2, assistant_session_claims: 2 } },
   [`${SQLITE}assistant-effort-migration.ts`]: {
     reason: "Rewrites retained assistant model-effort settings and command evidence in a forward conversion.",
     tables: { assistant_model_preference: 1, command_audits: 1, commands: 1 },
@@ -87,12 +84,14 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 13, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
+      auth_leases: 5, authority_changes: 13, command_audits: 2, commands: 5, database_states: 6, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
       diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
-      run_references: 2, run_results: 5, run_search: 1, run_state_facts: 1, runs: 19, settings_snapshots: 4, write_attempts: 2, write_intents: 3,
+      run_references: 2, run_results: 4, run_search: 1, run_state_facts: 1, runs: 18, settings_snapshots: 2, write_attempts: 2, write_intents: 3,
     },
     dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
   },
+  [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { reason: "Cancels a flat native6 database's captured queued runs offline.", tables: { command_audits: 1, database_states: 1, run_results: 1, runs: 1 } },
+  [`${SQLITE}authority-database/stopped-inventories.ts`]: { reason: "Counts a stopped profile's rows and reads its initialization records and archive settings.", tables: { command_audits: 1, commands: 1, settings_snapshots: 2 }, dynamic: "pending" },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
