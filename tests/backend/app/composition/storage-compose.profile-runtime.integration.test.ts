@@ -90,7 +90,7 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
 
     const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath(fields))); assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("synthetic signup refused");
-    const seed = machine.admitProfile(active.profileId);
+    const seed = machine.profiles.admitProfile(active.profileId);
     const credentialPath = join(seed.stateRoot, "credentials", "chatgpt-account.json");
     try {
       await createChatGptCredentialRepository({ admission: seed, stateRoot: seed.stateRoot }).withLock(async transaction => transaction.replace(ChatGptCredentialRecordSchema.parse({
@@ -133,7 +133,7 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
     const next = runtime.storage.session.signIn({ email: fields.email, password: fields.password, at: clock.now().toISOString() });
     assert.equal(next.state, "active");
     if (next.state === "active") assert.ok(next.epoch > epoch);
-    const readback = machine.admitProfile(active.profileId);
+    const readback = machine.profiles.admitProfile(active.profileId);
     try {
       const record = createChatGptCredentialRepository({ admission: readback, stateRoot: readback.stateRoot }).read();
       assert.equal(record?.registration, null); assert.equal(record?.session, null);
@@ -263,7 +263,7 @@ it("requires the same actual profile credential owner for canonical offline rest
     assert.equal(f.machine.readProfileRegistry().activeProfileId, profileId);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, before.sessionGeneration + 1);
     assert.throws(() => credentials.read());
-    const fresh = f.machine.admitProfile(profileId);
+    const fresh = f.machine.profiles.admitProfile(profileId);
     try {
       assert.doesNotThrow(() => fresh.checks.assertCredentialRead());
       const store = createCredentialStore({ admission: fresh, stateRoot: fresh.stateRoot,

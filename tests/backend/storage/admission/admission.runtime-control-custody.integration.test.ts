@@ -114,7 +114,7 @@ it("initializes one canonical pending profile with exact identity and refuses a 
     const claim = profile.machine.readProfileRegistry();
     expect(claim.profiles).toHaveLength(0);
     const pendingClaim = profile.admission.profileBinding.profileId;
-    expect(() => { Reflect.apply(profile.machine.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
+    expect(() => { Reflect.apply(profile.machine.profiles.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
     AuthorityDatabase.initializeProfile(profile.admission);
     expect(() => AuthorityDatabase.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
     const raw = new DatabaseSync(path, { readOnly: true });

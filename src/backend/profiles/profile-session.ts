@@ -208,7 +208,7 @@ export function createProfileSession(input: {
     admission.checks.assertStateRoot(machineRoot);
     let capability = storageAdmissions.get(profileId)?.ordinary;
     if (capability === undefined) {
-      capability = admission.admitProfile(profileId);
+      capability = admission.profiles.admitProfile(profileId);
       if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
       storageAdmissions.set(profileId, { ...storageAdmissions.get(profileId), ordinary: capability });
     }
@@ -379,7 +379,7 @@ export function createProfileSession(input: {
     admission.assertWritable();
     assertFinishedProfileOnboarding(operation);
     if (operation.phase !== "publishing") { operation = { ...operation, phase: "publishing" }; writeOperation(operation); }
-    const profile = admission.admitProfilePublication(operation.operationId);
+    const profile = admission.profiles.admitProfilePublication(operation.operationId);
     try { registry.publishSignUp(operation, profile, proof); }
     finally { profile.release(); }
     releaseOrdinary(operation.profileId);
@@ -733,7 +733,7 @@ export function createProfileSession(input: {
         for (const [current, pending] of onboardingSessions) if (pending.operationId === operationId) onboardingSessions.delete(current);
         return { state: "signed-out" };
       }
-      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.admitProfileAbort(operation.operationId);
+      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.profiles.admitProfileAbort(operation.operationId);
       storageAdmissions.set(operation.profileId, { ...storageAdmissions.get(operation.profileId), ordinary: profile });
       eraseCanonicalDraftCredentials(admission, profile, operation);
       const head = captureCanonicalDraftErasure(admission, profile, operation);

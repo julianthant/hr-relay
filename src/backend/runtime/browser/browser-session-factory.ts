@@ -138,7 +138,6 @@ function bindingFor(bindings: BrowserSystemBindings, system: BrowserSystemId): B
   return binding;
 }
 
-// The I-9 and Hire forms render their SSN fields in the top-level page.
 const ssnRecipes = (page: Page, frame: Frame): Locator[] => [frame.locator(UCPATH_PENDING_READ_RECIPES.ssn), ...frame === page.mainFrame()
   ? [UCPATH_HIRE_UI.field(page, "ssn"), I9_CREATION_UI.field(page, "ssn"), I9_UI_REGISTRY.ssn(I9_UI_REGISTRY.dialog(page))] : []];
 const SSN_CONTROL_NAME = /social security|national id|\bssn\b/iu;
@@ -222,7 +221,6 @@ async function watchSsnControls(frame: Frame): Promise<void> {
   }, { source: SSN_CONTROL_NAME.source, flags: SSN_CONTROL_NAME.flags, mark: CAPTURE_MASK_ATTRIBUTE });
 }
 
-// A Playwright message starts "<object>.<method>: [<Class>: ]", and the page chooses the class text; only these fixed names leave it.
 const PLAYWRIGHT_OBJECTS = new Set(["page", "frame", "locator", "elementHandle", "jsHandle", "browserContext"]);
 const PLAYWRIGHT_METHODS = new Set(["evaluate", "evaluateAll", "evaluateHandle", "screenshot", "setViewportSize", "waitForTimeout", "count",
   "cookies", "isVisible", "waitFor", "inputValue", "textContent", "frameElement", "goto"]);
@@ -563,6 +561,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
           }
         },
         authentication: {
+          ...(hosted === undefined ? {} : { acquireLogin: hosted.acquireLogin }),
           authenticate: async (requested: BrowserSystemId, options): Promise<"logged-in" | "already-authenticated"> => {
             assertCurrent();
             if (requested !== system) {
@@ -847,7 +846,6 @@ export function browserSignInFingerprint(config: Config, secrets: ProtectedSecre
   })));
 }
 
-// UCSD systems share an SSO realm and credential pair, but hold distinct application sessions.
 function readSsoCredentials(source: ProtectedSecretSource): SsoCredentials {
   let record: unknown;
   const captured: ProtectedSecretSource = { read: () => record ??= source.read() };

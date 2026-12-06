@@ -129,6 +129,11 @@ async function attachBrowser(input: Readonly<{
         await request({ type: "release", attachment: id, closeTab });
         await browser.close();
       },
+      async acquireLogin(signal: AbortSignal) {
+        const receipt = await request({ type: "acquire-login", attachment: id }, undefined, signal);
+        if (receipt.kind !== "workflow-browser-done") throw new Error("Shared browser missing login lock receipt");
+        return async () => { await request({ type: "release-login", login: receipt.id }); };
+      },
       async withDuo<Result>(token: DuoCeremonyLeaseToken, run: () => Promise<Result>): Promise<Result> {
         await request({ type: "start-duo", attachment: id, generation: token.generation });
         try { return await withDuoAdmission(page, async () => { await request({ type: "admit-duo", attachment: id }); }, run); }

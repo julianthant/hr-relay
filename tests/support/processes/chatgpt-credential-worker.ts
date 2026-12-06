@@ -13,7 +13,7 @@ const [workspace, profileId, port] = z.tuple([z.string().min(1), z.uuid(), z.coe
 const disconnected = new AbortController();
 const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => disconnected.abort());
 disconnected.signal.throwIfAborted();
-const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.admitProfile(profileId);
+const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.profiles.admitProfile(profileId);
 const repository = createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot });
 const remote = Promise.withResolvers<void>();
 let operation: Promise<void> | undefined, closing: Promise<void> | undefined;

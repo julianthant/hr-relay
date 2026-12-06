@@ -1,4 +1,3 @@
-// Login requires positive application evidence and no sign-in form; shared hosts and redirects prove neither.
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import type { Page } from "playwright";
 import type { DuoCeremonyGate, DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
@@ -8,7 +7,6 @@ import type { BrowserSystemId } from "../../../rules/identity/ids.js";
 import type { SignInCheck, SignInStep } from "../../../models/trust/failure.js";
 import type { LoginResult } from "../../../models/sessions/session.js";
 
-/** The bounded step vocabulary a login failure can name. */
 export type BrowserLoginStep = SignInStep;
 
 
@@ -29,7 +27,6 @@ const SIGN_IN_CODES = {
 const UCPATH_MAINTENANCE_HOST = "ucpath-notifications.universityofcalifornia.edu";
 const UCPATH_MAINTENANCE_PATH = "/ucpath-maintenance.html";
 
-// Scheduled UCPath maintenance, recognized by host and path. Query and fragment are ignored.
 export function ucpathMaintenanceFailureCode(observedUrl: string): "UCPATH_MAINTENANCE" | undefined {
   const url = URL.parse(observedUrl);
   if (url?.hostname !== UCPATH_MAINTENANCE_HOST || url.pathname !== UCPATH_MAINTENANCE_PATH) return undefined;
@@ -62,7 +59,6 @@ export function browserLoginFailure(error: unknown): BrowserLoginError | undefin
   return undefined;
 }
 
-// A refused Duo assertion burns the profile; only this failure permits one fresh-profile retry under the same lease.
 export class DuoTerminalRefusalError extends BrowserLoginError {
   override readonly code = "DUO_TERMINAL_REFUSAL" as const;
   readonly refusal = "duo-terminal-refusal" as const;
@@ -103,13 +99,10 @@ export class BrowserLandingStallError extends BrowserLoginError {
 export interface AuthenticatedApplicationEvidence {
   readonly system: BrowserSystemId;
   readonly url: string;
-  /** The content-level fact that cannot exist without a completed login. */
   readonly positive: string;
-  /** The absence fact: no sign-in form of any kind is present. */
   readonly negative: string;
 }
 
-// An unprovable probe is unauthenticated with its own reason, never an inferred session.
 export type AuthenticationProbe =
   | Readonly<{ authenticated: true; evidence: AuthenticatedApplicationEvidence }>
   | Readonly<{ authenticated: false; observedUrl: string; reason: string; check: SignInCheck }>;
@@ -119,7 +112,6 @@ export interface AuthenticationVerificationContext {
   readonly assertCurrent: () => void;
   readonly page: Page;
   readonly config: Config;
-  // Authentication evidence must reach a readable channel; a hidden proof cannot explain a session.
   readonly recordEvidence: (evidence: AuthenticatedApplicationEvidence) => void;
 }
 
@@ -130,13 +122,13 @@ export type AuthenticatedApplicationVerifier = (
 
 export interface SystemLoginContext extends AuthenticationVerificationContext {
   readonly instance: RuntimeInstance;
-  /** Names the requesting worker/system session in fail-loud messages. */
   readonly label: string;
   readonly signal: AbortSignal;
 
   readonly credentials: Readonly<{ userId: string; password: string }>;
 
   readonly duoCeremony: DuoCeremonyGate;
+  readonly withLogin?: <T>(run: () => Promise<T>) => Promise<T>;
   readonly withDuoSigningScope?: <T>(token: DuoCeremonyLeaseToken, run: () => Promise<T>) => Promise<T>;
   readonly acquisitionRemainingMs?: () => number;
   readonly claimStaleRequestRecovery?: () => boolean;

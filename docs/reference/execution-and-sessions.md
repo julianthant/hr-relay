@@ -210,6 +210,12 @@ even after its browser has closed. Unproved native or authentication closure ret
 owners and blocks reuse and clean profile closure. Command and worker Duo ceremonies share the
 same credential-keyed durable lease; a command holder has a command UUID and no worker FK.
 
+The dashboard also owns one in-memory login mutex per profile runtime. Workflow workers request
+their turn through the shared browser host after opening the tab and hold it through application
+proof and the one allowed Duo retry. Manual SharePoint Sync takes a turn for sign-in and releases
+it after proof, before workbook retrieval. A proven warm Sync skips the mutex. If a worker exits
+while signing in, the next login waits for that worker's tab closure proof.
+
 `WorkerSessionManager.withDriver` serializes callback leases per worker and system. Acquisition
 requires a bound run fingerprint and refuses during teardown.
 
@@ -322,7 +328,8 @@ Explicitly disabled `features.duoWebAuthn` launches Chromium with extensions dis
 
 `WorkerSessionManager.#acquireBounded` arms `timeouts.sessionAcquireMs` on the monotonic scheduler
 and links a separate acquisition signal to the run signal. The default is 60,000 ms. The bound
-covers session acquisition and authentication, including time spent waiting for the Duo lease.
+covers session acquisition and authentication, including waits for the parent login mutex and
+Duo lease.
 It is separate from `timeouts.taskMs`, whose default is 180,000 ms.
 
 Expiry fails acquisition without ordinary retry. Late resources poison-close; failed cleanup

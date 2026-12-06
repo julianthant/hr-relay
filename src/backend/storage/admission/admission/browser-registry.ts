@@ -103,5 +103,5 @@ function assertAutomaticRestoreBrowserRegistry(self: RuntimeAdmission): void {
   if ((r.scope !== "profile-restore" && r.scope !== "profile-maintenance") || r.automaticRestore === undefined) throw new Error("profile-restore-browser-custody-required");
   const operation = self.machine.maintenanceOperation();
   self.machine.assertOfflineMaintenance(operation);
-  self.assertAuthorityRestoreCurrent(r.automaticRestore, operation);
+  self.restore.assertAuthorityRestoreCurrent(r.automaticRestore, operation);
 }

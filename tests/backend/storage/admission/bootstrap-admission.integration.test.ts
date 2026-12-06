@@ -61,7 +61,7 @@ it("serves only the genuine token-owned profile and refuses its later missing ca
     const fresh = acquireEntrypointAdmission(workspace, "exclusive", profile.lifetime); restarted = fresh;
     assert.throws(() => {
       const claim = active.profileId;
-      fresh.admitProfile(claim);
+      fresh.profiles.admitProfile(claim);
     }, /profile-database-binding-required/u);
     assert.equal(existsSync(authorityPath), false);
     assert.equal(existsSync(`${authorityPath}-wal`), false);
@@ -110,7 +110,7 @@ try {
     const { RuntimeLifetimeLock } = await import(${JSON.stringify(url("src/backend/storage/admission/lifetime-lock.ts"))});
     const lifetime = await RuntimeLifetimeLock.acquire(Number(process.argv[2]));
     const root = process.argv[1], machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
-    const admission = machine.admitProfile(${JSON.stringify(profileId)}), state = admission.stateRoot;
+    const admission = machine.profiles.admitProfile(${JSON.stringify(profileId)}), state = admission.stateRoot;
     const credentials = createCredentialStore({ admission, stateRoot: state,
       });
     const path = join(state, "state.db"), directory = join(state, "backups", "authority"), processLockRoot = join(root, ${JSON.stringify(rebuildRuntimeIsolation.processLockRoot)});
@@ -160,11 +160,11 @@ try {
   const restoredRegistry = admission.readProfileRegistry();
   assert.equal(restoredRegistry.activeProfileId, profileId);
   assert.equal(restoredRegistry.sessionGeneration, priorRegistry.sessionGeneration + 1);
-  const resumed = admission.admitProfile(message.profileId);
+  const resumed = admission.profiles.admitProfile(message.profileId);
   resumed.assertReadable();
   createProfileRegistry(admission).advanceSession(message.profileId);
   assert.throws(() => resumed.assertReadable(), /profile-storage-claim-generation-changed/u); resumed.release();
-  const childAdmission = admission.admitProfile(message.profileId);
+  const childAdmission = admission.profiles.admitProfile(message.profileId);
   try { const db = AuthorityDatabase.open(childAdmission, { path: join(childAdmission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "native-crash-reopen" });
     try { assert.equal(db.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION); } finally { db.close(); }
   } finally { childAdmission.release(); admission.release(); }

@@ -278,7 +278,7 @@ async function inspectStoppedCopy(workspace: string, snapshot: UpgradeProofDepen
       const browserRoots = BrowserRootsSchema.parse(JSON.parse(privateBytes(join(machine.stateRoot, "machine", "browser-roots.json"), "lock", 1_048_576).toString("utf8")));
       requireProof(browserRoots.installationId === registry.installationId
         && browserRoots.roots.every(root => root.launch.state === "closed" && root.native === undefined), "COPY_TARGET_REFUSED");
-      const admission = machine.admitProfile(row.profileId);
+      const admission = machine.profiles.admitProfile(row.profileId);
       try {
         const store = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const { entries } = store.read();

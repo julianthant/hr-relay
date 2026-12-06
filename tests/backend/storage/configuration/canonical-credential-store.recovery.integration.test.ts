@@ -175,9 +175,9 @@ it("keeps the external reservation high water across a real controller restart o
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  let admission: ReturnType<typeof machine.admitProfile> | undefined;
+  let admission: ReturnType<typeof machine.profiles.admitProfile> | undefined;
   try {
-    signInBoundProfileFixture(machine); admission = machine.admitProfile(binding.profileId);
+    signInBoundProfileFixture(machine); admission = machine.profiles.admitProfile(binding.profileId);
     assert.deepEqual(admission.profileBinding, binding);
     const reopened = createCanonicalCredentials(admission, { clock: w.clock });
     assert.throws(() => reopened.reserveDuoCounter(w.input.credentialId, "before controller close"), { code: "CREDENTIAL_CONFLICT" });
@@ -209,7 +209,7 @@ it("fails closed at a monotonically prepared uint32 boundary without changing th
 
 it("burns a real inherited process allocation when that process exits before releasing its runtime", async () => {
   const w = await fixture(false, true);
-  let restarted: RuntimeLifetimeLock | undefined, machine: ReturnType<typeof acquireEntrypointAdmission> | undefined, admission: ReturnType<typeof w.f.machine.admitProfile> | undefined;
+  let restarted: RuntimeLifetimeLock | undefined, machine: ReturnType<typeof acquireEntrypointAdmission> | undefined, admission: ReturnType<typeof w.f.machine.profiles.admitProfile> | undefined;
   try {
     const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, new URL("../../../support/processes/duo-credential-worker.ts", import.meta.url),
       [w.f.workspace, w.profileId, w.input.credentialId, request, mode, w.clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env) });
@@ -235,7 +235,7 @@ it("burns a real inherited process allocation when that process exits before rel
     machine = acquireEntrypointAdmission(w.f.workspace, "exclusive", restarted);
     signInBoundProfileFixture(machine); machine.release();
     machine = acquireEntrypointAdmission(w.f.workspace, "shared", restarted);
-    admission = machine.admitProfile(w.profileId);
+    admission = machine.profiles.admitProfile(w.profileId);
     const reopened = createCanonicalCredentials(admission);
     assert.throws(() => reopened.reserveDuoCounter(w.input.credentialId, "head rename process death"), { code: "CREDENTIAL_CONFLICT" });
     const recovered = await run("after head rename process death", "close"); assert.equal(recovered.status, 0); assert.equal(recovered.signal, null); assert.equal(recovered.stderr, "");
@@ -433,7 +433,7 @@ it("refuses new profile admission after database schema drift during an independ
   }); syncBuiltinESMExports();
   try {
     assert.deepEqual(w.owner.readRecord("duo"), record); assert.equal(fired, true);
-    assert.throws(() => w.f.machine.admitProfile(w.profileId), /profile-database-schema-mismatch/u);
+    assert.throws(() => w.f.machine.profiles.admitProfile(w.profileId), /profile-database-schema-mismatch/u);
     assert.deepEqual(readFileSync(w.duoPath), before); assert.deepEqual(readFileSync(w.headPath), head);
   }
   finally { vi.restoreAllMocks(); syncBuiltinESMExports(); database.exec(`PRAGMA user_version=${String(version)}`); database.close(); await w.f.close(); }
@@ -494,10 +494,10 @@ it("reopens an actual unpublished draft after controller closure without replayi
   const workspace = w.f.workspace;
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0), machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  let admission: ReturnType<typeof machine.admitProfile> | undefined;
+  let admission: ReturnType<typeof machine.profiles.admitProfile> | undefined;
   try {
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
-    admission = machine.admitProfile(binding.profileId); assert.deepEqual(admission.profileBinding, binding);
+    admission = machine.profiles.admitProfile(binding.profileId); assert.deepEqual(admission.profileBinding, binding);
     const owner = createCanonicalCredentials(admission, { clock: w.clock });
     assert.throws(() => owner.reserveDuoCounter(w.input.credentialId, requestId), { code: "CREDENTIAL_CONFLICT" });
     assert.equal(owner.reserveDuoCounter(w.input.credentialId, "fresh unpublished-draft reservation").count, first.count + 1);

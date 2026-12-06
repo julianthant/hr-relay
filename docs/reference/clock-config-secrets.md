@@ -495,10 +495,24 @@ store with another marker or with unmarked content is refused.
 The launcher refuses the port and store options unless the profile is `preview`.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
-It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
-route, so it cannot read a credential, start a browser or start a run. It constructs no credential
-store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts` checks for
-construction in the root and in helpers reached during startup.
+It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
+state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
+private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
+The preview folds archived spans and retained timeline rows, and serves log search in its own
+process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
+mounts no write route, so it cannot write the store, read a credential, start a browser or start a
+run. Preflight reports sign-in as missing.
+
+The preview constructs no credential store, browser or worker.
+`tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
+code reached during startup. A plain call reaches the function in its own module, or the export of
+the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the
+modules it imports. An anonymous function assigned to an object property is reached when its builder
+is reached and any reached module calls that member name. A package import is checked only against
+the constructor names. An undeclared global matches by name everywhere. The guard follows a function
+passed as a value, returned, assigned or held in a local. A class method reached only through
+injection from a module the caller does not import remains outside the walk.
 
 A store serves one preview at a time. The launcher holds the reservation folder
 `<store>.preview-running` beside the store until both the backend and Vite have closed. Each preview
@@ -587,10 +601,10 @@ invalidates them around installation mutations. Stopped control receipts, their 
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
-registered profile's setup or ready state and current session generation. `admitProfile(profileId)`
-issues setup or runtime access, `admitProfileSettlement(operationId)` binds the matching durable logout
-operation, and `admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
-it to the exact live native maintenance operation. `admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
+registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
+issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
+operation, and `profiles.admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
+it to the exact live native maintenance operation. `profiles.admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
 profile paths or a database. `assertLive()` proves held custody; it does not authorize ordinary data access. SQLite
 repository reads and writes, credential metadata reads, and artifact callbacks check current readable,
 writable, or credential access. Root ordinary runtime access refuses while stopped maintenance is

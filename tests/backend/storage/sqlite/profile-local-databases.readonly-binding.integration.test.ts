@@ -156,7 +156,7 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
       baseline = generation;
     } finally { baselineDatabase.close(); }
     const before = lstatSync(`${f.path}-wal`, { bigint: true });
-    const child = f.machine.admitProfile(f.admission.profileBinding.profileId);
+    const child = f.machine.profiles.admitProfile(f.admission.profileBinding.profileId);
     try { child.assertProfileRuntime(); assert.deepEqual(child.profileBinding, f.admission.profileBinding); }
     finally { child.release(); }
     assert.equal(crossed, true);
@@ -289,9 +289,9 @@ it.each(["symlink", "hardlink", "public", "journal"] as const)("refuses unsafe l
 it("does not issue runtime children from released machines or malformed selectors", async () => {
   const f = await createBoundProfileFixture(), claim = f.admission.profileBinding.profileId;
   try {
-    assert.throws(() => Reflect.apply(f.machine.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
+    assert.throws(() => Reflect.apply(f.machine.profiles.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
     f.admission.release(); f.machine.release();
-    assert.throws(() => f.machine.admitProfile(claim), /runtime-admission: missing or released admission/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /runtime-admission: missing or released admission/u);
   } finally { await f.close(); }
 });
 

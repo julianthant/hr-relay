@@ -110,7 +110,7 @@ for (const remains of ["duo-record", "native-key", "stage-file"] as const) it(`c
 it("cancels a sign-up draft whose stored Duo record still holds a platform row", async () => {
   const f = await fixture();
   const accountId = z.object({ onboarding: z.object({ accountId: z.uuid() }) }).parse(JSON.parse(readFileSync(f.operationPath, "utf8"))).onboarding.accountId;
-  const admission = f.machine.admitProfile(f.draft.profileId);
+  const admission = f.machine.profiles.admitProfile(f.draft.profileId);
   registerBoundProfile(admission, f.machine);
   try {
     const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" }), armedAt = systemClock.nowMs();

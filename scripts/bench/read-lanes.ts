@@ -50,7 +50,7 @@ async function measure(shape: Shape, workspace: string, lockPort: number): Promi
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
-      const admission = machine.admitProfile(activeProfileId);
+      const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
@@ -157,7 +157,7 @@ async function admitG4Copy(profile: CopyProfile, workspace: string) {
       const row = profiles.find(person => person.profileId === activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
         || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
-      const person = machine.admitProfile(row.profileId);
+      const person = machine.profiles.admitProfile(row.profileId);
       try {
         const archive = openReadOnlyDatabase(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
         try {
