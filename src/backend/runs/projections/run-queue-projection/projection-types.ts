@@ -42,6 +42,8 @@ export interface QueueProjectionReadDeps {
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
     /** Record-group presentation must publish through the day read. */
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
+    /** Moves when any run's stored facts outside its own row change; undefined when it cannot be read. */
+    readonly runEvidenceRevision?: () => number | undefined;
     delegationWait?(runId: string): DelegationWaitState | null;
     reviewAvailable?(runId: string): boolean;
     recordMembers?(run: RunRecord, children: readonly RunRecord[]): QueueRecordMembers | undefined;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -147,8 +148,10 @@ it("publishes a native OCR lookup and its record members without materializing s
   projection.rebuildFromAuthority();
 
   assert.deepEqual(members().map(member => member.statusLabel), ["Looking up", "Looking up", "Looking up"]);
+  let workerId = "";
   for (const expected of [1, 2]) {
     const lookup = await f.canonical.step(f.run, new AbortController().signal);
+    workerId = lookup.claim.workerId;
     assert.equal(lookup.run.envelope.workflow, "person-lookup");
     assert.equal(lookup.outcome.state, "done");
     const touched = new Set([ocrId, lookup.run.envelope.runId]);
@@ -169,6 +172,27 @@ it("publishes a native OCR lookup and its record members without materializing s
     assert.ok(settled?.statusLabel === "Verified" || settled?.statusLabel === "Needs lookup");
     assert.equal(current.filter(member => member.statusLabel === "Looking up").length, lookupNames.length - expected);
   }
+
+  // A claimed lookup's heartbeat rewrites its run row and moves nothing the day serves.
+  const runtime = f.database.authority.runtimeConfig.get();
+  assert.ok(runtime);
+  const claimed = f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId,
+    runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+      settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
+  assert.ok("run" in claimed, JSON.stringify(claimed));
+  assert.equal(claimed.run.envelope.parent?.runId, ocrId);
+  projection.ingestAuthority();
+  const published = JSON.stringify(members());
+  const kinds: string[] = [];
+  const stop = projection.onChange(change => kinds.push(change.kind));
+  try {
+    assert.equal(f.database.authority.runs.renewClaim({ runId: claimed.run.envelope.runId,
+      claim: { workerId, claimGeneration: claimed.run.claimGeneration }, now: new Date(f.clock.nowMs() + 5_000).toISOString() }).state, "renewed");
+    projection.ingestAuthority();
+    assert.deepEqual(kinds, []);
+    assert.equal(projection.health().state, "live");
+  } finally { stop(); }
+  assert.equal(JSON.stringify(members()), published);
 });
 
 it("settles a background poll after an unrelated heartbeat without listing the live store again", async () => {

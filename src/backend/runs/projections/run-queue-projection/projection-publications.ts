@@ -37,6 +37,11 @@ function addAncestors(ids: Set<string>, runId: string, runs: ReadonlyMap<string,
   }
 }
 
+/** A run row without the fields a heartbeat rewrites. */
+function heartbeatFreeRow(run: RunRecord | undefined): string | undefined {
+  return run === undefined ? undefined : JSON.stringify({ ...run, version: 0, updatedAt: "", lifecycle: { ...run.lifecycle, heartbeatAt: undefined } });
+}
+
 function queueRunOrder(left: RunRecord, right: RunRecord): number {
   return Number(left.envelope.priority === "bulk") - Number(right.envelope.priority === "bulk")
     || Date.parse(left.envelope.enqueuedAt) - Date.parse(right.envelope.enqueuedAt)
@@ -57,16 +62,20 @@ class PublicationRunIndex {
     for (const run of runs) this.#replace(run.envelope.runId, run);
   }
 
-  refresh(runIds: readonly string[], reader: RunReader): Set<string> {
+  /** The refreshed runs with their ancestors, and whether any row moved beyond its heartbeat. */
+  refresh(runIds: readonly string[], reader: RunReader): { affected: Set<string>; moved: boolean } {
     const affected = new Set(runIds);
+    let moved = false;
     // A removed row no longer tells us which ancestor used to include it.
     for (const id of runIds) addAncestors(affected, id, this.runs);
     for (const id of affected) {
       const current = reader.read(id);
-      this.#replace(id, current.state === "present" && current.disposition === "live" ? current.run : undefined);
+      const run = current.state === "present" && current.disposition === "live" ? current.run : undefined;
+      moved ||= heartbeatFreeRow(this.runs.get(id)) !== heartbeatFreeRow(run);
+      this.#replace(id, run);
       addAncestors(affected, id, this.runs);
     }
-    return affected;
+    return { affected, moved };
   }
 
   facts(): LiveRunFacts {
@@ -203,6 +212,7 @@ interface QueuePublicationPorts {
 export class QueuePublications {
   readonly #rows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
   #index?: PublicationRunIndex;
+  #evidence?: number;
   readonly #deps: QueueProjectionReadDeps;
   readonly #workers: QueueWorkerAuthority;
   readonly #ports: QueuePublicationPorts;
@@ -257,12 +267,19 @@ export class QueuePublications {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
-    const affected = index.refresh(runIds, this.#deps.reader);
+    const { affected, moved } = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
+      // Read whenever this branch runs, so an unchanged revision covers every commit since its last fold.
+      const evidence = this.#deps.authority.runEvidenceRevision?.();
+      const served = moved || evidence === undefined || evidence !== this.#evidence;
+      this.#evidence = evidence;
       // The day read authenticates the record group and publishes its linked rows at one cursor.
-      for (const id of affected) this.#rows.delete(id);
-      pass.snapshotNeeded = true;
+      // A heartbeat rewrites a run row and moves nothing the day serves: it keeps the published rows.
+      if (served) {
+        for (const id of affected) this.#rows.delete(id);
+        pass.snapshotNeeded = true;
+      }
     } else {
       const scope = scopedPublicationRead(this.#deps, index, affected);
       for (const id of affected) this.#refresh(pass, id, scope);

@@ -358,7 +358,9 @@ or `change` sent on that connection, and may carry one queue-row replacement or 
 The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
 updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
 batch presentation have to move together, the fold publishes a day snapshot. For OCR families,
-the navigation lane authenticates the record group and builds that snapshot. A background worker
+the navigation lane authenticates the record group and builds that snapshot. An OCR family is every
+run under a holder that has a direct OCR child, so its non-OCR members publish the same way and stay
+linked. A commit that only renews a claim's heartbeat publishes nothing. A background worker
 poll compares its result with the Queue's live-run facts at the admitted storage position.
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
