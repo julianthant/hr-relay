@@ -36,13 +36,10 @@ interface HostTab {
 interface TabConnection {
   readonly revision: number;
   send(command: z.output<typeof WorkerCdpCommandSchema>): void;
-  /** `browser-lost` when Chromium's pipe closed first: the tab then settles on the generation's native close proof. */
   close(): Promise<"detached" | "browser-lost">;
 }
-/** The shared Chromium the server hands tabs from; `workflowChromium` in production. */
 export interface WorkflowBrowserChromium<Tab extends HostTab> {
   readonly profileDirectory: string;
-  /** The profile-wide sign-in a launch records for the profile, read from the current protected credentials. */
   signIn(config: Config): string;
   launch(mode: BrowserPresentationMode, config: Config): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
   attach(tab: Tab, input: Readonly<{ deliver(message: object): void; disconnected(): void }>): Promise<TabConnection>;
@@ -59,7 +56,6 @@ type Attachment<Tab extends HostTab> = Readonly<{
   config: Config;
 }> & {
   duo?: Promise<Readonly<{ stop(): Promise<void> }>>;
-  /** Opens signing for the running ceremony once the worker has proved the tab's Duo landing. */
   admit?: () => void;
   closing?: Promise<void>;
 };
@@ -73,10 +69,6 @@ type Options<Tab extends HostTab> = Readonly<{
   acquireLogin: ReturnType<typeof createParentLoginMutex>;
   leases: Pick<DuoCeremonyLeaseRepository, "get">;
   duo: Pick<DuoSigningSource, "identity">;
-  /**
-   * Grants a tab of `system`, or a profile discard when it is undefined, to the worker's exact current claim or admitted
-   * control and throws otherwise. `identity` names that authority, so a grant can be checked again after a wait.
-   */
   authorize(workerId: WorkerId, system: BrowserSystemId | undefined): Readonly<{ config: Config; identity: string }>;
   onFault(error: unknown): void;
 }>;
@@ -85,12 +77,11 @@ export function createWorkflowBrowserServer(options: Parameters<typeof workflowC
   return serveWorkflowBrowser({ ...options, chrome: workflowChromium(options) });
 }
 
-/** Each peer's release settles only after its tabs are detached and closed, and rejects when that is unproved. */
 export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>) {
   const { chrome } = options;
   const host: Host<Tab> = createSharedBrowserHost<Tab, Config>({ clock: options.clock, scheduler: options.scheduler, onFault: options.onFault,
     launch: async (mode, config) => boundedRecovery(options, await chrome.launch(mode, config)), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain),
-    singleTab: system => system === "ucpath" }); // One UCPath session per profile; a second UCPath run waits for the tab.
+    singleTab: system => system === "ucpath" });
   const peers = new Set<() => Promise<void>>();
   const failures: unknown[] = [];
   let closing: Promise<void> | undefined;
@@ -118,7 +109,6 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
 
 type WorkerChild = Readonly<{ connected: boolean; send(message: BrowserHostResponse, callback: (error: Error | null) => void): unknown }>;
 
-/** The pool the profile runtime drains: the shared Chromium closes after every worker settles, also when settlement failed. */
 export function closingSharedBrowser<Pool extends Readonly<{ stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> }>>(
   pool: Pool, browser: Pick<ReturnType<typeof serveWorkflowBrowser>, "close">): Omit<Pool, "stopAll"> & Readonly<{ stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> }> {
   return Object.freeze({ ...pool, async stopAll(reason: WorkerStopReason) {
@@ -132,7 +122,6 @@ export function closingSharedBrowser<Pool extends Readonly<{ stopAll(reason: Wor
   } });
 }
 
-/** Returns the peer's release; the worker's exit settlement runs it and holds the worker's leases until it settles. */
 export function connectWorkflowBrowserChild(server: Pick<ReturnType<typeof serveWorkflowBrowser>, "attach">,
   child: WorkerChild, workerId: unknown, channel: Pick<Peer, "router" | "fail">): () => Promise<void> {
   const release = server.attach({ ...channel, workerId: WorkerIdSchema.parse(workerId),
@@ -215,7 +204,6 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
     try {
       signal.throwIfAborted();
-      // The wait for a busy tab can outlast the claim that asked for it.
       if (authorize(workerId, operation.system).identity !== identity) throw new Error("Shared browser claim changed while waiting for its tab");
       const connection = await boundedAttach(this.#services.options, signal, this.#services.options.chrome.attach(lease.tab, {
         deliver: message => this.#send({ kind: "workflow-browser-message", attachment: id, message }),
@@ -298,7 +286,6 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   }
 }
 
-/** Installs the tab's broker within the navigation budget. Nothing is signed until the worker admits the Duo landing. */
 async function startCeremony<Tab extends HostTab>({ peer, options }: PeerServices<Tab>, entry: Attachment<Tab>, generation: number, signal: AbortSignal): Promise<void> {
   if (entry.duo !== undefined) throw new Error("Shared browser Duo ceremony already attached");
   const assertOwner = () => {
@@ -322,11 +309,10 @@ async function startCeremony<Tab extends HostTab>({ peer, options }: PeerService
       failure: () => new Error("Shared browser Duo broker installation exceeded its deadline") });
     assertOwner();
   } catch (error) {
-    // A broker that installs late, or whose owner left right after it installed, is revoked without blocking the tab's teardown.
     delete entry.duo;
     delete entry.admit;
     abandon.abort();
-    void starting.then(late => late.stop().then(undefined, options.onFault), () => { /* The failed installation revoked itself. */ });
+    void starting.then(late => late.stop().then(undefined, options.onFault), () => undefined);
     throw error;
   }
 }
@@ -342,7 +328,6 @@ async function stopCeremony(entry: Attachment<HostTab>): Promise<void> {
   delete entry.duo;
 }
 
-/** A Duo cookie removal Chromium never answers is refused as unproved at the close-proof deadline, so peer closure can proceed. */
 function boundedRecovery<Tab extends HostTab>(options: Options<Tab>, browser: Awaited<ReturnType<WorkflowBrowserChromium<Tab>["launch"]>>) {
   return Object.freeze({ openTab: () => browser.openTab(), close: () => browser.close(), onDisconnect: (callback: () => void) => { browser.onDisconnect(callback); },
     clearDuoState: () => withinDeadline(options, { work: browser.clearDuoState(), deadlineMs: options.config.browser.closeProofMs,
@@ -371,7 +356,6 @@ function withinCloseProof(options: Options<HostTab>, work: Promise<void>): Promi
     failure: () => new BrowserSessionClosureUnprovedError([], "Shared browser tab close proof exceeded its deadline") });
 }
 
-/** Attachment observes the open's cancellation and the acquire deadline; a late connection is closed when it arrives. */
 async function boundedAttach(options: Options<HostTab>, signal: AbortSignal, work: Promise<TabConnection>): Promise<TabConnection> {
   let settled = false;
   try {

@@ -81,7 +81,6 @@ function fakeHost(sessionAcquireMs?: number) {
   return { server, control, launches, attachments, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
 }
 
-/** One worker's IPC pair: frames are serialized and delivered on a later turn, as child.send does. */
 function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
   const listeners = { parent: new Set<(message: unknown, handle: unknown) => void>(), child: new Set<(message: unknown, handle: unknown) => void>() };
   const endpoint = (side: keyof typeof listeners): IpcEndpoint => ({
@@ -118,8 +117,12 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
   };
 }
 
-it.each([["crm", "onbase"], ["onbase", "crm"]] as const)("holds %s sign-in in the parent while %s waits", async (holder, waiter) => {
-  const { server } = fakeHost(), first = workerPipe(server), second = workerPipe(server, "worker-two");
+it.each([
+  { holder: "crm", waiter: "onbase", outcome: "workflow-browser-done" },
+  { holder: "onbase", waiter: "crm", outcome: "workflow-browser-done" },
+  { holder: "crm", waiter: "onbase", outcome: "workflow-browser-refused" },
+] as const)("holds $holder sign-in in the parent while $waiter waits ($outcome)", async ({ holder, waiter, outcome }) => {
+  const { server, control } = fakeHost(), first = workerPipe(server), second = workerPipe(server, "worker-two");
   first.raw();
   second.raw();
   try {
@@ -132,8 +135,15 @@ it.each([["crm", "onbase"], ["onbase", "crm"]] as const)("holds %s sign-in in th
     const waiting = second.request({ type: "acquire-login", attachment: nextTab.id }).then(receipt => { granted = true; return receipt; });
     await settleAll();
     assert.equal(granted, false);
+    if (outcome === "workflow-browser-refused") control.identity = "claim-two";
     assert.equal((await first.request({ type: "release-login", login: held.id })).kind, "workflow-browser-done");
-    assert.equal((await waiting).kind, "workflow-browser-done");
+    assert.equal((await waiting).kind, outcome);
+    if (outcome === "workflow-browser-refused") {
+      assert.equal((await second.request({ type: "release", attachment: nextTab.id, closeTab: true })).kind, "workflow-browser-done");
+      const currentTab = await second.request(open(waiter));
+      assert.ok(currentTab.kind === "workflow-browser-response");
+      assert.equal((await second.request({ type: "acquire-login", attachment: currentTab.id })).kind, "workflow-browser-done");
+    }
   } finally {
     await server.close();
   }
@@ -413,7 +423,6 @@ it("keeps a second worker's UCPath open past a one-second acquisition deadline w
   first.raw();
   const held = await first.request(open("ucpath"));
   assert.ok(held.kind === "workflow-browser-response");
-  // The worker's own acquisition deadline, renewed by each heartbeat as the worker's session acquisition does.
   const acquisition = new AbortController();
   const arm = () => host.scheduler.schedule(host.clock.monotonicMs() + 1_000, () => { acquisition.abort(new Error("acquisition deadline")); });
   let deadline = arm();

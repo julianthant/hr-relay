@@ -105,7 +105,6 @@ async function attachBrowser(input: Readonly<{
   timeoutMs: number;
   transport: ConnectOverCDPTransport;
   request: (operation: BrowserHostOperation, id?: ReturnType<typeof randomUUID>, signal?: AbortSignal, waiting?: () => void) => Promise<Receipt>;
-  /** Extends the worker's acquisition deadline while the tab waits behind another worker. */
   waiting?: () => void;
   data: Readonly<{ system: BrowserSystemId; fingerprint: Fingerprint; browserMode: BrowserPresentationMode; profileDirectory: string }>;
 }>) {

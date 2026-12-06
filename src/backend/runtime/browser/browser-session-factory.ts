@@ -88,14 +88,12 @@ export interface BrowserSessionFactoryOptions {
   readonly bindings?: BrowserSystemBindings;
   readonly launcher?: PersistentContextLauncher;
   readonly host?: WorkflowBrowserClient;
-  // Session proof diagnostics name the observed marker, never its sensitive value.
   readonly onAuthenticationEvidence?: (evidence: AuthenticatedApplicationEvidence) => void;
 
   readonly onNavigation?: (url: string) => void;
   readonly onDebug?: (workerId: WorkerId, event: Pick<DebugEvent, "phase" | "correlationId"> & Partial<Pick<DebugEvent, "code" | "durationMs" | "pinned" | "message" | "stack" | "reason" | "area">>) => void;
 }
 
-/** Resolved once per authentication; never logged, never interpolated. */
 interface SsoCredentials {
   readonly userId: string;
   readonly password: string;
@@ -140,15 +138,12 @@ function bindingFor(bindings: BrowserSystemBindings, system: BrowserSystemId): B
   return binding;
 }
 
-/** Every form recipe's SSN control in one frame, addressed as its driver addresses it: the I-9 and Hire forms fill the top-level page. */
 const ssnRecipes = (page: Page, frame: Frame): Locator[] => [frame.locator(UCPATH_PENDING_READ_RECIPES.ssn), ...frame === page.mainFrame()
   ? [UCPATH_HIRE_UI.field(page, "ssn"), I9_CREATION_UI.field(page, "ssn"), I9_UI_REGISTRY.ssn(I9_UI_REGISTRY.dialog(page))] : []];
 const SSN_CONTROL_NAME = /social security|national id|\bssn\b/iu;
-/** Marks the elements a band boundary settled, so the screenshot masks exactly those rather than resolving the recipes again. */
 const CAPTURE_MASK_ATTRIBUTE = "data-relay-capture-mask";
 type SsnWatchWindow = Window & { __relaySsnWatch?: { settle(covered: Node[]): boolean | "observer-unavailable"; stop(): void } };
 
-/** Watches one frame for an SSN-named control outside the settled masks, and for any text-entry control in a shadow tree it cannot watch. Names come from the DOM, so an ARIA-hidden control counts. */
 async function watchSsnControls(frame: Frame): Promise<void> {
   await frame.evaluate(({ source, flags, mark }) => {
     const pattern = new RegExp(source, flags);
@@ -161,7 +156,6 @@ async function watchSsnControls(frame: Frame): Promise<void> {
         const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && el.checkVisibility({ visibilityProperty: true });
       },
-      // Called only on connected elements, whose root is a document or a shadow root.
       named(el: Element): boolean {
         const root = el.getRootNode() as Document | ShadowRoot;
         const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(id => id !== "").map(id => root.getElementById(id)?.textContent ?? null);
@@ -178,14 +172,12 @@ async function watchSsnControls(frame: Frame): Promise<void> {
       uncovered(): boolean {
         return scan.controls(document).some(el => scan.shown(el) && !scan.covered(el));
       },
-      // A control a person can type into, whatever its name.
       textEntry(el: Element): boolean {
         return el instanceof HTMLInputElement ? !nonTextInputs.includes(el.type) : el.matches(controlSelector);
       },
       shadowRoots(root: ParentNode): ShadowRoot[] {
         return [...root.querySelectorAll("*")].flatMap(el => el.shadowRoot === null ? [] : [el.shadowRoot]);
       },
-      // The observer cannot watch a shadow tree, so any text-entry control there that no recipe mask covers refuses, painted or not.
       shadowed(): boolean {
         const roots = scan.shadowRoots(document);
         for (const root of roots) {
@@ -194,7 +186,6 @@ async function watchSsnControls(frame: Frame): Promise<void> {
         }
         return false;
       },
-      // A text-entry control that left this document but stays connected moved into a tree the observer cannot see, where its name may no longer resolve.
       escaped(record: MutationRecord): boolean {
         return [...record.removedNodes].some(node => node instanceof Element
           && [node, ...node.querySelectorAll(controlSelector)].some(el => el.matches(controlSelector) && el.isConnected && !document.contains(el) && scan.textEntry(el)));
@@ -212,7 +203,6 @@ async function watchSsnControls(frame: Frame): Promise<void> {
       catch { seen = "observer-unavailable"; }
     });
     target.__relaySsnWatch = {
-      // Marks the recipe matches for every later band, then reports exposure latched since the last boundary or present now.
       settle(next) {
         if (seen === "observer-unavailable") return seen;
         for (const node of next) if (node instanceof Element) { node.setAttribute(mark, ""); marked.add(node); }
@@ -231,14 +221,12 @@ async function watchSsnControls(frame: Frame): Promise<void> {
   }, { source: SSN_CONTROL_NAME.source, flags: SSN_CONTROL_NAME.flags, mark: CAPTURE_MASK_ATTRIBUTE });
 }
 
-// A Playwright message starts "<object>.<method>: [<Class>: ]", and the page chooses the class text; only these fixed names leave it.
 const PLAYWRIGHT_OBJECTS = new Set(["page", "frame", "locator", "elementHandle", "jsHandle", "browserContext"]);
 const PLAYWRIGHT_METHODS = new Set(["evaluate", "evaluateAll", "evaluateHandle", "screenshot", "setViewportSize", "waitForTimeout", "count",
   "cookies", "isVisible", "waitFor", "inputValue", "textContent", "frameElement", "goto"]);
 const PAGE_ERROR_CLASSES = new Set(["Error", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "EvalError", "URIError", "AggregateError"]);
 const DETACHED_FRAME_FAILURE = /^(?:frame\.evaluate|locator\.count): (?:Frame was detached|Frame has been detached\.)$/u;
 const DESTROYED_FRAME_CONTEXT = /^(?:frame\.evaluate|locator\.count): Execution context was destroyed, most likely because of a navigation\.?$/u;
-/** The capture stage and failing call or error class, as a value-free kebab token for logs and failures. */
 function captureFailureDetail(stage: "sign-in-check" | "secret-check" | "page-capture" | "final-sign-in-check", error: unknown, errorName: string): string {
   const failed = playwrightCall(error) ?? (errorName.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "") || "error");
   return `${stage}-${failed}`.slice(0, 128).replace(/-$/u, "");
@@ -470,7 +458,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
             stage = "secret-check";
             const frames = page.frames();
             const secretControls = 'input[type="password"], input[autocomplete="one-time-code"], input[autocomplete="current-password"], input[autocomplete="new-password"]';
-            // The capture observer watches only the light DOM, so an unpainted control is tolerated there alone.
             const secretPresent = async (frame: Frame): Promise<boolean> => {
               assertCurrent();
               const painted = await frame.locator(secretControls).filter({ visible: true }).count();
@@ -498,7 +485,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
               }
               return errors;
             };
-            // A boundary marks the recipe matches resolved now; the screenshot masks the marked elements.
             const settleSsnWatch = async (frame: Frame): Promise<void> => {
               assertCurrent();
               const covered = (await Promise.all(ssnRecipes(page, frame).map(recipe => recipe.elementHandles()))).flat();
@@ -749,7 +735,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     profileReservations.delete(profileDirectory);
   }
 
-  // Neutral reset must pass the same authenticated-application proof as login.
   async #resetToNeutralState(
     binding: BrowserSystemBinding,
     page: Page,
@@ -792,7 +777,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         workerId: input.workerId, sessionId: input.sessionId, now: this.#options.clock.now().toISOString(),
         ...(input.replacesSessionId === undefined ? {} : { replacesSessionId: input.replacesSessionId }) });
       if (outcome.state === "acquired") return outcome.lease;
-      // Another worker actively running this workflow keeps the wait alive.
       if (outcome.lease.workerId !== input.workerId
         && this.#options.browserOwner.database.authority.runs.listActiveOwners(input.workflowId).some(owner => owner.workerId === outcome.lease.workerId)) {
         deadline = this.#options.clock.monotonicMs() + sessionAcquireMs; input.extendAcquisition?.();
@@ -863,12 +847,11 @@ export function browserSignInFingerprint(config: Config, secrets: ProtectedSecre
   })));
 }
 
-// UCSD systems share an SSO realm and credential pair, but hold distinct application sessions.
 function readSsoCredentials(source: ProtectedSecretSource): SsoCredentials {
   let record: unknown;
-  const captured: ProtectedSecretSource = { read: () => record ??= source.read() }; // One authentication sees one stored record.
+  const captured: ProtectedSecretSource = { read: () => record ??= source.read() };
   return { userId: requireSecret("ucpathUserId", captured),
-    get password() { return requireSecret("ucpathPassword", captured); } }; // Read at guarded form submission only; a Duo-first sign-in never reads it.
+    get password() { return requireSecret("ucpathPassword", captured); } };
 }
 
 export class OnbaseSessionHeldError extends Error {

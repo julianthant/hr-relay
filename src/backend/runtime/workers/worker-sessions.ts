@@ -58,7 +58,6 @@ export type WorkerSessionEvent =
     workflowId: WorkflowId;
     system: BrowserSystemId;
     sessionId: BrowserSessionId;
-    // Authentication evidence distinguishes warm sessions from sessions that performed login.
     login: LoginResult;
     at: string;
   }>
@@ -105,31 +104,25 @@ export interface WorkerSessionManagerOptions {
   readonly singleAcquisitionPerSystemPerClaim?: true;
   readonly stores: TaskStoreRegistry;
   readonly factory: WorkerBrowserSessionFactory;
-  // Envelopes without browserMode use the configured compatibility mode.
   readonly defaultBrowserMode?: BrowserPresentationMode;
   readonly clock: Clock;
 
   readonly scheduler: MonotonicDeadlineScheduler;
-  // Require an explicit acquisition bound; an unbounded login can strand every later run.
   readonly acquireDeadlineMs: number;
-  // Require the per-credential ceremony gate for every acquired login context.
   readonly duoCeremony: DuoCeremonyGateFactory;
   readonly onEvent?: (event: WorkerSessionEvent) => void;
   readonly onFailure?: (failure: { system: BrowserSystemId; reason: "abandoned-acquisition-failed" | "abandoned-session-close-failed"; sessionId?: string }) => void;
   readonly onParking?: () => void;
   readonly onActivity?: (activity: "acquiring" | "authenticating" | "closing") => () => void;
   readonly onObservation?: (observation: WorkerBrowserObservation) => void;
-  /** Production persistence seam for explicit per-run browser screenshots. */
   readonly browserScreenshotCapture?: RunBrowserScreenshotCapture;
 }
 
-/** What `#acquireBounded` knows about its own envelope, handed down to the lease gate. */
 interface AcquisitionEnvelope {
   readonly deadlineMonotonicMs: () => number;
   readonly extend: () => void;
   readonly cancel: (reason: Error) => void;
   readonly claimStaleRequestRecovery: () => boolean;
-  /** An idle Reopen names the retained session it replaces; that worker's own released lease admits the exclusive replacement. */
   readonly replacesSessionId?: string;
 }
 
@@ -156,12 +149,6 @@ function effectiveResourceBrowserMode(
 
 type PendingAcquisition = Readonly<{ owner: AbortSignal; result: Promise<WorkerBrowserResource> }>;
 
-/**
- * One system's browser session: `state` is its lifecycle, and each other field is what that state
- * carries. `browser` lives from the open until its close proves, `acquisition` until settlement and cleanup,
- * `stopLogin` while it signs in, and `failure` (rethrown to every later lease) with `failed`.
- * `turn` serializes the system's operations; it is a lock, not a lifecycle.
- */
 interface SystemSession {
   state: WorkerSessionState;
   browser?: Readonly<{ resource: WorkerBrowserResource; openedAt: string; factory: WorkerBrowserSessionFactory; acquireMs: number; duo: DuoCeremonyGateFactory; defaultMode: BrowserPresentationMode }>;
@@ -173,7 +160,6 @@ interface SystemSession {
 
 const browserOf = (state: WorkerSessionState): WorkerSessionBrowser => state.state === "failed" ? state.browser : state;
 
-/** The browser a lease may reuse or a close must prove: signed in, closing it, or its close unproved. */
 function heldResource(session: SystemSession): WorkerBrowserResource | undefined {
   const browser = browserOf(session.state);
   const held = browser.state === "authenticated" || browser.state === "closure-unproved"
@@ -181,13 +167,11 @@ function heldResource(session: SystemSession): WorkerBrowserResource | undefined
   return held ? session.browser?.resource : undefined;
 }
 
-/** A session close that has not proved, or lost custody: refuses reuse until a proven close. */
 function closureUnproved(state: WorkerSessionState): boolean {
   const browser = browserOf(state);
   return state.state === "failed" || browser.state === "closure-unproved" || browser.state === "closing" && browser.owner === "session";
 }
 
-// A parked write wraps its capture error. An aggregate can carry an independent transaction failure.
 function requiredCaptureFailed(error: unknown): boolean {
   const seen = new Set<Error>();
   while (error instanceof Error && !(error instanceof AggregateError) && !seen.has(error)) {
@@ -236,12 +220,10 @@ export class SessionAcquisitionTimeoutError extends Error {
   }
 }
 
-// An acquisition race loser retains its own settlement and teardown evidence.
 function observeAbandonedAcquisition(error: unknown): void {
   void error;
 }
 
-// Bound the wait independently of the acquisition's settlement.
 async function waitForAcquisition<Result>(
   acquisition: Promise<Result>,
   signal: AbortSignal,
@@ -312,7 +294,6 @@ export interface RunConfigFingerprintBinding {
   releaseRunConfigFingerprint(): void;
 }
 
-/** The lease signal follows the run's abort until the durable fence; afterwards only task deadlines bound the write. */
 export interface TransactionDriverLeaseOwnership {
   readonly signal: AbortSignal;
   retainAfterFence(): void;
@@ -386,7 +367,6 @@ export class WorkerSessionManager {
   readonly #onObservation: WorkerSessionManagerOptions["onObservation"];
   readonly #onFailure: WorkerSessionManagerOptions["onFailure"];
   readonly #systems = new Map<BrowserSystemId, SystemSession>();
-  // Worker-wide operations, not one system's session: they refuse work on every system, including one with no session yet.
   #controlInFlight = false;
   #closingReason: "parked" | "worker-stop" | undefined;
   readonly #singleAcquisitionPerSystemPerClaim: boolean;
@@ -417,7 +397,6 @@ export class WorkerSessionManager {
     this.#onEvent = options.onEvent ?? (() => undefined);
   }
 
-  /** Sessions stay open across runs of one execution workflow; a workflow change parks them first. */
   async parkForExecution(workflowId: WorkflowId, stores: TaskStoreRegistry): Promise<void> {
     if (workflowId !== this.#executionWorkflowId || stores !== this.#stores) await this.closeAll("parked");
   }
@@ -466,7 +445,6 @@ export class WorkerSessionManager {
     return Object.freeze([...this.#systems].filter(([, session]) => heldResource(session) !== undefined).map(([system]) => system));
   }
 
-  /** Refuse synchronously; no wait-for-idle action survives a busy target. */
   assertControlTarget(sessionId: string): WorkerBrowserResource {
     if (this.#controlInFlight || this.#runConfigFingerprint !== undefined || this.#acquiring()
       || [...this.#systems.values()].some(session => session.turn !== undefined) || this.#closingReason !== undefined) throw new WorkerControlRefusal("worker-browser-busy");
@@ -485,12 +463,10 @@ export class WorkerSessionManager {
     this.#controlInFlight = true;
     const current = { factory: this.#factory, acquireMs: this.#acquireDeadlineMs, duo: this.#duoCeremony, defaultMode: this.#defaultBrowserMode };
     try {
-      // The control holds the session from here, so a control that fails before its turn still leaves it untrusted.
       this.#apply(resource.system, { type: "lease" });
       return await this.#withSystemTurn(resource.system, signal, async () => {
       this.#observe(resource.system, resource);
       if (type === "refresh-browser") {
-        // The resource factory's neutral reset includes content-level authentication proof.
         await resource.reset({ signal });
         this.#observeAndApply(resource.system, resource, { type: "reset" });
         this.#emit({ type: "browser-session:reset", system: resource.system, sessionId: resource.sessionId });
@@ -512,7 +488,6 @@ export class WorkerSessionManager {
       const session = this.#session(resource.system);
       const remaining = heldResource(session);
       if (remaining !== undefined) {
-        // A closing or already untrusted session needs no poison; refusing it would mask the control's error.
         if (!closureUnproved(session.state)) this.#apply(resource.system, { type: "poison" });
         this.#observe(resource.system, remaining);
       }
@@ -539,10 +514,6 @@ export class WorkerSessionManager {
     return [...this.#systems.values()].some(session => session.acquisition !== undefined);
   }
 
-  /**
-   * Every session write goes through the transition table. A failed system refuses with the custody
-   * failure it recorded, as a new lease would; any other refusal is a broken invariant.
-   */
   #transition(system: BrowserSystemId, event: SessionTransition): WorkerSessionState {
     const session = this.#session(system);
     const next = transitionWorkerSession(session.state, event);
@@ -555,7 +526,6 @@ export class WorkerSessionManager {
     this.#session(system).state = this.#transition(system, event);
   }
 
-  /** Report the state an event reaches before it is kept, so a failed report leaves the session where it was. */
   #observeAndApply(system: BrowserSystemId, resource: WorkerBrowserResource, event: SessionTransition): void {
     const next = this.#transition(system, event);
     this.#observe(system, resource, next);
@@ -674,7 +644,6 @@ export class WorkerSessionManager {
       throw new Error(`${need.system} driver lease requires the claimed run's bound browser presentation; none is bound`);
     }
     const session = this.#session(need.system);
-    // An active lease must reset or close before this turn. An idle browser's last proof predates the request.
     const idleAtRequest = session.state.state === "authenticated" && session.state.lease === "idle"
       ? heldResource(session) : undefined;
     const acquisitions = this.#claimAcquisitions;
@@ -688,7 +657,6 @@ export class WorkerSessionManager {
           throw new Error(`${need.system} was already acquired by this claim`);
         }
       }
-      // Pending acquisitions settle and prove their own closure before the next launch.
       if (need.session === "fresh" && session.acquisition === undefined) {
         await this.#closeSystem(need.system, "fresh-boundary");
       }
@@ -761,7 +729,6 @@ export class WorkerSessionManager {
         await this.#resetLease(resource, signal);
         return result;
       } catch (leaseError) {
-        // After owner loss only cleanup and closure custody run; the same refusal leaves unchanged.
         const ownerLost = isOwnerLost(leaseError);
         const failures: unknown[] = [leaseError];
         const failedSteps = ["operation"];
@@ -863,7 +830,6 @@ export class WorkerSessionManager {
       if (reason === "parked" && systems.size > 0) {
         try { this.#onParking?.(); } catch (error) { parkingFailure = { error }; }
       }
-      // A pending login's context is closed instead of awaited, so the login ends and closure is proved.
       for (const system of systems) this.#session(system).stopLogin?.(reason);
       for (const system of systems) {
         const session = this.#session(system);
@@ -996,14 +962,12 @@ export class WorkerSessionManager {
     });
   }
 
-  // The caller holds the system turn through proof of closure.
   async #closeAbandonedAcquisition(system: BrowserSystemId, pending: PendingAcquisition, signal: AbortSignal): Promise<void> {
     const session = this.#session(system);
     if (session.acquisition !== pending) return;
 
     const resource = await waitForAcquisition(pending.result, signal, system).catch(error => {
       if (signal.aborted) throw error;
-      // A failed start report can leave the owning acquisition's browser authenticated.
       return session.state.state === "authenticated" ? heldResource(session) : undefined;
     });
     try {
@@ -1053,7 +1017,6 @@ export class WorkerSessionManager {
     try {
       return await started;
     } catch (error) {
-      // An acquisition that failed before its factory opened a browser leaves none.
       const browser = browserOf(session.state);
       if (browser.state === "starting" && browser.phase === "launching") this.#apply(need.system, { type: "launch-failed" });
       if (error instanceof DuoCeremonyReleaseFailedError) this.#loseCustody(need.system, { type: "ceremony-release-failed" }, error);
@@ -1068,7 +1031,6 @@ export class WorkerSessionManager {
     }
   }
 
-  // Hold both authentication locks across the single fresh-profile retry.
   async #openAndLogin(
     need: SessionNeed,
     instance: string | undefined,
@@ -1093,7 +1055,6 @@ export class WorkerSessionManager {
         value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
       } catch (error) {
         if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !gate.retainedForRecovery()) throw error;
-        // The retry is the same acquisition: it relaunches under the ceremony lease it kept.
         this.#apply(need.system, { type: "launch" });
         const discardProfile = this.#factory.discardProfile;
         if (discardProfile === undefined) {
@@ -1182,7 +1143,6 @@ export class WorkerSessionManager {
           `${need.system} session factory returned resource ${resource.system} with driver ${resource.driver.system}`,
         );
       }
-      // A resource without browserMode uses the configured compatibility presentation.
       const resourceBrowserMode = effectiveResourceBrowserMode(resource, this.#defaultBrowserMode);
       if (resource.instance !== instance
         || resource.configFingerprint !== configFingerprint
@@ -1243,7 +1203,6 @@ export class WorkerSessionManager {
     await this.#closeResource(system, resource, reason, store.session.exclusive === true);
   }
 
-  /** Close the system's browser; only a proof that names it leaves the session closed. */
   async #closeResource(
     system: BrowserSystemId,
     resource: WorkerBrowserResource,
