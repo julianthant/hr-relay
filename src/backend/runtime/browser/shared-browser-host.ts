@@ -34,7 +34,7 @@ interface Generation<TabType extends Tab> {
   readonly fingerprints: Map<BrowserSystemId, string>;
   active: number;
   /** Hands out no new tab; stops once its attachments drain, so the next launch can reset a changed sign-in. */
-  retired: boolean;
+  state: "accepting" | "retired";
   closing?: Promise<void>;
 }
 
@@ -113,7 +113,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
 
   #start(request: TabRequest<Settings>): Generation<TabType> {
     const browser = Promise.resolve().then(() => this.#options.launch(request.browserMode, request.config));
-    const gen: Generation<TabType> = { key: launchKey(request), browser, tabs: new Map(), fingerprints: new Map(), active: 0, retired: false };
+    const gen: Generation<TabType> = { key: launchKey(request), browser, tabs: new Map(), fingerprints: new Map(), active: 0, state: "accepting" };
     this.#current = gen;
     void browser.then(
       value => value.onDisconnect(() => { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); }),
@@ -127,7 +127,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     gen.active -= 1;
     this.#notify();
     if (gen.active !== 0 || gen.closing !== undefined || this.#current !== gen) return;
-    if (gen.retired) { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); return; }
+    if (gen.state === "retired") { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); return; }
     this.#idle = this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + IDLE_MS, () => {
       if (this.#current === gen && gen.active === 0) void this.#stop(gen).catch(error => this.#options.onFault?.(error));
     });
@@ -143,7 +143,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       const slots = gen.tabs.get(request.system) ?? [];
       const slot = freeSlot(gen, request, slots, this.#options.singleTab?.(request.system) === true);
       if (slot === undefined) {
-        if (gen.retired && gen.active === 0) await this.#stop(gen);
+        if (gen.state === "retired" && gen.active === 0) await this.#stop(gen);
         else await this.#queue(gen, request, slots);
         continue;
       }
@@ -158,7 +158,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
 
   /** Waits only on other workers: a requester that holds what it waits for would never be released. */
   #queue(gen: Generation<TabType>, request: TabRequest<Settings>, slots: readonly TabSlot<TabType>[]): Promise<void> {
-    const blockers = gen.retired ? [...gen.tabs.values()].flat() : slots;
+    const blockers = gen.state === "retired" ? [...gen.tabs.values()].flat() : slots;
     if (blockers.some(slot => slot.owner === request.owner)) throw new Error("Shared browser tab waits on the requesting worker's own attachment");
     request.waiting?.();
     return this.#wait(request.signal, true);
@@ -177,7 +177,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       if (gen.closing !== undefined) throw new Error("Shared browser disconnected");
     } catch (error) {
       // Other workers keep their tabs. A failed open can leave a stray tab, so this generation relaunches once they drain.
-      if (!request.signal.aborted) gen.retired = true;
+      if (!request.signal.aborted) gen.state = "retired";
       this.#free(gen, slot);
       throw error;
     }
@@ -207,7 +207,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
         const reason: unknown = signal.reason;
         reject(reason instanceof Error ? reason : new Error("Shared browser tab open was cancelled", { cause: reason }));
         void opening.then(page => gen.closing === undefined ? this.#closeTab(page, true) : undefined)
-          .catch((error: unknown) => { if (gen.closing === undefined) { gen.retired = true; this.#options.onFault?.(error); } });
+          .catch((error: unknown) => { if (gen.closing === undefined) { gen.state = "retired"; this.#options.onFault?.(error); } });
       };
       signal.addEventListener("abort", abort, { once: true });
       opening.then(page => { signal.removeEventListener("abort", abort); resolve(page); },
@@ -247,8 +247,8 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
 function freeSlot<TabType extends Tab>(gen: Generation<TabType>, request: TabRequest, slots: readonly TabSlot<TabType>[], singleTab: boolean): TabSlot<TabType> | undefined {
   const known = gen.fingerprints.get(request.system);
   // A changed sign-in (credentials, Duo identity or system address) shares no cookies with the old one.
-  if (gen.key !== launchKey(request) || (known !== undefined && known !== request.fingerprint)) gen.retired = true;
-  if (gen.retired) return undefined;
+  if (gen.key !== launchKey(request) || (known !== undefined && known !== request.fingerprint)) gen.state = "retired";
+  if (gen.state === "retired") return undefined;
   return slots.find(candidate => candidate.owner === undefined) ?? (singleTab && slots.length > 0 ? undefined : {});
 }
 

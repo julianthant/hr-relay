@@ -25,6 +25,7 @@ const reviewed = new Map([
   ["src/backend/runtime/workers/worker-pool.ts#escalate (timeouts.sigtermMs)", "Bounds the SIGTERM window before the final worker stop escalation."],
   ["src/backend/runtime/workers/worker-sessions.ts#handle", "Bounds closure of each pending browser acquisition during worker shutdown."],
   ["src/backend/runtime/browser/browser-session-factory.ts#timer", "Spaces exclusive-session lease acquisition attempts."],
+  ["src/backend/runtime/browser/shared-browser-host.ts#timer", "five-second heartbeat only while waiting for another worker; no storage reads"],
   ["src/backend/runtime/gates/duo-ceremony-gate.ts#handle", "Spaces acquisition attempts for a held Duo ceremony lease."],
   ["src/backend/transports/http/subscriptions/stream-sync-rows.ts#cancel", "Retries synchronous row reads while subscribers are owed a value."],
   ["src/backend/transports/http/subscriptions/stream-run-panel.ts#cancelTimer", "Retries run-panel reads after a retryable failure."],
@@ -48,7 +49,6 @@ const reviewed = new Map([
   ["src/backend/systems/new-kronos/driver/interpreter.ts#tick", "Spaces bounded New Kronos UI probes."],
   ["src/backend/systems/new-kronos/session.ts#verifyNewKronosAuthenticatedApplication", "Waits for evidence that the New Kronos landing is complete."],
 ]);
-
 type TimerKind = "setInterval" | "setTimeout";
 
 function timerName(name: string | undefined): TimerKind | undefined { return name === "setInterval" || name === "setTimeout" ? name : undefined; }
