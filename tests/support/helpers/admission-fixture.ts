@@ -332,7 +332,7 @@ export function withOfflineMaintenanceSync<Result>(admission: RuntimeAdmission,
 export function withStoppedProfileMaintenanceSync<Result>(admission: RuntimeAdmission,
   run: (stopped: RuntimeAdmission) => Result): Result {
   return withOfflineMaintenanceSync(admission, operation => {
-    const stopped = admission.forStoppedMaintenance(operation);
+    const stopped = admission.stopped.forStoppedMaintenance(operation);
     let retain = false;
     try { return run(stopped); }
     catch (error) {

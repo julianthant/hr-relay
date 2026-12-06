@@ -82,14 +82,14 @@ function incompleteInventory(owner: RuntimeAdmission, database: DatabaseSync) {
     && counts.every(row => pristineTable(row) || INITIALIZATION_TABLES.has(row.table))
     && counts.every(row => !["settings", "commands", "command_audits"].includes(row.table) || row.count === 1)
     && initializationOnly(database);
-  owner.assertStoppedIncompleteProfileInventory();
+  owner.stopped.assertStoppedIncompleteProfileInventory();
   return Object.freeze({ authorityGeneration: inspection.authorityGeneration, counts, artifactReferenceCount, empty });
 }
 
 /** Counts a stopped incomplete profile's rows and whether only its initialization wrote any. */
 export function readIncompleteOnboardingInventory(admission: RuntimeAdmission) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-  owner.assertStoppedIncompleteProfileInventory();
+  owner.stopped.assertStoppedIncompleteProfileInventory();
   return withAuthorityDatabaseReadOnly(owner, path, database => incompleteInventory(owner, database));
 }
 
@@ -111,7 +111,7 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
 export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   const assertHeld = () => {
-    owner.assertStoppedProfile(restore);
+    owner.stopped.assertStoppedProfile(restore);
     const context = owner.readInstallationContext();
     if (context === undefined) throw new Error("profile-restore-context-required");
     owner.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
@@ -133,13 +133,13 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
 
 /** A restore candidate copy's browser custody, bound to the stopped owner profile. */
 export function readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-  owner.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
+  owner.stopped.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
   return withAuthorityDatabaseReadOnly(copy, path, database => {
     const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID || !OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)
       || meta.schema_version !== version || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) throw new Error("restore-candidate-binding-mismatch");
     const facts = Object.freeze(browserProfileInventory(database, version));
-    owner.assertStoppedProfile(operation); return facts;
+    owner.stopped.assertStoppedProfile(operation); return facts;
   });
 }
 

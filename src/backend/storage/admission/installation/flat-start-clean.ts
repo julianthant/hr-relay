@@ -16,7 +16,7 @@ import { flatStartCleanPepper, initializeMachineRegistry } from "./installation-
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 
-type FlatLease = Parameters<RuntimeAdmission["readIncompleteProfileRegistration"]>[0];
+type FlatLease = Parameters<RuntimeAdmission["stopped"]["readIncompleteProfileRegistration"]>[0];
 
 type FlatStartCleanPorts = Readonly<{
   control: string;

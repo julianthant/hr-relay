@@ -140,7 +140,7 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   let copy: RuntimeAdmission | undefined;
   let archivedInspection: ReturnType<typeof inspectAuthorityBackupReadOnly>;
   try {
-    copy = maintenance.verifiedReadOnlyCopy(sqlPath, manifest.sha256);
+    copy = maintenance.copies.verifiedReadOnlyCopy(sqlPath, manifest.sha256);
     archivedInspection = inspectAuthorityBackupReadOnly(copy, sqlPath, manifest.schemaVersion);
   } catch (error) {
     maintenance.retainSourceClosure(error); copy?.retainSourceClosure(error); throw error;
@@ -286,10 +286,10 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   let coldLifetime = f.lifetime;
   if (browserFormat === "predecessor") { await f.lifetime.close(); coldLifetime = await RuntimeLifetimeLock.acquire(0); }
   let cold = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
-  if (browserFormat === "predecessor") assert.equal(await cold.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "deferred");
+  if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "deferred");
   const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
   assert.equal(recovered.state, "upgraded"); assert.equal(recovered.runtimeAccess, "onboarding-incomplete"); assert.equal(recovered.profileCount, 1);
-  if (browserFormat === "predecessor") assert.equal(await cold.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
+  if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
   assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
   cold.release();
   cold = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
@@ -521,11 +521,10 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ profileId: f.profileId }), /profile-control-upgrade-inventory-unissued/u);
     const issued = f.upgrade.profileInventory(f.profileId);
     admission = RuntimeAdmission.forStoppedControlInventory(issued);
-    assert.throws(() => RuntimeAdmission.prototype.readStoppedControlCredentialInventorySource.call({}, issued), error => error instanceof Error && error.message === "runtime-admission: required");
-    assert.throws(() => admission?.readStoppedControlCredentialInventorySource({ profileId: f.profileId }), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
-    const otherClaim = f.upgrade.profileInventory(f.profileId);
-    assert.throws(() => admission?.readStoppedControlCredentialInventorySource(otherClaim), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
-    const source = admission.readStoppedControlCredentialInventorySource(issued);
+    assert.ok(!Reflect.has(RuntimeAdmission.prototype, "stopped") && !Reflect.has(RuntimeAdmission.prototype, "readStoppedControlCredentialInventorySource"));
+    assert.throws(() => Reflect.apply(AuthorityDatabase.stopped.readProfileMaintenanceInventory, AuthorityDatabase.stopped, [{ stopped: admission?.stopped }]), error => error instanceof Error && error.message === "runtime-admission: required");
+    for (const claim of [{ profileId: f.profileId }, f.upgrade.profileInventory(f.profileId)]) assert.throws(() => admission?.stopped.readStoppedControlCredentialInventorySource(claim), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
+    const source = admission.stopped.readStoppedControlCredentialInventorySource(issued);
     assert.equal(source.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(source.binding.profileId, f.profileId);
     source.assertHeld();
@@ -546,14 +545,14 @@ it("issues only finite read-only stopped-control inventory and preserves databas
       [() => owned.readProfileRegistry(), "profile-machine-authority-required"],
       [() => AuthorityDatabase.open(owned, { path: f.path, busyTimeoutMs: 100, migrationOwner: "forbidden-upgrade-runtime" }), "profile-bound-authority-required"],
     ] as const) assert.throws(operation, error => error instanceof Error && error.message === reason);
-    const copy = admission.verifiedReadOnlyCopy(f.path, before);
+    const copy = admission.copies.verifiedReadOnlyCopy(f.path, before);
     try {
-      assert.throws(() => copy.readStoppedControlCredentialInventorySource(issued), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
+      assert.throws(() => copy.stopped.readStoppedControlCredentialInventorySource(issued), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
       assert.throws(() => copy.assertWritable(), /profile-control-upgrade-write-refused/u);
       assert.throws(() => copy.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
     } finally { copy.release(); }
     admission.release();
-    assert.throws(() => admission?.readStoppedControlCredentialInventorySource(issued));
+    assert.throws(() => admission?.stopped.readStoppedControlCredentialInventorySource(issued));
     assert.throws(() => admission?.assertLive(), /missing or released admission/u);
   } finally { admission?.release(); await f.close(); }
 });

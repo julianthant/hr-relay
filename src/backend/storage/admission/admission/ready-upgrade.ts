@@ -44,7 +44,7 @@ function conversionUpgrade(self: RuntimeAdmission): RuntimeAdmission {
   self.checks.assertExclusive();
   if (r.scope !== "profile-initialization" && r.scope !== "profile-upgrade") throw new Error("profile-initialization-authority-required");
   const operation = self.machine.maintenanceOperation();
-  const stopped = self.forStoppedMaintenance(operation);
+  const stopped = self.stopped.forStoppedMaintenance(operation);
   try {
     stopped.assertReadable();
     if (readProfileDatabaseBinding(join(r.stateRoot, "state.db")).state !== "unbound") throw new Error("profile-stopped-conversion-not-required");
