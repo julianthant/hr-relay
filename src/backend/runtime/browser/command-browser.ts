@@ -19,6 +19,7 @@ import type { DuoCeremonyGateHandle } from '../gates/duo-ceremony-gate.js';
 import { assertFastDuoReady, browserSignInFingerprint } from './browser-session-factory.js';
 import { createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER, closeContextWithProof, observeContextLifecycle, chromiumProfileInUse, type BrowserDeadlineScheduler, type PersistentContextLauncher } from './native-browser.js';
 import { stageFastDuoExtension } from './fast-duo-extension.js';
+import type { createParentLoginMutex } from './parent-login-mutex.js';
 import { provisionWorkflowDuo } from './workflow-duo-provider.js';
 
 export class CommandBrowserError extends Error {
@@ -35,10 +36,26 @@ type NativeLaunchOutcome = Readonly<{ state: 'opened'; context: BrowserContext }
   | Readonly<{ state: 'rejected-uncertain'; error: unknown }>;
 type NativeLaunchState = NativeLaunchOutcome | Readonly<{ state: 'not-attempted' }> | Readonly<{ state: 'launching' }>;
 
+function commandLoginScope(acquire: ReturnType<typeof createParentLoginMutex> | undefined, signal: AbortSignal, assertCurrent: () => void) {
+  let release: (() => void) | undefined;
+  const close = () => { release?.(); release = undefined; };
+  const withLogin = acquire === undefined ? undefined : async <Value>(run: () => Promise<Value>) => {
+    assertCurrent();
+    release = await acquire(signal);
+    assertCurrent();
+    const result = await run();
+    assertCurrent();
+    close();
+    return result;
+  };
+  return { withLogin, close };
+}
+
 export function createCommandBrowserManager(options: Readonly<{
   admission: RuntimeAdmission; leases: DuoCeremonyLeaseRepository; clock: Clock; scheduler: BrowserDeadlineScheduler;
   recordEvidence: (event: Readonly<{ commandId: string; system: 'sharepoint'; phase: 'authenticated' }>) => void;
   launcher?: PersistentContextLauncher;
+  acquireLogin?: ReturnType<typeof createParentLoginMutex>;
 }>) {
   const admission = requireRuntimeAdmission(options.admission), profileId = admission.profileBinding.profileId;
   admission.assertProfileRuntime();
@@ -72,6 +89,7 @@ export function createCommandBrowserManager(options: Readonly<{
         let context: BrowserContext | undefined, lifecycle: ReturnType<typeof observeContextLifecycle> | undefined;
         let launch: ReturnType<typeof roots.beginLaunch> | undefined, broker: Awaited<ReturnType<typeof provisionWorkflowDuo>> | undefined;
         let gate: DuoCeremonyGateHandle | undefined, signing: DuoCeremonyLeaseToken | undefined;
+        const login = commandLoginScope(options.acquireLogin, controller.signal, assertCurrent);
         let closePromise: Promise<void> | undefined, proven = false, reserved = false, setupReady = false;
         let nativeLaunch: NativeLaunchState = { state: 'not-attempted' };
         const retain = (errors: readonly unknown[]): never => {
@@ -110,7 +128,7 @@ export function createCommandBrowserManager(options: Readonly<{
         try {
           assertFastDuoReady(config, input.duo); assertCurrent();
           const fingerprint = browserSignInFingerprint(config, input.protectedSecrets, 'sharepoint', 'prod', input.duo);
-          const known = roots.inventory().roots.find(row => join(admission.captureBrowserRegistryContext().machineRoot, row.directory) === directory && row.profileId === profileId);
+          const known = roots.inventory().roots.find(row => join(admission.browserRegistry.captureBrowserRegistryContext().machineRoot, row.directory) === directory && row.profileId === profileId);
           if (known !== undefined) {
             assertCurrent();
             const cleanupSignal = new AbortController().signal;
@@ -161,6 +179,7 @@ export function createCommandBrowserManager(options: Readonly<{
           const page = context.pages()[0] ?? await context.newPage(); setupReady = true; assertCurrent();
           callbackStarted = true;
           result = { value: await use({ page, signal: controller.signal, assertCurrent, credentials, duoCeremony: gate,
+            ...(login.withLogin === undefined ? {} : { withLogin: login.withLogin }),
             acquisitionRemainingMs: () => Math.max(0, deadline - clock.monotonicMs()),
             assertDuoCurrent: () => { assertCurrent(); broker?.assertCurrent(); },
             recordEvidence: evidence => { assertCurrent(); if (evidence.system !== 'sharepoint') throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
@@ -175,7 +194,7 @@ export function createCommandBrowserManager(options: Readonly<{
           ? error : new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE', { cause: error }) }; }
         finally {
           timer.cancel(); controller.signal.removeEventListener('abort', interrupted);
-          try { await close(); }
+          try { await close(); login.close(); }
           catch (cleanup) { primary = { error: primary === undefined ? cleanup : new CommandBrowserClosureError([primary.error, cleanup]) }; }
         }
         if (!proven && entry.failure === undefined) retain([primary?.error ?? new Error('command-browser-close-unproved')]);

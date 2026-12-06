@@ -28,9 +28,9 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   try {
-    const operation = machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Alex", lastName: "Rivera",
+    const operation = machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Alex", lastName: "Rivera",
       createdAt: IsoInstantSchema.parse("2026-09-06T12:00:00.000Z"), commandFingerprint: "b".repeat(64) });
-    const setup = machine.admitProfile(operation.profileId);
+    const setup = machine.profiles.admitProfile(operation.profileId);
     const path = join(setup.stateRoot, "state.db");
     const store = createCredentialStore({ admission: setup, stateRoot: setup.stateRoot });
     const request = ProtectedSettingsApplyInputSchema.parse({ commandId: operation.commandId, writeId: operation.writeId,
@@ -67,7 +67,7 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
     assert.equal(upgraded.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     const initial = initialDocument();
     initializeCanonicalCredentials(machine, setup, operation, { revision: initial.record.revision, value: initial });
-    machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: initial.record.revision } });
+    machine.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: initial.record.revision } });
     assert.equal(store.read().revision, request.expectedRevision);
     assert.equal(store.apply(request).state, "applied");
     setup.release();

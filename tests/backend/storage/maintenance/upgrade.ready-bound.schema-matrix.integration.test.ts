@@ -48,7 +48,7 @@ it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supporte
       else if (table === "run_results" || table === "run_receipts") assertUpgradedRunSettlementRows(table, after[table] ?? [], before);
       else assertRetainedRows(table, rows, after[table], sourceVersion);
     }
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try { assert.equal(fresh.profileMaintenanceSchemaVersion(), CURRENT_AUTHORITY_SCHEMA_VERSION); }
     finally { fresh.release(); }
   } finally { await f.close(); }
@@ -69,7 +69,7 @@ it.each([11, 12] as const)('upgrades populated schema %s workbooks without repla
   } finally { raw.close(); }
   try {
     assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock)).state, 'upgraded');
-    const admission = f.machine.admitProfile(f.claim);
+    const admission = f.machine.profiles.admitProfile(f.claim);
     try {
       const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'workbook-upgrade-proof' }, systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: f.stateRoot }));
       try {
@@ -105,7 +105,7 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
         finally { raw.close(); }
       } finally { stopped.release(); }
     } finally { restore.release(); }
-    const admission = f.machine.admitProfile(f.claim);
+    const admission = f.machine.profiles.admitProfile(f.claim);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: f.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
@@ -122,7 +122,7 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
           ["source-bound", ...historicalOcrExtractions().map(() => "unbound-source")]);
       } finally { database.close(); }
     } finally { admission.release(); }
-    const restarted = f.machine.admitProfile(f.claim);
+    const restarted = f.machine.profiles.admitProfile(f.claim);
     try {
       const database = AuthorityDatabase.open(restarted, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: restarted, stateRoot: f.stateRoot }));

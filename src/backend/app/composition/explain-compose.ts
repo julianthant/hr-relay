@@ -90,7 +90,7 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
         : report.records.map(record => `${record.occurredAt} ${JSON.stringify(record.payload)}`).join("\n");
     }
     const selected = captureSelectedProfileStorage(admission);
-    const person = admission.admitProfile(selected.profileId);
+    const person = admission.profiles.admitProfile(selected.profileId);
     let stored: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>;
     try {
       selected.assertCurrent();
@@ -131,7 +131,7 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
 
   const clock = input.clock ?? systemClock;
   const selected = captureSelectedProfileStorage(admission);
-  const person = admission.admitProfile(selected.profileId);
+  const person = admission.profiles.admitProfile(selected.profileId);
   let database: AuthorityDatabase | undefined;
   const close = (primary?: { error: unknown }): void => {
     try { database?.close(); }

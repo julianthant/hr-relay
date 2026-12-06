@@ -449,7 +449,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
         else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
       }
       await initializeRegisteredPersonStores(currentWorkspace, lifetime, hostFacts, f.clock);
-      machine = acquireSharedRuntimeAdmission(currentWorkspace, lifetime); admission = machine.admitProfile(profileId);
+      machine = acquireSharedRuntimeAdmission(currentWorkspace, lifetime); admission = machine.profiles.admitProfile(profileId);
       database = AuthorityDatabase.open(admission, { path: currentPath, migrationOwner: "startup-upgrade-recovery", busyTimeoutMs: 250 }, f.clock,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
       assert.equal(database.authority.runs.get(f.run.envelope.runId), undefined);
@@ -497,7 +497,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     const convert = vi.spyOn(AuthorityDatabase, "convertStartupUpgradeLogout");
     try {
       const active = session.signIn({ ...login, at: new Date().toISOString() }); assert.ok(active.state === "active");
-      sourceAdmission = f.machine.admitProfile(profileId);
+      sourceAdmission = f.machine.profiles.admitProfile(profileId);
       source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }));
       const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
@@ -508,7 +508,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       const operation = LogoutOperationSchema.parse({ ...old, settlement: { phase, stoppedAt: old.at, processId: process.pid,
         before: phase === "done" ? "a".repeat(64) : fingerprint,
         ...(phase === "prepared" ? {} : { after: phase === "done" ? fingerprint : "b".repeat(64) }), requests: [] } });
-      f.machine.publishProfileOperation(operation);
+      f.machine.machine.publishProfileOperation(operation);
       session.close(); sourceAdmission.release(); await f.closeController();
       await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
       convert.mockImplementationOnce(() => { throw new Error("interrupted-after-schema-commit"); });

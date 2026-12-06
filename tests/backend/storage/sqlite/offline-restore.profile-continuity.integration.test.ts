@@ -59,7 +59,7 @@ async function world(clock: Clock = systemClock) {
   let admission = fixture.admission;
   const renew = (select = false) => {
     if (select) createProfileRegistry(fixture.machine).advanceSession(profileId);
-    admission = fixture.machine.admitProfile(profileId); return admission;
+    admission = fixture.machine.profiles.admitProfile(profileId); return admission;
   };
   const store = () => createCredentialStore({ admission, stateRoot: fixture.stateRoot });
   const sources = new Map<string, AuthorityDatabase>(), completed = new Map<string, { profileId: string; epoch: number }>();
@@ -106,7 +106,7 @@ async function world(clock: Clock = systemClock) {
       return join(fixture.stateRoot, "backups", "authority", manifest.backupFileName + ".manifest.json");
     } finally { database.close(); }
   };
-  const operation = () => admission.acquireOfflineMaintenance();
+  const operation = () => admission.machine.acquireOfflineMaintenance();
   const restore = (projection: (path: string) => Promise<void> = async () => {}, replace = renameSync) => new OfflineAuthorityRestoreService(profileBrowserClosure, admission,
     { authorityPath: fixture.path, suspectDirectory: join(fixture.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
     projection, clock, { copyFile: copyFileSync, atomicReplace: replace }, store());
@@ -518,7 +518,7 @@ describe("profile restore continuity", () => {
       freshMachine = RuntimeAdmission.acquireMachine(f.workspace, "exclusive", f.lifetime);
       assert.equal(freshMachine.readProfileRegistry().sessionGeneration, beforeGeneration + 1);
       signInBoundProfileFixture(freshMachine);
-      const fresh = freshMachine.admitProfile(f.profileId);
+      const fresh = freshMachine.profiles.admitProfile(f.profileId);
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-recovered-fresh" }); database.close(); fresh.release();
     } finally {
       vi.restoreAllMocks(); syncBuiltinESMExports();
@@ -568,7 +568,7 @@ describe("profile restore continuity", () => {
           && error.authorityState === "replaced" && error.message.includes("release failed"));
       assert.equal(isOfflineMaintenanceOperationActive(operation), true);
       await assert.rejects(RuntimeLifetimeLock.acquire(f.lifetime.port), RuntimeAlreadyRunningError);
-      assert.throws(() => f.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
+      assert.throws(() => f.machine.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
       assert.throws(() => f.current().assertProfileRuntime());
     } finally { failedRelease.mockRestore(); operation.release(); await f.close(); }
   });
@@ -614,10 +614,10 @@ describe("profile restore continuity", () => {
         const stopped=await source.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
       }finally{await session?.closeOnboarding();session?.close();source?.close();machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
       const restore = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);try {
-        const child=machine.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
+        const child=machine.profiles.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
         const store=createCredentialStore({admission:child,stateRoot:root,});
 
-        const proof=child.acquireOfflineMaintenance();
+        const proof=child.machine.acquireOfflineMaintenance();
         const service=new OfflineAuthorityRestoreService(profileBrowserClosure, child,{authorityPath:path,suspectDirectory:join(root,'backups','suspects'),busyTimeoutMs:250,processLockRoot},async()=>{${barrier}},undefined,undefined,store);
         await service.restore({ manifestPath }, proof);
       }finally{machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;

@@ -78,7 +78,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
     const readback = new DatabaseSync(fixture.path, { readOnly: true });
     try { assert.equal(readback.prepare("SELECT payload_json FROM database_upgrades WHERE id=?").get(run.recordKey)?.payload_json, run.encoded); }
     finally { readback.close(); }
-    const admission = fixture.machine.admitProfile(fixture.claim);
+    const admission = fixture.machine.profiles.admitProfile(fixture.claim);
     try {
       const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "certificate-readback" },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: fixture.stateRoot }));
@@ -97,9 +97,9 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
       const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
       try {
-        const stopped = machine.acquireOfflineMaintenance();
+        const stopped = machine.machine.acquireOfflineMaintenance();
         try {
-          const moved = machine.admitStoppedProfileSettingsUpgrade(fixture.claim, stopped);
+          const moved = machine.profiles.admitStoppedProfileSettingsUpgrade(fixture.claim, stopped);
           try {
             assert.equal(await upgradeEvidenceSchemas(moved, [], profileBrowserClosure, stopped, systemClock,
               join(target, ".tracker", "data", "locks")), "current");
@@ -124,7 +124,7 @@ it("repairs a missing search projection for a populated stopped predecessor befo
     } finally { raw.close(); }
     const operation = f.acquireRestore();
     try {
-      const owner = f.machine.admitStoppedProfileRepair(f.claim, operation);
+      const owner = f.machine.profiles.admitStoppedProfileRepair(f.claim, operation);
       try {
         assert.equal(AuthorityDatabase.classifyStartupFailure(f.machine, f.claim).kind, "missing-run-search-projection");
         AuthorityDatabase.repairMissingRunSearchProjection(owner, operation, systemClock);

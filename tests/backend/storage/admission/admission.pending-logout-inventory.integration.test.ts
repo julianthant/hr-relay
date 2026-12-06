@@ -29,7 +29,7 @@ async function pending(predecessor = false) {
   assert.ok(active.state === "active");
   if (predecessor) {
     const { captureProfileCredentialFixture, installPredecessorProfileCredentials } = await import("../../../support/helpers/predecessor-profile-credentials.js");
-    const owner = f.machine.admitProfile(active.profileId);
+    const owner = f.machine.profiles.admitProfile(active.profileId);
     try { installPredecessorProfileCredentials(captureProfileCredentialFixture(owner), "Old Fixture Signer"); } finally { owner.release(); }
   }
   const result = session.logOut(active.token, { at: "2026-10-21T12:01:00.000Z" });
@@ -37,9 +37,9 @@ async function pending(predecessor = false) {
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
   const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
   session.close();
-  const owner = f.machine.admitProfileSettlement(operation.operationId);
-  const sibling = f.machine.admitProfileSettlement(operation.operationId);
-  const restore = f.machine.beginOfflineMaintenance();
+  const owner = f.machine.profiles.admitProfileSettlement(operation.operationId);
+  const sibling = f.machine.profiles.admitProfileSettlement(operation.operationId);
+  const restore = f.machine.machine.beginOfflineMaintenance();
   const stopped = f.machine.forStoppedLogoutSettlement(owner, operation, restore);
   return { f, operation, operationPath, owner, sibling, restore, stopped, protectedCommandId,
     async close() { restore.release(); stopped.release(); sibling.release(); owner.release(); await f.close(); } };
@@ -82,7 +82,7 @@ for (const mutation of ["operation", "selection", "owner", "parent", "native-ope
   it(`keeps stopped Logout2 authority fenced against ${mutation} changes`, async () => {
     const w = await pending();
     try {
-      if (mutation === "operation") assert.throws(() => w.f.machine.publishProfileOperation({ ...w.operation, phase: "incomplete" }));
+      if (mutation === "operation") assert.throws(() => w.f.machine.machine.publishProfileOperation({ ...w.operation, phase: "incomplete" }));
       else if (mutation === "selection") assert.throws(() => createProfileRegistry(w.f.machine).advanceSession(null));
       else if (mutation === "owner") w.owner.release();
       else if (mutation === "parent") assert.throws(() => w.f.machine.release(), { reason: "offline-maintenance-busy" });

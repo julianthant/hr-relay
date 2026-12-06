@@ -86,7 +86,7 @@ describe("current stopped authority initialization", () => {
     const f = await storageRecoveryFixture();
     try {
       const before = storageTree(f.root);
-      const expired = f.admission.acquireOfflineMaintenance(); expired.release();
+      const expired = f.admission.machine.acquireOfflineMaintenance(); expired.release();
       await assert.rejects(upgradeStorage(profileBrowserClosure, f.input, f.clock, expired), /offline-maintenance-unissued/u);
       assert.deepEqual(storageTree(f.root), before);
       assert.equal(existsSync(f.path), false);

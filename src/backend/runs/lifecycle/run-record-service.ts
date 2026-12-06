@@ -73,10 +73,9 @@ import { delegatedCandidateEligible,runRuntimeMatches } from "./run-claim-admiss
 import { journalRun, refused, requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, parentRefreshAuthorization, recordAdmission, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
 import { cancelClaim, terminalDependencyRefusal, terminalize as terminalizeRun } from "./run-terminalization.js";
-
+import { claimSettlingCancellations } from "./queued-cancellation.js";
 const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome is settled";
 
-/** Identity and counters are minted inside the service's create transaction. */
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
 
@@ -97,7 +96,6 @@ export type RunPurgeOutcome =
   | Readonly<{ state: "purged" | "applied-already"; evidenceClass: "diagnostic-bundle"; purged: number }>
   | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>;
 
-/** Worker capability never includes command-family transition. */
 export type WorkerRunLifecyclePort = Pick<RunRecordService,
   "claimNext" | "renewClaim" | "workerTransition" | "acknowledgePause" | "terminalize" | "requeue" | "admitDelegation" | "assertCurrentExecution" | "delegationRetryExecution">;
 
@@ -125,7 +123,6 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 
-/** The storage owner check's refusal as the typed lost refusal; storage still sees its own refusal as the cause. */
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
     ? new RunLifecycleRefusedError(refused({ reason: "lost" }), { cause: error }) : error;
@@ -135,7 +132,6 @@ export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {
   return error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
 }
 
-/** After the owner check reports loss, the operation does nothing but cleanup: the same refusal goes on unchanged. */
 export function rethrowIfOwnerLost(error: unknown): void {
   if (isOwnerLost(error)) throw error;
 }
@@ -163,9 +159,7 @@ export type RunRecordServiceDependencies = Readonly<{
   clock: Clock;
   ids: IdFactory;
   lifecycleEventProcessId?: number;
-  /** Composition supplies the shared runQueuedSpanEvent builder and emitter. */
   publishQueued: (run: RunRecord, publication?: RunQueuedPublication) => void;
-  /** Synchronous readiness assertion; runs after replay, before enqueue. */
   admitQueuedRun?: (run: RunRecord) => void;
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined;
 }>;
@@ -218,7 +212,6 @@ export class RunRecordService {
     });
   }
 
-  /** Selected roots and direct children remain in one authority read transaction. */
   withRunTreeSnapshot<Result>(runIds: readonly string[], read: (runs: readonly RunRecord[]) => Result): Result {
     return this.dependencies.database.withAuthorityReadSnapshot(() => {
       const selected = new Map<string, RunRecord>();
@@ -372,7 +365,6 @@ export class RunRecordService {
       }
       const now = this.dependencies.clock.now().toISOString();
       const { commandId, code, matchKey, runtimeConfig, input: storedInput, sessionId, appVersion, ...envelope } = request;
-      // These inputs govern admission/minting and are never copied into the envelope.
       void commandId; void matchKey; void runtimeConfig;
       const run = RunRecordSchema.parse({
         envelope: {
@@ -400,8 +392,7 @@ export class RunRecordService {
   }
 
   claimNext(input: unknown, admit?: (run: RunRecord) => void): RunMutationOutcome {
-    const raw = z.record(z.string(), z.unknown()).parse(input);
-    if (raw.runtimeConfig === undefined) return refused({ reason: "runtime-stale" });
+    if (z.record(z.string(), z.unknown()).parse(input).runtimeConfig === undefined) return refused({ reason: "runtime-stale" });
     const request = CanonicalClaimNextRequestSchema.parse(input);
     const { workflow, workerId, runtimeConfig } = request;
     return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
@@ -418,10 +409,9 @@ export class RunRecordService {
       }
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
-      const outcome = repositories.runs.claimEligible({
-        workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint,
-        now: this.dependencies.clock.now().toISOString(),
-      }, admit, run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor));
+      const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
+      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
+        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -546,7 +536,6 @@ export class RunRecordService {
       }
       if (!("lifecycle" in request)) {
         if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
-        // A rename is presentation only, so a settled run still takes one; a priority bump does not.
         if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
           return refused({
             reason: "illegal-transition",
@@ -704,8 +693,6 @@ export class RunRecordService {
     const request = CanonicalPauseRequestSchema.parse(input);
     return this.dependencies.database.withAuthorityTransaction(repositories => {
       const source = this.read(request.runId);
-      // Resume before a requested pause takes effect withdraws it. The journal records that as a pause change, so the
-      // Resume journal keeps the acknowledgement an accounting parent is bound to; a replay keeps its stored operation.
       const journaled = repositories.lifecycleJournal.getCommand(request.commandId);
       const withdrawn = operation === "resume" && (journaled === undefined
         ? source.state === "present" && pendingInterruptOf(source.run) === "pause-requested"
@@ -719,17 +706,14 @@ export class RunRecordService {
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = repositories.runs.admission();
-      // A Resume during Pause all and quit ends that quit; any other hold keeps admission closed.
       if (operation === "resume" && admission.state !== "open" && admission.hold !== "quit") return refused({ reason: "policy-refused" });
       if (next.state === "refused") return refused({ reason: "invalid-state" });
       if (next.interrupt === pendingInterruptOf(current)) {
         this.recordJournal(repositories, journal.command, journalRun(current));
         return { state: "applied" as const, run: current };
       }
-      // A withdrawn pause never took effect, so it leaves the envelope and any delegation acknowledgement as they are.
       const retryEvidence = operation === "resume" ? captureDelegationResume(repositories, request.runId) : [];
       if (retryEvidence === undefined) return refused({ reason: "policy-refused" });
-      // Only a member-Retry hold still blocking the join outlives Resume; an acknowledged retry leaves nothing to hold.
       if (withdrawn && retryEvidence.length > 0 && repositories.dependencies.readiness(request.runId, "join").state === "blocked") return refused({ reason: "policy-refused" });
       const delegationResumed = withdrawn ? [] : retryEvidence;
       if (delegationResumed.length > 0 && !authenticateDelegationResume(repositories, request, delegationResumed)) return refused({ reason: "policy-refused" });
@@ -774,7 +758,6 @@ export class RunRecordService {
           message: "a pause cannot release a claim over an unfinished write" });
       }
       const now = this.dependencies.clock.now().toISOString();
-      // A pause Resume withdrew after the step stopped releases the run unpaused, to continue from its checkpoint.
       const pause = next.interrupt === "paused" && source.run.pause !== undefined ? { ...source.run.pause, state: "paused" as const, pausedAt: now } : undefined;
       const result = repositories.runs.setPause({ runId: request.runId, claim: request.claim, expectedVersion: source.run.version, now, acknowledge: true, pause });
       if (result.state === "conflict") return refused({ reason: "lost" });
@@ -1171,7 +1154,6 @@ export class RunRecordService {
       result,
       completedAt: this.dependencies.clock.now().toISOString(),
     });
-    // A rename of a settled run is not its terminal evidence.
     const presentation = typeof command.request === "object" && command.request !== null && "displayName" in command.request;
     if (result.kind === "run" && !presentation) {
       this.dependencies.database.settleLifecycleTerminalEvidence(command.commandId);

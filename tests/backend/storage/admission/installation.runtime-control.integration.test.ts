@@ -44,13 +44,13 @@ it("freezes issued leases and binds authority to the exact live root and unrelea
   const firstAdmission = RuntimeAdmission.fromInstallationLease(first);
   const lockRoot = join(workspace, ".tracker/data", "locks");
   expect(statSync(lockRoot).isDirectory()).toBe(true);
-  firstAdmission.assertFixedProcessLockRoot(workspace, lockRoot);
-  expect(() => firstAdmission.assertFixedProcessLockRoot(workspace, join(dirname(workspace), "other-locks"))).toThrow(/does not match installation/u);
+  firstAdmission.machine.assertFixedProcessLockRoot(workspace, lockRoot);
+  expect(() => firstAdmission.machine.assertFixedProcessLockRoot(workspace, join(dirname(workspace), "other-locks"))).toThrow(/does not match installation/u);
   const installedPath = join(workspace, ".tracker/control", "installation.json");
   const installedBytes = readFileSync(installedPath);
   const installed = JSON.parse(installedBytes.toString("utf8")) as Record<string, unknown>;
   writeFileSync(installedPath, JSON.stringify({ ...installed, installationId: randomUUID() }));
-  expect(() => firstAdmission.assertFixedProcessLockRoot(workspace, lockRoot)).toThrow(/installation changed/u);
+  expect(() => firstAdmission.machine.assertFixedProcessLockRoot(workspace, lockRoot)).toThrow(/installation changed/u);
   writeFileSync(installedPath, installedBytes);
   first.release();
   const shared = acquireInstallation(workspace, "shared", lifetime);

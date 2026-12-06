@@ -322,12 +322,12 @@ export class OfflineAuthorityRestoreService {
   }
 
   async restoreNewest(operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(operation);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
     const admission = this.#runtimeAdmission.forStoppedMaintenance(operation);
     let primary: { error: unknown } | undefined, report: OfflineRestoreReport | undefined;
     try {
       assertMaintenanceCustodyAvailable("restore");
-      admission.captureProfileRestore(operation);
+      admission.restore.captureProfileRestore(operation);
       const directory = join(admission.stateRoot, "backups", "authority"); admission.checks.assertStateRoot(directory);
       const newestPath = await withFenceProofCustody(async proofs => {
         const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
@@ -374,7 +374,7 @@ export class OfflineAuthorityRestoreService {
   }
 
   async restore(input: unknown, operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(operation);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
     operation.consume();
     let report: OfflineRestoreReport | undefined, primary: Error | undefined;
     let stopped: RuntimeAdmission | undefined;
@@ -405,10 +405,10 @@ export class OfflineAuthorityRestoreService {
 
   async #restoreHeld(input: unknown, restoreAdmission: OfflineMaintenanceOperation, admission: RuntimeAdmission, proofs: DisposableStack): Promise<OfflineRestoreReport> {
     admission.checks.assertExclusive();
-    admission.assertOfflineMaintenance(restoreAdmission);
+    admission.machine.assertOfflineMaintenance(restoreAdmission);
     assertOfflineMaintenanceForProcessRoot(restoreAdmission, this.#processLockRoot);
     const request = OfflineRestoreRequestSchema.parse(input);
-    const profile = admission.captureProfileRestore(restoreAdmission);
+    const profile = admission.restore.captureProfileRestore(restoreAdmission);
     assertProfileRestoreDatabaseBinding(this.#authorityPath, profile.binding);
     const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
     const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
@@ -426,7 +426,7 @@ export class OfflineAuthorityRestoreService {
     let restoreError: OfflineRestoreFailure | undefined;
     try {
       restoreReport = await (async (): Promise<OfflineRestoreReport> => {
-        admission.assertOfflineMaintenance(restoreAdmission);
+        admission.machine.assertOfflineMaintenance(restoreAdmission);
         await probeRestoreProfileBrowsersClosed(admission, this.#processLockRoot, restoreAdmission, this.#clock, this.#browserClosure);
         mkdirSync(this.#suspectDirectory, { recursive: true, mode: 0o700 });
         const token = randomUUID();
@@ -510,7 +510,7 @@ export class OfflineAuthorityRestoreService {
               .map(suffix => ({ suffix, binding: fileIdentity(`${this.#authorityPath}${suffix}`), suspect: fileIdentity(`${suspectPath}${suffix}`) })),
           };
           proofs.dispose();
-          admission.beginAuthorityRestore(restoreBinding, restoreAdmission);
+          admission.restore.beginAuthorityRestore(restoreBinding, restoreAdmission);
           restoreJournalHeld = true;
           const displacedCompanions: DisplacedCompanion[] = [];
           let authorityReplaced = false;
@@ -543,7 +543,7 @@ export class OfflineAuthorityRestoreService {
               displacedCompanions.push({ livePath: companion, displacedPath });
             }
             (this.#fileOperations.syncPath ?? fsyncPath)(authorityDirectory);
-            admission.assertAuthorityRestoreCurrent(restoreBinding, restoreAdmission);
+            admission.restore.assertAuthorityRestoreCurrent(restoreBinding, restoreAdmission);
             if (restoreBrowserMembershipDigest(admission) !== restoreBinding.browserMembershipDigest) throw new Error("restore-browser-membership-changed");
             replacementAttempted = true;
             this.#fileOperations.atomicReplace(stagedPath, this.#authorityPath);
@@ -642,10 +642,10 @@ export class OfflineAuthorityRestoreService {
         stagedAdmission?.release();
         if (restoreJournalHeld && restoreBinding !== undefined && authorityState === "replaced" && stagedPrimaryError === undefined) {
           try {
-            admission.assertAuthorityRestoreCurrent(restoreBinding, restoreAdmission);
+            admission.restore.assertAuthorityRestoreCurrent(restoreBinding, restoreAdmission);
             if (restoreLogs === undefined) throw new Error("restore-log-stage-missing");
             restoreLogs.install();
-            admission.settleAuthorityRestore(restoreBinding, () => {
+            admission.restore.settleAuthorityRestore(restoreBinding, () => {
               const actual = inspectAuthorityBackupReadOnly(admission, this.#authorityPath,
                 verified.manifest.schemaVersion, this.#busyTimeoutMs);
               return { authorityGeneration: actual.authorityGeneration,
@@ -711,11 +711,11 @@ export async function resumeAutomaticAuthorityRestore(input: RestoreRecoveryInpu
 
 async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, proofs: DisposableStack) {
   const admission = requireRuntimeAdmission(input.admission), operation = input.restoreAdmission;
-  admission.checks.assertExclusive(); admission.assertOfflineMaintenance(operation);
+  admission.checks.assertExclusive(); admission.machine.assertOfflineMaintenance(operation);
   assertMaintenanceCustodyAvailable("restore");
   operation.consume();
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);
-  const binding = admission.readAuthorityRestore(input.operationId), workspace = admission.readInstallationContext()?.workspace;
+  const binding = admission.restore.readAuthorityRestore(input.operationId), workspace = admission.readInstallationContext()?.workspace;
   const journal = workspace === undefined ? undefined : readAuthorityRestoreJournal(workspace);
   if (journal === undefined || canonicalJsonStringify(journal.restore) !== canonicalJsonStringify(binding)) throw new Error("restore-recovery-journal-changed");
   assertRestoreRootMembership(admission.stateRoot, binding.operationId);
@@ -755,7 +755,7 @@ async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, 
       if (existsSync(displaced)) same(displaced, row.binding);
     }
   }
-  fsyncPath(dirname(binding.authorityPath)); admission.assertAuthorityRestoreCurrent(binding, operation);
+  fsyncPath(dirname(binding.authorityPath)); admission.restore.assertAuthorityRestoreCurrent(binding, operation);
   if (stagePresent) { renameSync(binding.stagedPath, binding.authorityPath); fsyncPath(dirname(binding.authorityPath)); }
   same(binding.authorityPath, binding.staged);
   withReadonlyAuthoritySnapshot(binding.authorityPath, sourceFences.assertPreservedBy);
@@ -765,9 +765,9 @@ async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, 
     if (existsSync(path)) { same(path, row.binding); rmSync(path); }
   }
   fsyncPath(dirname(binding.authorityPath));
-  admission.assertAuthorityRestoreCurrent(binding, operation);
+  admission.restore.assertAuthorityRestoreCurrent(binding, operation);
   restoreLogs.install();
-  admission.settleAuthorityRestore(binding, () => {
+  admission.restore.settleAuthorityRestore(binding, () => {
     const actual = inspectAuthorityBackupReadOnly(admission, binding.authorityPath, verified.manifest.schemaVersion);
     return { authorityGeneration: actual.authorityGeneration, authorityContentFingerprint: actual.authorityContentFingerprint };
   }, operation);

@@ -35,7 +35,6 @@ export type ReadyProfileUpgrade = Readonly<{ purpose: "manual" | "startup" | "la
 type PendingLogoutSource = Readonly<{ owner: RuntimeAdmission; operation: string; copyPath?: string }>;
 type FlatBackupSource = Readonly<{ sourcePath: string; processLockRoot: string }>;
 
-/** One issued admission's state, shared by the class and its private facet modules. */
 export interface AdmissionRecord {
   readonly authority: AdmissionAuthority;
   readonly stateRoot: string;
@@ -60,6 +59,13 @@ export interface AdmissionRecord {
   readonly flatBackup: FlatBackupSource | undefined;
 }
 
+export type IssueAdmissionInput = Readonly<{
+  authority: AdmissionAuthority; stateRoot: string; artifactRoot: string; authorityDatabasePaths: readonly string[];
+  scope: AdmissionScope; mode: AdmissionRecord["mode"]; locator?: RuntimeLocator; binding?: ProfileDatabaseBinding; profileParent?: RuntimeAdmission;
+  pendingLogout?: PendingLogoutSource; readyUpgrade?: ReadyProfileUpgrade; flatBackup?: FlatBackupSource;
+}>;
+export type IssueAdmission = (input: IssueAdmissionInput) => RuntimeAdmission;
+
 const records = new WeakMap<RuntimeAdmission, AdmissionRecord>();
 
 export function bindRecord(admission: RuntimeAdmission, record: AdmissionRecord): void {
@@ -67,7 +73,6 @@ export function bindRecord(admission: RuntimeAdmission, record: AdmissionRecord)
   records.set(admission, record);
 }
 
-/** The record of an issued admission; anything else is refused like a released admission. */
 export function recordOf(admission: RuntimeAdmission): AdmissionRecord {
   const record = records.get(admission);
   if (record === undefined) throw new Error("runtime-admission: missing or released admission");

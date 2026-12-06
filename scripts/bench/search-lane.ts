@@ -163,7 +163,7 @@ async function measureCopy(profile: z.infer<typeof ProfileSchema>, repeats: numb
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("search-lane-bench-sign-in-required");
-      const admission = machine.admitProfile(activeProfileId);
+      const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const clock = systemClock;

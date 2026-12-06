@@ -11,7 +11,7 @@ it("revalidates genuine person/root authority and released admission", async () 
   const profile = await createBoundProfileFixture(), foreign = await createBoundProfileFixture();
   try {
     const owner = profile.admission, store = createCredentialStore({ admission: owner, stateRoot: profile.stateRoot });
-    const before = store.read(), sibling = profile.machine.admitProfile(owner.profileBinding.profileId);
+    const before = store.read(), sibling = profile.machine.profiles.admitProfile(owner.profileBinding.profileId);
     try {
       assert.deepEqual(createCredentialStore({ admission: sibling, stateRoot: sibling.stateRoot }).read(), before);
       assert.throws(() => createCredentialStore({ admission: foreign.admission, stateRoot: profile.stateRoot }));
@@ -56,7 +56,7 @@ it("requires one private regular authority database for a file witness", () => {
 
 it("custody checks accept only the exact factory/admission association without reading protected payloads", async () => {
   const profile = await createBoundProfileFixture();
-  const owner = profile.admission, store = createCredentialStore({ admission: owner, stateRoot: profile.stateRoot }), sibling = profile.machine.admitProfile(owner.profileBinding.profileId);
+  const owner = profile.admission, store = createCredentialStore({ admission: owner, stateRoot: profile.stateRoot }), sibling = profile.machine.profiles.admitProfile(owner.profileBinding.profileId);
   try {
     const path = join(profile.stateRoot, "credentials", "protected.json"); writeFileSync(path, "synthetic malformed ciphertext", { mode: 0o600 });
     assert.doesNotThrow(() => assertCredentialStoreOwner(store, owner));

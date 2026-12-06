@@ -50,7 +50,7 @@ export function createProfileRegistry(admission: RuntimeAdmission) {
     catch (error) { throw new ProfileRegistryAuthorityError(error); }
   };
   read();
-  const write = (document: ProfileRegistryDocument, reason?: ProfileSelectionChangeReason) => admission.publishProfileRegistry(read(), document, reason);
+  const write = (document: ProfileRegistryDocument, reason?: ProfileSelectionChangeReason) => admission.machine.publishProfileRegistry(read(), document, reason);
   return Object.freeze({
     read(): ProfileRegistryDocument {
       return read();

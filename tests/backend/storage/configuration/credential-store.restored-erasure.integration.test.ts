@@ -102,10 +102,10 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, options, projection, clock, undefined, store);
       if (companion !== undefined) {
         const before = snapshot([f.path, ...paths, companion]);
-        await assert.rejects(restore.restore({ manifestPath }, f.admission.acquireOfflineMaintenance()), { code: "CREDENTIAL_OPERATION_PENDING" });
+        await assert.rejects(restore.restore({ manifestPath }, f.admission.machine.acquireOfflineMaintenance()), { code: "CREDENTIAL_OPERATION_PENDING" });
         unchanged(before); assert.equal(entry.getPassword() === key, true); return;
       }
-      const report = await restore.restore({ manifestPath }, f.admission.acquireOfflineMaintenance());
+      const report = await restore.restore({ manifestPath }, f.admission.machine.acquireOfflineMaintenance());
       assert.equal(report.state, "restored"); unchanged(canonicalBefore); assert.equal(entry.getPassword() === key, true);
       assert.throws(() => f.admission.assertProfileRuntime(), /profile-restore-context-expired/u);
       assert.throws(() => store.read(), { code: "CREDENTIAL_UNAVAILABLE" });

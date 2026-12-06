@@ -66,17 +66,17 @@ export async function resumePendingLogout(
   { machine, input, services }: LogoutRequest, clock: Clock, openInspection: OpenLogoutInspection,
 ): Promise<LogoutContext> {
   const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime;
-  machine.assertColdPendingLogout(operation);
+  machine.machine.assertColdPendingLogout(operation);
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-cold-controller-required");
-  await lifetime.awaitOwnedChildrenClosed(); machine.assertColdPendingLogout(operation);
+  await lifetime.awaitOwnedChildrenClosed(); machine.machine.assertColdPendingLogout(operation);
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-logout-cold-controller-required");
   const restore = lifetime.beginOfflineMaintenance(context.workspace);
   let owner: RuntimeAdmission | undefined, admission: RuntimeAdmission | undefined, copy: RuntimeAdmission | undefined;
   let database: AuthorityDatabase | undefined, snapshot: LogoutInspection["snapshot"] | undefined;
   try {
-    machine.assertColdPendingLogout(operation);
-    owner = machine.admitProfileSettlement(operation.operationId);
+    machine.machine.assertColdPendingLogout(operation);
+    owner = machine.profiles.admitProfileSettlement(operation.operationId);
     admission = machine.forStoppedLogoutSettlement(owner, operation, restore);
     const path = join(admission.stateRoot, "state.db");
     const inspection = admission.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copy = inspection.admission;
@@ -97,7 +97,7 @@ function assertLogoutSourceAdmission(source: LogoutSource, machine: RuntimeAdmis
   try {
     if (cold === undefined) source.admission.assertPendingLogoutNativeClose(machine, operation);
     else if (cold.machine !== machine || cold.operationId !== operation.operationId) throw new Error("profile-logout-cold-owner-changed");
-    else machine.assertColdPendingLogout(operation);
+    else machine.machine.assertColdPendingLogout(operation);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) { source.admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: source.admission, database: source.database }); }
     throw error;
