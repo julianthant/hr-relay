@@ -22,12 +22,17 @@ function inferenceShapeKey(key: PropertyKey): z.infer<typeof ChatGptShapeKeySche
   const parsed = ChatGptShapeKeySchema.safeParse(key);
   return parsed.success ? parsed.data : "*";
 }
+
+function isShapeValueType(type: string) {
+  return type === "object" || type === "array" || type === "null" || type === "string" || type === "number" || type === "boolean";
+}
+
 function inferenceTerminalShape(value: unknown): NonNullable<ChatGptInferenceDiagnostic["terminalShape"]> {
   const shape: NonNullable<ChatGptInferenceDiagnostic["terminalShape"]> = { fields: [], truncated: false };
   const visit = (value: unknown, path: z.infer<typeof ChatGptShapeKeySchema>[]): void => {
     if (shape.fields.length === 128 || path.length > 8) { shape.truncated = true; return; }
     const type = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
-    if (type !== "object" && type !== "array" && type !== "null" && type !== "string" && type !== "number" && type !== "boolean") return;
+    if (!isShapeValueType(type)) return;
     shape.fields.push({ path, type });
     if (value === null || typeof value !== "object") return;
     for (const key in value) {
@@ -238,7 +243,7 @@ export class ChatGptResponsesDecoder<T> {
     diagnostic.path = "output-schema";
     const items = [...this.doneItems.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
     if (items.length === 0 || this.doneItems.size !== this.addedItems.size || this.doneParts.size !== this.addedParts.size || items.some((_, index) => !this.doneItems.has(index))
-      || parsedTerminal.data.model !== model || this.responseIdentity !== undefined && (this.responseIdentity.id !== parsedTerminal.data.id || this.responseIdentity.model !== parsedTerminal.data.model)
+      || terminalIdentityConflicts(parsedTerminal.data, model, this.responseIdentity)
       || parsedTerminal.data.output.length > 0 && canonicalJsonStringify(parsedTerminal.data.output) !== canonicalJsonStringify(items)) throw fault("CHATGPT_OCR_INCOMPLETE");
     const terminal = { ...parsedTerminal.data, output: items };
     if (diagnostic.operation === "assistant" && terminal.output.some(item => "content" in item && Array.isArray(item.content)
@@ -252,6 +257,10 @@ export class ChatGptResponsesDecoder<T> {
       .filter(done => done.output_index === this.textOutputIndex).sort((a, b) => a.content_index - b.content_index).map(done => done.text).join("");
     this.result = accept(terminal, output, this.textOutputIndex, this.argumentDeltas); this.completed = true;
   }
+}
+
+function terminalIdentityConflicts(terminal: { id: string; model: string }, model: string, identity: { id: string; model: string } | undefined): boolean {
+  return terminal.model !== model || identity !== undefined && (identity.id !== terminal.id || identity.model !== terminal.model);
 }
 
 function parseEvent(data: string, diagnostic: ChatGptInferenceDiagnostic) {
