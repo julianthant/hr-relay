@@ -22,17 +22,21 @@ const recipes = Object.freeze({
 
 export async function readContactOtherPhones(
   page: Page,
-  current: <T>(action: () => Promise<T>) => Promise<T>,
-  settle: () => Promise<void>,
+  access: Readonly<{
+    current: <T>(action: () => Promise<T>) => Promise<T>;
+    press: (action: () => Promise<void>) => Promise<void>;
+    settle: () => Promise<void>;
+  }>,
   subject: Pick<UcpathEmergencyContactInput, "emplId" | "expectedName">,
   contacts: UcpathContactSet,
 ) {
+  const { current, press, settle } = access;
   const saved = contacts.rows.filter(row => row.kind === "contact");
   if (contacts.observation !== "persisted") throw new UcpathContactRefusedError("contact-plan-refused");
   if (saved.length === 0) return UcpathContactsWithOtherPhonesSchema.parse(contacts);
 
   const panel = page.locator(recipes.panel).filter({ visible: true });
-  await current(() => page.getByRole("link", { name: recipes.tab, exact: true }).click());
+  await press(() => page.getByRole("link", { name: recipes.tab, exact: true }).click());
   await current(() => panel.waitFor({ state: "visible", timeout: 10_000 }));
   await settle();
 
@@ -105,7 +109,7 @@ export async function readContactOtherPhones(
     const scope = panel.locator(`[id="${group.id}"]`);
     const expand = scope.getByRole("link", { name: "View All", exact: true });
     if (await current(() => expand.count()) !== 1) throw new UcpathContactRefusedError("contact-set-incomplete");
-    await current(() => expand.click());
+    await press(() => expand.click());
     await settle();
     groups = await snapshot();
     if (groups.some((updated, row) => updated.total !== totals[row])) throw new UcpathContactRefusedError("contact-set-changed");
