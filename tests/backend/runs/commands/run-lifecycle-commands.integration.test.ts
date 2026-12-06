@@ -191,7 +191,12 @@ async function openComposedDashboard() {
       preflight: createdPreflights[0],
       blockedChecks, observedChecks,
       async close() {
+        const root = context.admission.artifactRoot;
+        const referenced = context.database.readProfileResourceCustody().artifactReferences.map(ref => ref.sha256);
+        const files = () => readdirSync(root).map(name => `${name}:${readFileSync(join(root, name)).subarray(0, 8).toString("hex")}`);
+        const before = files();
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
+        catch (error) { throw new AggregateError([error], JSON.stringify({ referenced, before, after: files() })); }
         finally { await profile.close(); }
       },
     };
