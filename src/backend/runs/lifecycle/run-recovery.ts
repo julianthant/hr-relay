@@ -283,7 +283,7 @@ function enqueueSuccessorAttempt(
     ...(appVersion === undefined ? {} : { appVersion }),
     version: 1, createdAt: now, updatedAt: now,
   });
-  dependencies.admitQueuedRun?.(next);
+  if (next.envelope.parent === undefined) dependencies.admitQueuedRun?.(next);
   port.enqueue(repositories, next);
   recordAdmission(repositories, next, publication);
   port.recordJournal(repositories, command, journalRun(next));

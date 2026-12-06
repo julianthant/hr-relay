@@ -90,10 +90,10 @@ it("explains locked approved contacts, an unconfirmed Save and filing-only retry
   assert.equal(mismatch.stops, true);
   assert.match(mismatch.then, /does not retry.*Save/u);
   assert.deepEqual(walk(member, { "contact-preview": "unconfirmed", onbaseFiling: "file" }).steps, ["reference-check", "contact-plan", "contact-preview"]);
-  const held = outcome(member, "onbase-filing", "child-failed");
-  assert.equal(held.stops, true);
-  assert.match(held.then, /Retry.*filing alone.*without another Save/u);
-  assert.equal(walk(member, { "onbase-filing": "child-failed", onbaseFiling: "file" }).stop?.value, "child-failed");
+  const failed = outcome(member, "onbase-filing", "child-failed");
+  assert.equal(failed.stops, false);
+  assert.match(failed.then, /failed filing in Logs.*Once the batch settles.*Retry.*filing alone.*without another Save/u);
+  assert.equal(walk(member, { "onbase-filing": "child-failed", onbaseFiling: "file" }).stop, undefined);
   assert.equal(walk(member, { "contact-preview": "already-present", onbaseFiling: "file" }).stop, undefined);
   const onbase = await review("onbase");
   assert.match(outcome(onbase, "import-document", "ONBASE_IMPORT_UNPROVED").then, /uncertain.*not retried/u);
