@@ -12,7 +12,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "authority-database/read-only-inspections.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
-  "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
+  "failure-resolution.ts", "generated-artifacts.ts", "history-archive-admission.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
   "isolated-history-store.ts", "log-database-maintenance.ts", "log-database-reconcile.ts", "native-run-deletion.ts",
   "notification-publications.ts", "pre-build-run-deletion.ts", "worker-custody-migration.ts", "ocr-review.ts",
   "profile-local-databases.ts", "readonly-authority-snapshot.ts", "run-checkpoint-reads.ts", "run-record-row.ts", "run-search-index.ts",
@@ -195,6 +195,9 @@ export const EXTRA_SQL = {
     reason: "Verifies intake identity when persisting imported artifact rows.",
     tables: { artifacts: 5 },
   },
+  [`${SQLITE}history-archive-admission.ts`]: {
+    reason: "Admits the preview archive and reads its timeline and cursor.", tables: { history_header: 1, run_evidence: 1, timeline_events: 1 },
+  },
   [`${SQLITE}isolated-history-identities.ts`]: {
     reason: "Checks attached history ids against the copy's own rows and admits only source-local checkpoint owners.",
     tables: { deleted_runs: 4, run_checkpoints: 3, runs: 2 },
@@ -202,11 +205,8 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}isolated-history-store.ts`]: {
     reason: "Materializes and upgrades the isolated historical projection of retained authority rows.",
-    tables: {
-      commands: 3, delegation_dependencies: 2, notifications: 2, run_batches: 4,
-      run_evidence: 5, run_results: 1, run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2,
-      timeline_events: 9,
-    },
+    tables: { commands: 3, delegation_dependencies: 2, notifications: 2, run_batches: 4, run_evidence: 5, run_results: 1,
+      run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2, timeline_events: 9 },
     dynamic: "597242274b32e33caa4d383ede9663d903ff847b3f11c0bbcfd656f4d4d49898",
   },
   [`${SQLITE}log-database-maintenance.ts`]: {

@@ -8,7 +8,7 @@ import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
-import { failureStatus } from "../routes/failure-status.js";
+import type { failureStatus } from "../routes/failure-status.js";
 import type { RowRead, RunPanelRow, StreamOutbox as Subscriber, UnstampedChange } from "./stream-outbox.js";
 
 export const ROW_READ_DEADLINE_MS = 5_000;
@@ -27,9 +27,9 @@ interface RunPanelProjection {
   position(): number;
 }
 
-/** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
+  describeRefusal: typeof failureStatus;
   committedNotes?: {
     subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
     project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
@@ -42,12 +42,10 @@ function defaultSchedule(delayMs: number, task: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
-/** The refusal its route would have answered; a server failure is read again, a refusal is a value.
- * An error with no text, or one the route's mapper cannot describe, is a failed read. */
-function refusedRow(key: RunId, error: unknown): { row: RunPanelRow; retry: boolean } {
+function refusedRow(key: RunId, error: unknown, describe: typeof failureStatus): { row: RunPanelRow; retry: boolean } {
   try {
     if (errorText(error) === "") return { row: failedRow(key), retry: true };
-    const { status, body } = failureStatus(error);
+    const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
     return { row: { model: "run-panel", key, value: { state: "refused", error: wire } }, retry: status >= 500 };
   } catch {
@@ -68,7 +66,6 @@ export class StreamRunPanels {
   readonly #projection: RunPanelProjection;
   readonly #context: StreamRowContext;
   readonly #schedule: NonNullable<StreamRowContext["schedule"]>;
-  /** The newest read of each key; the next read of that key starts once it has settled. */
   readonly #keyTails = new Map<RunId, Promise<void>>();
   readonly #retries = new Map<RunId, () => void>();
 
@@ -112,7 +109,6 @@ export class StreamRunPanels {
         });
       } catch (error) {
         if (!(error instanceof TargetNotFoundError)) throw error;
-        // Deletion can win after the note commits. The normal panel read serves that refusal.
         this.publishRows([runId], this.#projection.position());
         continue;
       }
@@ -121,7 +117,6 @@ export class StreamRunPanels {
     }
   }
 
-  /** A rows-only change at its own cursor for every connection that has one of these runs open. Never retained. */
   publishRows(runIds: readonly RunId[], position: number): void {
     const owed = [...this.#context.subscribers].filter(subscriber => subscriber.isOpen
       && subscriber.run !== undefined && runIds.includes(subscriber.run));
@@ -131,7 +126,6 @@ export class StreamRunPanels {
     for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: [], sync: [], reads: readsFor(subscriber) });
   }
 
-  /** One read per open run key among these connections, shared by every connection that has it open. */
   readsFor(subscribers: readonly Subscriber[]): (subscriber: Subscriber) => readonly RowRead[] {
     const owners = new Map<RunId, Subscriber[]>();
     for (const subscriber of subscribers) {
@@ -151,7 +145,6 @@ export class StreamRunPanels {
     return subscriber.run === undefined ? [] : [this.#startRead(subscriber.run, [subscriber])];
   }
 
-  /** Queues a read of `key` behind every earlier read of it; it is cut off at its deadline and aborted when nobody is owed it. */
   #startRead(key: RunId, owners: readonly Subscriber[]): RowRead {
     const runPanels = this.#source;
     if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
@@ -159,7 +152,6 @@ export class StreamRunPanels {
     let settleOwn: () => void = () => undefined;
     const own = new Promise<void>(resolve => { settleOwn = resolve; });
     const previous = this.#keyTails.get(key);
-    // A read that ends before it begins still holds the key's later reads behind its predecessor.
     const tail = previous === undefined ? own : Promise.all([previous, own]).then(() => undefined);
     this.#keyTails.set(key, tail);
     void tail.then(() => { if (this.#keyTails.get(key) === tail) this.#keyTails.delete(key); });
@@ -176,7 +168,7 @@ export class StreamRunPanels {
         read.row = parsed.data;
         read.retry = retry;
       } else {
-        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`));
+        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`), runPanels.describeRefusal);
         read.row = refused.row;
         read.retry = refused.retry;
       }
@@ -184,7 +176,6 @@ export class StreamRunPanels {
     };
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
     const timedOut = (): void => {
-      // The late result is discarded; the key's next read starts now.
       finish(failedRow(key), true);
       read.controller.abort();
     };
@@ -192,7 +183,6 @@ export class StreamRunPanels {
       if (read.settled) return;
       const startedAt = this.#context.clock.monotonicMs();
       cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, timedOut);
-      // A read that blocks the event loop can settle before its timer runs; the clock decides.
       const late = (): boolean => this.#context.clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS;
       new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve(runPanels.read(key, read.controller.signal))).then(
         value => {
@@ -205,7 +195,7 @@ export class StreamRunPanels {
             timedOut();
             return;
           }
-          const refused = refusedRow(key, error);
+          const refused = refusedRow(key, error, runPanels.describeRefusal);
           finish(refused.row, refused.retry);
         },
       );
@@ -215,7 +205,6 @@ export class StreamRunPanels {
     return read;
   }
 
-  /** A retry stays owed until a read of the key reaches every connection that has it open. */
   #afterRead(read: RowRead): void {
     const owedElsewhere = [...this.#context.subscribers].some(subscriber => subscriber.run === read.key
       && subscriber.isOpen && !read.owners.has(subscriber));
@@ -236,7 +225,6 @@ export class StreamRunPanels {
       if (!live) return;
       live = false;
       this.#retries.delete(key);
-      // Its read queues behind the key's reads so far, ahead of any handoff that connects later.
       this.publishRows([key], this.#projection.position());
     };
     const cancelTimer = this.#schedule(ROW_RETRY_MS, fire);

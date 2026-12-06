@@ -498,10 +498,24 @@ store with another marker or with unmarked content is refused.
 The launcher refuses the port and store options unless the profile is `preview`.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
-It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
-route, so it cannot read a credential, start a browser or start a run. It constructs no credential
-store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts` checks for
-construction in the root and in helpers reached during startup.
+It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
+state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
+private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
+The preview folds archived spans and retained timeline rows, and serves log search in its own
+process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
+mounts no write route, so it cannot write the store, read a credential, start a browser or start a
+run. Preflight reports sign-in as missing.
+
+The preview constructs no credential store, browser or worker.
+`tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
+code reached during startup. A plain call reaches the function in its own module, or the export of
+the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the
+modules it imports. An anonymous function assigned to an object property is reached when its builder
+is reached and any reached module calls that member name. A package import is checked only against
+the constructor names. An undeclared global matches by name everywhere. The guard follows a function
+passed as a value, returned, assigned or held in a local. A class method reached only through
+injection from a module the caller does not import remains outside the walk.
 
 A store serves one preview at a time. The launcher holds the reservation folder
 `<store>.preview-running` beside the store until both the backend and Vite have closed. Each preview
