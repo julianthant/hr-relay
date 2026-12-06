@@ -268,7 +268,7 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
         } else fault = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValue(failure);
         take?.(); await application.stop();
       },
-    }), error => { assert.ok(error instanceof Error && error.message.startsWith("exit 1: ")); assert.partialDeepStrictEqual(JSON.parse(error.message.slice("exit 1: ".length)), { code: "RUNTIME_CUSTODY_UNCERTAIN", causes: [{ name: "RuntimeCustodyUncertainError" }] }); return true; });
+    }), error => { assert.ok(error instanceof Error); const match = /^exit (\d+): (.*)$/su.exec(error.message); assert.ok(match !== null); assert.equal(match[1], "1"); const record: unknown = JSON.parse(String(match[2])); assert.ok(typeof record === "object" && record !== null); assert.equal(Reflect.get(record, "code"), "RUNTIME_CUSTODY_UNCERTAIN"); const causes: unknown = Reflect.get(record, "causes"); assert.ok(Array.isArray(causes)); const first: unknown = causes[0]; assert.ok(typeof first === "object" && first !== null); assert.equal(Reflect.get(first, "name"), "RuntimeCustodyUncertainError"); return true; });
     f.lifetime.assertHeld();
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
   } finally { stderr.mockRestore(); fault?.mockRestore(); await f.close(); }

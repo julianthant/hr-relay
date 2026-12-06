@@ -148,7 +148,7 @@ function acquireMachine(issuers: AdmissionIssuers, input: AcquireInput): Runtime
 type InitialInput = Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; verifyExisting: VerifyExisting; initializeFresh: InitializeFresh }>;
 
 function acquireInitial(issue: IssueAdmission, issuers: AdmissionIssuers, input: InitialInput): RuntimeAdmission {
-  const { lifetime } = input;
+  const { lifetime, verifyExisting, initializeFresh } = input;
   const canonical = heldCanonical(lifetime, input.workspace, RuntimeLifetimeLock);
   const defaults = Object.freeze({
     stateRoot: resolve(canonical, rebuildRuntimeIsolation.stateRoot),
@@ -159,10 +159,10 @@ function acquireInitial(issue: IssueAdmission, issuers: AdmissionIssuers, input:
     verifyExisting: pair => {
       const inspection = issue({ authority: { assertHeld: () => lifetime.assertWorkspace(canonical), release() {} }, stateRoot: pair.stateRoot,
         artifactRoot: pair.artifactRoot, authorityDatabasePaths: [join(pair.stateRoot, "state.db")], scope: "adoption-inspection", mode: "exclusive" });
-      try { return input.verifyExisting(pair, inspection); }
+      try { return verifyExisting(pair, inspection); }
       finally { inspection.release(); }
     },
-    initializeFresh: (witness: FreshInitializationWitness) => { initializeFreshPair(issue, witness, input.initializeFresh); },
+    initializeFresh: (witness: FreshInitializationWitness) => { initializeFreshPair(issue, witness, initializeFresh); },
   });
   return issuers.fromInstallationLease(lease);
 }

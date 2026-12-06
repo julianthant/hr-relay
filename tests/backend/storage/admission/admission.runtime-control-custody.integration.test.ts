@@ -81,7 +81,7 @@ it("rechecks root shape after a capability was issued", () => {
   expect(() => admission.checks.assertArtifactRoot("relative")).toThrow(/released admission/u);
 });
 
-it("limits first-adoption verification to read-only inspection", async () => {
+it("limits first-adoption verification to read-only inspection and calls the verifier without a receiver", async () => {
   const workspace = fixture();
   const lifetime = await runtimeLifetimeLock();
   const stateRoot = join(workspace, ".tracker/data");
@@ -89,7 +89,8 @@ it("limits first-adoption verification to read-only inspection", async () => {
   mkdirSync(join(stateRoot, "artifacts"), { mode: 0o700 });
   writeFileSync(join(stateRoot, "sentinel.txt"), "synthetic");
   const path = join(stateRoot, "state.db");
-  expect(() => acquireInitialRuntimeAdmission(workspace, lifetime, (_pair, inspection) => {
+  expect(() => acquireInitialRuntimeAdmission(workspace, lifetime, function (this: unknown, _pair, inspection) {
+    expect(this).toBeUndefined();
     expect(() => inspection.assertWritable()).toThrow(/adoption inspection is read-only/u);
     expect(() => AuthorityDatabase.open(inspection, { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }))
       .toThrow(/profile-bound-authority-required/u);
