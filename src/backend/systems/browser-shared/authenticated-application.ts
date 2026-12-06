@@ -239,11 +239,18 @@ export function defineVerifiedLoginRecipe(input: Readonly<{
       return LoginResultSchema.parse("already-authenticated");
     }
     context.assertCurrent();
-    const stopWatching = watchNavigationChain(context.page, configuredOrigins(context.config, input.system));
-    try {
-      return await signIn(context, input, probe);
-    } finally { stopWatching(); }
+    const run = () => navigateAndSignIn(context, input, probe);
+    return await (context.withLogin === undefined ? run() : context.withLogin(run));
   };
+}
+
+async function navigateAndSignIn(context: SystemLoginContext, input: Parameters<typeof defineVerifiedLoginRecipe>[0],
+  probe: () => Promise<AuthenticationProbe>): Promise<LoginResult> {
+  context.assertCurrent();
+  const stopWatching = watchNavigationChain(context.page, configuredOrigins(context.config, input.system));
+  try {
+    return await signIn(context, input, probe);
+  } finally { stopWatching(); }
 }
 
 async function signIn(context: SystemLoginContext, input: Parameters<typeof defineVerifiedLoginRecipe>[0],

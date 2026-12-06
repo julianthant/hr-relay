@@ -127,6 +127,7 @@ interface SessionLoginOptions {
 
 /** Authentication belongs to the worker-owned browser resource, not a task: a factory supplies this handle after opening its isolated context, and each system provider owns the login recipe. */
 export interface BrowserAuthenticationHandle {
+  readonly acquireLogin?: (signal: AbortSignal) => Promise<() => Promise<void>>;
   readonly authenticate: (
     system: BrowserSystemId,
     options: SessionLoginOptions,

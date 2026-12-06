@@ -11,6 +11,8 @@ export const BrowserHostOperation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("probe"), profileDirectory: z.string().min(1) }),
   z.strictObject({ type: z.literal("open"), system: BrowserSystemIdSchema, browserMode: BrowserPresentationModeSchema,
     fingerprint: FingerprintSchema, profileDirectory: z.string().min(1) }),
+  z.strictObject({ type: z.literal("acquire-login"), attachment: Id }),
+  z.strictObject({ type: z.literal("release-login"), login: Id }),
   z.strictObject({ type: z.literal("release"), attachment: Id, closeTab: z.boolean() }),
   z.strictObject({ type: z.literal("start-duo"), attachment: Id, generation: PositiveIntSchema }),
   z.strictObject({ type: z.literal("admit-duo"), attachment: Id }),

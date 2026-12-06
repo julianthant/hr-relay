@@ -575,6 +575,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
           }
         },
         authentication: {
+          ...(hosted === undefined ? {} : { acquireLogin: hosted.acquireLogin }),
           authenticate: async (requested: BrowserSystemId, options): Promise<"logged-in" | "already-authenticated"> => {
             assertCurrent();
             if (requested !== system) {
@@ -639,7 +640,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       };
       return Object.freeze(resource);
     } catch (error) {
-      // Setup failed before returning a resource, so the factory must prove closure.
       try {
         await closeBrowser("login-failed");
         if (exclusiveLease !== undefined) this.#options.browserOwner.database.authority.exclusiveSessionLeases.release(exclusiveLease, this.#options.clock.now().toISOString());

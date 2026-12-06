@@ -14,6 +14,7 @@ import { isWorkerIpcChannelClosed, type IpcRouter } from "../workers/worker-ipc-
 import type { WorkerStopReason } from "../workers/worker-messages.js";
 import { requireStoppedPool, type WorkerMemberView } from "../workers/worker-pool.js";
 import type { BrowserDeadlineScheduler } from "./native-browser.js";
+import type { createParentLoginMutex } from "./parent-login-mutex.js";
 import type { WorkerCdpCommandSchema } from "./shared-cdp-pipe.js";
 import { createSharedBrowserHost } from "./shared-browser-host.js";
 import { BROWSER_SYSTEM_BINDINGS } from "./system-bindings.js";
@@ -69,6 +70,7 @@ type Options<Tab extends HostTab> = Readonly<{
   config: Readonly<{ browser: Pick<Config["browser"], "closeProofMs">; timeouts: Pick<Config["timeouts"], "sessionAcquireMs"> }>;
   clock: Clock;
   scheduler: BrowserDeadlineScheduler;
+  acquireLogin: ReturnType<typeof createParentLoginMutex>;
   leases: Pick<DuoCeremonyLeaseRepository, "get">;
   duo: Pick<DuoSigningSource, "identity">;
   /**
@@ -154,6 +156,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   readonly #pending = new Map<string, AbortController>();
   readonly #work = new Set<Promise<void>>();
   readonly #owned = new Map<string, Attachment<Tab>>();
+  #login: Readonly<{ id: string; system: BrowserSystemId; identity: string; release(): void }> | undefined;
   #disconnected = false;
   #cleanup: Promise<void> | undefined;
 
@@ -176,6 +179,31 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   #release(id: string, closeTab: boolean): Promise<void> {
     const entry = this.#get(id);
     return entry.closing ??= closeProved(entry, closeTab, this.#services.options).then(() => { this.#owned.delete(id); });
+  }
+
+  async #acquireLogin(id: string, attachment: string, signal: AbortSignal): Promise<void> {
+    const { options, peer } = this.#services, entry = this.#get(attachment);
+    const identity = options.authorize(peer.workerId, entry.system).identity;
+    const release = await options.acquireLogin(signal);
+    try {
+      signal.throwIfAborted();
+      options.admission.assertProfileRuntime();
+      entry.lease.assertCurrent();
+      if (entry.closing !== undefined || options.authorize(peer.workerId, entry.system).identity !== identity) {
+        throw new Error("Shared browser login claim changed while waiting");
+      }
+      this.#login = { id, system: entry.system, identity, release };
+    } catch (error) { release(); throw error; }
+  }
+
+  #releaseLogin(id: string): void {
+    const login = this.#login;
+    if (login?.id !== id) throw new Error("Unknown shared browser login");
+    if ([...this.#owned.values()].some(entry => entry.system === login.system && (entry.closing !== undefined || entry.duo !== undefined))) {
+      throw new BrowserSessionClosureUnprovedError([], "Shared browser login activity remains");
+    }
+    this.#login = undefined;
+    login.release();
   }
 
   async #open(id: string, operation: Extract<BrowserHostOperation, { type: "open" }>, signal: AbortSignal) {
@@ -207,7 +235,9 @@ class WorkerBrowserPeer<Tab extends HostTab> {
 
   async #operate(id: string, operation: BrowserHostOperation, signal: AbortSignal): Promise<BrowserHostResponse> {
     if (operation.type === "open") return await this.#open(id, operation, signal);
-    if (operation.type === "probe") this.#assertProfile(operation.profileDirectory);
+    if (operation.type === "acquire-login") await this.#acquireLogin(id, operation.attachment, signal);
+    else if (operation.type === "release-login") this.#releaseLogin(operation.login);
+    else if (operation.type === "probe") this.#assertProfile(operation.profileDirectory);
     else if (operation.type === "discard") {
       this.#assertProfile(operation.profileDirectory);
       this.#services.options.authorize(this.#services.peer.workerId, undefined);
@@ -216,7 +246,13 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     else {
       const entry = this.#get(operation.attachment);
       if (entry.closing !== undefined) throw new Error("Shared browser attachment is closing");
-      if (operation.type === "start-duo") await startCeremony(this.#services, entry, operation.generation, signal);
+      if (operation.type === "start-duo") {
+        const { options, peer } = this.#services;
+        if (this.#login?.system !== entry.system || this.#login.identity !== options.authorize(peer.workerId, entry.system).identity) {
+          throw new Error("Shared browser Duo ceremony has no parent login lock");
+        }
+        await startCeremony(this.#services, entry, operation.generation, signal);
+      }
       else if (operation.type === "admit-duo") admitCeremony(entry);
       else await withinCloseProof(this.#services.options, stopCeremony(entry));
     }
@@ -233,7 +269,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
         return;
       }
       if (request.kind === "workflow-browser-cancel") { this.#pending.get(request.id)?.abort(); return; }
-      if (this.#pending.has(request.id) || this.#owned.has(request.id)) throw new Error("Repeated shared browser request");
+      if (this.#pending.has(request.id) || this.#owned.has(request.id) || this.#login?.id === request.id) throw new Error("Repeated shared browser request");
       const controller = new AbortController();
       this.#pending.set(request.id, controller);
       const active = this.#operate(request.id, request.operation, controller.signal).then(value => this.#send(value), error => {
@@ -257,6 +293,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       const failures: unknown[] = [];
       for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; failures.push(reason); }
       if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof");
+      this.#login?.release();
     });
   }
 }

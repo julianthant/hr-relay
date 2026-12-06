@@ -3,7 +3,8 @@ import { runInNewContext } from "node:vm";
 import type { Page } from "playwright";
 import { afterEach, describe, it, vi } from "vitest";
 import { downloadSharePointWorkbook, parseSharePointWorkbookLink, SharePointDownloadError } from "../../../../../src/backend/systems/sharepoint/driver/interpreter.js";
-import { BrowserLoginError } from "../../../../../src/backend/systems/browser-shared/login-contract.js";
+import { BrowserLoginError, type SystemLoginContext } from "../../../../../src/backend/systems/browser-shared/login-contract.js";
+import { createParentLoginMutex } from "../../../../../src/backend/runtime/browser/parent-login-mutex.js";
 import { createSystemSessionTestWorld } from "../../../../support/helpers/backend/system-session-world.js";
 import { sharePointBrowserTransport } from "../../../../../src/backend/processing/providers/sharepoint-browser-transport.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -171,7 +172,8 @@ async function world(options: Options = {}) {
   const assertCurrent = options.assertCurrent ?? original.context.assertCurrent;
   return { context: { ...original.context, page, assertCurrent, withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); } },
     requests, cleanup, chunkCounts, original, scopes: () => scopes, controllers: () => controllerCount,
-    download: () => downloadSharePointWorkbook({ ...original.context, page, assertCurrent,
+    download: (withLogin?: SystemLoginContext["withLogin"]) => downloadSharePointWorkbook({ ...original.context, page, assertCurrent,
+      ...(withLogin === undefined ? {} : { withLogin }),
       withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); },
     }, parseSharePointWorkbookLink(options.fileName === "Book.csv" ? LINK.replace("Book.xlsx", "Book.csv") : LINK, ORIGIN), sharePointBrowserTransport) };
 }
@@ -241,7 +243,7 @@ describe("authenticated SharePoint downloads", () => {
 
   it("reverifies warm identity and downloads GUID-pinned bytes using only same-origin browser fetch", async () => {
     const f = await world();
-    const result = await f.download();
+    const result = await f.download(async () => assert.fail("warm Sync entered the login lock"));
     assert.equal(result.name, "Book.xlsx"); assert.deepEqual(new Uint8Array(result.bytes), payload);
     assert.equal(f.requests.filter(request => request.url.includes("currentuser")).length, 3);
     assert.equal(f.requests.at(-1)?.url, `${SITE}/_api/web/GetFileById('${GUID}')/$value`);
@@ -264,6 +266,23 @@ describe("authenticated SharePoint downloads", () => {
     assert.equal(f.scopes(), 1); assert.ok(f.cleanup.includes("realm-fill"));
     assert.equal(f.original.harness.filled().length, 2);
     assert.ok(f.original.harness.actions().includes("click:sso-submit"));
+  });
+
+  it("waits behind an OnBase sign-in before starting the manual Sync sign-in", async () => {
+    const f = await world({ cold: true }), acquire = createParentLoginMutex();
+    const releaseOnbase = await acquire(f.context.signal), waiting = Promise.withResolvers<void>();
+    const download = f.download(async run => {
+      waiting.resolve();
+      const release = await acquire(f.context.signal);
+      try { return await run(); } finally { release(); }
+    });
+    try {
+      await Promise.race([waiting.promise, download]);
+      assert.deepEqual(f.original.harness.actions(), []);
+      assert.equal(f.scopes(), 0);
+    } finally { releaseOnbase(); }
+    assert.equal((await download).name, "Book.xlsx");
+    assert.equal(f.scopes(), 1);
   });
 
   it("accepts a plain exact account identity and bounded CSV media", async () => {

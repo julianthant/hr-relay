@@ -40,6 +40,7 @@ import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import { LoginResultSchema, SessionNeedSchema } from "../../../models/sessions/session.js";
 import type { LoginResult, SessionNeed } from "../../../models/sessions/session.js";
 import type { RegisteredTaskStore, TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
+import { createWorkerLoginScope, WorkerLoginReleaseError } from "./worker-login-scope.js";
 import { transitionWorkerSession, workerSessionHealth, workerSessionStateKey } from "./worker-session-state.js";
 import type { WorkerSessionBrowser, WorkerSessionState, WorkerSessionEvent as SessionTransition } from "./worker-session-state.js";
 
@@ -1056,6 +1057,7 @@ export class WorkerSessionManager {
       const browser = browserOf(session.state);
       if (browser.state === "starting" && browser.phase === "launching") this.#apply(need.system, { type: "launch-failed" });
       if (error instanceof DuoCeremonyReleaseFailedError) this.#loseCustody(need.system, { type: "ceremony-release-failed" }, error);
+      else if (error instanceof WorkerLoginReleaseError) session.failure = error;
       else if (error instanceof BrowserSessionClosureUnprovedError && heldResource(session) === undefined) {
         this.#loseCustody(need.system, { type: "launch-uncertain" }, error);
       }
@@ -1066,7 +1068,7 @@ export class WorkerSessionManager {
     }
   }
 
-  // Hold the same ceremony lease across the single fresh-profile retry.
+  // Hold both authentication locks across the single fresh-profile retry.
   async #openAndLogin(
     need: SessionNeed,
     instance: string | undefined,
@@ -1075,6 +1077,7 @@ export class WorkerSessionManager {
     signal: AbortSignal,
     envelope: AcquisitionEnvelope,
   ): Promise<WorkerBrowserResource> {
+    const login = createWorkerLoginScope(signal), loginEnvelope = { ...envelope, acquireLogin: login.acquire };
     const gate = this.#duoCeremony.openGate({
       workerId: this.#workerId,
       system: need.system,
@@ -1083,12 +1086,11 @@ export class WorkerSessionManager {
       signal,
     });
 
-    // Capture settlement so a dispose failure preserves the primary error as its cause.
     let settled: Readonly<{ state: "returned"; value: WorkerBrowserResource }> | Readonly<{ state: "threw"; error: unknown }>;
     try {
       let value: WorkerBrowserResource;
       try {
-        value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, envelope);
+        value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
       } catch (error) {
         if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !gate.retainedForRecovery()) throw error;
         // The retry is the same acquisition: it relaunches under the ceremony lease it kept.
@@ -1110,7 +1112,7 @@ export class WorkerSessionManager {
           browserMode,
         });
         try {
-          value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, envelope);
+          value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
         } catch (retryError) {
           if (retryError instanceof DuoTerminalRefusalError) {
             throw new Error(
@@ -1127,12 +1129,7 @@ export class WorkerSessionManager {
     } catch (error) {
       settled = { state: "threw", error };
     }
-    if (settled.state === "returned") {
-      gate.dispose();
-      return settled.value;
-    }
-    gate.dispose(settled.error);
-    throw settled.error;
+    return await login.settle(gate, settled);
   }
 
   async #openAndLoginOnce(
@@ -1142,7 +1139,7 @@ export class WorkerSessionManager {
     browserMode: BrowserPresentationMode,
     signal: AbortSignal,
     gate: DuoCeremonyGateHandle,
-    envelope: AcquisitionEnvelope,
+    envelope: AcquisitionEnvelope & Readonly<{ acquireLogin: ReturnType<typeof createWorkerLoginScope>["acquire"] }>,
   ): Promise<WorkerBrowserResource> {
     const store = browserStoreFor(this.#stores, need.system);
     const exclusive = store.session.exclusive === true;
@@ -1203,6 +1200,7 @@ export class WorkerSessionManager {
         stopClose.catch(observeAbandonedAcquisition);
       };
       try {
+      await envelope.acquireLogin(resource.authentication);
       this.#observe(need.system, resource);
       login = LoginResultSchema.parse(await store.session.login(resource.authentication, {
         ...(instance === undefined ? {} : { instance }),

@@ -137,6 +137,7 @@ export interface SystemLoginContext extends AuthenticationVerificationContext {
   readonly credentials: Readonly<{ userId: string; password: string }>;
 
   readonly duoCeremony: DuoCeremonyGate;
+  readonly withLogin?: <T>(run: () => Promise<T>) => Promise<T>;
   readonly withDuoSigningScope?: <T>(token: DuoCeremonyLeaseToken, run: () => Promise<T>) => Promise<T>;
   readonly acquisitionRemainingMs?: () => number;
   readonly claimStaleRequestRecovery?: () => boolean;
