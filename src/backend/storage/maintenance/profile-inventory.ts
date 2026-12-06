@@ -450,7 +450,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
     const identities: ReturnType<typeof inventoryFileIdentity>[] = [], copies: string[] = [], loginDataPaths: string[] = [], unsupported: string[] = [];
     const backupPaths: string[] = [], manifests: string[] = [];
     const browserRoots = new Set(profiles.map(profile => profile.profileDirectory));
-    const visit = (path: string): void => {
+    const visit = (path: string, insideBrowserProfile = false): void => {
       assertPath(path);
       if (staleChromeVersionLink(path, browserRoots)) return;
       const entry = inventoryFileIdentity(path);
@@ -473,14 +473,15 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
         throw new Error("profile-inventory-unowned-entry");
       }
       if (entry.directory) {
-        if (configuredBrowserRoot !== undefined) {
+        if (configuredBrowserRoot !== undefined && !insideBrowserProfile && !browserRoots.has(path)) {
           const browserParts = relative(configuredBrowserRoot, path).split(sep).filter(Boolean);
-          if (browserParts.length === 1 && !(browserParts[0] === 'commands' && browserRoots.has(join(configuredBrowserRoot, 'commands', 'sharepoint'))) && !custody.slots.some(slot => `w${slot.ordinal}` === browserParts[0])) throw new Error("profile-inventory-browser-membership-unavailable");
-          if (browserParts.length === 2 && !browserRoots.has(path)) throw new Error("profile-inventory-browser-membership-unavailable");
+          if (browserParts.length === 1 && !(browserParts[0] === "commands" && browserRoots.has(join(configuredBrowserRoot, "commands", "sharepoint")))
+            && !custody.slots.some(slot => `w${slot.ordinal}` === browserParts[0])) throw new Error("profile-inventory-browser-membership-unavailable");
+          if (browserParts.length === 2) throw new Error("profile-inventory-browser-membership-unavailable");
         }
         if (top === "backups" && parts.length === 2 && !["authority", "suspects"].includes(parts[1] ?? "")) throw new Error("profile-inventory-backup-unowned");
         if (top === "credentials" && parts.length !== 1 || top === "artifacts" && parts.length !== 1 || top === "logs" && parts.length !== 1) throw new Error("profile-inventory-unowned-entry");
-        for (const name of readdirSync(path).sort()) visit(join(path, name));
+        for (const name of readdirSync(path).sort()) visit(join(path, name), insideBrowserProfile || browserRoots.has(path));
         return;
       }
       if (top.startsWith("state.db")) { if (parts.length !== 1) throw new Error("profile-inventory-unowned-entry"); return; }
@@ -512,8 +513,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
       }
       if (configuredBrowserRoot !== undefined || top === "browsers") {
         if (configuredBrowserRoot === undefined) throw new Error("profile-inventory-browser-root-unowned");
-        const browserParts = relative(configuredBrowserRoot, path).split(sep);
-        if (browserParts.length < 3 || !browserRoots.has(join(configuredBrowserRoot, ...browserParts.slice(0, 2)))) throw new Error("profile-inventory-browser-membership-unavailable");
+        if (!insideBrowserProfile) throw new Error("profile-inventory-browser-membership-unavailable");
         if (basename(path) === "Login Data") loginDataPaths.push(path);
         else if (!["Local State", "Preferences", "Secure Preferences"].includes(basename(path))) unsupported.push(path);
         copies.push(path);
