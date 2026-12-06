@@ -8,12 +8,10 @@ import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifeti
 import { recordOf } from "./admission-record.js";
 import { readLaneFacet } from "./liveness-scope.js";
 
-/** The offline maintenance operation an acquired stopped-machine admission holds for its installation lease. */
 export const stoppedMaintenanceRestores = new WeakMap<InstallationLease, OfflineMaintenanceOperation>();
 
 type SignUpFields = Omit<SignUpOperation, "operationId" | "profileId" | "commandId" | "writeId" | "schemaVersion" | "kind" | "phase" | "onboarding" | "credentials">;
 
-/** The machine admission's installation-lease pass-throughs, offline maintenance and stopped control upgrade. */
 export interface AdmissionMachine {
   deleteProfileAccount(profileId: string, epoch: number): void;
   abortUnpublishedProfile(operation: SignUpOperation, head?: Parameters<InstallationLease["abortUnpublishedProfile"]>[1]): boolean;
@@ -64,7 +62,6 @@ export function createMachine(self: RuntimeAdmission): AdmissionMachine {
 }
 
 function installationLease(self: RuntimeAdmission): InstallationLease {
-  // shortcut: callers check the installation scope first, which issues only an InstallationLease authority; upgrade if a scope check moves.
   return recordOf(self).authority as InstallationLease;
 }
 

@@ -363,7 +363,7 @@ function restoreBrowserCensus(admission: RuntimeAdmission, scope: "browser-roots
         if (!child.isDirectory() || child.name !== "sharepoint") throw new ProfileRestoreBrowserCustodyUnprovedError();
         addProfile(profileRoot, join(path, child.name));
       }
-    } else if (rows.some(row => row.owner.kind === "signup" && join(binding.machineRoot, row.profileRoot) === profileRoot
+    } else if (rows.some(row => (row.owner.kind === "signup" || row.owner.kind === "workflow-host") && join(binding.machineRoot, row.profileRoot) === profileRoot
       && join(binding.machineRoot, row.directory) === path)) addProfile(profileRoot, path);
     else throw new ProfileRestoreBrowserCustodyUnprovedError();
   }

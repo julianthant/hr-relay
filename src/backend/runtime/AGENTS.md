@@ -6,7 +6,7 @@ write sequencing. The application composition supplies its external ports.
 | Job | Entry |
 | --- | --- |
 | Execute a run | `execution/run-executor.ts` drives admitted claims. `execution/run-execution-contract.ts` declares execution and delegation ports. |
-| Acquire an authenticated browser scope | `browser/browser-session-factory.ts` serves worker sessions and `browser/command-browser.ts` serves manual commands. `browser/native-browser.ts` owns native launch and closure. |
+| Acquire an authenticated browser scope | `browser/browser-session-factory.ts` serves worker sessions and `browser/command-browser.ts` serves manual commands. `browser/workflow-browser-server.ts` owns shared workflow attachments, and `browser/native-browser.ts` owns native launch and closure. |
 | Own workers | `workers/worker-pool.ts` owns membership, `workers/worker-loop.ts` drives a child, and `workers/worker-session-state.ts` owns session transitions. |
 | Run preflight or settings work | `preflight/report-service.ts` serves readiness. `settings/settings-runtime.ts` applies settled runtime settings. |
 | Plan or settle a transaction | `writes/write-sequencer.ts` performs fenced writes and `writes/write-recovery.ts` handles retained write recovery. |

@@ -70,11 +70,8 @@ const startupRegistrationProofs = new WeakMap<StartupRegistrationProof, {
 /** A lifetime-bound, path-specific authority to open this installation's physical storage. */
 export class RuntimeAdmission {
   readonly #r: AdmissionRecord;
-  /** Storage scope and path checks; non-enumerable so strict schemas that read the admission's roots see no extra key. */
   declare readonly checks: AdmissionChecks;
-  /** Installation-lease pass-throughs, offline maintenance and stopped control upgrade. */
   declare readonly machine: AdmissionMachine;
-  /** Browser-root registry custody. */
   declare readonly browserRegistry: AdmissionBrowserRegistry;
 
   private constructor(token: typeof issuanceToken, authority: AdmissionAuthority, stateRoot: string, artifactRoot: string,

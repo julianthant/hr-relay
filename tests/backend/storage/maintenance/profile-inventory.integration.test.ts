@@ -1,21 +1,24 @@
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { assertStoppedBackupClosure, prepareStoppedBackupClosure, probeRestoreProfileBrowsersClosed,
+  probeStoppedProfileBrowsersClosed, restoreBrowserMembershipDigest, type RetainedBrowserProfile } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
+import { createBrowserRoots, workerProfileDirectory } from "../../../../src/backend/storage/browser-roots.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { readProfileDatabaseBinding } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { DuoReenrolOperationSchema } from "../../../../src/models/profiles/profile.js";
-import { systemClock } from "../../../../src/rules/time/clock.js";
+import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCatalog, removeEmptySchema17OcrReview, removeSchema15RunPause,
   removeEmptyExclusiveSessionLeaseFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { restorePreReadingArtifactRetention } from "../../../support/fixtures/storage/pre-reading-artifact-retention.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 import { restoreEmptyPreMasterWorkbookFixture } from "../../../support/helpers/workbooks/pre-master-schema.js";
 
 const hostFacts = { primaryDisplay: null };
@@ -64,4 +67,47 @@ it("upgrades a person at boot whose registered setup browser root belongs to the
     assert.deepEqual(readFileSync(operationPath), operation);
     assert.equal(existsSync(profileDirectory), true);
   } finally { await f.close(); await lifetime.close(); }
+});
+
+it("includes the workflow host in backup, restore and profile closure without registering a worker slot", async () => {
+  const fixture = await createBoundProfileFixture();
+  const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
+  const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
+  const profileRoot = join(fixture.stateRoot, "browsers");
+  const directory = join(profileRoot, "workflow-host");
+  const roots = createBrowserRoots(fixture.admission);
+  const observed: (readonly RetainedBrowserProfile[])[] = [];
+  const browserClosure = {
+    workerDirectory: workerProfileDirectory,
+    async probeClosed(profiles: readonly RetainedBrowserProfile[]) { observed.push(profiles); },
+  };
+
+  try {
+    const emptyMembership = restoreBrowserMembershipDigest(fixture.admission);
+    const input = { profileId: fixture.admission.profileBinding.profileId, profileRoot, profileDirectory: directory,
+      credentialFingerprint: null, owner: { kind: "workflow-host" } } as const;
+    assert.throws(() => roots.beginLaunch({ ...input, profileDirectory: join(profileRoot, "foreign") }));
+    const launch = roots.beginLaunch(input);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    launch.opened();
+    assert.throws(() => roots.beginLaunch(input));
+    launch.closing();
+    launch.closed();
+
+    const membership = restoreBrowserMembershipDigest(fixture.admission);
+    assert.notEqual(membership, emptyMembership);
+    await withOfflineMaintenance(fixture.admission, async operation => {
+      const stopped = fixture.admission.forStoppedMaintenance(operation);
+      try {
+        await probeStoppedProfileBrowsersClosed(stopped, clock, browserClosure, processLockRoot);
+        const proof = await prepareStoppedBackupClosure(browserClosure, fixture.admission, operation, clock, processLockRoot);
+        assertStoppedBackupClosure(proof, fixture.admission, operation);
+      } finally { stopped.release(); }
+    });
+    await withOfflineMaintenance(fixture.admission,
+      operation => probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, operation, clock, browserClosure));
+    assert.deepEqual(observed, Array.from({ length: 3 }, () => [{ profileRoot, profileDirectory: directory, cleanupCompleted: true }]));
+    rmdirSync(directory);
+    assert.throws(() => restoreBrowserMembershipDigest(fixture.admission));
+  } finally { await fixture.close(); }
 });

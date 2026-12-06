@@ -14,14 +14,12 @@ import { assertMachineRuntime } from "./machine-lease.js";
 type BrowserSignup = Readonly<{ operationId: string; accountId: string; providerGeneration: number }>;
 type BrowserRegistryContext = Readonly<{ machineRoot: string; installationId: string; sessionGeneration: number; profileId: string | null }>;
 
-/** Scopes whose roots hold no browser registry; they only prove their storage roots safe. */
 const UNREGISTERED_SCOPES: ReadonlySet<AdmissionScope> = new Set(["profile-layout", "stopped-control-inventory", "flat-backup",
   "synthetic", "synthetic-verified-copy", "synthetic-stopped-staged"]);
 const REGISTERED_SCOPES: ReadonlySet<AdmissionScope> = new Set(["profile-ready-upgrade", "installation", "profile", "profile-maintenance",
   "profile-restore", "profile-initialization", "profile-upgrade", "profile-settlement", "profile-pending-logout-inventory",
   "stopped-incomplete-profile-inventory"]);
 
-/** Browser-root registry custody for the admission's machine and profile. */
 export interface AdmissionBrowserRegistry {
   assertBrowserRegistryCustody(): void;
   hasCurrentBrowserRegistry(): boolean;
