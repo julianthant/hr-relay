@@ -381,10 +381,16 @@ export function executePresentation(
   }]);
 }
 
+export function workerPauseCommandId(workerId: string, run: Pick<RunRecord, "envelope" | "claimGeneration">): string {
+  return lifecycleCommandId("worker-pause", { workerId, runId: run.envelope.runId, claimGeneration: run.claimGeneration });
+}
+
 export function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string): VersionChange[] {
-  return repositories.runs.listChildren(parentRunId).flatMap(({ envelope: { runId }, lifecycle, cancelRequested, pause, version }) => {
+  return repositories.runs.listChildren(parentRunId).flatMap(child => {
+    const { envelope: { runId }, lifecycle, cancelRequested, pause, version } = child;
     const resumable = pause !== undefined && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
       && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
+      && !repositories.workerSlots.list().some(slot => workerPauseCommandId(slot.workerId, child) === pause.commandId)
       && captureDelegationResume(repositories, runId)?.length === 0;
     const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
       commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
