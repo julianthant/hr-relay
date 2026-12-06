@@ -552,8 +552,11 @@ replacement while the home workflow has runnable work. Losing the worker's IPC c
 same recovery path after its exit is observed. A member that crashes without a durable claim at exit
 gets one replacement. A crash with a durable claim settles that run and can trigger another
 replacement, bounded by the queue. A reported missing run or OCR authority refusal holds the slot
-against automatic replacement. A ready, queued cancellation settles through the canonical
-transition before browser preparation or a claim.
+against automatic replacement, and automatic starts use a healthy stopped slot instead. A ready,
+queued cancellation settles through the canonical transition before browser preparation or a
+claim, and the same selection then continues to the next eligible run. A member that faults
+before it reports ready and has no observed exit fails its start with `WORKER_EXIT_UNOBSERVED`
+when the observation window closes.
 
 A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
