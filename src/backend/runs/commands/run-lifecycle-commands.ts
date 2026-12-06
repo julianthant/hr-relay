@@ -6,7 +6,7 @@ import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { assertDelegationRetryUnwritten, currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
+import { assertDelegationRetryUnwritten, captureDelegationResume, currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
@@ -379,4 +379,15 @@ export function executePresentation(
     before: current.version,
     after: current.version + 1,
   }]);
+}
+
+export function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string): VersionChange[] {
+  return repositories.runs.listChildren(parentRunId).flatMap(({ envelope: { runId }, lifecycle, cancelRequested, pause, version }) => {
+    const resumable = pause !== undefined && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
+      && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
+      && captureDelegationResume(repositories, runId)?.length === 0;
+    const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
+      commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
+    return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, runId)];
+  });
 }

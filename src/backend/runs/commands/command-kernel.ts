@@ -29,7 +29,7 @@ import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
-import { executeBump, executeCancel, executeDelete, executePresentation, executeRetry } from "./run-lifecycle-commands.js";
+import { executeBump, executeCancel, executeDelete, executePresentation, executeRetry, resumeDelegatedDescendants } from "./run-lifecycle-commands.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, readStartPlan, type RunConfigIdentity } from "./start-command.js";
 import { requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -84,21 +84,9 @@ export interface CommandKernel {
   assistantAvailability(): ReturnType<typeof commandAssistantAvailability>;
   assistantManifest(): z.infer<typeof AssistantActionManifestSchema>;
   execute(input: unknown, parentCommandId?: string): CommandResult;
-
   executeStart(input: unknown): Promise<CommandResult>;
   executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
-}
-
-function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string): VersionChange[] {
-  return repositories.runs.listChildren(parentRunId).flatMap(({ envelope: { runId }, lifecycle, cancelRequested, pause, version }) => {
-    const resumable = pause !== undefined && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
-      && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
-      && captureDelegationResume(repositories, runId)?.length === 0;
-    const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
-      commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
-    return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, runId)];
-  });
 }
 
 function dispatchActive(

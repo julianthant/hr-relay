@@ -15,7 +15,7 @@ const REPLAY_PATH = "src/backend/runs/commands/command-replay.ts";
 const RUN_LIFECYCLE_COMMANDS_PATH = "src/backend/runs/commands/run-lifecycle-commands.ts";
 const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   [REPLAY_PATH, ["replay"]],
-  [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePresentation"]],
+  [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePresentation", "resumeDelegatedDescendants"]],
   [SETTINGS_COMMAND_PATH, ["executeSettings"]],
   [WORKER_COMMANDS_PATH, ["executeWorkerPoolCommand"]],
   ["src/backend/runs/commands/start-command.ts", ["executeStartRun"]],
