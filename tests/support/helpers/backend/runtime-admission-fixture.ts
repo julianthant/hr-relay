@@ -33,7 +33,7 @@ export function createRuntimeAdmissionFixture() {
   return {
     harness: (configureRunners?: RunnerConfiguration, duo?: RuntimePreflightRunnerInput["duo"]) =>
       createHarness({ profiles, cleanup, configureRunners, duo }),
-    async dispose() {
+    dispose: async () => {
       for (const dispose of cleanup.splice(0).reverse()) await dispose();
     },
     close: () => profiles.close(),

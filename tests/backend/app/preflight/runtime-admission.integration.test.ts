@@ -53,7 +53,6 @@ const SERVED_CATALOG = buildServedCatalog(SERVED_FIXTURE, servedFixtureSources(S
 {
 const { harness, dispose, close } = createRuntimeAdmissionFixture();
 afterAll(close);
-const signal = (): AbortSignal => new AbortController().signal;
 
 it("descriptor scope is derived from graph systems rather than a caller capability list", async () => {
 try {
