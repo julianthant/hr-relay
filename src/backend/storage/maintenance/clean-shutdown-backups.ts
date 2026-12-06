@@ -40,7 +40,7 @@ type CheckedShutdownBackup = VerifiedBackup & { files: ReturnType<typeof invento
 async function checkedShutdownBackup(admission: RuntimeAdmission, manifestPath: string): Promise<VerifiedBackup> {
   const manifest = parseBackupManifestFile(manifestPath), binding = admission.profileBinding;
   if (manifest.installationId !== binding.installationId || manifest.profileId !== binding.profileId
-    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
+    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
@@ -78,7 +78,7 @@ function hasThreeNewerBackups(checked: readonly CheckedShutdownBackup[], older: 
 
 export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _clock: Clock, known: readonly CheckedShutdownBackup[] = []): Promise<void> {
   const admission = requireRuntimeAdmission(input), directory = join(admission.stateRoot, "backups", "authority");
-  admission.assertAuthorityBackupWrite(directory);
+  admission.upgrade.assertAuthorityBackupWrite(directory);
   const pending = retirementPaths(admission.stateRoot);
   if (pending.length !== 0) assertMaintenanceCustodyAvailable("backup-retirement");
   for (const path of pending) {
@@ -88,7 +88,7 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
     const binding = admission.profileBinding;
     if (basename(path) !== `${manifest.backupFileName}.manifest.json${Retiring}` || manifest.installationId !== binding.installationId
-      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())
+      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())
       || !hasThreeNewerBackups(current, manifest)) throw new Error("shutdown-backup-retirement-unproved");
     const backupPath = join(directory, manifest.backupFileName);
     if (manifest.logFiles !== undefined) {
@@ -98,7 +98,7 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
         const before = inventoryFileIdentity(companion);
         await verifyBackupLogFile(companion, manifest.logFiles[name]);
         assertFilesUnchanged([before]);
-        admission.assertAuthorityBackupWrite(directory);
+        admission.upgrade.assertAuthorityBackupWrite(directory);
         removeExactPath(companion, { device: before.device, inode: before.inode }, false, "shutdown-backup-retirement-changed");
         fsyncPath(directory);
       }
@@ -113,21 +113,21 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
         || observed.identity.device !== file.identity.device || observed.identity.inode !== file.identity.inode) throw new Error("shutdown-backup-retirement-changed");
       assertFilesUnchanged([before]);
       for (const value of current) assertFilesUnchanged(value.files);
-      admission.assertAuthorityBackupWrite(directory);
+      admission.upgrade.assertAuthorityBackupWrite(directory);
       removeExactPath(backupPath, { device: before.device, inode: before.inode }, false, "shutdown-backup-retirement-changed");
       fsyncPath(directory);
     }
     const after = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
     if (after === undefined || !after.bytes.equals(file.bytes)) throw new Error("shutdown-backup-retirement-changed");
     for (const value of current) assertFilesUnchanged(value.files);
-    admission.assertAuthorityBackupWrite(directory);
+    admission.upgrade.assertAuthorityBackupWrite(directory);
     removeExactPath(path, file.identity, false, "shutdown-backup-retirement-changed"); fsyncPath(directory);
   }
 }
 
 export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock: Clock, fresh: VerifiedBackup): Promise<void> {
   const admission = requireRuntimeAdmission(input), directory = join(admission.stateRoot, "backups", "authority");
-  admission.assertAuthorityBackupWrite(directory);
+  admission.upgrade.assertAuthorityBackupWrite(directory);
   await resumeShutdownBackupRetirement(admission, clock);
   assertMaintenanceCustodyAvailable("backup-retirement");
   const checked = await shutdownBackups(admission);
@@ -140,7 +140,7 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
     const target = `${previous.manifestPath}${Retiring}`;
     if (existsSync(target)) throw new Error("shutdown-backup-retirement-busy");
     assertFilesUnchanged(previous.files);
-    admission.assertAuthorityBackupWrite(directory);
+    admission.upgrade.assertAuthorityBackupWrite(directory);
     renameSync(previous.manifestPath, target); fsyncPath(directory);
     await resumeShutdownBackupRetirement(admission, clock, checked);
   }

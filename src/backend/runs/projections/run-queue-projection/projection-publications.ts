@@ -6,7 +6,7 @@ import { DashboardDayPatchSchema } from "../../../../models/dashboard/subscripti
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
-import { canonicalRunChildren, listCanonicalRuns } from "../../queries/canonical-runs.js";
+import { listCanonicalRuns } from "../../queries/canonical-runs.js";
 import type { PublishedSurface } from "./projection-day-reads.js";
 import { openQueueRowRead, type QueueRowRead } from "./projection-row-reads.js";
 import { projectQueueRow } from "./projection-rows.js";
@@ -150,6 +150,7 @@ class PublicationPass {
   batchChanged = false;
   dependentRowsChanged = false;
   crossDay = false;
+  filingChanged = false;
   heartbeat = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
@@ -159,15 +160,8 @@ class PublicationPass {
   }
 }
 
-function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRecord>,
-  children: ReadonlyMap<string, readonly RunRecord[]>): Set<string> {
-  const affected = new Set(runIds);
-  for (const id of runIds) addAncestors(affected, id, byId);
-  for (const runId of [...affected]) for (const child of children.get(runId) ?? []) affected.add(child.envelope.runId);
-  return affected;
-}
-
-function scopedPublicationRead(deps: QueueProjectionReadDeps, index: PublicationRunIndex, affected: ReadonlySet<string>): PublicationRead {
+function scopedPublicationRead(deps: QueueProjectionReadDeps, index: PublicationRunIndex, affected: ReadonlySet<string>,
+  fold: boolean): PublicationRead {
   const children = new Map<string, readonly RunRecord[]>();
   const nearby = new Map<string, RunRecord>();
   for (const id of affected) {
@@ -180,7 +174,22 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   }
   const runs = [...nearby.values()];
   const read = openQueueRowRead(deps, { runs, parents: index.parentsOf(runs, deps.authority), cacheReview: true });
-  return { byId: index.runs, children, read, affected, fold: true };
+  return { byId: index.runs, children, read, affected, ...(fold ? { fold: true as const } : {}) };
+}
+
+function addFilingAttempts(affected: Set<string>, index: PublicationRunIndex): void {
+  for (const child of [...affected].flatMap(id => index.childrenOf(id))) {
+    if (child.envelope.parent?.edgeId !== "approved-records") continue;
+    affected.add(child.envelope.runId);
+    for (const filing of index.childrenOf(child.envelope.runId)) {
+      if (filing.envelope.parent?.edgeId === "onbase-filing") affected.add(filing.envelope.runId);
+    }
+  }
+}
+
+function hasFiling(surface: QueueSurfaceWire): boolean {
+  return surface.parent?.filing !== undefined || (surface.surfaceKind === "operation"
+    && surface.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined) === true);
 }
 
 function markDependentRows(pass: PublicationPass, children: readonly RunRecord[], affected: ReadonlySet<string>): void {
@@ -240,24 +249,27 @@ export class QueuePublications {
     }
   }
 
-  changes(runIds: readonly string[], workerChanged: boolean): RunQueueProjectionChange[] {
-    return this.#deps.reader.withRunTreeSnapshot([], () => {
-      const runs = listCanonicalRuns(this.#deps.reader, "live");
-      const byId = new Map(runs.map((run) => [run.envelope.runId, run]));
-      const children = canonicalRunChildren(runs);
-      const read = openQueueRowRead(this.#deps, { runs });
-      const scope: PublicationRead = { byId, children, read, affected: affectedRuns(runIds, byId, children) };
-      const pass = new PublicationPass(workerChanged);
-      for (const runId of scope.affected) this.#refresh(pass, runId, scope);
-      return this.#publish(pass, () => liveRunFactsOf(runs), workerChanged);
-    });
+  commandChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
+    return this.#deps.reader.withRunTreeSnapshot([], () => this.#refreshIndexed({ runIds, evidenceRunIds: runIds, fold: false }));
+  }
+
+  workerChanges(): RunQueueProjectionChange[] {
+    return this.#deps.reader.withRunTreeSnapshot([], () =>
+      this.#publish(new PublicationPass(true), () => this.currentFacts() ?? liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")), true));
   }
 
   foldChanges(runIds: readonly string[], evidenceRunIds: readonly string[]): RunQueueProjectionChange[] {
+    return this.#refreshIndexed({ runIds, evidenceRunIds, fold: true });
+  }
+
+  #refreshIndexed({ runIds, evidenceRunIds, fold }: Readonly<{
+    runIds: readonly string[]; evidenceRunIds: readonly string[]; fold: boolean;
+  }>): RunQueueProjectionChange[] {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
     const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
+    addFilingAttempts(affected, index);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
       if (moved || evidenceRunIds.some(id => affected.has(id))) {
@@ -265,7 +277,7 @@ export class QueuePublications {
         pass.snapshotNeeded = true;
       } else this.#advanceHeartbeats(pass, index, heartbeats);
     } else {
-      const scope = scopedPublicationRead(this.#deps, index, affected);
+      const scope = scopedPublicationRead(this.#deps, index, affected, fold);
       for (const id of affected) this.#refresh(pass, id, scope);
     }
     return this.#publish(pass, () => index.facts(), false);
@@ -299,6 +311,7 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
+    if (hasFiling(replacement)) pass.filingChanged = true;
     markDependentRows(pass, children, scope.affected);
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
@@ -326,7 +339,7 @@ export class QueuePublications {
   }
 
   #publish(pass: PublicationPass, runs: () => LiveRunFacts, workerChanged: boolean): RunQueueProjectionChange[] {
-    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || (pass.patches.length > 1 && !pass.heartbeat);
+    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || pass.filingChanged || (pass.patches.length > 1 && !pass.heartbeat);
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());
     const position = this.#ports.position();

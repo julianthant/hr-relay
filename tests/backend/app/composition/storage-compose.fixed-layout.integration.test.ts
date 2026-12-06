@@ -119,17 +119,17 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   let machine: RuntimeAdmission | undefined, profile: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
   try {
     if (explicitBrowser) {
-      const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+      const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
       try {
         if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
+          await assert.rejects(stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
             /fixed-layout-current-schema-required/u);
         } else {
-          const source = await stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
+          const source = await stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
           try {
             assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
-            assert.throws(() => source.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
-            assert.throws(() => source.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
+            assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
+            assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
           } finally { source.release(); }
         }
       } finally { stopped.release(); }
@@ -170,7 +170,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
     for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
     const owner = machine;
-    assert.throws(() => RuntimeAdmission.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
+    assert.throws(() => RuntimeAdmission.issue.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
     database.close(); database = undefined; profile.release(); profile = undefined; machine.release(); machine = undefined;
     if (!explicitBrowser && sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) {
       const sourceControl = join(f.profile.workspace, ".tracker", "control");

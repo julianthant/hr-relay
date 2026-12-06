@@ -80,7 +80,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     const doctor = new AuthorityHealthPreflightRunner(a.profile.admission, {
       stateRootTrustAnchor: a.profile.workspace, stateRoot: a.stateRoot, authorityPath: a.path,
       backupDirectory: join(a.stateRoot, "backups", "authority"), busyTimeoutMs: 250,
-    }, a.clock, boundProfileCredentials(a.profile.admission), a.database);
+    }, a.clock, boundProfileCredentials(a.profile.admission), a.database.backup);
     const counts = { observations: 0, passesWithPeerCommits: 0, reprepared: [] as number[] };
     let heartbeats = 0;
     let resolveHeartbeat: (() => void) | undefined;
@@ -131,7 +131,6 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
         check: spec.id, kind: spec.runner,
         async run(check) {
           if (spec.id !== "authority.health") return { check: spec.id, state: "healthy", summary: "Fixture healthy" };
-          // The child commits on its own loop. Count passes until one holds a commit; one pass overlaps only by timing.
           const peerOverlapPassLimit = mode === "process" || mode === "work" ? 32 : 1;
           let observation: Awaited<ReturnType<AuthorityHealthPreflightRunner["run"]>> | undefined;
           for (let pass = 0; pass < peerOverlapPassLimit; pass += 1) {
@@ -140,9 +139,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
             const checking = doctor.run(check);
             if (mode === "during") renew();
             observation = await checking;
-            // A failed check stays failed. Only a healthy pass with no peer commit is repeated.
             if (observation.state !== "healthy") return observation;
-            // A peer process must have committed while this pass read its owner image.
             if (a.database.getMeta().authorityGeneration > startedAt) {
               counts.passesWithPeerCommits++;
               break;

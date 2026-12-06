@@ -61,7 +61,7 @@ describe("storage health cause classification", () => {
 describe("candidate restore eligibility", () => {
   it("decides eligibility only behind the live admission that inspected the candidate", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-candidate-eligibility-")));
-    const admission = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
+    const admission = RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"));
     try {
       const facts = { schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, authorityAvailable: true, samePersonValid: () => true };
       expect(candidateRestoreEligibility(admission, facts)).toEqual({ state: "eligible" });

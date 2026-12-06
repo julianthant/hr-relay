@@ -89,7 +89,7 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
       assert.equal(attachment.messageId, messageId); assert.equal(attachment.ordinal, 1); assert.ok(attachment.expiresAt > now);
       assert.deepEqual(attachment.bytes, new TextEncoder().encode("retained bytes"));
     }
-    const backup = await new AuthorityBackupService(f.admission, database, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const manifest = backup.manifests[0]; assert.ok(manifest);
     database.close();
     const native = new DatabaseSync(f.path);
@@ -186,7 +186,7 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
   try {
     f.admission.release(); f.machine.release();
     const original = readFileSync(f.path);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       for (const damage of ["not-a-database", "malformed-pages"] as const) {
         const bytes = Buffer.from(original);
@@ -263,9 +263,9 @@ it("reads the restore-candidate inventory of a schema-20 copy", async () => {
     const sha256 = createHash("sha256").update(readFileSync(candidate)).digest("hex");
     withOfflineMaintenanceSync(f.admission, operation => {
       operation.consume();
-      const stopped = f.admission.forStoppedMaintenance(operation);
+      const stopped = f.admission.stopped.forStoppedMaintenance(operation);
       try {
-        const copy = stopped.verifiedReadOnlyCopy(candidate, sha256);
+        const copy = stopped.copies.verifiedReadOnlyCopy(candidate, sha256);
         try { assert.ok(AuthorityDatabase.stopped.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
       } finally { if (stopped !== f.admission) stopped.release(); }
     });

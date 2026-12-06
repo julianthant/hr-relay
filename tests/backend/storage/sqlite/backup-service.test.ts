@@ -46,7 +46,7 @@ async function fixture() {
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, admission);
   const configSnapshot = { ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
     provenance: resolved.provenance, capturedAt: clock.now().toISOString() };
-  const service = new AuthorityBackupService(admission, database, { directory }, clock);
+  const service = new AuthorityBackupService(admission, database.backup, { directory }, clock);
   return { workspace, lifetime: bound.lifetime, root, path, get admission() { return admission; }, get credentials() { return credentials; }, machine: bound.machine,
     renewAfterRestore() {
       admission.release();
@@ -102,7 +102,7 @@ describe("native authority backup", () => {
     let rebuilds = 0;
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, { authorityPath: f.path,
       suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
-      async staged => { rebuilds += 1; const stagedAdmission = f.admission.stoppedStagedAuthority(staged);
+      async staged => { rebuilds += 1; const stagedAdmission = f.admission.stopped.stoppedStagedAuthority(staged);
         try { expect(inspectAuthorityBackupReadOnly(stagedAdmission, staged).tables).toEqual(expectedTables); } finally { stagedAdmission.release(); } }, f.clock, undefined, f.credentials);
     const restored = await restore.restore({ manifestPath }, operation);
     expect(restored.state).toBe("restored"); expect(rebuilds).toBe(1);
@@ -131,7 +131,7 @@ describe("native authority backup", () => {
     });
     const preserved = readdirSync(suspects).filter(name => name.endsWith(".sqlite")); expect(preserved).toHaveLength(1);
     expect(readFileSync(join(suspects, preserved[0]))).toEqual(original);
-    const copy = f.machine.verifiedReadOnlyCopy(f.path, createHash("sha256").update(readFileSync(f.path)).digest("hex"));
+    const copy = f.machine.copies.verifiedReadOnlyCopy(f.path, createHash("sha256").update(readFileSync(f.path)).digest("hex"));
     try { expect(inspectAuthorityBackupReadOnly(copy, f.path).authorityContentFingerprint).toBe(manifest.authorityContentFingerprint); } finally { copy.release(); }
     if (phase === "before-swap") expect(readFileSync(f.path)).toEqual(original);
     const reacquired = f.machine.machine.acquireOfflineMaintenance();
@@ -214,7 +214,7 @@ describe("native authority backup", () => {
       expect(existsSync(journalPath)).toBe(false);
     } finally { restore.release(); recovered?.admission.release(); }
     const reopened = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
-    try { const copy = reopened.verifiedReadOnlyCopy(f.path, createHash("sha256").update(readFileSync(f.path)).digest("hex"));
+    try { const copy = reopened.copies.verifiedReadOnlyCopy(f.path, createHash("sha256").update(readFileSync(f.path)).digest("hex"));
       try { expect(inspectAuthorityBackupReadOnly(copy, f.path).authorityContentFingerprint).toBe(manifest.authorityContentFingerprint); } finally { copy.release(); } }
     finally { reopened.release(); }
   });
@@ -225,7 +225,7 @@ describe("native authority backup", () => {
     const verified = await verifyBackupManifestAtPath(f.admission, manifestPath);
     expect(verified.manifest).toEqual(manifest);
     expect(manifest.verification.authorityGeneration).toBe(f.database.getMeta().authorityGeneration);
-    const copy = f.admission.verifiedReadOnlyCopy(verified.backupPath, manifest.sha256);
+    const copy = f.admission.copies.verifiedReadOnlyCopy(verified.backupPath, manifest.sha256);
     try { const inspection = inspectAuthorityBackupReadOnly(copy, verified.backupPath);
       expect(inspection.tables).toEqual(expectedTables); expect(inspection.authorityContentFingerprint).toBe(manifest.authorityContentFingerprint);
       expect(inspection.exactTableRegistry).toBe(true); expect(inspection.invariantViolations).toEqual([]);

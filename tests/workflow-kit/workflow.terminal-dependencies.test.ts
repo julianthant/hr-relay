@@ -31,7 +31,7 @@ const graph = flow(inputSchema)
     dependsOn: ["read"],
     derive: ({ outputs }) => ({ present: outputs.read.present }),
   });
-const descriptor = defineWorkflowDescriptor({
+const declaration = {
   id: "terminal-dependencies-fixture",
   version: 1,
   contractFingerprint: FingerprintSchema.parse(HASH_A),
@@ -46,11 +46,11 @@ const descriptor = defineWorkflowDescriptor({
   actions: STANDARD_WORKFLOW_ACTIONS,
   surfaces: {},
   details: [],
-  identity: { matchKey: ({ eid }) => `eid:${eid}` },
+  identity: { matchKey: ({ eid }: typeof input) => `eid:${eid}` },
   presentation: { title: () => "Terminal dependencies fixture" },
   scenarios: ["terminal-dependencies-fixture/happy"],
-  flow: graph,
-});
+} as const;
+const descriptor = defineWorkflowDescriptor({ ...declaration, flow: graph });
 const run = RunRecordSchema.parse({
   ...QUEUED_RUN,
   envelope: { ...QUEUED_RUN.envelope, workflow: descriptor.id },
@@ -81,6 +81,44 @@ function checkpointEvidence(nodeId: "read" | "audit") {
     },
   };
 }
+
+function groupedTerminalResult(join: "all" | "all-settled" | "none") {
+  const group = flow(inputSchema).childRun("notify", FixtureChildWorkflow, {
+    dependsOn: [], edgeId, cardinality: "many", policy,
+    ...(join === "none" ? { await: "none" as const, join } : { await: "terminal" as const, join }),
+    bind: () => [], deriveChildItemId: fixtureChildItemId,
+  }).build({
+    schema: z.strictObject({ count: z.number() }),
+    dependsOn: ["notify"],
+    derive: ({ outputs }) => ({ count: z.array(z.unknown()).parse(outputs.notify).length }),
+  });
+  return workflowTerminalResultExecution(defineWorkflowDescriptor({ ...declaration, flow: group }));
+}
+
+describe("grouped terminal value dependencies", () => {
+  it("passes the authenticated all-settled outcomes to the terminal derive", () => {
+    const { runId: parentRunId, attempt } = run.envelope;
+    const nodeId = "notify";
+    const invocationCommandId = delegationInvocationCommandId({ runId: parentRunId, attempt, nodeId });
+    const manifest = {
+      manifestId: UUID_1, parentRunId, edgeId, cardinality: "many", join: "all-settled", policy,
+      inputSchemaHash: deriveSchemaHash(FixtureChildWorkflow.input, "input"),
+      resultSchemaHash: deriveSchemaHash(FixtureChildWorkflow.result, "output"),
+      children: [], createdAt: NOW, manifestFingerprint: HASH_A,
+    };
+    const { record } = groupedTerminalResult("all-settled").build(run, [
+      { state: "delegation-resolved", nodeId, parentRunId, edgeId, invocationCommandId, manifest, children: [] },
+    ], clock);
+    assert.deepEqual(record.result.value, { count: 0 });
+    assert.deepEqual(record.dependencies, [
+      { state: "delegation-resolved", nodeId, parentRunId, edgeId, invocationCommandId, manifest, members: [] },
+    ]);
+  });
+
+  it.each(["all", "none"] as const)("refuses a grouped %s join as a terminal value dependency", join => {
+    assert.throws(() => groupedTerminalResult(join), /terminal result dependency notify owns no output schema/u);
+  });
+});
 
 describe("descriptor terminal dependency evidence", () => {
   it("refuses duplicate evidence for the required node", () => {

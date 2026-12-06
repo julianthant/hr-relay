@@ -100,7 +100,7 @@ async function completePendingLogout(
       enumerateProfileCredentialMembership(admission, facts, config.paths.browserProfileRoot, profileBrowserClosure);
       custody.completion = { admission, operation, path, binding: { ...admission.profileBinding } };
     }
-    database.assertPendingLogoutCompletion(admission, custody.completion.operation);
+    database.logout.assertPendingLogoutCompletion(admission, custody.completion.operation);
     admission.logout.completePendingLogout(database);
   } catch (error) {
     const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { database, admission });

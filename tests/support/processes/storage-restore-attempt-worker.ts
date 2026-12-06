@@ -33,7 +33,7 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 assert.ok(process.send !== undefined);
 if (process.argv[2] === "worker") {
   const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[3]), () => { process.exitCode = 1; });
-  const machine = RuntimeAdmission.acquireWorker(z.string().min(1).parse(process.argv[4]), lifetime);
+  const machine = RuntimeAdmission.issue.acquireWorker(z.string().min(1).parse(process.argv[4]), lifetime);
   const admission = machine.profiles.admitProfile(z.uuid().parse(process.argv[5]));
   admission.assertProfileRuntime();
   const release = once(process, "message");
@@ -89,7 +89,7 @@ if (process.argv[2] === "worker") {
   assert.ok(member);
   const directory = join(profile.stateRoot, "backups", "authority");
   const backup = async () => {
-    const report = await new AuthorityBackupService(profile.admission, database, { directory }, clock)
+    const report = await new AuthorityBackupService(profile.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const manifest = report.manifests[0]; assert.ok(manifest);
     return join(directory, manifest.backupFileName + ".manifest.json");
@@ -111,7 +111,7 @@ if (process.argv[2] === "worker") {
       valueFreeProtectedData({ run, commit, checkpoint }, retainedRunProtectedBindings(current)),
     ));
     database.withAuthorityTransaction(() => {
-      database.commitWriteAttempt(commit, checkpoint);
+      database.writes.commitWriteAttempt(commit, checkpoint);
       assert.equal(service.workerTransition({ commandId, ...run, evidenceFingerprint,
         lifecycle: { ...lifecycle, heartbeatAt: commit.confirmedAt, currentNodeId: checkpoint.nodeId },
       }).state, "applied");

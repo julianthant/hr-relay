@@ -13,7 +13,7 @@ import { RuntimeAdmission } from "../../../src/backend/storage/admission/admissi
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const { scripts } = packageManifest;
-const syntheticAdmission = () => RuntimeAdmission.syntheticFixture(":memory:");
+const syntheticAdmission = () => RuntimeAdmission.issue.syntheticFixture(":memory:");
 const runSecureEnvironmentBootstrap: typeof runBootstrap = (args, dependencies) => runBootstrap(args, {
   acquireLifetimeLock: () => acquireRuntimeLifetimeLock(0), ...dependencies,
 });

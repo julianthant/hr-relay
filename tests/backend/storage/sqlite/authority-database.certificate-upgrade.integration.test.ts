@@ -39,7 +39,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
     const operation = fixture.acquireRestore();
     const backup = await (async () => {
       try {
-        const owner = await fixture.machine.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+        const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
         try {
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
           const backed = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
@@ -83,7 +83,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "certificate-readback" },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: fixture.stateRoot }));
       try {
-        const hash = (source: unknown) => database.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
+        const hash = (source: unknown) => database.runLifecycle.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
         assert.equal(hash(run.retained.input), "e".repeat(64));
         assert.throws(() => hash({}), /source-changed/u);
       } finally { database.close(); }

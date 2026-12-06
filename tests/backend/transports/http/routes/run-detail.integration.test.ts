@@ -58,7 +58,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     const { readLanes } = input;
     assert.ok(readLanes);
     const observed: DashboardReadLanes = { ...readLanes, read(definition, args, options) {
-      if (options?.slot?.slot === "run-panels") {
+      if (options?.slot?.slot.startsWith("run-panels:") === true) {
         if (++batchReads === 1) return new Promise((resolve, reject) => {
           holdFirstBatch.resolve(() => { void readLanes.read(definition, args, options).then(resolve, reject); });
         });
@@ -272,7 +272,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(running.state, "applied");
   const failure = { ...failureRecordOf({ seed: 41, code: "CRM_UNAVAILABLE" }), runId: failedId, traceId: queued.envelope.traceId,
     nodeId: "crm-dates", taskId: "crm/read-onboarding-dates", occurredAt: NOW };
-  database.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
     kind: "failed", runId: failedId, workflowId: workflow, attempt, claim, authorizedAt: NOW,
     descriptorVersion: queued.envelope.descriptorVersion, contractFingerprint: queued.envelope.contractFingerprint,
     expectedVersion: running.run.version, failureId: failure.failureId,

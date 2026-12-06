@@ -47,7 +47,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
         undefined, undefined, undefined, store);
       let backup: Awaited<ReturnType<AuthorityBackupService["request"]>>;
       try {
-        backup = await new AuthorityBackupService(f.admission, database, { directory: backupDirectory }, clock)
+        backup = await new AuthorityBackupService(f.admission, database.backup, { directory: backupDirectory }, clock)
           .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       } finally { database.close(); }
       const manifest = backup.manifests[0]; assert.ok(manifest);
@@ -72,7 +72,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       const options = { authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot) };
       const projection = async (path: string, operation: Parameters<OfflineAuthorityRestoreService["restore"]>[1]) => {
-        const admission = f.admission.stoppedRestoreProjection(path, operation);
+        const admission = f.admission.stopped.stoppedRestoreProjection(path, operation);
         try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(admission, { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock); staged.close(); }
         finally { admission.release(); }
       };

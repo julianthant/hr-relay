@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
+import { PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -29,7 +32,8 @@ async function readProfile(origin: string, proof: string) {
   const { selectedId } = await client.assistantHistory();
   const messages = selectedId === null ? [] : (await client.assistantConversation(selectedId)).messages;
   const notices = await client.notificationSnapshot();
-  return { rows: day.queueSurfaces, workbooks, messages, notices };
+  const environment = await client.environment();
+  return { rows: day.queueSurfaces, workbooks, messages, notices, environment };
 }
 
 async function readDashboard(directory: string) {
@@ -57,12 +61,13 @@ if (isDirectExecution(import.meta.url)) {
   const [name, directory] = process.argv.slice(2);
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
-  await seed(directory, now);
-  const { rows, workbooks, messages, notices } = await readDashboard(directory);
+  await seed(name, directory, now);
+  const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
+  const { rows, workbooks, messages, notices, environment } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices,
+    notices, marker, environment,
   })}\n`);
 }

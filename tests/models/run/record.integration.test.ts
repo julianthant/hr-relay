@@ -173,10 +173,10 @@ afterEach(cleanup);
       const running = startRunning(database);
       const record = failure(running);
       const request = { failure: record, authorization: failureAuthorization(running) } as const;
-      database.terminalizeFailure(personLookupDescriptor, request);
+      database.runLifecycle.terminalizeFailure(personLookupDescriptor, request);
       const restore = corruptRunConsequence(mutate);
       try { assert.throws(
-        () => database.terminalizeFailure(personLookupDescriptor, request),
+        () => database.runLifecycle.terminalizeFailure(personLookupDescriptor, request),
         /completion|terminal consequence|run-search-index-corrupt/,
         name,
       ); } finally { restore(); }
@@ -212,10 +212,10 @@ afterEach(cleanup);
         result: terminal.result,
         authorization: terminal.authorization,
       };
-      database.terminalizeSuccess(request, terminal.factoryAuthorization);
+      database.runLifecycle.terminalizeSuccess(request, terminal.factoryAuthorization);
       const restore = corruptRunConsequence(mutate);
       try { assert.throws(
-        () => database.terminalizeSuccess(request),
+        () => database.runLifecycle.terminalizeSuccess(request),
         /completion|terminal consequence|run-search-index-corrupt/,
         name,
       ); } finally { restore(); }

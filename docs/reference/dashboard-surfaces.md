@@ -54,6 +54,14 @@ Sessions stays at the bottom across views. Its Settings gear opens the guarded S
 Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
 and the result feed sit above the Queue/Logs region and retain results when a target changes.
 
+The bottom-right corner label names what is running. The build stamps the branch and short commit
+into the page; a preview build takes the branch from its `--ref`. The backend serves
+`GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
+scenario recorded in its store marker. Production and the staging and development copies show
+`<Profile> · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
+seeded data carries the `Seeded` tag. A missing stamp shows Unknown environment. A failed read
+shows the failure notice in place of the label.
+
 The desktop canvas never changes into a phone layout. Queue stays beside Logs; below the minimum,
 the document scrolls. Theme/keyboard preferences are browser-owned, while served actor, clock,
 identity, status, and command results remain service facts.
@@ -369,6 +377,20 @@ selected set; deselecting every record alone leaves the editor open.
 Served OCR Logs expose failed-child Retry in the header. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
 The Records toggle opens the shared editor in the existing Logs body.
+
+### Emergency Contact filing
+
+A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
+exception** in Queue. Each affected person has the Save result and a link to their current filing
+attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+current attempts, including attempts started on another day. An attempt opened on another day keeps
+its batch's workflow as the Queue scope.
+
+For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
+pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
+running Pause and Stop controls. An eligible queued or running post-finish retry has its own Stop
+in Logs. Review and uncertain Import open the filing's own decision. The batch keeps its recorded
+completion time and receipt.
 
 ## Notifications
 

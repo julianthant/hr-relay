@@ -72,7 +72,7 @@ function recordAccountClosure(effects: string[]) {
   });
 }
 
-function recordStoppedLogout(stopped: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>>, effects: string[]) {
+function recordStoppedLogout(stopped: Awaited<ReturnType<AuthorityDatabase["logout"]["settlePendingLogout"]>>, effects: string[]) {
   effects.push("stopped custody proved");
   return {
     ...stopped,
@@ -144,13 +144,13 @@ it("commits the logout hold and run pause before stopping supervision and settli
     effects.push("checking owned child closure");
     await awaitChildren();
   });
-  const capture = database.capturePendingLogoutSource.bind(database);
-  vi.spyOn(database, "capturePendingLogoutSource").mockImplementation(() => {
+  const capture = database.logout.capturePendingLogoutSource.bind(database);
+  vi.spyOn(database.logout, "capturePendingLogoutSource").mockImplementation(() => {
     effects.push("logout source captured");
     return capture();
   });
-  const settle = database.settlePendingLogout.bind(database);
-  vi.spyOn(database, "settlePendingLogout").mockImplementation(async (...args) => {
+  const settle = database.logout.settlePendingLogout.bind(database);
+  vi.spyOn(database.logout, "settlePendingLogout").mockImplementation(async (...args) => {
     effects.push("warm settlement started");
     return recordStoppedLogout(await settle(...args), effects);
   });
@@ -190,7 +190,7 @@ it("commits cold logout settlement before publishing completion and releasing st
         const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250,
           migrationOwner: "cold-logout", openMode: "read-write" }, clock, undefined, undefined, undefined, credentials);
         try {
-          return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+          return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
         } finally { database.close(); }
       },
     });

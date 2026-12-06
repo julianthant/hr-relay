@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
+import { z } from "zod";
+import { DASHBOARD_BUILD_STAMP_META, DashboardBuildStampSchema } from "../src/models/dashboard/environment.js";
 import dashboardConfig from "../vite.dashboard.config.js";
 import {
   DASHBOARD_FRONTEND_HOST,
@@ -171,5 +173,21 @@ describe("the dashboard development server bind", () => {
     assert.equal(DASHBOARD_FRONTEND_HOST, "127.0.0.1");
     assert.equal(dashboardConfig.server?.host, DASHBOARD_FRONTEND_HOST);
     assert.equal(dashboardConfig.server?.strictPort, true);
+  });
+});
+
+describe("the dashboard build stamp", () => {
+  it("injects the forwarded ref and the checkout's short commit as the build stamp meta", async () => {
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    const module: { dashboardConfig: (outDir?: string, ref?: string) => unknown } = await import("../vite.dashboard.config.js");
+    const config = module.dashboardConfig(undefined, "origin/review") as { plugins?: readonly { name?: string; transformIndexHtml?: () => unknown }[] };
+    const plugin = config.plugins?.find(candidate => candidate.name === "hrauto-dashboard-build-stamp");
+    assert(plugin?.transformIndexHtml !== undefined, "the build-stamp plugin is not registered");
+    const [tag] = z.array(z.strictObject({ tag: z.literal("meta"), injectTo: z.literal("head"),
+      attrs: z.strictObject({ name: z.literal(DASHBOARD_BUILD_STAMP_META), content: z.string() }) })).length(1).parse(plugin.transformIndexHtml());
+    const stamp = DashboardBuildStampSchema.parse(JSON.parse(tag.attrs.content));
+    assert.equal(stamp.branch, "origin/review");
+    assert.match(stamp.commit ?? "", /^[0-9a-f]{7,40}$/u);
   });
 });

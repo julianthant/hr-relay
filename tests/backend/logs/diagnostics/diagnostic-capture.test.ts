@@ -195,7 +195,7 @@ it("refuses diagnostic stage cleanup without an installation", () => {
   try {
     const artifacts = join(root, "artifacts");
     mkdirSync(artifacts, { mode: 0o700 });
-    const admission = RuntimeAdmission.syntheticRoots(root, artifacts);
+    const admission = RuntimeAdmission.issue.syntheticRoots(root, artifacts);
     assert.throws(() => reclaimDiagnosticStages(admission, () => false), /diagnostic-stage-cleanup-installation-required/u);
     rmSync(artifacts, { recursive: true });
     assert.equal(reclaimDiagnosticStages(admission, () => false), 0);

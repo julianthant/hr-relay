@@ -30,7 +30,7 @@ import { openStaticBundle,type StaticBundle } from "../../../transports/http/sta
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { createDashboardPreflight } from "../../preflight/dashboard-runners.js";
 import { composeRuntimePreflight,type RuntimePreflight } from "../../preflight/runtime-admission.js";
-import { DESCRIPTORS,SERVER_REGISTRY,descriptorSetHash } from "../../registries/workflow-registry.js";
+import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
 import { type composeSelectedProfileStorage } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { createTrustNotifications } from "./notifications.js";
@@ -266,11 +266,12 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   const descriptors = {
     resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor,
   };
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const setHash = descriptorSetHash(DESCRIPTORS.map((descriptor) => descriptor.contractFingerprint));
   const runtimePreflight = composeRuntimePreflight({ duo: createDuoCredentialStore(admission, clock), admission, credentials: context.credentials, database, clock, repoRoot, isolation: input.isolation,
-    descriptors, descriptorSetHash: setHash, protectedSecrets, environment: env,
+    descriptors, runDescriptors: readableDescriptors, descriptorSetHash: setHash, protectedSecrets, environment: env,
     ...(input.preflightRunnerFactory === undefined ? {} : { runnerFactory: input.preflightRunnerFactory }) });
-  const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: descriptors.resolve,
+  const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: readableDescriptors.resolve,
     admitQueuedRun: run => runtimePreflight.admission.assertReady(runtimePreflight.runScope(run.envelope)),
     publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("queued run is missing its publication context");
@@ -291,8 +292,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,
   });
   startupCleanups.push(requiredClosure(() => notificationObserver.stop()));
-
-
   const { runners: dashboardPreflightRunners, authority: preflightAuthority } = createDashboardPreflight({
     repoRoot,
     config: resolved.config,
@@ -307,12 +306,10 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     admission,
     credentials: context.credentials,
     backupDirectory,
-    authorityOwner: database,
+    authorityOwner: database.backup,
     configFingerprint: resolved.fingerprint,
     descriptorFingerprint: setHash,
   });
   if (input.applicationTransport !== undefined) dashboardPreflightRunners.markBackendOwned(input.applicationTransport.listener.port);
-
-
   return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, appVersion, frontend, staticBundle, context, database, admission, readLanes, logWriter, stopLogWriter, bootImport, settingsProcesses, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, dashboardPreflightRunners, preflightAuthority };
 }

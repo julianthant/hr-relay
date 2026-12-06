@@ -161,7 +161,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
     lifecycle: { state: "parked-gate", gateId: "approval", parkedAt: ledger.confirmedAt, resumeAt: "active-status" } }).state).toBe("applied");
   const admission = boundProfileAdmission(source.path);
   const directory = join(source.root, "backups", "authority");
-  const backup = await new AuthorityBackupService(admission, source.database, { directory }, clock)
+  const backup = await new AuthorityBackupService(admission, source.database.backup, { directory }, clock)
     .request({ trigger: "schema-migration", requiredGeneration: source.database.getMeta().authorityGeneration });
   const manifest = backup.manifests[0];
   assert.ok(manifest);
@@ -605,7 +605,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   const files = openLogDatabases(source.path, admission.stateRoot);
   try { files.apply(captures.flatMap(captured => captured.mutations)); } finally { files.close(); }
   const directory = join(admission.stateRoot, "backups", "authority");
-  const backup = await new AuthorityBackupService(admission, database, { directory }, sourceClock)
+  const backup = await new AuthorityBackupService(admission, database.backup, { directory }, sourceClock)
     .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
   const manifest = backup.manifests[0];
   assert.ok(manifest);

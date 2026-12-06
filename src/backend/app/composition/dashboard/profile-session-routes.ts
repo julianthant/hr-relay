@@ -6,31 +6,27 @@ import { z } from "zod";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles } from "../../../../models/config/define-runtime-isolation.js";
+import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import {
-CancelProfileOnboardingDuoRequestSchema,
-CancelProfileOnboardingRequestSchema,
-CompleteProfileOnboardingRequestSchema, DuoReenrolStateSchema, ReopenProfileOnboardingBrowserRequestSchema,
-ConfirmProfileOnboardingDuoRequestSchema,DeleteProfileAccountRequestSchema,PROFILE_ONBOARDING_STATE,
-ProfileDetailsChangeRequestSchema,
-ProfileDetailsChangeResultSchema,
-ProfileDuoKeyChangeRequestSchema,
-ProfileDuoKeyChangeResponseSchema,
-ProfileDuoKeysReadSchema,
-ProfileLoginChangeResultSchema,
-ProfileLoginRequestSchema,
-ProfilePasswordChangeRequestSchema,
-ProfileFirstRunCheckSchema,
-ProfileOnboardingStateSchema,
-ProfileSignUpRequestSchema,
-PublicProfileStateSchema,
-StartProfileOnboardingDuoRequestSchema,
-ProfileUsernameChangeRequestSchema,
-PROFILE_PENDING_REPLIES,
-PROFILE_WAIT_CODES,
-type ProfilePendingState,
-type ProfileRequestKind,
-type PublicProfileState
+  CancelProfileOnboardingDuoRequestSchema,
+  CancelProfileOnboardingRequestSchema,
+  CompleteProfileOnboardingRequestSchema,
+  ConfirmProfileOnboardingDuoRequestSchema,
+  DeleteProfileAccountRequestSchema,
+  PROFILE_ONBOARDING_STATE,
+  ReopenProfileOnboardingBrowserRequestSchema,
+  ProfileLoginRequestSchema,
+  ProfileFirstRunCheckSchema,
+  ProfileOnboardingStateSchema,
+  ProfileSignUpRequestSchema,
+  PublicProfileStateSchema,
+  StartProfileOnboardingDuoRequestSchema,
+  PROFILE_PENDING_REPLIES,
+  PROFILE_WAIT_CODES,
+  type ProfilePendingState,
+  type ProfileRequestKind,
+  type PublicProfileState
 } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
@@ -57,7 +53,15 @@ import { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
-import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type DashboardRuntime,docsDemoRefuses,docsDemoRegistryBinding } from "./runtime-contracts.js";
+import { registerProfileAccountRoutes } from "./profile-account-routes.js";
+import {
+  DashboardFrontendModeSchema,
+  PackageVersionSchema,
+  docsDemoRefuses,
+  docsDemoRegistryBinding,
+  type DashboardComposeInput,
+  type DashboardRuntime,
+} from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
 import { composeApplicationStop,retainPublicFailureCustody } from "./shutdown-custody.js";
 
@@ -181,9 +185,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   const selectedPath = (request: Request): boolean => {
     const path = new URL(request.url).pathname;
-    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/")) || path.startsWith("/events") || path.startsWith("/artifacts");
+    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
   };
-  /** The pending log out state of the session this request's credential belongs to, if any. */
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
     if (selection !== undefined && carries(request, selection.sessionId)) {
       const state = transitioning ? "logout-draining" : profileRuntime.logout.logoutHeld(selection.profileId) ? "logout-held" : undefined;
@@ -191,7 +194,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return pending !== undefined && transitioning && carries(request, pending.sessionId) ? { state: "logout-resuming", profileId: pending.profileId } : undefined;
   };
-  /** Refuses with the wait the lifecycle names for this request, carrying the profile's counts; returns when the request is served. */
   const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
     const held = pendingState(request);
     if (held === undefined) return;
@@ -203,7 +205,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const publicFailure = (error: Error) => {
     const custodyUnproved = retainPublicFailureCustody(error, retainedCustodyFailures);
     const mapped = failureStatus(error);
-    // A busy wait is an expected answer, so it writes no fault even when it carries a cause.
     const causes = error instanceof ProfileSessionRefusedError && PROFILE_WAIT_CODES.has(error.code) ? [] : mapped.status === 500 || error.cause !== undefined || mapped.body.code === "CREDENTIAL_CONVERSION_REQUIRED" ? serializeTokenedErrorCauses(error) : [];
     for (const cause of causes) {
       appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: cause.code, cause,
@@ -220,7 +221,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   app.use("/api/v1/profile/*", async (c, next) => {
     if (!loopback(c.req.raw)) return c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 403);
     if (demo && docsDemoRefuses(c.req.raw, true)) return c.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, 403);
-    // Vite proxies with the browser's Host, so a dev-frontend request names the frontend port; direct BFF requests are not probed.
     if (frontend === "vite-dev" && !frontendOwned && new URL(`http://${c.req.header("host") ?? ""}`).port === String(frontendPort)) {
       const probe = await (input.frontendProbe ?? probeOwnedViteServer)({ port: frontendPort, signal: c.req.raw.signal,
         deadlineMonotonicMs: clock.monotonicMs() + FRONTEND_PROBE_MS, clock, ownerNonce: env[DASHBOARD_LAUNCH_NONCE_ENV] });
@@ -229,7 +229,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
           appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: "DASHBOARD_FRONTEND_NOT_OWNED", area: "profile-request",
             reason: "frontend-probe-cleanup-failed", now: clock.now() });
         } catch (logFailure) {
-          // The refusal still answers; codes and class names only, since messages can carry paths.
           process.stderr.write(`${JSON.stringify({ code: "DASHBOARD_FRONTEND_NOT_OWNED", reason: "frontend-probe-cleanup-failed",
             diagnostic: "boot-log-write-failed", cause: logFailure instanceof Error ? logFailure.name : typeof logFailure })}\n`);
         }
@@ -267,7 +266,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       const active = current(c.req.raw);
       return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
     });
-    // A log out can start during the registry proof, so the read is classified again: its own session waits or reads the revoked state.
     waitThrough(c.req.raw, "read");
     if (state === undefined || transitioning || selection !== mounted) {
       if (selection !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
@@ -276,6 +274,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     return c.json(state);
   };
   app.get("/api/v1/profile/state", c => readState(c));
+  app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
   app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
   app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
@@ -346,7 +345,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         const fields = ProfileLoginRequestSchema.parse(login);
         const result = profileRuntime.storage.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
         if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
-        // A held log out keeps the session until it settles, so the proved owner waits, from any tab and whenever its body arrived.
         if (profileRuntime.logout.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.logout.busyCounts(mounted.profileId) };
       } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const { token, profileId, epoch } = selection;
@@ -403,10 +401,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (operation !== undefined && (moving || operation.deleting || !authorized)) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", {
       busyCounts: authorized ? profileRuntime.logout.busyCounts(operation.profileId) : undefined,
     });
-    // A sign-in that meets a transition is refused below without its body.
     const arrived: unknown = moving || body !== undefined ? undefined : await c.req.json();
     const read = body ?? (moving ? undefined : { login: arrived });
-    // The lifecycle can move while the body arrives, so the sign-in is classified again before it runs.
     if (transitioning !== moving || pending !== operation || selection !== mounted) return signIn(c, read);
     if (operation !== undefined) {
       profileRuntime.storage.session.confirmPendingLogoutLogin({ ...ProfileLoginRequestSchema.parse(read?.login), at: clock.now().toISOString() }, operation);
@@ -511,7 +507,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (!deleting) waitThrough(c.req.raw, "logout");
     const active = selection === undefined ? undefined : current(c.req.raw);
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    // A repeated log out joins the pending one: its caller gets the same operation and current counts, not a refusal.
     if (transitioning && active === undefined && !deleting && pending?.deleting === false) {
       return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts: profileRuntime.logout.busyCounts(pending.profileId) }));
     }
@@ -526,8 +521,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     transitioning = true;
     try {
       if (active !== undefined) {
-        // Abandon an open re-enrolment before revocation. An unproved close throws and leaves the session in place.
-        // A switch draining the same draft in another tab makes the log out wait, so the dashboard asks it again.
         await profileRuntime.storage.session.closeDuoReenrol(active.profileId).catch((error: unknown) => {
           if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
             throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.logout.busyCounts(active.profileId) });
@@ -558,96 +551,14 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));
     } finally { transitioning = false; }
   };
-  // A landed change whose flush or closure failed is reported as changed, and an unreadable outcome as unknown; each failure is logged and any custody retained here.
-  const changeLogin = (c: Context, change: (token: string, at: string) => ReturnType<typeof profileRuntime.storage.session.changePassword>) => {
-    const result = change(current(c.req.raw).token, clock.now().toISOString());
-    if (result.state === "refused") return c.json(ProfileLoginChangeResultSchema.parse({ state: "refused", code: result.code }));
-    // Custody is retained before the fault is written; a fault that cannot be written is reported beside the settled outcome.
-    let diagnostics: { diagnostics: "unrecorded" } | undefined;
-    if (result.failure instanceof Error) {
-      try { publicFailure(result.failure); }
-      catch { diagnostics = { diagnostics: "unrecorded" }; }
-    }
-    if (result.state === "unknown") return c.json(ProfileLoginChangeResultSchema.parse({ state: "unknown", code: "PROFILE_LOGIN_CHANGE_UNKNOWN", ...diagnostics }));
-    return c.json(ProfileLoginChangeResultSchema.parse({ state: "changed", ...(result.durability === undefined ? {} : { durability: result.durability }), ...diagnostics }));
-  };
-  app.post("/api/v1/profile/account/password", async c => {
-    const request = ProfilePasswordChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => profileRuntime.storage.session.changePassword(token, { ...request, at }));
+  registerProfileAccountRoutes(app, {
+    session: profileRuntime.storage.session,
+    current,
+    clock,
+    publicFailure,
+    waitThrough,
+    activeState,
   });
-  app.post("/api/v1/profile/account/username", async c => {
-    const request = ProfileUsernameChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => profileRuntime.storage.session.changeUsername(token, { ...request, at }));
-  });
-  app.post("/api/v1/profile/account/details", async c => {
-    const request = ProfileDetailsChangeRequestSchema.parse(await c.req.json());
-    const result = profileRuntime.storage.session.changeDetails(current(c.req.raw).token, request);
-    return c.json(ProfileDetailsChangeResultSchema.parse(result.state === "changed" ? result : { state: "refused", code: result.code }));
-  });
-  app.get("/api/v1/profile/account/duo-keys", c => {
-    const { token, profileId, epoch } = current(c.req.raw);
-    c.header("cache-control", "no-store");
-    return c.json(ProfileDuoKeysReadSchema.parse({ profileId, epoch, snapshot: profileRuntime.storage.session.readDuoKeys(token) }));
-  });
-  app.post("/api/v1/profile/account/duo-keys", async c => {
-    const { token, profileId, epoch } = current(c.req.raw);
-    const request = ProfileDuoKeyChangeRequestSchema.parse(await c.req.json());
-    if (request.profileId !== profileId || request.epoch !== epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    c.header("cache-control", "no-store");
-    return c.json(ProfileDuoKeyChangeResponseSchema.parse({ profileId, epoch, commandId: request.change.commandId,
-      result: profileRuntime.storage.session.changeDuoKey(token, request.change) }));
-  });
-  const serveDuoReenrol = async (c: Context, respond: (token: string, body: unknown) => unknown) => {
-    // The session's own Duo calls wait through a log out in flight; any other credential stays stale.
-    waitThrough(c.req.raw, "duo");
-    current(c.req.raw);
-    const body: unknown = await c.req.json();
-    // A log out can start while the body arrives, so the lifecycle and the session are checked again before the call runs.
-    waitThrough(c.req.raw, "duo");
-    return c.json(await respond(current(c.req.raw).token, body));
-  };
-  app.post("/api/v1/profile/duo/reenrol/begin", c => serveDuoReenrol(c, (token, body) => {
-    z.strictObject({}).parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.beginDuoReenrol(token));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/read", c => serveDuoReenrol(c, (token, body) => {
-    const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.readDuoReenrol(token, request.operationId));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/browser", c => serveDuoReenrol(c, async (token, body) => {
-    const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.showDuoReenrolBrowser(token, request.operationId));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/reopen", c => serveDuoReenrol(c, async (token, body) => {
-    const request = ReopenProfileOnboardingBrowserRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.reopenDuoReenrolBrowser(token, request.operationId, request.generation));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/portal", c => serveDuoReenrol(c, async (token, body) => {
-    const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.openDuoReenrolPortal(token, request.operationId));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/start", c => serveDuoReenrol(c, async (token, body) => {
-    const request = StartProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.startDuoReenrol(token, request.operationId, request.method));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/confirm", c => serveDuoReenrol(c, (token, body) => {
-    const request = ConfirmProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.confirmDuoReenrol(token, request.operationId, request.method, request.attemptId));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/cancel-attempt", c => serveDuoReenrol(c, async (token, body) => {
-    const request = CancelProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.cancelDuoReenrolAttempt(token, request.operationId, request.method, request.attemptId));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/cancel", c => serveDuoReenrol(c, async (token, body) => {
-    const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    const result = await profileRuntime.storage.session.cancelDuoReenrol(token, request.operationId);
-    return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
-  }));
-  app.post("/api/v1/profile/duo/reenrol/commit", c => serveDuoReenrol(c, async (token, body) => {
-    const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    const result = await profileRuntime.storage.session.commitDuoReenrol(token, request.operationId);
-    return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
-  }));
   app.post("/api/v1/profile/logout", c => endSession(c, false));
   app.post("/api/v1/profile/delete-account", c => endSession(c, true));
   if (bundle !== undefined) app.use("*", staticBundleHandler(bundle));

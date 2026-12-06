@@ -11,7 +11,7 @@ import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalAppl
 const BUILD = `
 import { build } from "vite";
 import { dashboardConfig } from "./vite.dashboard.config.ts";
-await build({ ...dashboardConfig(process.argv[1]), configFile: false, envDir: false, logLevel: "warn", clearScreen: false });
+await build({ ...dashboardConfig(process.argv[1], process.argv[2]), configFile: false, envDir: false, logLevel: "warn", clearScreen: false });
 `;
 
 const SERVE = `
@@ -119,12 +119,12 @@ function runNode(args: readonly string[], step: Step): Promise<void> {
   return runStep(process.execPath, [...workerExecArgv(["--conditions=development"]), ...args], step);
 }
 
-async function buildAndServe(step: Step, temporary: string, scenario: string): Promise<void> {
+async function buildAndServe(step: Step, temporary: string, { scenario, ref }: Readonly<{ scenario: string; ref?: string }>): Promise<void> {
   const store = join(temporary, "store"), bundle = join(temporary, "dashboard");
   mkdirSync(store, { mode: 0o700 });
   await runNode(["scripts/seeds/scenarios.ts", scenario, store],
     { ...step, env: { ...step.env, [RUNTIME_PROFILE_ENV]: "development" } });
-  await runNode(["--input-type=module", "--eval", BUILD, "--", bundle], step);
+  await runNode(["--input-type=module", "--eval", BUILD, "--", bundle, ...(ref === undefined ? [] : [ref])], step);
   if (step.signal.aborted) return;
   const binding = await allocate(store);
   await runNode(["--input-type=module", "--eval", SERVE, "--", bundle, JSON.stringify(binding)], { ...step, ipc: true });
@@ -148,7 +148,7 @@ async function main(): Promise<void> {
       gitOutput(source, ["worktree", "add", "--detach", "--quiet", checkout, commit]);
       await install(step);
     }
-    if (!controller.signal.aborted) await buildAndServe(step, temporary, values.scenario);
+    if (!controller.signal.aborted) await buildAndServe(step, temporary, values);
   } finally {
     try {
       if (existsSync(join(checkout, ".git"))) gitOutput(source, ["worktree", "remove", "--force", checkout]);

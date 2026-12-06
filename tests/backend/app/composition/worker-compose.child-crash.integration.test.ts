@@ -356,7 +356,7 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
       assert.equal(database.authority.failures.listByRun(message.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
       assert.equal(canonicalJsonStringify(database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId)), retained);
       assert.equal(lifecycle.recoverCrash(request, lock).state, "applied-already");
-      database.settleInterruptedWorker(lock, message.workerId, systemClock.now().toISOString());
+      database.runLifecycle.settleInterruptedWorker(lock, message.workerId, systemClock.now().toISOString());
     } finally { database.close(); }
     const resumed = await launch(f, "resume"); children.push(resumed);
     const terminal = await resumed.milestone;

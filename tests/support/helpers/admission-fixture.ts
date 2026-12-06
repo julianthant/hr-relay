@@ -46,7 +46,7 @@ export function fixtureAdmission(root: string): RuntimeAdmission {
       return renewed;
     }
   }
-  return RuntimeAdmission.syntheticRoots(join(canonical, rebuildRuntimeIsolation.stateRoot), join(canonical, rebuildRuntimeIsolation.artifactRoot));
+  return RuntimeAdmission.issue.syntheticRoots(join(canonical, rebuildRuntimeIsolation.stateRoot), join(canonical, rebuildRuntimeIsolation.artifactRoot));
 }
 export function installationAdmission(root: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission {
   if (!admissions.has(resolve(root))) initializeAdmissionFixture(root, lifetime);
@@ -64,7 +64,7 @@ function admissionForStateRoot(root: string): RuntimeAdmission {
   const bound = findProfileFixtureAdmission(root);
   if (bound !== undefined) { bound.assertLive(); return bound; }
   for (const workspace of admissions.keys()) if (join(workspace, rebuildRuntimeIsolation.stateRoot) === resolve(root)) return fixtureAdmission(workspace);
-  return RuntimeAdmission.syntheticRoots(resolve(root), join(resolve(root), "artifacts"));
+  return RuntimeAdmission.issue.syntheticRoots(resolve(root), join(resolve(root), "artifacts"));
 }
 export type AuthorityDatabase = ProductionAuthorityDatabase;
 export const AuthorityDatabase = new Proxy(ProductionAuthorityDatabase, {
@@ -332,7 +332,7 @@ export function withOfflineMaintenanceSync<Result>(admission: RuntimeAdmission,
 export function withStoppedProfileMaintenanceSync<Result>(admission: RuntimeAdmission,
   run: (stopped: RuntimeAdmission) => Result): Result {
   return withOfflineMaintenanceSync(admission, operation => {
-    const stopped = admission.forStoppedMaintenance(operation);
+    const stopped = admission.stopped.forStoppedMaintenance(operation);
     let retain = false;
     try { return run(stopped); }
     catch (error) {

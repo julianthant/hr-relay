@@ -29,6 +29,7 @@ import { type StartupLogoutConversion } from "../authority-upgrades.js";
 import type { bindStoppedOpens } from "./stopped-profile-open.js";
 type ConvertStartupLogout = OpenedStoppedAuthority["convertStartupUpgradeLogout"];
 type OpenedStoppedAuthority = ReturnType<typeof bindStoppedOpens>["stopped"];
+type WithoutFirst<F extends (...args: never[]) => unknown> = Parameters<F> extends [unknown, ...infer Rest] ? Rest : never;
 
 async function stoppedWithUpgradeInspections<T>(work: () => Promise<T>): Promise<T> {
   if (upgradeInspections.getStore()?.active) return work();
@@ -167,13 +168,13 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     classifyStartupFailure: stoppedClassifyStartupFailure,
     repairMissingRunSearchProjection: stoppedRepairMissingRunSearchProjection,
     inspectRegisteredPersonAtStartup: stoppedInspectRegisteredPersonAtStartup,
-    prepareStartupLogoutConversion: (...args: Parameters<typeof prepareBoundStartupLogout> extends [unknown, ...infer Rest] ? Rest : never): ReturnType<typeof prepareBoundStartupLogout> => prepareBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
-    consumeStartupLogoutConversion: (...args: Parameters<typeof consumeBoundStartupLogout> extends [unknown, ...infer Rest] ? Rest : never): ReturnType<typeof consumeBoundStartupLogout> => consumeBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
+    prepareStartupLogoutConversion: (...args: WithoutFirst<typeof prepareBoundStartupLogout>): ReturnType<typeof prepareBoundStartupLogout> => prepareBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
+    consumeStartupLogoutConversion: (...args: WithoutFirst<typeof consumeBoundStartupLogout>): ReturnType<typeof consumeBoundStartupLogout> => consumeBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
     inspectEvidenceSchemaUpgrade: stoppedInspectEvidenceSchemaUpgrade,
-    convertEvidenceSchemas: (...args: Parameters<typeof stoppedConvertEvidenceSchemas> extends [unknown, ...infer Rest] ? Rest : never): ReturnType<typeof stoppedConvertEvidenceSchemas> => stoppedConvertEvidenceSchemas((...call) => stopped.inspectEvidenceSchemaUpgrade(...call), ...args),
+    convertEvidenceSchemas: (...args: WithoutFirst<typeof stoppedConvertEvidenceSchemas>): ReturnType<typeof stoppedConvertEvidenceSchemas> => stoppedConvertEvidenceSchemas((...call) => stopped.inspectEvidenceSchemaUpgrade(...call), ...args),
     inspectStoppedUpgrade: inspectBoundStoppedUpgrade,
-    upgradeStopped: (...args: Parameters<typeof stoppedUpgradeStopped> extends [unknown, ...infer Rest] ? Rest : never): ReturnType<typeof stoppedUpgradeStopped> => stoppedUpgradeStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),
-    compactStopped: (...args: Parameters<typeof stoppedCompactStopped> extends [unknown, ...infer Rest] ? Rest : never): ReturnType<typeof stoppedCompactStopped> => stoppedCompactStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),
+    upgradeStopped: (...args: WithoutFirst<typeof stoppedUpgradeStopped>): ReturnType<typeof stoppedUpgradeStopped> => stoppedUpgradeStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),
+    compactStopped: (...args: WithoutFirst<typeof stoppedCompactStopped>): ReturnType<typeof stoppedCompactStopped> => stoppedCompactStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),
     inspectAuthorityReadIdentityReadOnly: stoppedInspectAuthorityReadIdentityReadOnly,
     inspectSpanRunAuthorityReadOnly: stoppedInspectSpanRunAuthorityReadOnly,
     inspectTimelinePageReadOnly: stoppedInspectTimelinePageReadOnly,

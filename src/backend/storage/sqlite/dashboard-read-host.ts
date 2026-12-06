@@ -460,7 +460,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       const previous = custodyUnchanged;
       custodyUnchanged = undefined;
       if (previous?.()) { custodyUnchanged = previous; return; }
-      const unchanged = owner.observeDashboardReadCustody(start.path);
+      const unchanged = owner.checks.observeDashboardReadCustody(start.path);
       admit(start);
       if (unchanged?.()) custodyUnchanged = unchanged;
     };
@@ -647,7 +647,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
   let loading = false;
   const unloaded = new Map(readModules);
-  const leftInTransaction = () => native.history.hasOpenTransaction() || history.history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
+  const leftInTransaction = () => native.hasOpenTransaction() || history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
   const close = () => {
     closed = true;
     for (const resource of resources.splice(0)) resource.close();

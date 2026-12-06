@@ -49,7 +49,7 @@ it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supporte
       else assertRetainedRows(table, rows, after[table], sourceVersion);
     }
     const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
-    try { assert.equal(fresh.profileMaintenanceSchemaVersion(), CURRENT_AUTHORITY_SCHEMA_VERSION); }
+    try { assert.equal(fresh.upgrade.profileMaintenanceSchemaVersion(), CURRENT_AUTHORITY_SCHEMA_VERSION); }
     finally { fresh.release(); }
   } finally { await f.close(); }
 });
@@ -93,7 +93,7 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
     await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
     const restore = f.acquireRestore();
     try {
-      const stopped = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+      const stopped = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
       try {
         const directory = join(f.stateRoot, "backups", "authority");
         const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));

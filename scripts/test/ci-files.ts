@@ -3,7 +3,6 @@ import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
-// Storage closure, backup and restore proofs require native platform runners.
 export const NATIVE_FILES: readonly string[] = [
   "tests/electron/main.integration.test.ts",
   "tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts",
@@ -67,15 +66,15 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
-// Native browser process proofs run one at a time, without competing files.
 export const SERIAL_FILES: readonly string[] = [
   "tests/backend/storage/maintenance/cancel-queued-runs.integration.test.ts",
   "tests/backend/storage/browser-roots.native.integration.test.ts",
+  "tests/backend/runtime/browser/full-page-capture.headed.integration.test.ts",
   "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
+  "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts",
   "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
 ];
 
-// Storage proofs that share resources or need isolation run with one worker.
 export const SERIAL_STORAGE_FILES: readonly string[] = [
   "tests/backend/app/composition/dashboard/compose.startup-upgrade.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.machine-control-disposition.integration.test.ts",
@@ -85,7 +84,6 @@ export const SERIAL_STORAGE_FILES: readonly string[] = [
   "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
-// Native files that passed on Linux (ci-pipeline-07 report): Ubuntu shards run them too; the macOS native shards still run them.
 export const LINUX_NATIVE_FILES: readonly string[] = [
   "tests/backend/app/composition/storage-compose.predecessor-logout.integration.test.ts",
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
@@ -131,7 +129,6 @@ const vitestListingSchema = z.array(z.strictObject({
 const projectOf = (file: string): CiProject => file.endsWith(".integration.test.ts") ? "integration" : "unit";
 const isSingleWorker = (file: string) => SERIAL_FILES.includes(file) || SERIAL_STORAGE_FILES.includes(file);
 
-// Greedy longest-first packing: each file goes to the job with the least measured work so far.
 export function balance(files: readonly string[], jobs: number, weight: (file: string) => number): string[][] {
   const bins = Array.from({ length: jobs }, () => ({ load: 0, files: [] as string[] }));
   const ordered = [...files].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b));
@@ -154,7 +151,6 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   const known = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const seconds = (file: string) => Math.max(0.1, durations[file] ?? known[Math.floor(known.length / 2)] ?? 1);
   if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1] ?? [];
-  // Serial proofs run alone; other files share two workers, so they count half their time.
   const bin = balance(native, jobs, file => isSingleWorker(file) ? seconds(file) : seconds(file) / 2)[job - 1] ?? [];
   const selected = runner === "serial" ? SERIAL_FILES : runner === "storage" ? SERIAL_STORAGE_FILES
     : NATIVE_FILES.filter(file => !SERIAL_STORAGE_FILES.includes(file));
@@ -177,7 +173,6 @@ const vitestReportSchema = z.object({ testResults: z.array(z.object({
   name: z.string(), startTime: z.number().nonnegative(), endTime: z.number().nonnegative(),
 })) });
 
-// Vitest JSON reports (`--reporter=json`) record each file's absolute path, start and end time.
 export function durationsFromReports(reports: readonly unknown[]): Record<string, number> {
   const entries = reports.flatMap(report => vitestReportSchema.parse(report).testResults.map(({ name, startTime, endTime }) => {
     const normalized = name.replaceAll("\\", "/");

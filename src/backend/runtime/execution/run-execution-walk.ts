@@ -78,7 +78,6 @@ export async function walkRunPlan(
     );
   });
 
-  // Commit terminal state and result in one authority transaction.
   const settleSuccess = async (
     current: RunRecord,
     built: Readonly<{ record: RunResultRecord; authorization: object }>,
@@ -158,7 +157,6 @@ export async function walkRunPlan(
     pauseAtBoundary();
   };
 
-  // After owner loss the deferred action drain is skipped and the same refusal leaves unchanged.
   const runTransactionOperation = async <T>(taskId: TaskId, operation: () => Promise<T>): Promise<T> => {
     let lost: RunLifecycleRefusedError | undefined;
     try {
@@ -300,7 +298,6 @@ export async function walkRunPlan(
       continue;
     }
     if (entry.mode === "skipped-condition") {
-      // An explicit start re-walks nodes whose skip this run already recorded.
       if (startIndex !== undefined && envelope.continuation === undefined) {
         skippedReasons.set(String(node.id), "condition-false");
         if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "condition-false" });
@@ -317,7 +314,7 @@ export async function walkRunPlan(
       }
       terminalGateDependencyRecord(node.id, stored);
       const expectedHash = deriveSchemaHash(node.result, "output");
-      if ((deps.authority.evidenceSchemaHash?.({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
+      if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
         throw new Error(
           `gate "${node.id}" stored result is bound to schema ${stored.result.schemaHash}, `
           + `and this descriptor's gate schema is ${expectedHash}`,
@@ -499,7 +496,6 @@ export async function walkRunPlan(
         }
         await transitionTo(runningLifecycle(node.id));
         await deps.sessions.closeAll("parked");
-        // A new version can carry Cancel or change the version a source gate must bind.
         for (;;) {
           const current = getRun();
           requireOriginalClaim(current);
@@ -552,8 +548,6 @@ export async function walkRunPlan(
         const transactionScope = scopeFor(node.dependsOn);
         if (!envelope.dryRun && envelope.continuation !== undefined) {
           const settled = readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true);
-          // A run's own settlement replays from its receipt: its input is fixed, so a later re-read is an observation, not a correction.
-          // A child-run dependency keeps the guard, which alone authenticates the original member authority.
           const checkpoint = settled?.runId === runId && envelope.injected === undefined && !reachesChild(node.dependsOn) ? undefined : settled;
           if (checkpoint !== undefined) {
             const originalScope = sourceScopeFor(checkpoint.runId, node.dependsOn, boundAt(checkpoint), true, node.id);
@@ -640,7 +634,6 @@ export async function walkRunPlan(
           const settled = JsonValueSchema.parse(OutcomeSchema.parse(raw));
           outputs[String(node.id)] = settled;
 
-          // A transaction terminal dependency refers to its durable outcome wrapper, not its declared inner output.
           const stored = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
           if (stored === undefined) {
             throw new Error(
@@ -688,8 +681,6 @@ export async function walkRunPlan(
               code: error.parkCode,
             });
           }
-          // An attempting intent means the failure came after the fence: keep the claim for recovery, never pause or fail.
-          // Once recovery has taken the claim, the claim check abandons the run instead.
           if (deps.authority.withAuthorityTransaction?.(repositories =>
             repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting")) === true) {
             requireOriginalClaim(getRun());
@@ -737,7 +728,7 @@ export async function walkRunPlan(
           let raw: unknown;
           if (sourceEvidence !== undefined) {
             const resolution = deps.authority.withAuthorityTransaction?.(repositories => resolveExecutableChildOutput(sourceEvidence, node.target.result,
-              repositories.failures, envelope.parent?.edgeId, deps.authority.evidenceSchemaHash?.bind(deps.authority)));
+              repositories.failures, envelope.parent?.edgeId, deps.authority.runLifecycle?.evidenceSchemaHash));
             if (resolution === undefined) throw new Error("delegation-outcome-authority-unavailable");
             raw = resolution.output;
           }
@@ -787,7 +778,7 @@ export async function walkRunPlan(
             const evidence = sourceEvidence ?? repositories.dependencies.evidence(runId, node.id);
             if (entry.mode === "replay-child" && canonicalJsonStringify(evidence) !== canonicalJsonStringify(entry.evidence))
               throw new RunContinuationRefusedError("run-gate-resume-child-authority-changed");
-            const resolution = resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.evidenceSchemaHash?.bind(deps.authority));
+            const resolution = resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash);
             if (canonicalJsonStringify(raw) !== canonicalJsonStringify(resolution.output)) throw new Error("delegation-outcome-value-mismatch");
             return { evidence, resolution };
           });
@@ -801,7 +792,6 @@ export async function walkRunPlan(
             continue;
           }
           outputs[String(node.id)] = JsonValueSchema.parse(resolution.output);
-          // Rebuild the step from this run's authenticated join if the worker was lost before recording it.
           const joinSpanPath = `${envelope.traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
           if (evidence.parentRunId === runId && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
             settleStep(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
@@ -819,7 +809,6 @@ export async function walkRunPlan(
     }
   }
 
-  // The last node's boundary: an abort pauses, cancels or abandons the run instead of settling it done.
   if (input.signal.aborted) throw abortReason(`run ${runId} was aborted before its terminal settlement`);
   assertAccounting();
   if (envelope.dryRun) {
@@ -827,7 +816,7 @@ export async function walkRunPlan(
     if (support.state === "supported") {
       const steps = AnyRunPreviewStepSchema.array().parse(nodes.map(node => dryRunSteps.get(String(node.id))));
       return settleSuccess(getRun(), buildRunPreviewResult(descriptor, getRun(), steps,
-        dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), clock, deps.authority.evidenceSchemaHash?.bind(deps.authority)));
+        dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), clock, deps.authority.runLifecycle?.evidenceSchemaHash));
     }
     if (envelope.parent === undefined || support.reason !== "no-transaction-node") throw new Error("dry-run preview has no supported preparation boundary");
   }
@@ -838,6 +827,6 @@ export async function walkRunPlan(
     current,
     [...dependencyEvidenceFor(terminal.dependsOn, "terminal"), ...[...childResultEvidence.values()].filter(entry => !terminal.dependsOn.includes(entry.nodeId))],
     clock,
-    deps.authority.evidenceSchemaHash?.bind(deps.authority),
+    deps.authority.runLifecycle?.evidenceSchemaHash,
   ));
 }

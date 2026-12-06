@@ -39,7 +39,7 @@ for (const malformed of ["slot", "config"] as const) it(`refuses malformed curre
       undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
     let manifestPath: string;
     try {
-      const report = await new AuthorityBackupService(fixture.admission, database, { directory }, clock)
+      const report = await new AuthorityBackupService(fixture.admission, database.backup, { directory }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const manifest = report.manifests[0]; assert.ok(manifest);
       manifestPath = join(directory, manifest.backupFileName + ".manifest.json");
