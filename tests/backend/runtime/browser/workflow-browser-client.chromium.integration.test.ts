@@ -40,6 +40,8 @@ const HOST = `
   process.send({ kind: "stage", stage: "launched" });
   const [tab, other] = [await host.newPage(), await host.newPage()];
   process.send({ kind: "stage", stage: "pages" });
+  // A new tab's initial about:blank can leave evaluate waiting forever for its main-world context; a committed navigation provides one.
+  await other.goto("about:blank");
   await other.evaluate(() => { document.title = "Other system"; });
   const probe = await host.newCDPSession(tab);
   const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());

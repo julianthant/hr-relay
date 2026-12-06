@@ -167,6 +167,8 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
   return {
     async openTab() {
       const page = await context.newPage();
+      // The initial about:blank can leave page.evaluate waiting forever for its main-world context; a committed navigation provides one.
+      await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
       if (mode === "headed") await fitNativeWindow(page);
       else await page.setViewportSize({ width: config.display.screenWidth, height: config.display.screenHeight });
       tabs.set(page, config.features.duoWebAuthn ? { ...native, tabId: await workflowExtensionTabId(context, page, config) } : native);

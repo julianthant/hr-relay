@@ -17,6 +17,7 @@ import type { DuoCeremonyScope } from "../../../../src/backend/runtime/browser/w
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
 
 const PROFILE = "/relay/profile/workflow-host";
+const SESSION = `synthetic-session-${randomUUID()}`;
 const FINGERPRINT = FingerprintSchema.parse("a".repeat(64));
 type FakeTab = { closed: boolean; isClosed(): boolean; close(): Promise<void> };
 function fakeTab(): FakeTab {
