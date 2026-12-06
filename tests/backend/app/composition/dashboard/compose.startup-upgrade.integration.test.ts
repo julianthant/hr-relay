@@ -76,7 +76,6 @@ import { migrationTableNames } from "../../../../../src/backend/storage/sqlite/m
 const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
 const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const hostFacts = { primaryDisplay: null };
-/** One person's refused upgrade is a sign-in hold for that person, not a boot failure. */
 async function assertStartupHeld(workspace: string, lifetime: RuntimeLifetimeLock, cause: (error: unknown) => boolean,
   code: "STORAGE_PROFILE_UPGRADE_REFUSED" | "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES" = "STORAGE_PROFILE_UPGRADE_REFUSED"): Promise<void> {
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
@@ -92,7 +91,6 @@ function post(port: number) {
   }, body: JSON.stringify(login) });
 }
 function rows(path: string, version: number) {
-  // Schema 29 drops the empty assistant_grants table, so it is not part of the retained-row comparison.
   return withReadonlyAuthoritySnapshot(path, database => {
     const present = new Set(database.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)));
     return Object.fromEntries(migrationTableNames(version).filter(table => table !== "explorer_overrides" && table !== "assistant_grants" && present.has(table))
@@ -100,7 +98,6 @@ function rows(path: string, version: number) {
   });
 }
 
-/** The worker custody migration drops these tables and rebuilds `worker_slots`; its own tests prove that conversion. */
 const DROPPED_WORKER_TABLES = new Set(["worker_controls", "browser_sessions", "worker_leases"]);
 function custodyConverted(table: string, after: Readonly<Record<string, unknown>>): boolean {
   if (DROPPED_WORKER_TABLES.has(table)) assert.equal(after[table], undefined);
@@ -402,7 +399,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
     const profileId = f.admission.profileBinding.profileId, workspace = f.machine.readInstallationContext()?.workspace; assert.ok(workspace);
     const intent = mode === "unknown" ? world.parkedWriteIntent(f.database, f.run, { writeIntentId: randomUUID(), code: "unknown", message: "Unresolved external write" }) : undefined;
     if (move) {
-      const custody = f.database.readProfileResourceCustody(), active = f.database.authority.runtimeConfig.get(); assert.ok(active);
+      const custody = f.database.custody.readProfileResourceCustody(), active = f.database.authority.runtimeConfig.get(); assert.ok(active);
       const snapshot = custody.configSnapshots.find(row => row.configSnapshotId === active.configSnapshotId); assert.ok(snapshot);
       const profileRoot = snapshot.config.paths.browserProfileRoot, profileDirectory = join(profileRoot, "w1", "ucpath");
       const launch = createBrowserRoots(f.admission).beginLaunch({ profileId, profileRoot, profileDirectory, credentialFingerprint: "b".repeat(64),
@@ -494,7 +491,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     let machine: RuntimeAdmission | undefined;
     let runtime: ReturnType<typeof composeProfileRuntime> | undefined;
     const target = move ? realpathSync(mkdtempSync(join(tmpdir(), "startup-logout-layout-"))) : undefined;
-    const convert = vi.spyOn(AuthorityDatabase, "convertStartupUpgradeLogout");
+    const convert = vi.spyOn(AuthorityDatabase.stopped, "convertStartupUpgradeLogout");
     try {
       const active = session.signIn({ ...login, at: new Date().toISOString() }); assert.ok(active.state === "active");
       sourceAdmission = f.machine.profiles.admitProfile(profileId);

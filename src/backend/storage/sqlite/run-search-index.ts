@@ -136,7 +136,22 @@ function parse<T>(schema: z.ZodType<T>, row: unknown): T { return schema.parse(J
 function declarationKey(run: PredecessorRunRecord): string {
   return `${run.envelope.workflow}:${String(run.envelope.descriptorVersion)}:${run.envelope.contractFingerprint}`;
 }
-function safeSubject(database: DatabaseSync, run: PredecessorRunRecord, declaration: z.infer<typeof RunSearchDeclarationSchema> | null): z.infer<typeof SearchMetadataSchema>["subject"] {
+type SearchQueries = Pick<DatabaseSync, "prepare">;
+
+function prepareCoverageQueries(database: DatabaseSync): SearchQueries {
+  const statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
+  return {
+    prepare(sql) {
+      const existing = statements.get(sql);
+      if (existing !== undefined) return existing;
+      const statement = database.prepare(sql);
+      statements.set(sql, statement);
+      return statement;
+    },
+  };
+}
+
+function safeSubject(database: SearchQueries, run: PredecessorRunRecord, declaration: z.infer<typeof RunSearchDeclarationSchema> | null): z.infer<typeof SearchMetadataSchema>["subject"] {
   if (declaration === null) return { state: "unavailable", reason: "declaration-unavailable" };
   const { subjectProjection } = declaration;
   if (subjectProjection === null) return { state: "unavailable", reason: "subject-unavailable" };
@@ -161,7 +176,6 @@ const FTS_FIELDS = { all: "{run_id trace workflow subject actor}", run: "run_id"
   workflow: "workflow", subject: "subject", actor: "actor" } as const;
 
 function ftsSubjectMatch(field: string, query: string, ocrDigest: string | undefined): string | undefined {
-  // shortcut: shorter than a trigram uses the exact predicate, revisit if short searches become a bottleneck.
   const phrase = query.split("\0").find(part => [...part].length >= 3);
   if (phrase === undefined) return undefined;
   const plain = `${field}:"${phrase.replaceAll('"', '""')}"`;
@@ -178,7 +192,7 @@ function ocrSubjectWithheld(subject: z.infer<typeof SearchMetadataSchema>["subje
   return subject?.state === "unavailable" && subject.reason === "withheld";
 }
 
-function ocrSubjectTermsFor(database: DatabaseSync, runId: string, subject: z.infer<typeof SearchMetadataSchema>["subject"]): string | null {
+function ocrSubjectTermsFor(database: SearchQueries, runId: string, subject: z.infer<typeof SearchMetadataSchema>["subject"]): string | null {
   if (ocrSubjectWithheld(subject)) return null;
   const reviews = database.prepare(`SELECT json_extract(review.payload_json,'$.records') AS records_json FROM runs ocr
     JOIN ocr_review_revisions review ON review.run_id=ocr.id AND review.revision=(
@@ -216,7 +230,6 @@ function ocrSubjectTermsFor(database: DatabaseSync, runId: string, subject: z.in
   return [...terms].map(([term, strength]) => `|${String(strength)}|${ocrSubjectDigest(term)}|`).join("");
 }
 
-/** The stopped authority and imported history both backfill their existing search rows. */
 export function backfillRunSearchOcrSubjects(database: DatabaseSync): void {
   const candidates = database.prepare(`SELECT run_id,metadata_json FROM run_search WHERE run_id IN (
     SELECT COALESCE(ocr.parent_id,ocr.id) FROM runs ocr WHERE ocr.workflow='ocr'
@@ -232,21 +245,15 @@ export function backfillRunSearchOcrSubjects(database: DatabaseSync): void {
 
 type RunSearchPublication = z.infer<typeof RunSearchPublicationSchema>;
 
-/** `database_states.search_state`. Nothing writes `unbuilt`; a store upgraded from schema 6 or earlier may still hold it. */
 export const SearchStateColumnSchema = z.enum(["unbuilt", "ready", "invalid"]);
 const SearchColumnsSchema = z.strictObject({ authority_generation: z.number().int(), search_generation: z.number().int().nullable(), search_state: SearchStateColumnSchema });
 const StoredPublicationSchema = RunSearchPublicationSchema.omit({ rowCount: true });
 
-/**
- * The stored publication, without its row count. An invalid state that keeps a generation is a build in progress at that
- * generation; its progress is the last run written with that `buildGeneration`.
- */
 export function runSearchPublicationOf(row: z.infer<typeof SearchColumnsSchema>, buildProgress: (generation: number) => string | null): Omit<RunSearchPublication, "rowCount"> {
   if (row.search_state === "invalid" && row.search_generation !== null) return StoredPublicationSchema.parse({ state: "building", sourceGeneration: row.search_generation, afterRun: buildProgress(row.search_generation) });
   return StoredPublicationSchema.parse({ state: row.search_state === "ready" ? "published" : "invalid", sourceGeneration: row.search_generation ?? row.authority_generation, afterRun: null });
 }
 
-/** A publication against the current authority generation; a publication or build at any other generation is stale. */
 export const RUN_SEARCH_STATES = deepFreeze(["published", "building", "stale", "invalid"] as const);
 export type RunSearchState = (typeof RUN_SEARCH_STATES)[number];
 
@@ -255,10 +262,6 @@ export function runSearchStateOf(publication: Pick<z.input<typeof RunSearchPubli
   return publication.sourceGeneration === authorityGeneration ? publication.state : "stale";
 }
 
-/**
- * `register` affects at most 500 indexed runs and `register-bulk` more. A rebuild chunk is `last` when it writes the final run.
- * Native cancellation and projection repair invalidate in their own SQL in `authority-database.ts`.
- */
 export const RUN_SEARCH_EVENTS = deepFreeze(["authority-write", "register", "register-bulk", "native-cancellation", "projection-repair",
   "restart-chunk", "restart-last-chunk", "continue-chunk", "continue-last-chunk", "search"] as const);
 export type RunSearchEvent = (typeof RUN_SEARCH_EVENTS)[number];
@@ -272,7 +275,6 @@ const UNPUBLISHED_ROW = {
   "restart-chunk": BUILDING, "restart-last-chunk": PUBLISHED, "continue-chunk": RESTART_REQUIRED, "continue-last-chunk": RESTART_REQUIRED, search: REBUILD_REQUIRED,
 } as const;
 
-/** Only a published index serves search and survives a write; only a build at the current generation continues. */
 export const RUN_SEARCH_TRANSITIONS = deepFreeze({
   published: {
     "authority-write": PUBLISHED, register: PUBLISHED, "register-bulk": INVALID, "native-cancellation": INVALID, "projection-repair": INVALID,
@@ -287,7 +289,6 @@ export function runSearchTransition(state: RunSearchState, event: RunSearchEvent
   return RUN_SEARCH_TRANSITIONS[state][event];
 }
 
-/** The next state, or the refusal raised as today's error. */
 function nextRunSearchState(state: RunSearchState, event: RunSearchEvent): RunSearchState {
   const next = runSearchTransition(state, event);
   if ("refused" in next) throw new Error(next.refused);
@@ -306,7 +307,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
     database.exec("CREATE TEMP TABLE IF NOT EXISTS search_declarations(id TEXT PRIMARY KEY,json TEXT NOT NULL) WITHOUT ROWID");
   };
   const count = () => CountSchema.parse(database.prepare("SELECT count(*) AS count FROM run_search").get()).count;
-  /** The publication without its row count, which coverage checks do not need and which reads every index row. */
   const columns = () => SearchColumnsSchema.parse(database.prepare("SELECT authority_generation,search_generation,search_state FROM database_states WHERE id=1").get());
   const buildProgress = (generation: number) => z.strictObject({after_run:z.string().nullable()})
     .parse(database.prepare("SELECT max(run_id) AS after_run FROM run_search WHERE json_extract(metadata_json,'$.buildGeneration')=?").get(generation)).after_run;
@@ -323,47 +323,46 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
     database.prepare("UPDATE database_states SET search_generation=?,search_state=? WHERE id=1").run(parsed.state === "invalid" ? null : parsed.sourceGeneration,parsed.state === "published" ? "ready" : "invalid");
     return parsed;
   };
-  const retainedActorSources = (run: PredecessorRunRecord): z.infer<typeof ActorSourcesSchema> => {
+  const retainedActorSources = (run: PredecessorRunRecord, queries: SearchQueries = database): z.infer<typeof ActorSourcesSchema> => {
     const id = run.envelope.runId;
     const sources: z.infer<typeof ActorSourcesSchema> = [];
     if (predecessorQueuedSources !== undefined) {
       for (const raw of predecessorQueuedSources(id)) sources.push({kind:"queued",event:parse(TimelineEventRecordSchema,raw)});
     } else {
-      const raw = database.prepare("SELECT * FROM run_state_facts WHERE run_id=? AND kind='admitted'").get(id);
+      const raw = queries.prepare("SELECT * FROM run_state_facts WHERE run_id=? AND kind='admitted'").get(id);
       if (raw !== undefined) {
         const { runId, fact } = runStateFactFromRow(raw);
         if (fact.kind !== "admitted") throw new Error("run-search-admission-source-invalid");
         sources.push({ kind: "admission", runId, actorId: fact.actorId });
       }
     }
-    // From schema 31 the audits naming the run are found through its references rather than by reading every audit.
     const audits = schemaVersion >= CHANGE_LOG_SCHEMA_VERSION
       ? `SELECT audit.payload_json FROM ${RUN_REFERENCES_TABLE} AS reference JOIN command_audits AS audit ON audit.id=json_extract(reference.row_key,'$[0]') WHERE reference.run_id=? AND reference.table_name='command_audits' AND`
       : "SELECT payload_json FROM command_audits AS audit WHERE";
-    for (const raw of database.prepare(`${audits} json_extract(audit.payload_json,'$.request.family')='start' AND json_extract(audit.payload_json,'$.result.state') IN ('applied','already-applied') AND EXISTS(SELECT 1 FROM json_each(audit.payload_json,'$.result.affectedTargets') target WHERE json_extract(target.value,'$.family')='run' AND json_extract(target.value,'$.runId')=?) ORDER BY audit.id`).all(...(schemaVersion >= CHANGE_LOG_SCHEMA_VERSION ? [id, id] : [id]))) sources.push({kind:"start-audit",audit:parse(CommandAuditRecordSchema,raw)});
+    for (const raw of queries.prepare(`${audits} json_extract(audit.payload_json,'$.request.family')='start' AND json_extract(audit.payload_json,'$.result.state') IN ('applied','already-applied') AND EXISTS(SELECT 1 FROM json_each(audit.payload_json,'$.result.affectedTargets') target WHERE json_extract(target.value,'$.family')='run' AND json_extract(target.value,'$.runId')=?) ORDER BY audit.id`).all(...(schemaVersion >= CHANGE_LOG_SCHEMA_VERSION ? [id, id] : [id]))) sources.push({kind:"start-audit",audit:parse(CommandAuditRecordSchema,raw)});
     sourceActors(sources,run);
     return sources;
   };
   const actorSourceKey = (source: z.infer<typeof ActorSourcesSchema>[number]) => source.kind === "queued" ? `queued:${source.event.eventId}`
     : source.kind === "admission" ? `admission:${source.runId}` : `start-audit:${source.audit.auditId}`;
-  const validateActorSources = (run: PredecessorRunRecord, sources: z.infer<typeof ActorSourcesSchema>, retained = retainedActorSources(run)) => {
+  const validateActorSources = (sources: z.infer<typeof ActorSourcesSchema>, retained: z.infer<typeof ActorSourcesSchema>) => {
     const frozen = new Map(sources.map(source => [actorSourceKey(source),source]));
     if (frozen.size !== sources.length) throw new Error("run-search-actor-source-duplicate");
     const actual = new Map(retained.map(source => [actorSourceKey(source),source]));
     for (const source of retained) if (frozen.get(actorSourceKey(source)) === undefined || canonicalJsonStringify(frozen.get(actorSourceKey(source))) !== canonicalJsonStringify(source)) throw new Error("run-search-retained-actor-source-mismatch");
     for (const source of sources) if (!actual.has(actorSourceKey(source))) throw new Error("run-search-retained-actor-source-missing");
   };
-  const metadataFor = (run: PredecessorRunRecord, declaration: z.infer<typeof RunSearchDeclarationSchema> | null, sources: z.infer<typeof ActorSourcesSchema>) => {
+  const metadataFor = (run: PredecessorRunRecord, declaration: z.infer<typeof RunSearchDeclarationSchema> | null, sources: z.infer<typeof ActorSourcesSchema>, queries: SearchQueries = database) => {
     const id = run.envelope.runId;
     const actors = sourceActors(sources, run);
-    const failureRow = database.prepare("SELECT payload_json FROM run_failures WHERE run_id=?").get(id);
+    const failureRow = queries.prepare("SELECT payload_json FROM run_failures WHERE run_id=?").get(id);
     const failure = failureRow === undefined ? null : parse(FailureRecordSchema, failureRow);
-    const exists = (table: string) => database.prepare(`SELECT 1 FROM ${table} WHERE run_id=? LIMIT 1`).get(id) !== undefined;
-    return SearchMetadataSchema.parse({ subject: safeSubject(database, run, declaration),
+    const exists = (table: string) => queries.prepare(`SELECT 1 FROM ${table} WHERE run_id=? LIMIT 1`).get(id) !== undefined;
+    return SearchMetadataSchema.parse({ subject: safeSubject(queries, run, declaration),
       actor: actors.length === 0 ? { state: "unavailable", reason: "not-recorded" } : { state: "available", value: actors[0] },
       version: run.envelope.descriptorVersion, failureCode: failure?.code ?? null,
       evidence: { receipt: schemaVersion < 20 ? exists("run_receipts")
-        : database.prepare(`SELECT 1 FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
+        : queries.prepare(`SELECT 1 FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
           AND settlement.settlement_version=receipt.settlement_version JOIN runs run ON run.id=settlement.run_id
           WHERE receipt.run_id=? AND ${CURRENT_RUN_SETTLEMENT_SQL} LIMIT 1`).get(id) !== undefined, failure: failure !== null, diagnostic: exists("diagnostic_snapshots") } });
   };
@@ -377,17 +376,18 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
     const rows = current.state === "building"
       ? database.prepare("SELECT * FROM run_search WHERE json_extract(metadata_json,'$.buildGeneration')=? ORDER BY run_id").iterate(current.sourceGeneration)
       : database.prepare("SELECT * FROM run_search ORDER BY run_id").iterate();
-    for (const raw of rows) validateIndexedRow(raw, readRun);
+    const queries = prepareCoverageQueries(database);
+    for (const raw of rows) validateIndexedRow(raw, readRun, queries);
   };
-  const validateIndexedRow = (raw: unknown, readRun: (raw: unknown) => PredecessorRunRecord) => {
+  const validateIndexedRow = (raw: unknown, readRun: (raw: unknown) => PredecessorRunRecord, queries: SearchQueries = database) => {
     const indexed = FullIndexRowSchema.parse(raw);
-    const run = readRun(database.prepare("SELECT * FROM runs WHERE id=?").get(indexed.run_id));
+    const run = readRun(queries.prepare("SELECT * FROM runs WHERE id=?").get(indexed.run_id));
     const record = runSearchIndexFromRow(raw, run);
     const declaration = indexed.declaration_json === null ? null : RunSearchDeclarationSchema.parse(JSON.parse(indexed.declaration_json));
     const sources = indexed.actor_source_json === null ? [] : ActorSourcesSchema.parse(JSON.parse(indexed.actor_source_json));
-    validateActorSources(run,sources);
-    if (canonicalJsonStringify(record.metadata) !== canonicalJsonStringify(metadataFor(run, declaration, sources))) throw new Error("run-search-source-metadata-invalid");
-    if (hasOcrSubjects && indexed.ocr_subject_terms !== ocrSubjectTermsFor(database, indexed.run_id, record.metadata.subject)) {
+    validateActorSources(sources, retainedActorSources(run, queries));
+    if (canonicalJsonStringify(record.metadata) !== canonicalJsonStringify(metadataFor(run, declaration, sources, queries))) throw new Error("run-search-source-metadata-invalid");
+    if (hasOcrSubjects && indexed.ocr_subject_terms !== ocrSubjectTermsFor(queries, indexed.run_id, record.metadata.subject)) {
       throw new Error("run-search-source-ocr-subject-invalid");
     }
   };
@@ -436,7 +436,7 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       if (existing === undefined) sources.push(source);
       else if (canonicalJsonStringify(existing) !== canonicalJsonStringify(source)) throw new Error("run-search-retained-actor-source-mismatch");
     }
-    validateActorSources(run,sources,retained);
+    validateActorSources(sources, retained);
     const metadata = metadataFor(run, declaration, sources);
     const generation = z.object({authority_generation:z.number().int().nonnegative()}).parse(database.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()).authority_generation;
     const columns = runSearchColumns(run, metadata, generation, declaration, sources, frozen?.created_at ?? now, now);
@@ -521,8 +521,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
     },
     publishChanges(sourceGeneration: number, now: string, prior: RunSearchPublication) {
       if (nextRunSearchState(runSearchStateOf(prior, sourceGeneration - 1), "authority-write") === "invalid") {
-        // An explicit chunked rebuild may already have published this transaction's generation.
-        // Search stays unavailable until explicit rebuild. Unrelated execution remains authoritative.
         if (publication().sourceGeneration !== sourceGeneration) publish({state:"invalid",sourceGeneration,afterRun:null,rowCount:count()},now);
         database.exec("DELETE FROM search_dirty; DELETE FROM search_ocr_dirty");
         return;
@@ -535,7 +533,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       const { restart, limit } = RunSearchRebuildRequestSchema.parse(input);
       const prior = publication();
       const state = runSearchStateOf(prior, sourceGeneration);
-      // A continuation is refused before it writes; whether its chunk is the last is known only after.
       if (!restart) nextRunSearchState(state, "continue-chunk");
       if (restart) database.exec("UPDATE run_search SET metadata_json=json_remove(metadata_json,'$.buildGeneration'); DELETE FROM run_search WHERE run_id NOT IN (SELECT id FROM runs)");
       const after = restart ? "" : prior.afterRun ?? "";
@@ -645,7 +642,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
   };
 }
 
-/** Rebinds a known predecessor snapshot against complete canonical contributing sources supplied by the stopped owner. */
 export function rebindAssistantM1RunSearchRow(input: unknown, run: PredecessorRunRecord, queuedEvents: readonly unknown[], commandPairs: readonly Readonly<{ command: unknown; audit: unknown }>[]) {
   const row = FullIndexRowSchema.parse(input);
   runSearchIndexFromRow(row, run);

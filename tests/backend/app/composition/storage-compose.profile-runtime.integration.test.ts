@@ -287,19 +287,19 @@ it("admits only the exact held stopped projection capability before opening stag
   try {
     const before = readFileSync(stagedPath);
     const options = { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "projection-capability-test" };
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(f.admission, options, clock));
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(f.admission, options, clock));
     const inspection = f.admission.stoppedStagedAuthority(stagedPath);
-    try { assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(inspection, options, clock)); }
+    try { assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(inspection, options, clock)); }
     finally { inspection.release(); }
     assert.throws(() => f.admission.stoppedRestoreProjection(stagedPath, { ...restore }));
     assert.throws(() => f.admission.stoppedRestoreProjection(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`), restore));
     capability = f.admission.stoppedRestoreProjection(stagedPath, restore);
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(capability!, { ...options, path: f.path }, clock));
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(capability!, { ...options, path: f.path }, clock));
     assert.equal(readFileSync(stagedPath).equals(before), true);
-    const database = AuthorityDatabase.openStoppedRestoreProjection(capability, options, clock);
+    const database = AuthorityDatabase.stopped.openStoppedRestoreProjection(capability, options, clock);
     assert.equal(database.getMeta().profileId, f.admission.profileBinding.profileId); database.close();
     restore.release();
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(capability!, options, clock));
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(capability!, options, clock));
   } finally { capability?.release(); restore.release(); await f.close(); }
 });
 

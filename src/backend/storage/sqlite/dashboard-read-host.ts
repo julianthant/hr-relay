@@ -41,25 +41,19 @@ export const ReadPositionSchema = z.strictObject({
   processRevision: z.number().int().nonnegative().nullable(),
   validUntil: z.number().int().nullable(),
 });
-/** Where a lane built a body: the store, its change log and the process facts it was given. */
 export type ReadPosition = z.infer<typeof ReadPositionSchema>;
 
 export interface LaneReadContext {
   readonly start: ReadLaneStart;
-  /** The lane's native read-only connection; it validates peer commits for history. */
   readonly native: AuthorityDatabase;
-  /** Both histories when the host admitted an archive, otherwise native itself. The read runs inside its snapshot. */
   readonly history: AuthorityDatabase;
   readonly logs: ReturnType<typeof readLaneLogSources>;
   readonly nowMs: number;
   readonly processFacts: unknown;
-  /** A read that builds its body in its own snapshot reports that snapshot's position, which the reply then carries. */
   snapshotAt(position: Readonly<Pick<ReadPosition, "schemaVersion" | "schemaCookie" | "authorityGeneration" | "changeLogSeq">>): void;
-  /** Lane-local resources a read keeps between messages: closed with the lane, and checked after every read for an open transaction. */
   retain(resource: Readonly<{ close(): void; inTransaction(): boolean }>): void;
 }
 
-/** What a read's warm step sees at lane boot: no request, so no process facts and no position to report. */
 export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "nowMs" | "retain">;
 
 type AtomicLaneRead<Args, Result> = {
@@ -71,7 +65,6 @@ type AtomicLaneRead<Args, Result> = {
 type ChunkedLaneRead<Args, Result> = {
   readonly priority: "background";
   readonly source?: "native";
-  /** The generator serializes its complete JSON body in bounded steps. */
   readonly jsonBody?: true;
   readonly run?: never;
   chunks(this: void, context: LaneReadContext, args: Args): Generator<void, Result, void>;
@@ -83,7 +76,6 @@ export type LaneReadDefinition<Args, Result> = LaneReadExecution<Args, Result> &
   readonly module: string;
   readonly name: string;
   readonly lane: ReadLaneName;
-  /** Tables that invalidate a continuation or a cached body. */
   readonly tables: readonly AuthorityTableName[];
   readonly cache: boolean;
   readonly ignoreSettingsCommands: boolean;
@@ -91,11 +83,8 @@ export type LaneReadDefinition<Args, Result> = LaneReadExecution<Args, Result> &
   readonly processFacts: boolean;
   readonly cacheMs: number | undefined;
   readonly args: z.ZodType<Args>;
-  /** Runs once in its lane's read snapshot before the lane reports ready; a throw fails the lane's boot. */
   readonly warm: ((context: LaneWarmContext) => void) | undefined;
-  /** Runs once after the lane reports ready, before its first read, in its own read snapshot; a refusal of that snapshot or a throw only skips it. */
   readonly prebuild: ((context: LaneWarmContext) => void) | undefined;
-  /** per-statement (the default) proves the store's source on every statement; per-read, once at the snapshot and once before the result. */
   readonly sourceProof: "per-statement" | "per-read";
 };
 
@@ -108,7 +97,6 @@ type LaneReadOptions<Args> = Readonly<{
   warm?(context: LaneWarmContext): void; prebuild?(context: LaneWarmContext): void; sourceProof?: "per-statement" | "per-read";
 }>;
 
-/** Declares a read a lane can run, loaded by its lane entry and addressed by id. */
 export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & AtomicLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & AtomicLaneRead<Args, Result>;
 export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & ChunkedLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & ChunkedLaneRead<Args, Result>;
 export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & LaneReadExecution<Args, Result>): LaneReadDefinition<Args, Result> {
@@ -130,10 +118,6 @@ export class ReadSupersededError extends Error {
   readonly code = "READ_SUPERSEDED";
   constructor() { super("read-superseded"); this.name = "ReadSupersededError"; }
 }
-/**
- * A host that could not start every lane. The lanes it did start are terminating and still hold the store they read:
- * the caller's unwind awaits exited before it closes that store.
- */
 export class ReadLaneStartError extends Error {
   constructor(cause: unknown, readonly exited: Promise<void>) {
     super(cause instanceof Error ? cause.message : "read-lane-start-failed", { cause });
@@ -149,13 +133,11 @@ export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";
   constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
 }
-/** The lane's own refusal; the message is the read's error message. */
 export class ReadLaneReadError extends Error {
   constructor(message: string) { super(message); this.name = "ReadLaneReadError"; }
 }
 
 const LANE_COUNT = ReadLaneNameSchema.options.length;
-/** The gate the host and every lane share: a checkpoint flag and one reading flag per lane, so a checkpoint pauses the other lanes itself. */
 const GATE_FLAG = 0;
 const GATE_LENGTH = 1 + LANE_COUNT;
 const laneIndex = (name: ReadLaneName) => ReadLaneNameSchema.options.indexOf(name);
@@ -170,10 +152,8 @@ const RequestSchema = z.discriminatedUnion("kind", [
 ]);
 type LaneRequest = z.infer<typeof RequestSchema>;
 type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;
-/** clock: "system" when the host runs on the system clock, so the lane reads the time itself as a snapshot starts; "host" keeps the host's clock sample from the post. */
 const LaneDataSchema = z.strictObject({ start: z.unknown(), gate: z.instanceof(Int32Array), clock: z.enum(["system", "host"]) });
 const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log: z.number().int(), checkpointed: z.number().int() });
-/** When the lane started and finished the checkpoint, on the wall clock both threads share. */
 const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
 const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
 const ReplySchema = z.discriminatedUnion("kind", [
@@ -192,12 +172,10 @@ export interface DashboardReadReply {
   readonly body: string;
   readonly position: ReadPosition;
   readonly cached: boolean;
-  /** The latest dispatch sequence among the messages this body answered; the lane validated or built it after all of them. */
   readonly beginSeq: number;
 }
 
 export interface DashboardReadOptions {
-  /** Latest-wins identity: a newer read in the same slot settles the older one with read-superseded. */
   readonly slot?: Readonly<{ subscriberId: string; slot: string }>;
   readonly processFacts?: Readonly<{ revision: number; facts: unknown }>;
   readonly signal?: AbortSignal;
@@ -207,20 +185,16 @@ export interface DashboardReadOptions {
 export interface WalCheckpointAttempt {
   readonly atMs: number;
   readonly busy: number;
-  /** Frames in the WAL, and frames copied: a busy TRUNCATE can still copy frames passively. */
   readonly log: number;
   readonly checkpointed: number;
   readonly walBytesAfter: number;
-  /** When the navigation lane ran the checkpoint, in wall-clock milliseconds. */
   readonly startedAtMs: number;
   readonly finishedAtMs: number;
 }
 
 export interface DashboardReadLanes {
-  /** Resolves once every lane has opened, or rejects if a lane permanently fails or the host closes first. */
   readonly ready: Promise<void>;
   read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: DashboardReadOptions): Promise<DashboardReadReply>;
-  /** bootMs: each lane start, first or restart, from creating its worker to its ready reply. */
   status(): Readonly<{ walPeakBytes: number; checkpoints: readonly WalCheckpointAttempt[]; restarts: number; retryPending: boolean; bootMs: readonly number[] }>;
   close(onForcedExit?: (error: Error) => void): Promise<void>;
 }
@@ -232,7 +206,6 @@ async function exitsWithin(exit: Promise<unknown>, timeoutMs: number): Promise<b
   finally { clearTimeout(timer); }
 }
 
-/** One waiter's read: held on the host while its lane boots, then in flight in the lane until its reply. */
 interface LaneReadRequest {
   readonly id: number;
   readonly dispatchSeq: number;
@@ -247,7 +220,6 @@ interface LaneReadRequest {
   readonly settle: PromiseWithResolvers<DashboardReadReply>;
   readonly release: () => void;
   waiting: boolean;
-  /** The dispatch sequence its lane message carried; a body built before it never answers this waiter. */
   postedSeq: number | undefined;
 }
 
@@ -265,18 +237,9 @@ interface Lane {
   exited: Promise<void>;
 }
 
-/**
- * The main thread's side of the read lanes: waiters with latest-wins slots, posting reads to their lane as soon as it can
- * take them, lane restarts, and the WAL checkpoint window. Each lane orders its own messages, so no handoff between two lane
- * messages waits on the main thread. The main thread runs no SQLite for a
- * lane read.
- */
 export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock;
-  /** Navigation is the default. Reads whose lane has no worker run on navigation. */
   lanes?: readonly ReadLaneName[]; checkpoint?: Partial<typeof WAL_CHECKPOINT_DEFAULTS>;
-  /** The module each lane worker runs: it imports its read modules and calls runReadLaneWorker. Relay's lane entry by default. */
   entry?: URL;
-  /** staggered (the default) boots the other lanes once navigation is first ready, so lane boots never compete for CPU. */
   start?: "staggered" | "parallel" }>): DashboardReadLanes {
   const owner = requireRuntimeAdmission(input.admission);
   const { database, clock } = input;
@@ -319,7 +282,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     if ("reply" in outcome) request.settle.resolve(outcome.reply);
     else request.settle.reject(outcome.error);
   };
-  /** A waiter detaches by itself: a held read is dropped, a queued lane message is cancelled, a started one only fills the lane's cache. */
   const detach = (request: LaneReadRequest, error: Error) => {
     if (!request.waiting) return;
     settleRequest(request, { error });
@@ -338,7 +300,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   };
 
   const canPost = (lane: Lane) => !closing && lane.ready && lane.worker !== undefined;
-  /** An unsendable request never reaches the lane: only its own waiter fails, and the lane keeps serving. */
   const post = (lane: Lane, request: LaneReadRequest) => {
     if (lane.worker === undefined) throw new Error("read-lane-post-unready");
     const message: LaneRequest = { kind: "read", id: request.id, beginSeq: dispatchSeq, module: request.definition.module,
@@ -352,7 +313,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     request.postedSeq = message.beginSeq;
     lane.sent.set(request.id, request);
   };
-  /** Reads held during boot go out in arrival order within their priority. */
   const flush = (lane: Lane) => {
     const held = lane.held.splice(0);
     for (const priority of ["initial-snapshot", "interactive", "background"] as const) {
@@ -371,7 +331,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     catch { finishCheckpoint(undefined); return; }
     lane.checkpoint = id;
   };
-  /** One pending retry on a host timer, spaced by a bounded backoff, until the WAL resets or the host closes. */
   function scheduleRetry() {
     if (closing || retryTimer !== undefined) return;
     retryTimer = setTimeout(() => {
@@ -394,10 +353,9 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     else retryDelayMs = policy.minRetryMs;
   }
 
-  /** Watch the directory so the WAL's creation and replacement still signal writes. */
   const takeCheckpointCustody = (fail: (error: unknown) => void) => {
     if (releaseCustody !== undefined || closing) return;
-    releaseCustody = database.holdCheckpointCustody();
+    releaseCustody = database.history.holdCheckpointCustody();
     walWatch = watch(dirname(walPath), { persistent: false }, (_event, name) => {
       if (name !== walName && name !== null) return;
       try { observeWal(); } catch (error) { fail(error); }
@@ -420,7 +378,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       flush(lane);
       return;
     }
-    // A mismatched reply changes nothing here, so the restart its exit triggers settles the lane's in-flight waiters.
     if (reply.kind === "checkpoint" || reply.kind === "checkpoint-failed") {
       if (lane.checkpoint !== reply.id) throw new Error("read-lane-reply-unexpected");
       lane.checkpoint = undefined;
@@ -434,8 +391,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       lane.sent.delete(reply.id);
       return;
     }
-    // The whole batch is checked before any waiter settles: one read key and process revision, and for a body, a begin
-    // position no earlier than any message it answers.
     const batch = reply.ids.map(id => lane.sent.get(id));
     const [first] = batch;
     if (first === undefined || !batch.every(request => request !== undefined && request.key === first.key
@@ -448,7 +403,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       proveCustody();
       outcome = reply.kind === "read"
         ? { reply: Object.freeze({ body: reply.body, position: reply.position, cached: reply.cached, beginSeq: reply.beginSeq }) }
-        // A typed refusal crosses the lane boundary as its code, so routes and pollers still see the retryable error.
         : { error: reply.code === undefined ? new ReadLaneReadError(reply.message) : new AuthoritySnapshotChangedError() };
     } catch (error) { outcome = { error: error instanceof Error ? error : new Error("read-lane-admission-failed", { cause: error }) }; }
     for (const request of batch) {
@@ -470,7 +424,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       }
     }
   }
-  /** A navigation lane that never comes up takes the lanes waiting to boot after it down with it. */
   function failDeferredLanes(failure: Error) {
     for (const lane of deferred) {
       deferred.delete(lane);
@@ -484,7 +437,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     for (const request of lane.held.splice(0)) settleRequest(request, { error: failure });
   };
 
-  /** An exited lane leaves the gate clear for the others, and every read in flight to it fails. */
   const recoverExited = (lane: Lane, cause: Error) => {
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
@@ -512,7 +464,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       admit(start);
       if (unchanged?.()) custodyUnchanged = unchanged;
     };
-    const releaseSource = database.retainDashboardReadSource(owner, start.identity);
+    const releaseSource = database.history.retainDashboardReadSource(owner, start.identity);
     let worker: Worker;
     try {
       worker = new Worker(entry, { name: `relay-dashboard-read-${lane.name}`, workerData: { start, gate, clock: clock === systemClock ? "system" : "host" },
@@ -528,7 +480,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       void worker.terminate();
     };
     worker.on("message", (message: unknown) => {
-      // A lane that sent one invalid reply is terminating; nothing it sends after that settles a waiter.
       if (failure !== undefined) return;
       try {
         onReply(lane, proveCustody, fail, message);
@@ -585,7 +536,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   } catch (error) { abandonStart(error); }
 
   const ready = Promise.all([...lanes.values()].map(lane => lane.initialReady.promise)).then(() => undefined);
-  // A lane that never boots fails its reads through lane.failure; ready only reports it to a caller that awaits it.
   ready.catch(() => {});
   return Object.freeze({
     ready,
@@ -681,7 +631,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   let checkpoint: DatabaseSync | undefined;
   try {
     if (start.checkpoint) {
-      // Checkpoint-only: read-write so it may checkpoint, query_only so it never writes, and it never begins a transaction.
       lane.admission.checks.assertCheckpointOnlyDatabase(start.path);
       checkpoint = new DatabaseSync(existingDatabaseLocation(start.path), { timeout: 0, allowExtension: false, defensive: true,
         enableDoubleQuotedStringLiterals: false, readBigInts: false, returnArrays: false });
@@ -698,7 +647,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
   let loading = false;
   const unloaded = new Map(readModules);
-  const leftInTransaction = () => native.hasOpenTransaction() || history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
+  const leftInTransaction = () => native.history.hasOpenTransaction() || history.history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
   const close = () => {
     closed = true;
     for (const resource of resources.splice(0)) resource.close();
@@ -707,7 +656,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     port.close();
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
-  /** Every statement proves the source, unless the read asks for one proof as its snapshot begins and one before its result returns. */
   const proved = <T>(definition: LaneReadDefinition<unknown, unknown>, read: () => T): T => {
     if (definition.sourceProof === "per-read") return lane.withProvedSource(read);
     lane.assertSource();
@@ -719,18 +667,16 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const database = definition.source === "native" ? native : history;
     const cached = definition.cache ? cache.get(message.key) : undefined;
     return database.withAuthorityReadSnapshot(() => proved(definition, () => {
-      // A read that waited in the lane checks expiry at its own snapshot, not at the host's post.
       const nowMs = clock === "system" ? systemClock.nowMs() : message.nowMs;
-      const meta = database.getMeta(), change = database.capturedChangeKey();
+      const meta = database.getMeta(), change = database.changes.capturedChangeKey();
       const timelineThrough = definition.timeline ? database.authority.timelineEvents.highWaterMark() : null;
       const base = { source, schemaVersion: meta.schemaVersion, schemaCookie: change.schemaCookie, authorityGeneration: meta.authorityGeneration };
       if (job.chunks === undefined && cached !== undefined) {
         const held = cached.position;
-        // Every authority commit moves the generation, so the proved change-log interval, not the generation, decides reuse.
         const reusable = held.source === base.source && held.schemaVersion === base.schemaVersion && held.schemaCookie === base.schemaCookie
           && (held.validUntil === null || nowMs < held.validUntil)
           && held.processRevision === message.processRevision && held.timelineThrough === timelineThrough
-          && database.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
+          && database.changes.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
         if (reusable) {
           cached.position = { ...held, authorityGeneration: base.authorityGeneration, changeLogSeq: change.changeLogSeq };
           cached.beginSeq = message.beginSeq;
@@ -753,7 +699,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
         const previous = job.chunks?.position;
         if (previous !== undefined && (previous.schemaCookie !== position.schemaCookie || previous.timelineThrough !== position.timelineThrough
           || (definition.tables.length === 0 ? previous.authorityGeneration !== position.authorityGeneration || previous.changeLogSeq !== position.changeLogSeq
-            : !database.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
+            : !database.changes.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
           if (definition.tables.length === 0 || job.restarted === true) throw new AuthoritySnapshotChangedError();
           delete job.chunks;
           job.restarted = true;
@@ -770,7 +716,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     }));
   };
 
-  /** A lane marks itself reading before it picks a read, then respects any other lane's checkpoint reservation. */
   const tryEnterRead = () => {
     Atomics.store(gate, readingAt(self), 1);
     if (Atomics.load(gate, GATE_FLAG) === 0 || checkpoints.length > 0) return true;
@@ -778,7 +723,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     Atomics.notify(gate, readingAt(self));
     return false;
   };
-  /** The lane waits for the gate without blocking, so cancels and new messages still reach its queues before it picks. */
   const waitForGate = () => {
     gateWait = true;
     const resume = () => { gateWait = false; schedule(); };
@@ -791,7 +735,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     Atomics.notify(gate, readingAt(self));
   };
 
-  /** Reserve the other lanes' next read boundary while navigation keeps serving its own reads. */
   const reserveCheckpoint = () => {
     if (waitingForReaders) return false;
     Atomics.store(gate, GATE_FLAG, 1);
@@ -821,10 +764,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     }
   };
 
-  /**
-   * Runs the next read, under the lane's reading mark, with every queued twin of it: same key and process revision. None of them had started, so one run
-   * after all of their dispatches answers each. The latest message carries the run's clock and begin position.
-   */
   const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
     const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
     const twins = job.requests, picked = twins[0];
@@ -852,7 +791,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       reply = { kind: "read-failed", ids, message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed",
         ...(error instanceof AuthoritySnapshotChangedError ? { code: error.code } : {}) };
     }
-    // A failed rollback leaves a transaction that would pin the WAL: exit, which releases the mark, and let the host restart the lane.
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
     if (reply !== undefined) send(reply);
     leaveRead();
@@ -890,7 +828,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const definition = definitions.get(laneReadId(message.module, message.name));
     const load = definition === undefined ? unloaded.get(message.module) : undefined;
     if (load !== undefined) {
-      // A cold module loads without a SQLite transaction or a WAL reader mark. Its requests stay queued and cancelable.
       loading = true;
       void load().then(() => {
         unloaded.delete(message.module);
@@ -909,7 +846,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     queue.shift();
     runRead(definition, job, queue);
   }
-  /** Take a checkpoint, an initial snapshot, an interactive read or a background read in that order. */
   const step = () => {
     scheduled = false;
     if (closed) return;
@@ -920,22 +856,18 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     } else takeRead();
     schedule();
   };
-  // One event-loop turn between messages lets every message that arrived during a read join the queues before the next pick.
   function schedule() {
     const checkpointReady = checkpoints.length > 0 && !waitingForReaders;
     if (scheduled || closed || gateWait || (!checkpointReady && (loading || queues.every(queue => queue.length === 0)))) return;
     scheduled = true;
     setImmediate(() => {
-      // A failed send or close leaves the lane in an unknown state; the host restarts it from its exit.
       try { step(); } catch { process.exit(LANE_FAILURE_EXIT_CODE); }
     });
   }
   port.on("message", (input: unknown) => {
-    // A malformed request leaves the lane in an unknown state; the host restarts it from its exit.
     try { accept(input); } catch { process.exit(LANE_FAILURE_EXIT_CODE); }
     schedule();
   });
-  // A read that keeps lane state builds it before ready, so no request waits on it; a failed warm exits through the host's restart.
   const warmContext = (): LaneWarmContext => ({ start, native, history, nowMs: systemClock.nowMs(), retain: resource => { resources.push(resource); } });
   const laneDefinitions = [...definitions.values()].filter(definition => definition.lane === start.lane);
   try {
@@ -946,19 +878,16 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   } catch (error) { close(); throw error; }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
   send({ kind: "ready" });
-  // Ready waits only for the warm steps. The optional prebuilds run in this turn, so before any read is accepted.
   for (const definition of laneDefinitions) {
     const prebuild = definition.prebuild;
     if (prebuild === undefined) continue;
     try {
       history.withAuthorityReadSnapshot(() => proved(definition, () => { prebuild(warmContext()); }));
-    } catch { /* optional: the read that follows builds its own */ }
+    } catch { continue; }
   }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
 }
 
-/** A lane entry supplies its read loaders. The worker can load only modules selected by the entry. */
 export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map()): void {
-  // Admission, not this guard, refuses a start record with the wrong protocol, so the worker fails by name.
   if (!isMainThread && parentPort !== null) runReadLane(parentPort, workerData, readModules);
 }

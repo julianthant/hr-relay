@@ -37,7 +37,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   const retention = createDiagnosticRetentionSweep({ authority: database.authority, clock, lifecycle });
   const sweepDiagnostics = () => {
     try {
-      const { purged } = database.sweepOrdinaryDiagnostics(clock.now().toISOString());
+      const { purged } = database.custody.sweepOrdinaryDiagnostics(clock.now().toISOString());
       const eligible = purged.filter(bundleId => {
         const bundle = database.authority.diagnosticBundles.get(bundleId);
         if (bundle === undefined) throw new Error(`diagnostic-retention-bundle-missing: ${bundleId}`);
@@ -67,10 +67,10 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   startupCleanups.push(() => clearInterval(diagnosticRetentionTimer));
 
   const workerTables = ["runs", "deleted_runs", "worker_slots", "worker_pools", "run_batches", "auth_leases", "write_intents"] as const;
-  const revision = database.trackAuthorityTables(["run_evidence", ...workerTables], "poll-hint");
-  const workerRevision = database.trackAuthorityTables(workerTables, "poll-hint");
-  const startupTimelineRevision = database.trackAuthorityTables(["run_evidence"], "poll-hint");
-  let key: ReturnType<AuthorityDatabase["capturedChangeKey"]> | { state: "retry" } = database.pollCapturedChangeKey();
+  const revision = database.changes.trackAuthorityTables(["run_evidence", ...workerTables], "poll-hint");
+  const workerRevision = database.changes.trackAuthorityTables(workerTables, "poll-hint");
+  const startupTimelineRevision = database.changes.trackAuthorityTables(["run_evidence"], "poll-hint");
+  let key: ReturnType<AuthorityDatabase["changes"]["capturedChangeKey"]> | { state: "retry" } = database.changes.pollCapturedChangeKey();
   const startupWorkers = workerRevision();
   let startupTimeline = startupTimelineRevision();
   let observed = revision();
@@ -135,7 +135,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
       const safety = elapsed >= safetyAt;
       const leaseDue = now >= leaseExpiry || now < lastWall;
       const degraded = projection.logHealth().state === "degraded" || projection.health().state === "degraded";
-      const current = safety || leaseDue || degraded ? database.capturedChangeKey() : database.pollCapturedChangeKey();
+      const current = safety || leaseDue || degraded ? database.changes.capturedChangeKey() : database.changes.pollCapturedChangeKey();
       const unchanged = !("state" in key) && key.changeLogSeq === current.changeLogSeq && key.schemaCookie === current.schemaCookie;
       const currentLog = input.logs?.committedRevision();
       const logChanged = currentLog !== observedLog;

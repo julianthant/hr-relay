@@ -339,7 +339,7 @@ for (const content of ["clean", "escaped-key", "escaped-shadowed", "key-material
   try {
     const worker = { workerId: f.context.database.withAuthorityTransaction(repositories =>
       admitFixtureSlot(repositories, "person-lookup", 1, f.clock.now().toISOString()).workerId) };
-    const custody = f.context.database.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
+    const custody = f.context.database.custody.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
     assert.ok(slot); assert.ok(config);
     const directory = workerProfileDirectory({ profileRoot: config.config.paths.browserProfileRoot, slotOrdinal: slot.ordinal, system: "crm" });
     await createBrowserRoots(f.admission).probe({ profileId: f.admission.profileBinding.profileId,
@@ -384,7 +384,7 @@ it("reads the upgrade authority a fixed number of times per stopped enumeration 
     await f.context.account.close(); f.context.database.close(); f.admission.release();
     restore = f.machine.machine.acquireOfflineMaintenance();
     stopped = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, profileId, restore, f.clock, { primaryDisplay: null });
-    const admission = stopped, facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+    const admission = stopped, facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
     const keychainReads = () => {
       const spy = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
       try { const { identities } = enumerateProfileCredentialMembership(admission, facts, join(f.stateRoot, "browsers"), profileBrowserClosure); return { reads: spy.mock.calls.length, paths: identities.length }; }

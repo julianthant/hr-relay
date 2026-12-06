@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -20,6 +22,8 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); cleanups.length = 0; });
 const { fixture } = createCredentialDoctorFixtures(cleanups);
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
+const readiness = (f: Awaited<ReturnType<typeof fixture>>) => Promise.all([undefined, f.database].map(owner =>
+  new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, owner).run(context)));
 
 function suspectLocation(root: string) {
   const directory = join(root, "backups", "suspects");
@@ -46,7 +50,6 @@ function migrateSuspect(f: Awaited<ReturnType<typeof fixture>>, version: number)
   return suspect;
 }
 
-/** A copy of the live store preserved at a historical schema, as a restore leaves it under backups/suspects. */
 function preserveSuspect(f: Awaited<ReturnType<typeof fixture>>, schema: 20 | 21, untombstonedRunId?: string, newerWriteRunId?: string): void {
   const { path } = suspectLocation(f.root);
   const live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
@@ -57,12 +60,10 @@ function preserveSuspect(f: Awaited<ReturnType<typeof fixture>>, schema: 20 | 21
     raw.exec("BEGIN EXCLUSIVE");
     if (schema === 20) restoreSchema20CompletionFixture(raw);
     else { restoreSchema22WorkerCustodyFixture(raw); raw.exec("UPDATE database_states SET schema_version=21; PRAGMA user_version=21"); }
-    // The doctor reads only stable run columns from a suspect, so a bare queued row stands in for a run the current store lost.
     if (untombstonedRunId !== undefined) raw.prepare(`INSERT INTO runs(id,workflow,item_id,attempt,state,priority,claim_generation,version,settings_snapshot_id,
       descriptor_version,contract_fingerprint,trace_id,dry_run,local_day,enqueued_at,envelope_json,lifecycle_json,created_at,updated_at)
       VALUES(?,'person-lookup','item-1',1,'queued','interactive',0,1,?,1,?,?,1,'2026-11-07','2026-11-07T00:00:00.000Z','{}','{}','2026-11-07T00:00:00.000Z','2026-11-07T00:00:00.000Z')`)
       .run(untombstonedRunId, randomUUID(), "f".repeat(64), "a".repeat(32));
-    // Newer write evidence than the current store holds: a later version and an attempt the current store lacks.
     if (newerWriteRunId !== undefined) {
       raw.prepare("UPDATE runs SET version=version+1 WHERE id=?").run(newerWriteRunId);
       raw.prepare("INSERT INTO write_attempts(id,intent_id,generation,run_id,payload_json,created_at) VALUES(?,?,1,?,'{}','2026-11-07T00:00:00.000Z')")
@@ -97,7 +98,7 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
       const database = new DatabaseSync(path);
       try { database.exec(statement); } finally { database.close(); }
     };
-    const inspect = () => AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly(f.admission, path);
+    const inspect = () => AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly(f.admission, path);
 
     changeSuspect(`PRAGMA user_version=${futureVersion}`);
     assert.throws(inspect, new TimelineRecordError(`preserved authority schema ${futureVersion} is not openable`));
@@ -111,8 +112,25 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     preserveSuspect(f, schema);
     const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
-    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore).run(context);
-    assert.equal(observation.state, "healthy", observation.summary);
+    for (const observation of await readiness(f)) assert.equal(observation.state, "healthy", observation.summary);
+  });
+
+  it("captures a preserved suspect for live readiness without waiting synchronously for its copy process", async () => {
+    const f = await fixture();
+    const { path } = migrateSuspect(f, CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+    const copying = vi.spyOn(childProcesses, "spawnSync");
+    syncBuiltinESMExports();
+    try {
+      const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+      const observation = await runner.run(context);
+      assert.equal(observation.state, "healthy", observation.summary);
+      const waitedForCopy = copying.mock.calls.some(([, args]) =>
+        Array.isArray(args) && args.some(arg => typeof arg === "string" && arg.includes(JSON.stringify(path))));
+      assert.equal(waitedForCopy, false, "live readiness synchronously waited for the preserved snapshot copy");
+    } finally {
+      copying.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("still reports a schema-21 suspect run the current store neither retains nor tombstones", async () => {
@@ -123,8 +141,7 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
     if (report.spanAuthority.state !== "degraded") return;
     assert.ok(report.spanAuthority.problems.some(problem => problem.state === "missing" && problem.runId === runId), JSON.stringify(report.spanAuthority.problems));
-    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore).run(context);
-    assert.equal(observation.state, "unhealthy", observation.summary);
+    for (const observation of await readiness(f)) assert.equal(observation.state, "unhealthy", observation.summary);
   });
 
   it("reports restore-loss when a schema-21 suspect holds newer write evidence for a run the current store still has", async () => {
@@ -144,5 +161,6 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     if (report.spanAuthority.state !== "degraded") return;
     assert.ok(report.spanAuthority.problems.some(problem => problem.state === "restore-loss" && problem.runId === e.runId
       && problem.possibleExternalWrite === true), JSON.stringify(report.spanAuthority.problems));
+    for (const observation of await readiness(f)) assert.equal(observation.state, "unhealthy", observation.summary);
   });
 });

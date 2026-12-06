@@ -62,8 +62,8 @@ it("issues only actual stopped Logout2 source access while ordinary credential a
     } finally { writeFileSync(protectedPath, protectedBytes); }
     assert.equal(stoppedProfileOwnsCredentialCommand(w.stopped, "logout", w.protectedCommandId), true);
     assert.deepEqual(w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path), w.operation);
-    const facts = AuthorityDatabase.readProfileMaintenanceInventory(w.stopped);
-    assert.equal(facts.authorityGeneration, AuthorityDatabase.readProfileMaintenanceInventory(w.stopped).authorityGeneration);
+    const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped);
+    assert.equal(facts.authorityGeneration, AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped).authorityGeneration);
     for (const refuse of [() => w.stopped.assertProfileRuntime(), () => w.stopped.checks.assertCredentialRead(),
       () => w.stopped.assertWritable(), () => w.stopped.checks.assertAuthorityDatabase(w.f.path),
       () => w.stopped.logout.assertPendingLogoutSettlementDatabase(":memory:"),
@@ -91,7 +91,7 @@ for (const mutation of ["operation", "selection", "owner", "parent", "native-ope
         assert.deepEqual(w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path), w.operation);
       } else {
         assert.throws(() => w.stopped.logout.assertPendingLogoutSettlementDatabase(w.f.path));
-        assert.throws(() => AuthorityDatabase.readProfileMaintenanceInventory(w.stopped));
+        assert.throws(() => AuthorityDatabase.stopped.readProfileMaintenanceInventory(w.stopped));
       }
     } finally { await w.close(); }
   });

@@ -104,8 +104,8 @@ it("refuses every Duo re-enrolment route without the session credential or the m
       operationId: fresh.operationId, method: "key", attemptId: startedKey.methods.key.attemptId, operatorConfirmed: true }, credential)).json());
     assert.deepEqual([confirmed.methods.key.state, confirmed.step], ["complete", "ready"]);
     assert.ok(database);
-    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
-    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
+    const observe = database.custody.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     try {
       const refusal = await post("/api/v1/profile/duo/reenrol/commit", { operationId: fresh.operationId }, credential);
       assert.equal(refusal.status, 409);
@@ -174,9 +174,8 @@ it("leaves the session signed in when closing a re-enrolment for logout cannot p
     const kept = PublicProfileStateSchema.parse(await (await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
     assert.equal(kept.state, "active");
   } finally {
-    // An unproved setup-browser close is retained custody, so shutdown refuses after the HTTP refusal.
-    try { await started.runtime.stop(); } catch { /* retained closure */ }
-    try { started.f.machine.release(); } catch { /* stop may already hold the admission */ }
+    try { await started.runtime.stop(); } catch (error) { void error; }
+    try { started.f.machine.release(); } catch (error) { void error; }
     rmSync(started.f.root, { recursive: true, force: true });
   }
 });

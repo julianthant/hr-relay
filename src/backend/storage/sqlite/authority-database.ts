@@ -1,14 +1,13 @@
-import { inspectAuthorityIdentityReadOnly, inspectExistingReadOnly, inspectSpanRunsReadOnly, inspectTimelinePageReadOnly } from "./authority-database/read-only-inspections.js";
-import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } from "./authority-database/recovery-evidence-inspections.js";
-import { resumePendingLogout, settlePendingLogout } from "./authority-database/pending-logout.js";
+import { bindStoppedFacet } from "./authority-database/stopped-facet.js";
+import { bindStoppedOpens } from "./authority-database/stopped-profile-open.js";
+import { settlePendingLogout } from "./authority-database/pending-logout.js";
 import { assertLogoutBatchPreimage, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource, publishLogoutBatchPostimage,
   type LogoutContext, type LogoutCustody } from "./authority-database/pending-logout-custody.js";
 import { calendarChangeIntervalClear, capturedChangeKey, changeKey, getMeta, pollCapturedChangeKey, rawChangeKey, readChangeInterval,
   trackAuthorityRuns, trackAuthorityTables, type ChangePositionConnection, type ChangePositionState } from "./authority-database/change-position.js";
 import { assertOpenedByExclusive, autoCheckpointPages, createReadLaneTimelineQuery, dashboardHistory, holdCheckpointCustody, readLaneHistory,
   retainDashboardReadSource, timelineCursorOffset, type HistoryLaneConnection, type HistoryLaneState, type ReadLaneArchive } from "./authority-database/history-lanes.js";
-import { activityRunWorkflows, failedReadBackWriteAttempts, readActivityEvidence, readActivityRuns, readApplicationActivity, readFailurePatternPage,
-  type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection, type ActivityReadState, type ApplicationActivity } from "./authority-database/activity-reads.js";
+import { activityRunWorkflows, bindApplicationActivity, failedReadBackWriteAttempts, readActivityEvidence, readActivityRuns, readFailurePatternPage, type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection, type ActivityReadState } from "./authority-database/activity-reads.js";
 import { checkQueueDaySources, listItemAttemptHistorySources, listQueueItemAttempts, readQueueDayCounts, withDashboardQueueRead,
   type QueueDayObservation, type QueueDayReadConnection } from "./authority-database/queue-day-reads.js";
 import { getRunSummaries, inspectSchema, queryRunCalendar, queryRunSummaries, readRunSummaries, rebuildRunSearchIndex, registerRunSearchDeclarations,
@@ -32,21 +31,12 @@ import { afterAuthorityCommit, authorityWrite, beginSlowOperation, bindLogPublis
 import { assertOpenDatabaseBinding, completeNativeOpen, openNativeHandle, type NativeOpenPurpose, type ReadLaneImage } from "./authority-database/native-open.js";
 import { assertNativeAdmissionLive, closeNativeAuthority, failNativeClosure, getSourceDatabaseIdentity, onlineBackupTo, serializeCommittedImage,
   takeStartupOwner, type NativeClosure, type NativeClosureState } from "./authority-database/native-closure.js";
-import { checkpointsFor } from "./authority-database/startup-checkpoints.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./authority-database/repository-binding.js";
-import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
-import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
-import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
-import { classifyStartupFailure, inspectRegisteredPersonAtStartup, repairMissingRunSearchProjection } from "./authority-database/registered-person-startup.js";
-import { compactStopped, consumeStartupLogoutConversion, convertStartupUpgradeLogout, inspectStoppedUpgrade, prepareStartupLogoutConversion,
-  readUpgradePhases, reclaimStoppedDiagnostics, upgradeStopped } from "./authority-database/stopped-upgrades.js";
+import { readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
+import { classifyFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
+import { readUpgradePhases } from "./authority-database/stopped-upgrades.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
 import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
-import { readFlatArchiveInventory } from "./authority-database/flat-archive-inventory.js";
-import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./authority-database/flat-queued-run-cancellation.js";
-import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
-  readRestoreCandidateInventory, readStoppedBrowserInventory,
-} from "./authority-database/stopped-inventories.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
 import { createRunRows } from "./authority-repositories/run-rows.js";
 import { createWriteIntentRows, isWorkerExecutionLost } from "./authority-repositories/write-intent-rows.js";
@@ -61,8 +51,6 @@ import { readRunSettlementRow } from "./run-settlement-row.js";
 import { readContinuationGate, validateRunContinuation } from "./run-continuation.js";
 import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
@@ -70,59 +58,55 @@ import { type AuthorityTableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
-import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
 import { type LogoutOperation } from "../../../models/profiles/profile.js";
 import { type RunRecord } from "../../../models/run/record.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
-import { type InstallationLease } from "../admission/installation.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
 import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
-import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { attachHistoryArchive, runIndex } from "./isolated-history-store.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { authoritySourceDatabaseIdentity,type AuthorityBackupExpectedSource } from "./database-identity.js";
 import { deletionArtifactValues } from "./native-run-deletion.js";
 import { updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage as readNativeFailurePatternPage } from "./run-search-index.js";
 import { RunHeartbeatRequestSchema } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { readAppSettings } from "./settings-storage.js";
-import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { DuoCeremonyLeaseRecordSchema } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
 import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
-import { type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import { type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { changeLogHighWater, readAuthorityChanges, readSingletonImage } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, readMetaRow, readTextPragma, type AuthorityMetaSchema, AuthoritySchemaInspectionSchema, tableNames } from "./authority-connection.js";
-import { CredentialContextRequiredError, type StartupFailureClassification } from "./authority-errors.js";
-import { upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority } from "./authority-inspection.js";
-import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices } from "./authority-repositories.js";
+import { CredentialContextRequiredError } from "./authority-errors.js";
+import { inspectNativeAuthority } from "./authority-inspection.js";
+import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, PendingLogoutServices } from "./authority-repositories.js";
 import { assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution } from "./authority-run-evidence.js";
-import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot } from "./authority-stopped-reads.js";
+import { readManagedArtifactReferencesFromDatabase } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas } from "./authority-stored-rows.js";
-import { fixedLayoutAppSettings, type StartupLogoutConversion, readAuthorityUpgradeRecords } from "./authority-upgrades.js";
+import { readAuthorityUpgradeRecords } from "./authority-upgrades.js";
 
 export class AuthorityDatabase implements Disposable {
-  static async withUpgradeInspections<T>(work: () => Promise<T>): Promise<T> {
-    if (upgradeInspections.getStore()?.active) return work();
-    const scope = { active: true, images: new Map<string, VerifiedUpgradeImage>(), backupCopies: new Map<string, NativeInspection>() };
-    try { return await upgradeInspections.run(scope, work); }
-    finally { scope.active = false; scope.images.clear(); scope.backupCopies.clear(); }
-  }
+  static readonly #stoppedOpens = bindStoppedOpens({
+    open: (admission, input, { clock, laneImage, purpose, slowOperation }) =>
+      new AuthorityDatabase(admission, input, clock, undefined, undefined, undefined, undefined, purpose, slowOperation, laneImage),
+    native: database => database.#database,
+    logout: database => database.#logoutCustody,
+    classify: (database, intent, backupPath, startup) => database.classifyFixedLayoutActivation(intent, backupPath, startup),
+  });
+
+  static readonly stopped = bindStoppedFacet(AuthorityDatabase.#stoppedOpens.stopped);
 
   readonly #admission: RuntimeAdmission;
   readonly #admitMutation: () => void;
@@ -203,12 +187,12 @@ export class AuthorityDatabase implements Disposable {
     highWater: () => changeLogHighWater(this.#database),
     readSettings: () => readAppSettings(this.#database),
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
-    readCounts: (from, to) => this.readQueueDayCounts(from, to),
+    readCounts: (from, to) => this.dashboard.readQueueDayCounts(from, to),
     runDayIndex: () => runIndex(this.#database, "runs_day_idx"),
     readParents: envelopes => this.authority.dependencies.parents(envelopes),
     snapshotMemo: () => this.#delegationReads.snapshotMemo(),
     changeReaderAvailable: () => this.#changePosition.reader !== undefined,
-    capturedPosition: () => this.capturedChangeKey(),
+    capturedPosition: () => this.changes.capturedChangeKey(),
   };
   readonly #runSummaryConnection: RunSummaryReadConnection = {
     state: {},
@@ -218,7 +202,7 @@ export class AuthorityDatabase implements Disposable {
     getMeta: () => this.getMeta(),
     mode: () => this.#transactionState.mode,
     searchState: () => readSingletonImage(this.#database).search_state,
-    capturedPosition: () => this.capturedChangeKey(),
+    capturedPosition: () => this.changes.capturedChangeKey(),
     changeReaderAvailable: () => this.#changePosition.reader !== undefined,
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
     project: (run, searchValidation) => withTransaction(this.#transactionConnection, "projection", run, searchValidation),
@@ -244,8 +228,8 @@ export class AuthorityDatabase implements Disposable {
     readMetaRow: () => readMetaRow(this.#database),
     readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     validateChanges: () => validateExternalQuerySources(this.#readSnapshotConnection),
-    capturedKey: () => this.capturedChangeKey(),
-    pollCapturedKey: () => this.pollCapturedChangeKey(),
+    capturedKey: () => this.changes.capturedChangeKey(),
+    pollCapturedKey: () => this.changes.pollCapturedChangeKey(),
     temporaryProjectionChanges: () => this.#readSnapshotState.temporaryProjectionChanges,
   };
   readonly #rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
@@ -317,7 +301,7 @@ export class AuthorityDatabase implements Disposable {
     this.#openMode = opened.options.openMode;
     this.#database = opened.database;
     this.#nativeRows = createNativeRows(this.#database, (table, operation) => authorityWrite(this.#transactionConnection, table, operation));
-    const proof = completeNativeOpen(opened, { clock, laneImage, holdCheckpointCustody: () => { this.holdCheckpointCustody(); } });
+    const proof = completeNativeOpen(opened, { clock, laneImage, holdCheckpointCustody: () => { this.history.holdCheckpointCustody(); } });
     this.#openedFileIdentity = proof.fileIdentity;
     this.#historyLanes.readLaneImageDigest = proof.readLaneDigest;
     this.#changePosition.reader = proof.reader;
@@ -402,193 +386,18 @@ export class AuthorityDatabase implements Disposable {
     }
   }
 
-  static openReadLaneNative(admission: RuntimeAdmission, path: string, busyTimeoutMs: number, withHistory: boolean): AuthorityDatabase {
-    admission.assertProfileRuntime();
-    return new AuthorityDatabase(admission, { path, busyTimeoutMs, migrationOwner: "dashboard-read-lane",
-      openMode: "dashboard-read-worker-read-only-no-migrate" }, systemClock,
-      undefined, undefined, undefined, undefined, "ordinary", undefined, withHistory ? "capture" : undefined);
-  }
-
-  static readIncompleteOnboardingInventory(admission: RuntimeAdmission) { return readIncompleteOnboardingInventory(admission); }
-
-  static readProfileMaintenanceInventory(admission: RuntimeAdmission) { return readProfileMaintenanceInventory(admission); }
-
-  static readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
-    return readProfileRestoreBrowserInventory(admission, processLockRoot, restore);
-  }
-
-  static readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-    return readRestoreCandidateInventory(owner, copy, path, operation);
-  }
-
-  static readStoppedBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, clock: Clock) {
-    return readStoppedBrowserInventory(admission, processLockRoot, clock);
-  }
-
-  static async readFlatQueuedRunCancellation(path: string) { return readFlatQueuedRunCancellation(path); }
-
-  static async cancelQueuedRunsNative6(browserClosure: ProfileBrowserClosure, lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock) {
-    return cancelQueuedRunsNative6({ browserClosure, lease, restore, expectedDigest, clock });
-  }
-
-  static readFlatArchiveInventory(path: string, restore: OfflineMaintenanceOperation) { return readFlatArchiveInventory(path, restore); }
-
-  static openStoppedStartupRecovery(admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {
-    admission.profiles.assertStoppedStartupRecoveryDatabase(join(admission.stateRoot, "state.db"));
-    return new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
-      migrationOwner: "startup-crash-recovery" }, clock, undefined, undefined, undefined, undefined, "stopped-startup-recovery", slowOperation);
-  }
-
-  static openFixedLayoutSource(machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {
-    admission.assertReadyStoppedProfileLayoutOwner(machine);
-    return new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
-      migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, clock,
-      undefined, undefined, undefined, undefined, "stopped-layout-source", slowOperation);
-  }
-
-  static publishFixedLayoutActivation(admission: RuntimeAdmission) {
-    return publishFixedLayoutActivation(admission, (path, clock) => {
-      const resource = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target" }, clock,
-        undefined, undefined, undefined, undefined, "stopped-layout-target");
-      return {
-        resource, close: () => resource.close(), classify: (intent, backupPath) => resource.classifyFixedLayoutActivation(intent, backupPath),
-        readApp: () => fixedLayoutAppSettings(resource.#database), withPublication: work => resource.withAuthorityTransaction(work),
-      };
-    });
-  }
-
-  static openStoppedRestoreProjection(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, slowOperation?: SlowOperationHook): AuthorityDatabase {
-    const options = AuthorityDatabaseOptionsSchema.parse(input);
-    admission.assertStoppedRestoreProjection(options.path);
-    if (options.openMode !== "read-write") throw new Error("profile-restore-projection-mode-refused");
-    const inspection = withDirectReaderAdmission(admission, () => inspectExistingDatabaseReadOnly(options.path, options.busyTimeoutMs));
-    if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("profile-restore-projection-schema-refused");
-    admission.assertStoppedRestoreProjection(options.path);
-    return new AuthorityDatabase(admission, options, clock, undefined, undefined, undefined, undefined, "stopped-restore-projection", slowOperation);
-  }
-
-  static openStoppedSpanRootRepair(admission: RuntimeAdmission, input: unknown, operation: OfflineMaintenanceOperation, clock: Clock = systemClock): AuthorityDatabase {
-    admission.assertStoppedProfile(operation);
-    const options = AuthorityDatabaseOptionsSchema.parse(input);
-    if (options.path !== join(admission.stateRoot, "state.db") || options.openMode !== "read-write") throw new Error("profile-span-root-repair-path-refused");
-    return new AuthorityDatabase(admission, options, clock, undefined, undefined, undefined, undefined, "stopped-span-root-repair");
-  }
-
-  static initializeProfile(admission: RuntimeAdmission, clock: Clock = systemClock): void {
-    admission.checks.assertProfileInitialization();
-    const path = join(admission.stateRoot, "state.db");
-    if (existsSync(path)) throw new Error("profile-database-initialization-already-exists");
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-initialization" }, clock, undefined, undefined, undefined, undefined, "profile-initialization");
-    database.close();
-    initializeLogDatabases(path, admission.stateRoot);
-  }
-  static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
-    admission.checks.assertProfileInitialization();
-    const path = join(admission.stateRoot, "state.db");
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock, undefined, undefined, undefined, undefined, "profile-onboarding-debug");
-    const mutations: LogMutation[] = [];
-    try { database.bindLogPublisher(mutation => { mutations.push(mutation); }); write(database.authority.timelineEvents); } finally { database.close(); }
-    applyStoppedLogAppends(path, admission.stateRoot, mutations);
-  }
-
-  static sourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {
-    return authoritySourceDatabaseIdentity(source);
-  }
-
-  static inspectExistingReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250, workbookPayloads = true): AuthorityCopyInspection {
-    return inspectExistingReadOnly(admission, path, busyTimeoutMs, workbookPayloads);
-  }
-
-  static classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
-    return classifyStartupFailure(machine, profileId);
-  }
-
-  static repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
-    repairMissingRunSearchProjection(admission, operation, clock);
-  }
-
-  static inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string) {
-    return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine));
-  }
-
-  static async prepareStartupLogoutConversion(admission: RuntimeAdmission, operation: LogoutOperation): Promise<StartupLogoutConversion | undefined> {
-    return prepareStartupLogoutConversion(admission, operation, (...args) => AuthorityDatabase.convertStartupUpgradeLogout(...args));
-  }
-
-  static consumeStartupLogoutConversion(conversion: StartupLogoutConversion, lease: InstallationLease) {
-    return consumeStartupLogoutConversion(conversion, lease, (...args) => AuthorityDatabase.convertStartupUpgradeLogout(...args));
-  }
-
-  static convertStartupUpgradeLogout(admission: RuntimeAdmission, operation: LogoutOperation, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup): LogoutOperation | undefined {
-    return convertStartupUpgradeLogout(admission, operation, verifyBackup, (path, clock) => {
-      const resource = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250,
-        migrationOwner: "startup-layout-continuation", openMode: "storage-doctor-read-only-no-migrate" }, clock,
-        undefined, undefined, undefined, undefined, "stopped-layout-source");
-      return {
-        resource, close: () => resource.close(), classify: (plan, backupPath) => resource.classifyFixedLayoutActivation(plan, backupPath, true),
-        fingerprint: () => inspectNativeAuthority(resource.#database).authorityContentFingerprint,
-      };
-    });
-  }
-
-  static inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
-    return inspectEvidenceSchemaUpgrade(admission, descriptors);
-  }
-
-  static convertEvidenceSchemas(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string,
-    clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup): void {
-    convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup,
-      inspect: (...args) => AuthorityDatabase.inspectEvidenceSchemaUpgrade(...args) });
-  }
-
   evidenceSchemaHash(owner: EvidenceSchemaOwner, source: unknown, sourceSchemaHash: string, currentSchemaHash: string): string {
     this.#assertOpen();
     if (sourceSchemaHash === currentSchemaHash) return sourceSchemaHash;
     return withReadSnapshot(this.#readSnapshotConnection, () => readEvidenceSchemaHash(this.#database, this.#admission, { owner, source, sourceSchemaHash, currentSchemaHash }));
   }
 
-  static inspectStoppedUpgrade(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
-    snapshotLifetime: "operation" | "reader" = "operation") {
-    return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
-  }
-
-  static upgradeStopped(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup) {
-    return upgradeStopped({ admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup },
-      (...args) => AuthorityDatabase.inspectStoppedUpgrade(...args));
-  }
-
-  static compactStopped(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
-    expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>): "compacted" | "failed" | undefined {
-    return compactStopped({ admission, path, processLockRoot, clock, expected }, (...args) => AuthorityDatabase.inspectStoppedUpgrade(...args));
-  }
-
   readUpgradePhases() { return this.withAuthorityReadSnapshot(() => readUpgradePhases(this.#database)); }
-
-  static inspectAuthorityReadIdentityReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250): AuthorityReadIdentitySnapshot {
-    return inspectAuthorityIdentityReadOnly(admission, path, busyTimeoutMs);
-  }
-
-  static inspectSpanRunAuthorityReadOnly(admission: RuntimeAdmission, path: string, roots: readonly SpanAuthorityRunRoot[], busyTimeoutMs = 250): SpanAuthorityReadSnapshot {
-    return inspectSpanRunsReadOnly(admission, path, roots, busyTimeoutMs);
-  }
-
-  static inspectTimelinePageReadOnly(admission: RuntimeAdmission, path: string, input: unknown, pageCount = 1) {
-    return inspectTimelinePageReadOnly(admission, path, input, pageCount);
-  }
-
-  static inspectTimelineReadOnly(admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
-    busyTimeoutMs = 250, includeRecoveryEvidence = false) {
-    return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
-  }
-
-  static inspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250) {
-    return inspectPreservedRecoveryEvidenceReadOnly(admission, path, busyTimeoutMs);
-  }
 
   getSourceDatabaseIdentity(): string { return getSourceDatabaseIdentity(this.#nativeClosure); }
 
-  serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
-    return serializeCommittedImage(this.#nativeClosure);
+  serializeCommittedImage(): ReturnType<typeof serializeCommittedImage> {
+    return serializeCommittedImage(this.#nativeClosure, this.#changePositionConnection);
   }
 
   async onlineBackupTo(destinationPath: string): Promise<number> { return onlineBackupTo(this.#nativeClosure, destinationPath); }
@@ -601,23 +410,6 @@ export class AuthorityDatabase implements Disposable {
     assertPendingLogoutPublication(this.#logoutCustody.publication, admission, input);
   }
 
-  static #openLogoutInspection(admission: RuntimeAdmission, path: string, clock: Clock) {
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-logout-inspection", openMode: "storage-doctor-read-only-no-migrate" }, clock,
-      undefined, undefined, undefined, undefined, "stopped-logout-inspection");
-    return { database, custody: database.#logoutCustody,
-      inspect: () => inspectNativeAuthority(database.#database, CURRENT_AUTHORITY_SCHEMA_VERSION) };
-  }
-
-  static #openLogoutSettlement(admission: RuntimeAdmission, path: string, clock: Clock) {
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-logout-settlement", openMode: "read-write" }, clock,
-      undefined, undefined, undefined, undefined, "stopped-logout-settlement");
-    return { database, custody: database.#logoutCustody };
-  }
-
-  static async resumePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock: Clock = systemClock): Promise<LogoutContext> {
-    return resumePendingLogout({ machine, input, services }, clock, (...args) => AuthorityDatabase.#openLogoutInspection(...args));
-  }
-
   async settlePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices): Promise<LogoutContext> {
     return settlePendingLogout({
       admission: this.#admission, clock: this.#clock, custody: this.#logoutCustody, database: this,
@@ -626,9 +418,9 @@ export class AuthorityDatabase implements Disposable {
         if (this.#nativeClosureState.closed || !this.#database.isOpen) throw new Error("profile-logout-native-source-unavailable");
         return inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION);
       },
-      openInspection: (...args) => AuthorityDatabase.#openLogoutInspection(...args),
-      openSettlement: (...args) => AuthorityDatabase.#openLogoutSettlement(...args),
-      readInventory: admission => AuthorityDatabase.readProfileMaintenanceInventory(admission),
+      openInspection: (...args) => AuthorityDatabase.#stoppedOpens.openLogoutInspection(...args),
+      openSettlement: (...args) => AuthorityDatabase.#stoppedOpens.openLogoutSettlement(...args),
+      readInventory: admission => AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission),
     }, { machine, input, services });
   }
 
@@ -661,32 +453,6 @@ export class AuthorityDatabase implements Disposable {
     })),
   };
 
-  dashboardHistory(): AuthorityDatabase { return dashboardHistory(this.#historyLaneConnection); }
-
-  readLaneHistory(archive: ReadLaneArchive | undefined): AuthorityDatabase { return readLaneHistory(this.#historyLaneConnection, archive); }
-
-  createReadLaneTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery> {
-    return createReadLaneTimelineQuery(this.#historyLaneConnection);
-  }
-
-  readChangeInterval(since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> {
-    return readChangeInterval(this.#changePositionConnection, since, tables, ignoreSettingsCommands);
-  }
-
-  holdCheckpointCustody(): () => void { return holdCheckpointCustody(this.#historyLaneConnection); }
-
-  autoCheckpointPages(): number { return autoCheckpointPages(this.#historyLaneConnection); }
-
-  hasOpenTransaction(): boolean {
-    return this.#database.isOpen && this.#database.isTransaction;
-  }
-
-  timelineCursorOffset(): number { return timelineCursorOffset(this.#historyLaneConnection); }
-
-  assertOpenedByExclusive(admission: RuntimeAdmission): void {
-    assertOpenedByExclusive(this.#historyLaneConnection, admission);
-  }
-
   browserWorkerOwner(admission: RuntimeAdmission, workerId: string, stoppedProcess?: ChildProcess) {
     return browserWorkerOwner(this.#profileCustodyConnection, admission, workerId, stoppedProcess);
   }
@@ -694,10 +460,6 @@ export class AuthorityDatabase implements Disposable {
   capturePendingLogoutSource() {
     this.#assertOpen();
     return capturePendingLogoutSource(this.#admission, this.#path, this.#openedFileIdentity);
-  }
-
-  retainDashboardReadSource(admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void {
-    return retainDashboardReadSource(this.#historyLaneConnection, admission, identity);
   }
 
   close(): void { closeNativeAuthority(this.#nativeClosure); }
@@ -712,31 +474,7 @@ export class AuthorityDatabase implements Disposable {
     return changeKey(this.#changePositionConnection);
   }
 
-  capturedChangeKey(): Readonly<{ changeLogSeq: number; schemaCookie: number }> {
-    return capturedChangeKey(this.#changePositionConnection);
-  }
 
-  pollCapturedChangeKey(): ReturnType<AuthorityDatabase["capturedChangeKey"]> {
-    return pollCapturedChangeKey(this.#changePositionConnection);
-  }
-
-  trackAuthorityTables(tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined {
-    return trackAuthorityTables(this.#changePositionConnection, tables, mode);
-  }
-
-  trackAuthorityRuns(tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined {
-    return trackAuthorityRuns(this.#changePositionConnection, tables);
-  }
-
-  checkQueueDaySources(day: string, previous?: number | QueueDayObservation) {
-    return checkQueueDaySources(this.#queueReadConnection, day, previous);
-  }
-
-  readApplicationActivity(runScope: "non-terminal-runs"): RunRecord[];
-  readApplicationActivity(runScope?: "all" | "non-terminal"): ApplicationActivity;
-  readApplicationActivity(runScope: "all" | "non-terminal" | "non-terminal-runs" = "all") {
-    return readApplicationActivity(this.#activityReadConnection, runScope);
-  }
 
   readonly #profileCustodyConnection: ProfileCustodyConnection = {
     ownsAdmission: admission => this.#admission === admission,
@@ -745,43 +483,19 @@ export class AuthorityDatabase implements Disposable {
     assertOpen: () => this.#assertOpen(),
     readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
-    readActivity: () => this.readApplicationActivity(),
+    readActivity: () => this.dashboard.readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(this.#activityReadConnection, activity),
     authorityGeneration: () => this.getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(this.#database),
     listSlots: () => this.authority.workerSlots.list(),
     readSlot: id => this.authority.workerSlots.get(id),
-    readManagedReferences: () => this.readManagedArtifactReferences(),
+    readManagedReferences: () => this.custody.readManagedArtifactReferences(),
     readArtifactReferences: candidate => readManagedArtifactReferencesFromDatabase(this.#database, this.#admission.artifactRoot, candidate),
     parseConfigSnapshot: row => this.#nativeRows.parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema),
     parseDuoLease: row => this.#nativeRows.parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
     readRun: id => this.authority.runs.get(id),
     readResult: id => this.authority.runResults.get(id),
   };
-
-  readProfileResourceCustody() { return readProfileResourceCustody(this.#profileCustodyConnection); }
-
-  readManagedArtifactReferences(candidate?: ArtifactRef): readonly ArtifactRef[] {
-    return readManagedArtifactReferences(this.#profileCustodyConnection, candidate);
-  }
-
-  static reclaimStoppedDiagnostics(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
-    operation: OfflineMaintenanceOperation): number {
-    return reclaimStoppedDiagnostics({ admission, path, processLockRoot, clock, operation });
-  }
-
-  sweepOrdinaryDiagnostics(now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> {
-    return sweepOrdinaryDiagnostics({
-      admission: this.#admission,
-      prepare: sql => this.#database.prepare(sql),
-      readRun: id => this.authority.runs.get(id),
-      listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
-      readManagedReferences: ref => this.readManagedArtifactReferences(ref),
-      readBundle: bundleId => this.#nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
-      parseBundle: row => this.#nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
-      write: work => authorityWrite(this.#transactionConnection, "diagnostic_snapshots", work),
-    }, now);
-  }
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
     this.#assertOpen();
@@ -792,53 +506,7 @@ export class AuthorityDatabase implements Disposable {
     }, intent, verifiedBackupPath, startup);
   }
 
-  inspectSchema(): z.infer<typeof AuthoritySchemaInspectionSchema> { return inspectSchema(this.#runSummaryConnection); }
-
-  listQueueItemAttempts(day: string, input: unknown): readonly RunRecord[] {
-    return listQueueItemAttempts(this.#queueReadConnection, day, input);
-  }
-
-  readQueueDayCounts(fromDay: string, toDay: string) { return readQueueDayCounts(this.#queueReadConnection, fromDay, toDay); }
-
-  listItemAttemptHistorySources(input: unknown) { return listItemAttemptHistorySources(this.#queueReadConnection, input); }
-
   #getRunSummaries() { return getRunSummaries(this.#runSummaryConnection); }
-
-  summaryWorkflows() { return summaryWorkflows(this.#runSummaryConnection); }
-
-  queryRunSummaries(query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) {
-    return queryRunSummaries(this.#runSummaryConnection, query);
-  }
-
-  readFailurePatternPage(through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) {
-    return readFailurePatternPage(this.#activityReadConnection, through, after);
-  }
-
-  activityRunWorkflows() { return activityRunWorkflows(this.#activityReadConnection); }
-
-  readActivityRuns(from: string, to: string, page?: ActivityPage) {
-    return readActivityRuns(this.#activityReadConnection, from, to, page);
-  }
-
-  readActivityEvidence(input: ActivityEvidenceSelection, paged = false) {
-    return readActivityEvidence(this.#activityReadConnection, input, paged);
-  }
-
-  runSummaryReadPosition() { return runSummaryReadPosition(this.#runSummaryConnection); }
-
-  queryRunCalendar(query: Parameters<ReturnType<typeof createRunSummaries>["calendar"]>[1]) {
-    return queryRunCalendar(this.#runSummaryConnection, query);
-  }
-
-  withDashboardQueueRead<Result>(read: () => Result): Result {
-    return withDashboardQueueRead(this.#queueReadConnection, read);
-  }
-
-  readRunSummaries() { return readRunSummaries(this.#runSummaryConnection); }
-
-  registerRunSearchDeclarations(input: unknown): void { registerRunSearchDeclarations(this.#runSummaryConnection, input); }
-
-  rebuildRunSearchIndex(input: unknown) { return rebuildRunSearchIndex(this.#runSummaryConnection, input); }
 
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result {
     return withTransaction(this.#transactionConnection, "authority", () => work(this.authority));
@@ -849,14 +517,6 @@ export class AuthorityDatabase implements Disposable {
   bindLogPublisher(publish: (mutation: LogMutation) => void, debugAppends?: "writer-thread"): () => void {
     return bindLogPublisher(this.#transactionConnection, publish, debugAppends);
   }
-
-  canonicalPerson(runId: string) { return canonicalPerson(this.#profileCustodyConnection, runId); }
-
-  assistantStartedRunIds(): ReadonlySet<string> { return assistantStartedRunIds(this.#profileCustodyConnection); }
-
-  heldDuoLeases(workerId: string) { return heldDuoLeases(this.#profileCustodyConnection, workerId); }
-
-  nextDuoLeaseExpiry(nowMs: number): number { return nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs); }
 
   withAuthorityReadSnapshot<Result>(read: () => Result): Result {
     return withReadSnapshot(this.#readSnapshotConnection, read);
@@ -1078,5 +738,63 @@ export class AuthorityDatabase implements Disposable {
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
+  readonly history = {
+    dashboardHistory: (): AuthorityDatabase => dashboardHistory(this.#historyLaneConnection),
+    readLaneHistory: (archive: ReadLaneArchive | undefined): AuthorityDatabase => readLaneHistory(this.#historyLaneConnection, archive),
+    createReadLaneTimelineQuery: (): ReturnType<typeof createDashboardSnapshotQuery> => createReadLaneTimelineQuery(this.#historyLaneConnection),
+    holdCheckpointCustody: (): () => void => holdCheckpointCustody(this.#historyLaneConnection),
+    autoCheckpointPages: (): number => autoCheckpointPages(this.#historyLaneConnection),
+    hasOpenTransaction: (): boolean => this.#database.isOpen && this.#database.isTransaction,
+    timelineCursorOffset: (): number => timelineCursorOffset(this.#historyLaneConnection),
+    assertOpenedByExclusive: (admission: RuntimeAdmission): void => assertOpenedByExclusive(this.#historyLaneConnection, admission),
+    retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(this.#historyLaneConnection, admission, identity),
+  } as const;
 
+  readonly changes = {
+    readChangeInterval: (since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> => readChangeInterval(this.#changePositionConnection, since, tables, ignoreSettingsCommands),
+    capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(this.#changePositionConnection),
+    pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(this.#changePositionConnection),
+    trackAuthorityTables: (tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined => trackAuthorityTables(this.#changePositionConnection, tables, mode),
+    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined => trackAuthorityRuns(this.#changePositionConnection, tables),
+  } as const;
+
+  readonly dashboard = {
+    checkQueueDaySources: (day: string, previous?: number | QueueDayObservation) => checkQueueDaySources(this.#queueReadConnection, day, previous),
+    readApplicationActivity: bindApplicationActivity(this.#activityReadConnection),
+    inspectSchema: (): z.infer<typeof AuthoritySchemaInspectionSchema> => inspectSchema(this.#runSummaryConnection),
+    listQueueItemAttempts: (day: string, input: unknown): readonly RunRecord[] => listQueueItemAttempts(this.#queueReadConnection, day, input),
+    readQueueDayCounts: (fromDay: string, toDay: string) => readQueueDayCounts(this.#queueReadConnection, fromDay, toDay),
+    listItemAttemptHistorySources: (input: unknown) => listItemAttemptHistorySources(this.#queueReadConnection, input),
+    summaryWorkflows: () => summaryWorkflows(this.#runSummaryConnection),
+    queryRunSummaries: (query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) => queryRunSummaries(this.#runSummaryConnection, query),
+    readFailurePatternPage: (through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) => readFailurePatternPage(this.#activityReadConnection, through, after),
+    activityRunWorkflows: () => activityRunWorkflows(this.#activityReadConnection),
+    readActivityRuns: (from: string, to: string, page?: ActivityPage) => readActivityRuns(this.#activityReadConnection, from, to, page),
+    readActivityEvidence: (input: ActivityEvidenceSelection, paged = false) => readActivityEvidence(this.#activityReadConnection, input, paged),
+    runSummaryReadPosition: () => runSummaryReadPosition(this.#runSummaryConnection),
+    queryRunCalendar: (query: Parameters<ReturnType<typeof createRunSummaries>["calendar"]>[1]) => queryRunCalendar(this.#runSummaryConnection, query),
+    withDashboardQueueRead: <Result>(read: () => Result): Result => withDashboardQueueRead(this.#queueReadConnection, read),
+    readRunSummaries: () => readRunSummaries(this.#runSummaryConnection),
+    registerRunSearchDeclarations: (input: unknown): void => { registerRunSearchDeclarations(this.#runSummaryConnection, input); },
+    rebuildRunSearchIndex: (input: unknown) => rebuildRunSearchIndex(this.#runSummaryConnection, input),
+  } as const;
+
+  readonly custody = {
+    readProfileResourceCustody: () => readProfileResourceCustody(this.#profileCustodyConnection),
+    readManagedArtifactReferences: (candidate?: ArtifactRef): readonly ArtifactRef[] => readManagedArtifactReferences(this.#profileCustodyConnection, candidate),
+    sweepOrdinaryDiagnostics: (now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> => sweepOrdinaryDiagnostics({
+      admission: this.#admission,
+      prepare: sql => this.#database.prepare(sql),
+      readRun: id => this.authority.runs.get(id),
+      listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
+      readManagedReferences: ref => this.custody.readManagedArtifactReferences(ref),
+      readBundle: bundleId => this.#nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
+      parseBundle: row => this.#nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
+      write: work => authorityWrite(this.#transactionConnection, "diagnostic_snapshots", work),
+    }, now),
+    canonicalPerson: (runId: string) => canonicalPerson(this.#profileCustodyConnection, runId),
+    assistantStartedRunIds: (): ReadonlySet<string> => assistantStartedRunIds(this.#profileCustodyConnection),
+    heldDuoLeases: (workerId: string) => heldDuoLeases(this.#profileCustodyConnection, workerId),
+    nextDuoLeaseExpiry: (nowMs: number): number => nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs),
+  } as const;
 }

@@ -30,7 +30,7 @@ describe("diagnostic byte retention", () => {
         ...(pinned ? { retention: { kind: "pinned", reason: "write-recovery" } } : {}) });
       const shared = await capture("{\"safe\":true}"), pinned = await capture("{\"safe\":true}", true), alone = await capture("{\"safe\":false}");
       assert.equal(shared.attachments[0]?.digest, pinned.attachments[0]?.digest);
-      const result = w.database.sweepOrdinaryDiagnostics(new Date(w.world.clock.nowMs() + 2 * 86_400_000).toISOString());
+      const result = w.database.custody.sweepOrdinaryDiagnostics(new Date(w.world.clock.nowMs() + 2 * 86_400_000).toISOString());
       assert.deepEqual([...result.purged].sort(), [shared.bundleId, alone.bundleId].sort());
       assert.equal(existsSync(join(w.profile.admission.artifactRoot, `${shared.attachments[0]?.digest}.artifact`)), true);
       assert.equal(existsSync(join(w.profile.admission.artifactRoot, `${alone.attachments[0]?.digest}.artifact`)), false);

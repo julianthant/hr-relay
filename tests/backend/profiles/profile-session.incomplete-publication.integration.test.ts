@@ -51,7 +51,6 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
   it.skipIf(process.platform !== "linux")(`replays a prior numeric-timestamp withdrawal journal with ${change} membership`, async () => {
     const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), rename = nativeFs.renameSync;
-    // Numeric Stats is the persisted journal contract, including fractional milliseconds.
     nativeFs.utimesSync(f.protectedPath, 1793779534.583591, 1793779534.583591);
     let interrupted = false;
     const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {
@@ -102,7 +101,7 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
 it("withdraws historical publication but retains the draft when browser cleanup is unbound", async () => {
   const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   const readonly = machine.forStoppedIncompleteProfileInventory(f.profileId);
-  const inventory = AuthorityDatabase.readIncompleteOnboardingInventory(readonly);
+  const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(readonly);
   assert.equal(inventory.empty, true);
   for (const name of ["deleted_runs", "write_attempts", "write_intents", "commands", "run_receipts", "run_checkpoints", "artifacts"] as const) assert.equal(inventory.counts.find(row => row.table === name)?.count, 0);
   assert.equal(inventory.artifactReferenceCount, 0);
@@ -300,7 +299,7 @@ for (const history of ["deleted", "unknown"] as const) {
     const f = await historicalPrematureFixture(); seedClosedHistoricalActivity(f, history);
     const registry = readFileSync(f.registryPath), verifiers = readFileSync(f.verifierPath), database = readFileSync(f.databasePath);
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), readonly = machine.forStoppedIncompleteProfileInventory(f.profileId);
-    const inventory = AuthorityDatabase.readIncompleteOnboardingInventory(readonly); assert.equal(inventory.empty, false);
+    const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(readonly); assert.equal(inventory.empty, false);
     if (history === "deleted") { assert.equal(inventory.counts.find(row => row.table === "runs")?.count, 0); assert.equal(inventory.counts.find(row => row.table === "deleted_runs")?.count, 1); }
     else { assert.equal(inventory.counts.find(row => row.table === "write_attempts")?.count, 1); assert.equal(inventory.counts.find(row => row.table === "write_intents")?.count, 1); }
     readonly.release();

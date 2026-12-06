@@ -41,7 +41,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "readonly-snapshot-test" },
       undefined, undefined, undefined, undefined, credentials);
     database.close();
-    const baseline = AuthorityDatabase.inspectExistingReadOnly(admission, path).authorityGeneration;
+    const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration;
     if (liveWal) {
       writer = new DatabaseSync(path);
       writer.exec("PRAGMA wal_autocheckpoint=0; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
@@ -52,10 +52,10 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     }
     const before = inventory(admission.stateRoot);
     const expectedGeneration = baseline + (liveWal ? 1 : 0);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
     assert.equal(inspectAuthorityBackupReadOnly(admission, path).authorityGeneration, expectedGeneration);
     await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
       authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials);
@@ -185,8 +185,10 @@ function readPair(snapshotPath: string): { a: number; b: number; quick: string }
 }
 
 it("with an owner open, a doctor pass leaves live authority names and bytes unchanged, and child scripts do not open sqlite", async () => {
-  const source = readFileSync(new URL("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.ts", import.meta.url), "utf8");
-  const scripts = [...source.matchAll(/Script = `([\s\S]*?)`;/gu)];
+  const sources = ["readonly-authority-snapshot.ts", "readonly-authority-copy.ts"];
+  const scripts = sources.flatMap(file => [...readFileSync(
+    new URL(`../../../../src/backend/storage/sqlite/${file}`, import.meta.url), "utf8",
+  ).matchAll(/Script = `([\s\S]*?)`;/gu)]);
   assert.ok(scripts.length >= 1);
   for (const script of scripts) {
     const body = script[1] ?? "";
@@ -296,7 +298,7 @@ it("captures at least 50 owner images while another process commits paired updat
     assert.ok(commits > captures, `writer commits ${String(commits)} did not exceed ${String(captures)} captures`);
   } finally {
     if (writer.exitCode === null) writer.kill();
-    try { owner.close(); } catch { /* closed with the fixture */ }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -390,8 +392,8 @@ it("still rejects a backup that changes during its read inside an owner scope", 
     assert.equal(changed, true);
   } finally {
     vi.restoreAllMocks();
-    try { owner.close(); } catch { /* already closed */ }
-    try { copy.close(); } catch { /* already closed */ }
+    try { owner.close(); } catch (error) { void error; }
+    try { copy.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -414,8 +416,8 @@ it("sees later commits on an active-authority read outside the owner scope", asy
     writer.exec("BEGIN IMMEDIATE; UPDATE a SET g=g+1; UPDATE b SET g=g+1; COMMIT");
     assert.equal(read(), 1);
   } finally {
-    try { writer.close(); } catch { /* already closed */ }
-    try { owner.close(); } catch { /* already closed */ }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -438,8 +440,8 @@ it("keeps nested owner scopes on their own images", async () => {
       assert.equal(read(), outer);
     });
   } finally {
-    try { writer.close(); } catch { /* already closed */ }
-    try { owner.close(); } catch { /* already closed */ }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -470,8 +472,8 @@ it("removes the owner image directory when the scope exits and a later proof rea
       try { assert.equal(readPair(later.path).a, pinned + 3); } finally { later.dispose(); }
     });
   } finally {
-    try { writer.close(); } catch { /* already closed */ }
-    try { owner.close(); } catch { /* already closed */ }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -532,7 +534,7 @@ it("rejects with both failures when the owner-scope body throws and image dispos
     assert.equal(existsSync(imageDirectory), true);
   } finally {
     remove.mockRestore(); syncBuiltinESMExports();
-    try { owner.close(); } catch { /* already closed */ }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -555,8 +557,8 @@ it("a nested scope without an owner sees a later commit while the outer image st
       assert.equal(read(), outer);
     });
   } finally {
-    try { writer.close(); } catch { /* already closed */ }
-    try { owner.close(); } catch { /* already closed */ }
+    try { writer.close(); } catch (error) { void error; }
+    try { owner.close(); } catch (error) { void error; }
     rmSync(directory, { recursive: true, force: true });
   }
 });

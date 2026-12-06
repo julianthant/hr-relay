@@ -28,7 +28,7 @@ function fixture(ownedOperation = false) {
   const locator={schemaVersion:3 as const,installationId,generation:0 as const,stateRoot:machineRoot,artifactRoot:join(machineRoot,"artifacts")};
   const observer = { stateRoot: admission.stateRoot, assertLive: () => admission.assertLive(), authorityBackupExpectedSource: () => source,
     readInstallationContext:()=>({workspace,locator}) };
-  const identity=AuthorityDatabase.sourceDatabaseIdentity(source),staged=join(root,`.restore-${operationId}.sqlite.tmp`),digest="a".repeat(64),file={byteSize:1,sha256:digest};
+  const identity=AuthorityDatabase.stopped.sourceDatabaseIdentity(source),staged=join(root,`.restore-${operationId}.sqlite.tmp`),digest="a".repeat(64),file={byteSize:1,sha256:digest};
   if(ownedOperation){
     const control=join(workspace,".tracker","control");mkdirSync(control,{recursive:true,mode:0o700});
     const journal=AuthorityRestoreJournalSchema.parse({schemaVersion:3,phase:"restoring",installationId,source:locator,restoreAdmissionId:operationId,

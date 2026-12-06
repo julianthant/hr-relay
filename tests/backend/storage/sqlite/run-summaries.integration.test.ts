@@ -7,23 +7,23 @@ import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-ad
 it("keeps a complete prior generation across rollback and independent-reader snapshots",async ()=>{
   const f=await foundationFixture();let peer:AuthorityDatabase|undefined;
   try{
-    const before=f.db.readRunSummaries();
+    const before=f.db.dashboard.readRunSummaries();
     peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-reader"},f.clock);
     peer.withAuthorityReadSnapshot(()=>{
-      assert.deepEqual(peer?.readRunSummaries(),before);
+      assert.deepEqual(peer?.dashboard.readRunSummaries(),before);
       f.createRun(id(4000));
-      assert.deepEqual(peer?.readRunSummaries(),before);
+      assert.deepEqual(peer?.dashboard.readRunSummaries(),before);
     });
-    const current=f.db.readRunSummaries();assert.equal(current.length,2);
+    const current=f.db.dashboard.readRunSummaries();assert.equal(current.length,2);
     const generation=f.db.getMeta().authorityGeneration;
     assert.throws(()=>f.db.withAuthorityTransaction(()=>{f.createRun(id(4001));throw new Error("interrupted");}),/interrupted/);
-    assert.deepEqual(f.db.readRunSummaries(),current);
+    assert.deepEqual(f.db.dashboard.readRunSummaries(),current);
     assert.equal(f.db.getMeta().authorityGeneration,generation);
     f.db.withAuthorityTransaction(()=>{assert.throws(()=>peer?.authority.runs.updatePresentation({runId:f.run.envelope.runId,expectedVersion:f.run.version,displayName:"Must not commit",now:f.run.updatedAt}),/locked|busy/);});
-    assert.deepEqual(f.db.readRunSummaries(),current);
+    assert.deepEqual(f.db.dashboard.readRunSummaries(),current);
     assert.equal(f.db.getMeta().authorityGeneration,generation);
     peer.close();peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-restart"},f.clock);
-    assert.deepEqual(peer.readRunSummaries(),current);
+    assert.deepEqual(peer.dashboard.readRunSummaries(),current);
   }finally{peer?.close();await f.dispose();}
 });
 
@@ -45,9 +45,9 @@ it("prepares queue and run-panel statements once on each authority connection", 
       let prepared: StatementSync | undefined;
       try {
         for (const day of ["2026-09-08", "2026-09-09"]) {
-          const page = reader.queryRunSummaries({ workflow: f.run.envelope.workflow, limit: 1 });
+          const page = reader.dashboard.queryRunSummaries({ workflow: f.run.envelope.workflow, limit: 1 });
           assert.deepEqual(page.items.map(row => row.runId), [f.run.envelope.runId]);
-          const calendar = reader.queryRunCalendar({ month: "2026-09", day, today: "2026-09-09" });
+          const calendar = reader.dashboard.queryRunCalendar({ month: "2026-09", day, today: "2026-09-09" });
           assert.equal(calendar.day, day);
           assert.deepEqual(reader.authority.runs.get(f.run.envelope.runId), f.run);
           assert.equal(reader.authority.lifecycleJournal.getCommand(missingId), undefined);
