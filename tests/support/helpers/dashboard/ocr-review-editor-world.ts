@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createElement, useMemo, useState } from "react";
 import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
-import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
 import { RunReview } from "../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
-import { ReviewPageSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { ReviewPageSchema, RunDetailWireSchema, type ReviewPage } from "../../../../src/models/dashboard/run-detail.js";
 import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } from "../../../../src/models/ocr/review.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
@@ -48,92 +48,115 @@ function hostedBinding(binding: DashboardCommandBinding, hosted: HostedWorld, re
   return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, day: { state: "loaded", value: day } } } };
 }
 
-export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
-  let runVersion = 1;
-  let page = ocrReviewPageFixture(); assert.ok(page.ocr);
-  page = ReviewPageSchema.parse({ ...page, ocr: { ...page.ocr, editing: { state: "available", runVersion },
-    ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-  const commands: CommandRequest[] = [], recorded = new Map<string, { request: CommandRequest; result: CommandResult }>();
-  let loseReply = unknownOnce;
-  let recordedLookup: "recorded" | "missing" | "mismatched-request" | "mismatched-result" = "recorded";
-  let onParent = hosted !== undefined;
-  const detailFor = (path: string) => hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(runVersion));
-  const commit = (body: unknown) => {
-    assert.ok(typeof body === "string");
-    const request = CommandRequestSchema.parse(JSON.parse(body)); commands.push(request);
-    assert.ok(page.ocr);
-    if (request.family === "ocr-review") {
-      assert.equal(request.target.expectedRevision, page.ocr.revision.revision);
-      if (request.type === "add-ocr-record") throw new Error("unexpected add-ocr-record");
-      const revision = OcrReviewRevisionSchema.parse({ ...page.ocr.revision, revision: request.target.expectedRevision + 1,
-        id: `${page.runId}#${request.target.expectedRevision + 1}`, createdAt: request.requestedAt, origin: { kind: "command", commandId: request.commandId },
-        records: page.ocr.revision.records.map(record => {
-          if (record.recordId !== request.payload.recordId) return record;
-          if (request.type !== "correct-ocr-record") return { ...record, discarded: request.type === "discard-ocr-record" };
-          const { pages, ...fields } = request.payload;
-          return { ...record, ...fields, ...(record.provenance === undefined ? {} : {
-            provenance: { ...record.provenance, pages: pages ?? record.provenance.pages } }) };
-        }) });
-      runVersion++;
-      page = ReviewPageSchema.parse({ ...page, ocr: { ...page.ocr, revision, digest: ocrReviewDigest(revision), editing: { state: "available", runVersion },
-        ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-    } else {
-      assert.ok(request.family === "gate" && request.payload.ocrApproval);
-      const approved = request.payload.ocrApproval;
-      const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: request.commandId, sourceRunId: page.runId, revision: approved.expectedRevision,
-        reviewDigest: approved.reviewDigest, selectedRecordIds: approved.selectedRecordIds,
-        records: approved.selectedRecordIds.map(id => page.ocr?.revision.records.find(record => record.recordId === id)), approvedBy: request.requestedBy, approvedAt: request.requestedAt });
-      runVersion++;
-      const { approval: _approval, ...review } = page.ocr;
-      page = ReviewPageSchema.parse({ ...page, ocr: { ...review, approvedSnapshots: [snapshot], editing: { state: "unavailable", reason: "approved" } } });
-    }
-    setTimeout(() => { if (!refreshPaused) refresh(); }, 0);
-    const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [request.family === "gate" ? { family: "gate", runId: page.runId, gateId: request.target.gateId } : { family: "ocr-review", runId: page.runId }, { family: "run", runId: page.runId }] });
-    recorded.set(request.commandId, { request, result });
-    if (loseReply) { loseReply = false; throw new TypeError("Synthetic lost response after commit"); }
-    return Response.json(result);
-  };
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
-    const path = new URL(url).pathname;
-    if (init?.method === "POST") return commit(init.body);
-    if (path.endsWith("/review")) return Response.json({ section: "review", payload: page });
-    if (path.includes("/ocr/commands/")) {
-      const value = recorded.get(path.split("/").at(-1) ?? "");
-      return Response.json(value === undefined || recordedLookup === "missing" ? { state: "unavailable" } : { state: "recorded",
-        request: recordedLookup === "mismatched-request" ? { ...value.request, requestedAt: "2030-01-01T00:00:00.000Z" } : value.request,
-        result: recordedLookup === "mismatched-result" ? { ...value.result, commandId: "00000000-0000-4000-8000-000000000996" } : value.result });
-    }
-    return Response.json(detailFor(path));
-  } });
+type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatched-result";
+type OcrReview = NonNullable<ReviewPage["ocr"]>;
+type WorldState = { runVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
+  commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
+  lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number };
+
+function editablePage(state: WorldState, ocr: OcrReview): ReviewPage {
+  return ReviewPageSchema.parse({ ...state.page, ocr: { ...ocr, editing: { state: "available", runVersion: state.runVersion },
+    ...(state.delegated ? { approval: { runId: state.page.runId, gateId: "approve-records", expectedVersion: state.runVersion } } : {}) } });
+}
+
+function applyReviewCommand(state: WorldState, ocr: OcrReview, request: Extract<CommandRequest, { family: "ocr-review" }>) {
+  assert.equal(request.target.expectedRevision, ocr.revision.revision);
+  if (request.type === "add-ocr-record") throw new Error("unexpected add-ocr-record");
+  const revision = OcrReviewRevisionSchema.parse({ ...ocr.revision, revision: request.target.expectedRevision + 1,
+    id: `${state.page.runId}#${request.target.expectedRevision + 1}`, createdAt: request.requestedAt, origin: { kind: "command", commandId: request.commandId },
+    records: ocr.revision.records.map(record => {
+      if (record.recordId !== request.payload.recordId) return record;
+      if (request.type !== "correct-ocr-record") return { ...record, discarded: request.type === "discard-ocr-record" };
+      const { pages, ...fields } = request.payload;
+      return { ...record, ...fields, ...(record.provenance === undefined ? {} : {
+        provenance: { ...record.provenance, pages: pages ?? record.provenance.pages } }) };
+    }) });
+  state.runVersion++;
+  state.page = editablePage(state, { ...ocr, revision, digest: ocrReviewDigest(revision) });
+}
+
+function applyApproval(state: WorldState, ocr: OcrReview, request: CommandRequest) {
+  assert.ok(request.family === "gate" && request.payload.ocrApproval);
+  const approved = request.payload.ocrApproval;
+  const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: request.commandId, sourceRunId: state.page.runId, revision: approved.expectedRevision,
+    reviewDigest: approved.reviewDigest, selectedRecordIds: approved.selectedRecordIds,
+    records: approved.selectedRecordIds.map(id => ocr.revision.records.find(record => record.recordId === id)), approvedBy: request.requestedBy, approvedAt: request.requestedAt });
+  state.runVersion++;
+  const { approval: _approval, ...review } = ocr;
+  state.page = ReviewPageSchema.parse({ ...state.page, ocr: { ...review, approvedSnapshots: [snapshot], editing: { state: "unavailable", reason: "approved" } } });
+}
+
+function commitCommand(state: WorldState, body: unknown) {
+  assert.ok(typeof body === "string");
+  const request = CommandRequestSchema.parse(JSON.parse(body)); state.commands.push(request);
+  const ocr = state.page.ocr; assert.ok(ocr);
+  if (request.family === "ocr-review") applyReviewCommand(state, ocr, request);
+  else applyApproval(state, ocr, request);
+  setTimeout(() => { if (!state.refreshPaused) state.refresh(); }, 0);
+  const runId = state.page.runId;
+  const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [request.family === "gate" ? { family: "gate", runId, gateId: request.target.gateId } : { family: "ocr-review", runId }, { family: "run", runId }] });
+  state.recorded.set(request.commandId, { request, result });
+  if (state.loseReply) { state.loseReply = false; throw new TypeError("Synthetic lost response after commit"); }
+  return Response.json(result);
+}
+
+function serveWorld(state: WorldState, url: string, init: RequestInit | undefined) {
+  const path = new URL(url).pathname;
+  if (init?.method === "POST") return commitCommand(state, init.body);
+  if (path.endsWith("/review")) return Response.json({ section: "review", payload: state.page });
+  if (path.includes("/ocr/commands/")) {
+    const value = state.recorded.get(path.split("/").at(-1) ?? ""), lookup = state.lookup;
+    return Response.json(value === undefined || lookup === "missing" ? { state: "unavailable" } : { state: "recorded",
+      request: lookup === "mismatched-request" ? { ...value.request, requestedAt: "2030-01-01T00:00:00.000Z" } : value.request,
+      result: lookup === "mismatched-result" ? { ...value.result, commandId: "00000000-0000-4000-8000-000000000996" } : value.result });
+  }
+  const hosted = state.hosted;
+  return Response.json(hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(state.runVersion)));
+}
+
+function worldBinding(state: WorldState, client: DashboardClient): DashboardCommandBinding {
   const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP }, day = FIXTURE_DAY_WIRE.day;
   const dayRequest = { client, day, epoch };
   const scope = { actorId: "local-operator", client, authority: epoch, dayRequest };
-  let refresh: () => void = () => undefined;
-  let refreshPaused = false;
-  let dayRefreshes = 0;
-  const binding: DashboardCommandBinding = { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
+  return { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
     authority: { epoch, catalog: [], now: () => FIXTURE_BOOTSTRAP.serverClock.now, today: day, day,
       dayState: { rows: createRowStore(), request: dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE }, connection: { state: "connecting" },
-        refresh: () => { dayRefreshes++; if (!refreshPaused) refresh(); }, subscribePublications: () => () => undefined }, selection: { route: { start: false }, workflowId: "ocr" } } };
-  function Harness() {
-    const [revision, setRevision] = useState(runVersion);
-    refresh = () => setRevision(runVersion);
-    const view = useMemo(() => hosted === undefined ? binding : hostedBinding(binding, hosted, revision), [revision]);
-    const selected = hosted !== undefined && onParent ? hosted.parent : selection(revision);
+        refresh: () => { state.dayRefreshes++; if (!state.refreshPaused) state.refresh(); }, subscribePublications: () => () => undefined },
+      selection: { route: { start: false }, workflowId: "ocr" } } };
+}
+
+function worldHarness(state: WorldState, client: DashboardClient, binding: DashboardCommandBinding) {
+  return function Harness() {
+    const [revision, setRevision] = useState(state.runVersion);
+    state.refresh = () => setRevision(state.runVersion);
+    const view = useMemo(() => state.hosted === undefined ? binding : hostedBinding(binding, state.hosted, revision), [revision]);
+    const selected = state.hosted !== undefined && state.onParent ? state.hosted.parent : selection(revision);
     return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: view,
       children: createElement(RunReview, { selection: selected }) }) });
-  }
-  return { client, binding, commands, Harness, dayRefreshes: () => dayRefreshes, page: () => page, pauseRefresh: () => { refreshPaused = true; },
-    recordedLookup: (mode: typeof recordedLookup) => { recordedLookup = mode; }, showParent: (value: boolean) => { onParent = value; },
-    resumeRefresh: () => { refreshPaused = false; refresh(); }, externalChange: (values: Readonly<Record<string, string>> = {}) => {
-    assert.ok(page.ocr);
-    const previous = page, review = page.ocr, nextRevision = review.revision.revision + 1;
-    const revision = OcrReviewRevisionSchema.parse({ ...review.revision, revision: nextRevision, id: `${page.runId}#${nextRevision}`,
-      origin: { kind: "command", commandId: crypto.randomUUID() }, records: review.revision.records.map((record, index) => index === 0
-        ? { ...record, ...correctedOcrRecord(previous, record.recordId, values) } : record) });
-    runVersion++;
-    page = ReviewPageSchema.parse({ ...page, ocr: { ...review, revision, digest: ocrReviewDigest(revision), editing: { state: "available", runVersion },
-      ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-    refresh();
-  } };
+  };
+}
+
+function externalChange(state: WorldState, values: Readonly<Record<string, string>>) {
+  const previous = state.page, review = previous.ocr; assert.ok(review);
+  const nextRevision = review.revision.revision + 1;
+  const revision = OcrReviewRevisionSchema.parse({ ...review.revision, revision: nextRevision, id: `${previous.runId}#${nextRevision}`,
+    origin: { kind: "command", commandId: crypto.randomUUID() }, records: review.revision.records.map((record, index) => index === 0
+      ? { ...record, ...correctedOcrRecord(previous, record.recordId, values) } : record) });
+  state.runVersion++;
+  state.page = editablePage(state, { ...review, revision, digest: ocrReviewDigest(revision) });
+  state.refresh();
+}
+
+export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
+  const state: WorldState = { runVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
+    recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(),
+    loseReply: unknownOnce, lookup: "recorded", refresh: () => undefined, refreshPaused: false, dayRefreshes: 0 };
+  const initial = state.page.ocr; assert.ok(initial);
+  state.page = editablePage(state, initial);
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => serveWorld(state, String(url), init) });
+  const binding = worldBinding(state, client);
+  return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
+    page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
+    showParent: (value: boolean) => { state.onParent = value; }, resumeRefresh: () => { state.refreshPaused = false; state.refresh(); },
+    externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }
