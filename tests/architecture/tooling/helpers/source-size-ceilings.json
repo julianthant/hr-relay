@@ -76,7 +76,7 @@
     "src/backend/storage/maintenance/startup-person-stores.ts": 631,
     "src/backend/storage/maintenance/upgrade.ts": 350,
     "src/backend/storage/sqlite/assistant-history.ts": 562,
-    "src/backend/storage/sqlite/authority-database.ts": 3469,
+    "src/backend/storage/sqlite/authority-database.ts": 3421,
     "src/backend/storage/sqlite/authority-inspection.ts": 340,
     "src/backend/storage/sqlite/authority-repositories.ts": 512,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 429,

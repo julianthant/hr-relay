@@ -1,3 +1,5 @@
+import { inspectAuthorityIdentityReadOnly, inspectExistingReadOnly, inspectSpanRunsReadOnly, inspectTimelinePageReadOnly } from "./authority-database/read-only-inspections.js";
+import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } from "./authority-database/recovery-evidence-inspections.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -53,7 +55,7 @@ import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementS
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
-import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
@@ -62,7 +64,7 @@ import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from 
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
-import { TimelinePageRequestSchema, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
+import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
@@ -120,18 +122,16 @@ import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { createTimelineRepository } from "./timeline-repository.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
-import { openDashboardLogReader } from "./profile-local-databases.js";
-import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
-import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
+import { FailureRecordSchema, settledWriteState, type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
 import { CommandIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { assertWorkflowRunResultAuthorization, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
@@ -150,13 +150,12 @@ import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema
 import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
 import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
-import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
+import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, startupImageDigest, inspectStoppedTransaction, inspectOpenDatabase, checkInspectionPragmas } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
-import { readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
-import { readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot } from "./authority-doctor-reads.js";
-import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
+import { assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
+import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, type StartupLogoutConversion, assertAuthorityUpgradeAppend, readAuthorityUpgradeRecords } from "./authority-upgrades.js";
 
@@ -651,10 +650,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   static inspectExistingReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250, workbookPayloads = true): AuthorityCopyInspection {
-    return withOperationProof(() => {
-      requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
-      return withDirectReaderAdmission(admission, () => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, workbookPayloads));
-    });
+    return inspectExistingReadOnly(admission, path, busyTimeoutMs, workbookPayloads);
   }
 
   static classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
@@ -722,59 +718,16 @@ export class AuthorityDatabase implements Disposable {
 
   readUpgradePhases() { return this.withAuthorityReadSnapshot(() => readUpgradePhases(this.#database)); }
 
-  static inspectAuthorityReadIdentityReadOnly(
-    admission: RuntimeAdmission,
-    path: string,
-    busyTimeoutMs = 250,
-  ): AuthorityReadIdentitySnapshot {
-    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
-    return withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs));
+  static inspectAuthorityReadIdentityReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250): AuthorityReadIdentitySnapshot {
+    return inspectAuthorityIdentityReadOnly(admission, path, busyTimeoutMs);
   }
 
-  static inspectSpanRunAuthorityReadOnly(
-    admission: RuntimeAdmission,
-    path: string,
-    roots: readonly SpanAuthorityRunRoot[],
-    busyTimeoutMs = 250,
-  ): SpanAuthorityReadSnapshot {
-    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
-    return withDirectReaderAdmission(admission, () => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs));
+  static inspectSpanRunAuthorityReadOnly(admission: RuntimeAdmission, path: string, roots: readonly SpanAuthorityRunRoot[], busyTimeoutMs = 250): SpanAuthorityReadSnapshot {
+    return inspectSpanRunsReadOnly(admission, path, roots, busyTimeoutMs);
   }
 
   static inspectTimelinePageReadOnly(admission: RuntimeAdmission, path: string, input: unknown, pageCount = 1) {
-    const request = TimelinePageRequestSchema.parse(input);
-    const pages = parseDiagnosticPageCount(pageCount, request.limit);
-    const owner = requireRuntimeAdmission(admission);
-    owner.assertProfileRuntime();
-    owner.checks.assertReadOnlyAuthorityDatabase(path);
-    const runId = request.runId;
-    const readPage = () => {
-      const reader = openDashboardLogReader(owner.stateRoot, owner.profileBinding, 250);
-      try { return readDashboardLogPage(reader, request, pages); }
-      finally { reader.close(); }
-    };
-    const unfilteredPage = runId === undefined ? readPage() : undefined;
-    if (unfilteredPage !== undefined && !unfilteredPage.records.some(record => record.scope.kind === "run")) {
-      return { ...unfilteredPage, failureCauses: [] };
-    }
-
-    return withAuthorityDatabaseReadOnly(owner, path, database => {
-      if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID
-        || !isCurrentAuthoritySchemaVersion(readIntPragma(database, "user_version"))) throw new Error("timeline-diagnostic-authority-unsupported");
-      if (runId !== undefined) {
-        const check = database.prepare("PRAGMA quick_check").all();
-        if (check.length !== 1 || z.object({ quick_check: z.string() }).parse(check[0]).quick_check !== "ok") throw new Error("timeline-diagnostic-authority-corrupt");
-        const names = inspectionTableNames(database);
-        const expected = AUTHORITY_TABLE_REGISTRY.map(({ name }) => name).sort();
-        if (names.length !== expected.length || names.some((name, index) => name !== expected[index])) throw new Error("timeline-diagnostic-authority-registry-mismatch");
-        if (readTimelineRun(database, runId) === undefined) throw new Error("timeline-event-owner-missing");
-      }
-      const page = unfilteredPage ?? readPage();
-      for (const record of page.records) assertTimelineOwner(database, record);
-      const failureCauses = runId === undefined ? [] : database.prepare("SELECT * FROM run_failures WHERE run_id = ? ORDER BY created_at, id").all(runId)
-        .map(raw => { const failure = FailureRecordSchema.parse(nativeOrdinaryRecordFromRow("run_failures", raw)); return { failureId: failure.failureId, ...failureCauseNames(failure) }; });
-      return { ...page, failureCauses };
-    });
+    return inspectTimelinePageReadOnly(admission, path, input, pageCount);
   }
 
   /**
@@ -785,13 +738,12 @@ export class AuthorityDatabase implements Disposable {
    */
   static inspectTimelineReadOnly(admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
     busyTimeoutMs = 250, includeRecoveryEvidence = false) {
-    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
-    return withDirectReaderAdmission(admission, () => readTimelineAuthoritySnapshot(path, visit, { busyTimeoutMs, includeRecoveryEvidence }));
+    return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
   }
 
   /** Recovery evidence of a preserved suspect at any openable schema, from columns every such schema has. */
   static inspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250) {
-    return withAuthorityDatabaseReadOnly(admission, path, readPreservedRecoveryEvidence, busyTimeoutMs);
+    return inspectPreservedRecoveryEvidenceReadOnly(admission, path, busyTimeoutMs);
   }
 
   getSourceDatabaseIdentity(): string {

@@ -13,6 +13,10 @@ export const STOPPED_AUTHORITY_SQL = {
     reason: "Compares the verified pre-layout settings with the admitted live settings.",
     tables: { settings_snapshots: 1 },
   },
+  [`${STOPPED}read-only-inspections.ts`]: {
+    reason: "Reads a diagnosed run's failure causes from the read-only timeline snapshot.",
+    tables: { run_failures: 1 },
+  },
   [`${STOPPED}registered-person-startup.ts`]: {
     reason: "Invalidates the missing search projection before rebuilding it under stopped custody.",
     tables: { database_states: 1 },
