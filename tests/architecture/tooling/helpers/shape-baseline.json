@@ -1713,7 +1713,6 @@
     "tests/backend/systems/ucpath/driver/workforce-job-summary-operation.test.ts": 1,
     "tests/backend/transports/http/routes/commands.bff-flow.integration.test.ts": 1,
     "tests/backend/workbooks/workbook-library-service.master.integration.test.ts": 1,
-    "tests/dashboard/state/run-wiring-adapter.authority.test.ts": 1,
     "tests/dashboard/state/run-wiring-adapter.step-state.test.ts": 1,
     "tests/dashboard/surfaces/intake/intake-command-model.integration.test.ts": 1,
     "tests/dashboard/surfaces/run-start/run-checks.preflight-scope.integration.test.ts": 1,
