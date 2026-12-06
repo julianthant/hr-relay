@@ -83,8 +83,8 @@ it("keeps logical operation membership and content fences after closed byte-iden
   try {
     const operationId = randomUUID(), root = f.machine.stateRoot;
     const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-    let source: ReturnType<typeof database.capturePendingLogoutSource>;
-    try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+    let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+    try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
     const operation = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId,
       profileId: f.admission.profileBinding.profileId, sessionGeneration: f.machine.readProfileRegistry().sessionGeneration, source, at: "2026-11-01T00:00:00.000Z", phase: "complete" });
     f.machine.machine.publishProfileOperation(operation);

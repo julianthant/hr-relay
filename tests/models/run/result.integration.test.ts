@@ -96,7 +96,7 @@ afterEach(cleanup);
       resultDigest: fabricated.resultDigest,
       };
     assert.throws(
-      () => database.terminalizeSuccess({ result: fabricated, authorization }, {}),
+      () => database.runLifecycle.terminalizeSuccess({ result: fabricated, authorization }, {}),
       /lacks factory-authenticated/,
     );
     assert.equal(database.authority.runResults.get(RUN_ID), undefined);
@@ -110,15 +110,15 @@ afterEach(cleanup);
     const database = await openDatabase();
     const running = startRunning(database);
     const { result, authorization, factoryAuthorization } = resultRequest(database, running);
-    assert.throws(() => database.terminalizeSuccess({
+    assert.throws(() => database.runLifecycle.terminalizeSuccess({
       result: { ...result, runId: UUID_6 },
       authorization,
     }), /must bind the exact result identity/);
-    assert.throws(() => database.terminalizeSuccess({
+    assert.throws(() => database.runLifecycle.terminalizeSuccess({
       result,
       authorization: { ...authorization, expectedVersion: running.version - 1 },
     }, factoryAuthorization), /not/);
-    assert.throws(() => database.terminalizeSuccess({
+    assert.throws(() => database.runLifecycle.terminalizeSuccess({
       result,
       authorization: {
         ...authorization,
@@ -126,7 +126,7 @@ afterEach(cleanup);
       },
     }, factoryAuthorization), /no longer claimed/);
     assert.throws(
-      () => database.terminalizeSuccess({ result, authorization }),
+      () => database.runLifecycle.terminalizeSuccess({ result, authorization }),
       /lacks factory-authenticated/,
     );
     const fabricatedResult = {
@@ -135,7 +135,7 @@ afterEach(cleanup);
       dependencyDigest: deriveTerminalDependencyDigest([]),
     };
     assert.throws(
-      () => database.terminalizeSuccess({
+      () => database.runLifecycle.terminalizeSuccess({
         result: fabricatedResult,
           authorization,
       }, {}),
@@ -156,7 +156,7 @@ afterEach(cleanup);
       now: LATER,
     });
     assert.equal(cancelled.state, "applied");
-    assert.throws(() => database.terminalizeSuccess({
+    assert.throws(() => database.runLifecycle.terminalizeSuccess({
       result,
       authorization,
     }), /already terminal without a result/);

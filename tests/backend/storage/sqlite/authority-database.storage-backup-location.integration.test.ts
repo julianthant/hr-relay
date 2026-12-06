@@ -20,7 +20,7 @@ it("refuses inconsistent logical identity even with matching profile UUIDs befor
       undefined,undefined,undefined,boundProfileCredentials(f.admission));
     let manifestPath: string;
     try {
-      const report = await new AuthorityBackupService(f.admission,database,{directory},systemClock)
+      const report = await new AuthorityBackupService(f.admission,database.backup,{directory},systemClock)
         .request({trigger:"schema-migration",requiredGeneration:database.getMeta().authorityGeneration});
       const manifest = report.manifests[0]; assert.ok(manifest);
       manifestPath = join(directory,manifest.backupFileName+".manifest.json");

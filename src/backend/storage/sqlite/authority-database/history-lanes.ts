@@ -9,9 +9,11 @@ import { sameDirectory, type DirectoryIdentity } from "../../configuration/crede
 import { fileStatus } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
 import type { AuthorityDatabase } from "../authority-database.js";
-import type { createDashboardSnapshotQuery } from "../authority-dashboard-snapshot.js";
-import type { AuthorityDatabaseOpenModeSchema } from "../authority-connection.js";
+import { createDashboardSnapshotQuery } from "../authority-dashboard-snapshot.js";
+import { type AuthorityDatabaseOpenModeSchema, readIntPragma, readTextPragma } from "../authority-connection.js";
 import { historyArchivePath } from "../isolated-history-store.js";
+import { validateExternalQuerySources, withOwnReadSnapshot } from "./read-snapshots.js";
+import type { SessionReader } from "./session.js";
 
 const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
 
@@ -53,7 +55,7 @@ export type HistoryLaneConnection = Readonly<{
   createTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery>;
 }>;
 
-export function dashboardHistory(
+function dashboardHistory(
   connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader">,
 ): AuthorityDatabase {
   const { state, database } = connection;
@@ -79,7 +81,7 @@ function assertLaneArchive(archive: ReadLaneArchive): void {
     || !sameDirectory({ device: String(status.dev), inode: String(status.ino) }, archive.identity)) throw new Error("read-lane-history-source-changed");
 }
 
-export function readLaneHistory(
+function readLaneHistory(
   connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "assertOpen" | "openMode">,
   archive: ReadLaneArchive | undefined,
 ): AuthorityDatabase {
@@ -104,14 +106,14 @@ export function readLaneHistory(
   } catch (error) { reader.database.close(); throw error; }
 }
 
-export function createReadLaneTimelineQuery(
+function createReadLaneTimelineQuery(
   connection: Pick<HistoryLaneConnection, "state" | "openMode" | "createTimelineQuery">,
 ): ReturnType<typeof createDashboardSnapshotQuery> {
   if (connection.openMode() !== "dashboard-read-worker-read-only-no-migrate" || connection.state.owner !== undefined) throw new Error("read-lane-native-owner-required");
   return connection.createTimelineQuery();
 }
 
-export function holdCheckpointCustody(
+function holdCheckpointCustody(
   connection: Pick<HistoryLaneConnection, "state" | "assertOpen" | "exec" | "nativeOpen">,
 ): () => void {
   connection.assertOpen();
@@ -126,17 +128,17 @@ export function holdCheckpointCustody(
   };
 }
 
-export function autoCheckpointPages(connection: Pick<HistoryLaneConnection, "assertOpen" | "prepare">): number {
+function autoCheckpointPages(connection: Pick<HistoryLaneConnection, "assertOpen" | "prepare">): number {
   connection.assertOpen();
   return z.strictObject({ wal_autocheckpoint: z.number().int() }).parse(connection.prepare("PRAGMA wal_autocheckpoint").get()).wal_autocheckpoint;
 }
 
-export function timelineCursorOffset(connection: Pick<HistoryLaneConnection, "assertOpen" | "state">): number {
+function timelineCursorOffset(connection: Pick<HistoryLaneConnection, "assertOpen" | "state">): number {
   connection.assertOpen();
   return connection.state.cursorOffset;
 }
 
-export function assertOpenedByExclusive(
+function assertOpenedByExclusive(
   connection: Pick<HistoryLaneConnection, "assertOpen" | "admission" | "path">, admission: RuntimeAdmission,
 ): void {
   if (connection.admission() !== admission) throw new Error("authority-database-owner-mismatch");
@@ -144,7 +146,7 @@ export function assertOpenedByExclusive(
   if (resolve(connection.path()) !== join(admission.stateRoot, "state.db")) throw new Error("authority-database-owner-mismatch");
 }
 
-export function retainDashboardReadSource(
+function retainDashboardReadSource(
   connection: Pick<HistoryLaneConnection, "state" | "assertOpen" | "admission" | "path" | "fileIdentity" | "writableWal">,
   admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>,
 ): () => void {
@@ -157,4 +159,40 @@ export function retainDashboardReadSource(
   const reader = Symbol();
   connection.state.readSources.add(reader);
   return () => { connection.state.readSources.delete(reader); };
+}
+
+export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "openHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
+  return {
+    get state() { return session().historyLanes; },
+    get database() { return session().owner; },
+    admission: () => session().admission,
+    path: () => session().path,
+    fileIdentity: () => session().openedFileIdentity,
+    openMode: () => session().openMode,
+    assertOpen: () => session().assertOpen(),
+    openReader: mode => session().openHistoryReader(mode),
+    exec: sql => session().database.exec(sql),
+    prepare: sql => session().database.prepare(sql),
+    nativeOpen: () => session().database.isOpen,
+    writableWal: () => readIntPragma(session().database, "query_only") === 0 && readTextPragma(session().database, "journal_mode") === "wal",
+    createTimelineQuery: () => createDashboardSnapshotQuery(session().database, session().admission.profileBinding, read => withOwnReadSnapshot(session().readSnapshotConnection, () => {
+      validateExternalQuerySources(session().readSnapshotConnection, "original");
+      return read();
+    })),
+  };
+}
+
+export function bindHistory(session: SessionReader<"historyLaneConnection">) {
+  return {
+    dashboardHistory: (): AuthorityDatabase => dashboardHistory(session().historyLaneConnection),
+    readLaneHistory: (archive: ReadLaneArchive | undefined): AuthorityDatabase => readLaneHistory(session().historyLaneConnection, archive),
+    createReadLaneTimelineQuery: (): ReturnType<typeof createDashboardSnapshotQuery> => createReadLaneTimelineQuery(session().historyLaneConnection),
+    holdCheckpointCustody: (): () => void => holdCheckpointCustody(session().historyLaneConnection),
+    autoCheckpointPages: (): number => autoCheckpointPages(session().historyLaneConnection),
+    timelineCursorOffset: (): number => timelineCursorOffset(session().historyLaneConnection),
+    assertOpenedByExclusive: (admission: RuntimeAdmission): void => {
+      assertOpenedByExclusive(session().historyLaneConnection, admission);
+  },
+    retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(session().historyLaneConnection, admission, identity),
+  } as const;
 }

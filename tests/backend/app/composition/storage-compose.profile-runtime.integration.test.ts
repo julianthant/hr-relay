@@ -244,7 +244,7 @@ it("requires the same actual profile credential owner for canonical offline rest
   const credentials = boundProfileCredentials(f.admission);
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials, clock, hostFacts: { primaryDisplay: null } });
   try {
-    const report = await new AuthorityBackupService(f.admission, context.database, { directory: join(f.stateRoot, "backups", "authority") }, clock)
+    const report = await new AuthorityBackupService(f.admission, context.database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: context.database.getMeta().authorityGeneration });
     const manifest = report.manifests.at(-1); assert.ok(manifest);
     await context.account.close(); context.database.close();

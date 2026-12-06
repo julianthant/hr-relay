@@ -193,7 +193,6 @@ describe("DB-only authority backups", () => {
   });
 });
 
-/** A queued run with a queued span and a step note, written to the live timeline.db the way the log writer would. */
 function runWithLogRows(world: Awaited<ReturnType<typeof openCurrentWorld>>, seed: number) {
   const run = runRecordOf({ seed, enqueuedAt: NOW });
   world.database.authority.runs.enqueue(run);
@@ -282,9 +281,9 @@ describe("backup log copy and state snapshot order", () => {
     assert.ok(countRows(liveTimeline, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId) > 0);
     const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
     const unbind = world.database.bindLogPublisher(writer.publish);
-    const original = world.database.onlineBackupTo.bind(world.database);
+    const original = world.database.backup.onlineBackupTo.bind(world.database);
     let attempts = 0;
-    vi.spyOn(world.database, "onlineBackupTo").mockImplementation(async destination => {
+    vi.spyOn(world.database.backup, "onlineBackupTo").mockImplementation(async destination => {
       if (++attempts === 1) {
         const outcome = runService(world).delete({ runId: doomedId, commandId: randomUUID(), expectedVersion: doomed.version });
         assert.equal(outcome.state, "deleted", JSON.stringify(outcome));
@@ -320,7 +319,7 @@ describe("backup log copy and state snapshot order", () => {
     mkdirSync(logDir, { mode: 0o700 });
     await copyLiveLogDatabases(world.stateRoot, logDir);
     const statePath = join(world.stateRoot, "unproved-state.sqlite");
-    await world.database.onlineBackupTo(statePath);
+    await world.database.backup.onlineBackupTo(statePath);
     const state = new DatabaseSync(statePath, { enableForeignKeyConstraints: false });
     try {
       for (const { name } of state.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='runs'").all()) state.exec(`DROP TRIGGER "${String(name)}"`);

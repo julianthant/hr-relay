@@ -99,7 +99,7 @@ export function createActivityPopulationService(input: {
     const minimumLifeMs = token === undefined ? ACTIVITY_SNAPSHOT_LIFETIME_MS / 2 : 0;
     if (cached !== undefined && Date.parse(cached.snapshot.expiresAt) > clock.nowMs() + minimumLifeMs
       && (token === undefined || token.encoded === cached.snapshot.token)
-      && cached.snapshot.sourceIdentity === (input.sourceIdentity ?? database.getSourceDatabaseIdentity())) return cached;
+      && cached.snapshot.sourceIdentity === (input.sourceIdentity ?? database.backup.getSourceDatabaseIdentity())) return cached;
 
     const population: ActivityPopulationRun[] = [];
     const seen = new Set<string>();

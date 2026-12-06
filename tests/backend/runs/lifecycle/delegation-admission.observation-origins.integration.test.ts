@@ -21,7 +21,7 @@ it("authenticates every observation against its native event and producer before
     const generation = database.getMeta().authorityGeneration;
     const refuse = (alter: (repositories: AuthorityRepositories) => AuthorityRepositories, error: RegExp) => {
       const observed = new Proxy(database, { get(target,key) {
-        if (key === "evidenceSchemaHash") return target.evidenceSchemaHash.bind(target);
+        if (key === "evidenceSchemaHash") return target.runLifecycle.evidenceSchemaHash.bind(target);
         if (key === "withAuthorityTransaction") return <Result>(work: (repositories: AuthorityRepositories) => Result) =>
           target.withAuthorityTransaction(repositories => work(alter(repositories)));
         const value: unknown = Reflect.get(target,key,target);
@@ -103,7 +103,7 @@ for (const opaque of [false, true]) it(`accepts retained full-origin events with
   const probe = vi.spyOn(admission, "admitDelegation").mockImplementationOnce((dependencies, batch, plans, lifecycle) => {
     const database = dependencies.database;
     const observed = new Proxy(database, { get(target, key) {
-      if (key === "evidenceSchemaHash") return target.evidenceSchemaHash.bind(target);
+      if (key === "evidenceSchemaHash") return target.runLifecycle.evidenceSchemaHash.bind(target);
       if (key === "withAuthorityTransaction") return <Result>(work: (repositories: AuthorityRepositories) => Result) =>
         target.withAuthorityTransaction(repositories => work({ ...repositories, timelineEvents: { ...repositories.timelineEvents,
           page: query => repositories.timelineEvents.page(query).flatMap<TimelineEventRecord>(record => {

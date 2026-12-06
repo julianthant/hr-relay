@@ -18,8 +18,8 @@ for (const mutation of ["old-revision", "skipped-revision", "operation-content"]
     try {
       const before = f.machine.readProfileRegistry(), rename = fs.renameSync;
       const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-      let source: ReturnType<typeof database.capturePendingLogoutSource>;
-      try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+      let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+      try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
       let interrupted = false;
       vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
         if (!interrupted && String(target) === controlPath && existsSync(intentPath)) {

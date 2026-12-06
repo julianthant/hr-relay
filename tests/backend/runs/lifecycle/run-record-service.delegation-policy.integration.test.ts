@@ -237,7 +237,6 @@ it("refuses copying a protected value to another field during delegation admissi
   const runId = f.root.envelope.runId;
   const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
   const refusal = vi.spyOn(f.execution.lifecycle, "admitDelegation").mockImplementationOnce((batch, plans) => {
-    // Let the executor plan normally so the invalid mapping reaches admission.
     admitting = true;
     return admit(batch, plans);
   });
@@ -322,7 +321,6 @@ it("pins nested and later sibling admissions to A across real Settings rotations
   }
 });
 
-/** The parent's OS exit event: its claimed runs settle while the in-process execution still holds the old claim. */
 function exitWorker(f: Awaited<ReturnType<typeof fixture>>, workerId: string): void {
   reconcileExitedWorker({ machine: f.profile.machine, admission: f.profile.admission, database: f.database, clock: f.clock,
     lifecycle: f.execution.lifecycle, lock: parentLock(f), workerId });
@@ -675,7 +673,6 @@ for (const policy of ["cascade", "independent"] as const) {
     assert.ok(retained);
     terminal(f.currentRoot(), "failed");
     assert.equal(f.currentRoot().claimGeneration, retained.claimGeneration);
-    // Only the exit settlement terminalizes the parent: its failed evidence binds the retained claim, never a fresh one.
     const evidence = terminalEvidenceResult(RunResultRecordSchema.parse(f.database.authority.runResults.get(f.root.envelope.runId)));
     assert.equal(evidence?.kind, "failed-evidence");
     const held = runClaim(retained); assert.ok(held);
@@ -974,15 +971,15 @@ it("reuses native group authentication only within a current execution observati
   authenticate.mockClear();
   try {
     f.database.withAuthorityTransaction(() => {
-      f.database.assertCurrentExecution(request);
+      f.database.runLifecycle.assertCurrentExecution(request);
       assert.equal(authenticate.mock.calls.length, 1);
-      f.database.assertCurrentExecution(request);
+      f.database.runLifecycle.assertCurrentExecution(request);
       assert.equal(authenticate.mock.calls.length, 2);
     });
     authenticate.mockClear();
     f.database.withAuthorityReadSnapshot(() => {
-      f.database.assertCurrentExecution(request);
-      f.database.assertCurrentExecution(request);
+      f.database.runLifecycle.assertCurrentExecution(request);
+      f.database.runLifecycle.assertCurrentExecution(request);
       assert.equal(authenticate.mock.calls.length, 1);
       const manifest = f.database.authority.delegationManifests.listByParentRun(f.root.envelope.runId)[0]; assert.ok(manifest);
       const group = f.database.authority.dependencies.authenticateGroup(manifest);
@@ -990,31 +987,31 @@ it("reuses native group authentication only within a current execution observati
       assert.equal(f.database.authority.dependencies.authenticateGroup(manifest).children.length, 1);
     });
     authenticate.mockClear();
-    f.database.assertCurrentExecution(request);
-    f.database.assertCurrentExecution(request);
+    f.database.runLifecycle.assertCurrentExecution(request);
+    f.database.runLifecycle.assertCurrentExecution(request);
     assert.equal(authenticate.mock.calls.length, 2);
-    assert.throws(() => f.database.assertCurrentExecution({ ...request, claim: { ...request.claim,
+    assert.throws(() => f.database.runLifecycle.assertCurrentExecution({ ...request, claim: { ...request.claim,
       claimGeneration: request.claim.claimGeneration + 1 } }), /worker-execution-lost/u);
     const rollback = new Error("rollback native observation mutation");
     assert.throws(() => f.database.withAuthorityTransaction(() => {
-      f.database.assertCurrentExecution(request);
+      f.database.runLifecycle.assertCurrentExecution(request);
       assert.equal(f.execution.kernel.execute(f.cancel()).state, "applied");
-      assert.throws(() => f.database.assertCurrentExecution(request), /worker-execution-lost/u);
+      assert.throws(() => f.database.runLifecycle.assertCurrentExecution(request), /worker-execution-lost/u);
       throw rollback;
     }), error => error === rollback);
     assert.equal(f.currentRoot().cancelRequested, undefined);
-    f.database.assertCurrentExecution(request);
+    f.database.runLifecycle.assertCurrentExecution(request);
     const invocation = f.database.authority.lifecycleJournal.listDelegationInvocations(f.root.envelope.runId)[0]; assert.ok(invocation);
     const raw = new DatabaseSync(syntheticDatabasePath(f.database));
     const digest = raw.prepare("SELECT request_digest FROM commands WHERE id=?").get(invocation.commandId)?.request_digest;
     assert.ok(typeof digest === "string");
     try {
       raw.prepare("UPDATE commands SET request_digest=? WHERE id=?").run("0".repeat(64), invocation.commandId);
-      assert.throws(() => f.database.assertCurrentExecution(request), /command-row-identity-mismatch/u);
+      assert.throws(() => f.database.runLifecycle.assertCurrentExecution(request), /command-row-identity-mismatch/u);
     } finally {
       raw.prepare("UPDATE commands SET request_digest=? WHERE id=?").run(digest, invocation.commandId);
       raw.close();
     }
-    f.database.assertCurrentExecution(request);
+    f.database.runLifecycle.assertCurrentExecution(request);
   } finally { authenticate.mockRestore(); }
 });

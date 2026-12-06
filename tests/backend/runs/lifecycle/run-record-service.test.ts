@@ -128,25 +128,25 @@ afterEach(_afterEachFixture0);
     expect(before.cleanupState).toBe("pending");expect(before.files).toHaveLength(1);
     expect(before.receipt.removed).toContainEqual({table:"diagnostic_files",rows:1});
     expect(before.receipt.removed).toContainEqual({table:"diagnostic_snapshots",rows:1});
-    expect(()=>f.db.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_5})).toThrow(/command-mismatch/u);
-    expect(()=>f.db.withAuthorityTransaction(()=>f.db.settleRunDeletionFiles({runIds:[command.runId],commandId:command.commandId}))).toThrow(/requires-committed-receipt/u);
+    expect(()=>f.db.runLifecycle.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_5})).toThrow(/command-mismatch/u);
+    expect(()=>f.db.withAuthorityTransaction(()=>f.db.runLifecycle.settleRunDeletionFiles({runIds:[command.runId],commandId:command.commandId}))).toThrow(/requires-committed-receipt/u);
     writeFileSync(artifact.file,Buffer.concat([original,Buffer.from("\n")]));
-    expect(()=>f.db.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toThrow(/captured-bytes-mismatch/u);
+    expect(()=>f.db.runLifecycle.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toThrow(/captured-bytes-mismatch/u);
     expect(f.deletionRow()).toEqual(before);expect(existsSync(artifact.file)).toBe(true);
     writeFileSync(artifact.file,original);
-    expect(f.db.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toBe("complete");
+    expect(f.db.runLifecycle.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toBe("complete");
     expect(f.deletionRow()).toEqual({...before,cleanupState:"complete"});expect(existsSync(artifact.file)).toBe(false);
     const generation=f.db.getMeta().authorityGeneration;
-    expect(f.db.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toBe("complete");expect(f.db.getMeta().authorityGeneration).toBe(generation);
+    expect(f.db.runLifecycle.settleRunDeletionFiles({runIds:[command.runId],commandId:UUID_1})).toBe("complete");expect(f.db.getMeta().authorityGeneration).toBe(generation);
   });
   it("resumes the original committed manifest after an unlink fault and restart",async()=>{
     const f=await fixture("file");const artifact=await f.addDiagnostic();
     const request={commandId:UUID_1,runId:f.run.envelope.runId,expectedVersion:f.run.version};
     expect(f.service.delete(request).state).toBe("deleted");const before=f.deletionRow();
-    expect(()=>f.db.settleRunDeletionFiles({runIds:[request.runId],commandId:request.commandId})).toThrow("deletion-file-fault");
+    expect(()=>f.db.runLifecycle.settleRunDeletionFiles({runIds:[request.runId],commandId:request.commandId})).toThrow("deletion-file-fault");
     expect(f.deletionRow()).toEqual(before);expect(existsSync(artifact.file)).toBe(false);
     f.clearFault();expect(f.restart().delete(request).state).toBe("applied-already");
-    expect(f.db.settleRunDeletionFiles({runIds:[request.runId],commandId:request.commandId})).toBe("complete");
+    expect(f.db.runLifecycle.settleRunDeletionFiles({runIds:[request.runId],commandId:request.commandId})).toBe("complete");
     expect(f.deletionRow()).toEqual({...before,cleanupState:"complete"});
   });
   it("preflights and deletes a complete terminal child tree without renumbering permanent authority",async ()=>{
@@ -257,7 +257,7 @@ async function fixture(faultStep?:string) {
     requestRead();
     if(fault === "run")throw new Error("resolution-fault");
     const active=claimRead();
-    const result=db.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
+    const result=db.writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
     if(fault === "intent")throw new Error("resolution-fault");
     expect(result).toEqual({...base,status:"retryable",settlement,resolvedAt:LATER,updatedAt:LATER,version:4,resolution});
     return active.run;
@@ -287,7 +287,7 @@ function positive(f:Awaited<ReturnType<typeof fixture>>) {
     repositories.commands.insert(command);repositories.commandAudits.insert(audit);
     f.requestRead();
     const {claim}=writeFenceFixtureInput(f.db,{intent:WRITE_INTENT_ATTEMPTING,attempt:WRITE_ATTEMPT});
-    const report=f.db.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3,resolution,claim});
+    const report=f.db.writes.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3,resolution,claim});
     const running=repositories.runs.get(f.run.envelope.runId)!;
     repositories.runs.transition({runId:f.run.envelope.runId,expectedVersion:running.version,claim,lifecycle:{state:"queued"},now:LATER});
     return report;
@@ -377,7 +377,7 @@ afterEach(_afterEachFixture0);
     const f=await fixture();
     expect(()=>f.db.withAuthorityTransaction(repositories=>{
       repositories.commands.insert(f.command);repositories.commandAudits.insert(f.historicalAudit);
-      f.db.settleResolvedParkedAbsence({writeIntentId:f.parked.writeIntentId,generation:1,expectedIntentVersion:2,
+      f.db.writes.settleResolvedParkedAbsence({writeIntentId:f.parked.writeIntentId,generation:1,expectedIntentVersion:2,
         settlement:f.historicalSettlement,resolution:f.resolution});
     })).toThrow();
     expect(f.db.authority.writeIntents.get(f.parked.writeIntentId)).toEqual(f.parked);
@@ -415,13 +415,13 @@ afterEach(_afterEachFixture0);
     const request={writeIntentId:f.parked.writeIntentId,generation:1,expectedIntentVersion:3,claim,
       settlement:{...f.settlement,confirmedAt:LATEST,evidence:{...f.settlement.evidence,observedAt:LATEST}},
       resolution:{...f.resolution,resolvedAt:LATEST}};
-    expect(()=>f.db.settleResolvedParkedAbsence({...request,claim:undefined})).toThrow(/claim/u);
-    expect(()=>f.db.settleResolvedParkedAbsence({...request,settlement:f.historicalSettlement})).toThrow(/evidence/u);
-    expect(()=>f.db.settleResolvedParkedAbsence({...request,claim:{...claim,claimGeneration:claim.claimGeneration - 1}}))
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,claim:undefined})).toThrow(/claim/u);
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,settlement:f.historicalSettlement})).toThrow(/evidence/u);
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,claim:{...claim,claimGeneration:claim.claimGeneration - 1}}))
       .toThrow(/worker-execution-lost/u);
-    expect(()=>f.db.settleResolvedParkedAbsence({...request,settlement:{...request.settlement,evidence:f.settlement.evidence}}))
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,settlement:{...request.settlement,evidence:f.settlement.evidence}}))
       .toThrow(/absence-proof-mismatch/u);
-    expect(()=>f.db.settleResolvedParkedAbsence({...request,resolution:{...request.resolution,expectedRunVersion:3}}))
+    expect(()=>f.db.writes.settleResolvedParkedAbsence({...request,resolution:{...request.resolution,expectedRunVersion:3}}))
       .toThrow(/recheck-settlement-mismatch/u);
     expect(f.db.authority.writeIntents.get(f.parked.writeIntentId)).toEqual(f.audit.writeResolution);
     expect(f.db.authority.writeAttempts.get(f.original.writeAttemptId)).toEqual(f.original);
@@ -574,7 +574,7 @@ afterEach(_afterEachFixture0);
     const checkpoint=RunCheckpointRecordSchema.parse({...positive(f).checkpoint,claimGeneration:2,...patch,output:{schemaHash:deriveSchemaHash(TransactionOutcomeSchema,"output"),value:outcome},writtenAt:LATEST});
     const commit={writeIntentId:intent.writeIntentId,generation:2,completionProof:LEDGER_PAYLOAD.proof,confirmedAt:LATEST,outcome,transaction,committedSpan};
     const generation=f.db.getMeta().authorityGeneration;
-    expect(()=>f.db.commitWriteAttempt(commit,checkpoint)).toThrow();
+    expect(()=>f.db.writes.commitWriteAttempt(commit,checkpoint)).toThrow();
     expect(f.db.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);
     expect(f.db.authority.writeAttempts.get(UUID_8)).toEqual(attempt);
     expect(f.db.authority.writeIntents.getPublication(intent.writeIntentId)).toBeUndefined();
@@ -596,11 +596,11 @@ afterEach(_afterEachFixture0);
     if(fault !== undefined)f.setFault(fault);
     const generation=f.db.getMeta().authorityGeneration;
     if(fault !== undefined) {
-      expect(()=>f.db.commitWriteAttempt(commit,checkpoint)).toThrow("resolution-storage-fault");
+      expect(()=>f.db.writes.commitWriteAttempt(commit,checkpoint)).toThrow("resolution-storage-fault");
       expect(f.db.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);expect(f.db.authority.writeAttempts.get(UUID_8)).toEqual(attempt);
       expect(f.db.authority.writeIntents.getPublication(intent.writeIntentId)).toBeUndefined();expect(f.db.getMeta().authorityGeneration).toBe(generation);
     } else {
-      expect(f.db.commitWriteAttempt(commit,checkpoint).state).toBe("committed");f.restart();
+      expect(f.db.writes.commitWriteAttempt(commit,checkpoint).state).toBe("committed");f.restart();
       const publication=f.db.authority.writeIntents.getPublication(intent.writeIntentId)!;
       expect(publication.ledger).toEqual(transaction);expect(publication.span).toEqual(committedSpan);
       expect(f.db.authority.timelineEvents.get(publication.timeline.eventId)?.payload).toEqual(publication.timeline.payload);

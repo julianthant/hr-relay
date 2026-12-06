@@ -39,9 +39,8 @@ import type { z } from "zod";
 import "./command-arms.js";
 
 export interface CommandAuthority {
-  readonly evidenceSchemaHash?: EvidenceSchemaReader;
+  readonly runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result;
-  /** Runs `publish` after the enclosing authority transaction commits; a rollback drops it. */
   afterAuthorityCommit?(publish: () => void): void;
 }
 
@@ -68,16 +67,13 @@ export interface CommandKernelDependencies {
   readonly intakeParser: IntakeParser;
   readonly intakeProjections: IntakeProjectionResolver;
   readonly configIdentity: RunConfigIdentity;
-  /** The strict settings-file CAS executor. An active settings command cannot exist without it. */
   readonly settings?: SettingsApplicationExecutor;
-  /** Hears each committed ordinary settings change; protected settings, refusals, rollbacks and replays emit nothing. */
   readonly settingsCommitted?: SettingsCommitted;
   readonly authorityProfileId?: string;
   readonly authorityInstallationId?: string;
   readonly prepareAssistantModelPreference?: (request: z.infer<typeof AssistantModelPreferenceCommandRequestSchema>) => Promise<() => true>;
   readonly assistantSurface?: () => readonly Readonly<{ method: string; path: string }>[];
   readonly workflowSources?: WorkflowSourcePolicy;
-  /** The pinned assistant workflow facts; a change stales every outstanding assistant proposal. */
   readonly assistantFactsSha256?: () => string;
   readonly assistantRevalidate?: (command: CommandRequest) => void;
   readonly failureResolution?: Readonly<{execute:typeof executeFailureResolution}>;
@@ -197,7 +193,6 @@ function dispatchActive(
         case "retry":
           repositories.runtimeConfig.requireSettingsCurrent();
           return executeRetry(dependencies, repositories, request, now);
-        // Stop on a run: a claimed run's fenced write finishes and settles once, then the tree ends cancelled.
         case "cancel": return executeCancel(dependencies, repositories, request, now, true);
         case "delete": return executeDelete(dependencies, repositories, request, now);
         case "bump": return executeBump(dependencies, repositories, request, now);
@@ -251,10 +246,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
     return true;
   });
 
-  // Validated ONCE at composition: a dependency satisfying both seams is a
-  // wiring ambiguity, refused before any command can reach it.
   const pool = dependencies.workerRuntime.pool;
-  // Serialize admission, asynchronous effects and settlement for each command target.
   const commandTails = new Map<string, Promise<void>>();
   const withCommandSerialization = async (
     key: string,
@@ -302,7 +294,6 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       : error instanceof OcrReviewRefusedError ? CommandResultSchema.parse({ state: "rejected", commandId: request.commandId,
         code: error.code, message: ERROR_CATALOG.OCR_REVIEW_REFUSED.text })
       : undefined;
-    // A failure during admission or replay leaves no row of this call to settle.
     if (!admitted) {
       if (refusal !== undefined) return refusal;
       throw error;
@@ -390,13 +381,11 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
     }
     return applyCommand(request, parentCommandId, preferenceCurrent);
   };
-  /** An admitted command settles with its typed refusal, or stays admitted with a recovery notice when its outcome is unknown. */
   const settleUnsettled = (request: CommandRequest, result: CommandResult | undefined, parentCommandId: string | undefined): void => {
     dependencies.authority.withAuthorityTransaction((repositories) => {
       if (!isAdmittedUnsettled(repositories, request)) return;
       if (result !== undefined) repositories.commandAudits.insert({ auditId: dependencies.ids.uuid(), request, result,
         completedAt: IsoInstantSchema.parse(dependencies.clock.now().toISOString()), versionChanges: [], affectedDependencyIds: [] });
-      // A bulk child is reported in its batch notice; notification commands correct themselves on the next read.
       if (parentCommandId !== undefined || request.family === "notification" || dependencies.commandNotices === undefined) return;
       if (result === undefined) dependencies.commandNotices.record({ kind: "command-unknown", commandId: request.commandId });
       else if (result.state === "rejected" || result.state === "conflict") {
@@ -506,7 +495,6 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
           },
         );
       } catch (error) {
-        // Typed admission and settlement refusals return results; process-effect failures remain structured throws.
         if (error instanceof CommandIdentityConflictError) return CommandResultSchema.parse({
           state: "rejected", commandId: request.commandId, code: "command-divergent", message: error.message,
         });

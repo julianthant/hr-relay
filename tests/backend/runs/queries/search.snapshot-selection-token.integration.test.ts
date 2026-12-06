@@ -12,7 +12,7 @@ const CLOCK = manualClock(new Date("2026-08-28T16:00:00.000Z"));
 function searchService(
   database: AuthorityDatabase,
   signingByte: number,
-  sourceIdentity = database.getSourceDatabaseIdentity(),
+  sourceIdentity = database.backup.getSourceDatabaseIdentity(),
 ): CrossDateSearchQueryService {
   return measuredSearchService(database, {
         clock: CLOCK,

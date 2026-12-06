@@ -115,7 +115,7 @@ describe("credential presence doctor", () => {
 describe("authority.health readiness pass", () => {
   it("does not verify retained backups", async () => {
     const f = await fixture();
-    const backups = await new AuthorityBackupService(f.admission, f.database, { directory: f.options.backupDirectory })
+    const backups = await new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory })
       .request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
     const manifest = backups.manifests[0];
     assert.ok(manifest !== undefined);
@@ -144,7 +144,7 @@ describe("authority.health readiness pass", () => {
 
 it("rechecks an owner's companions after both a healthy and an unhealthy readiness pass", async () => {
   const f = await fixture();
-  const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+  const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
   const journal = `${f.options.authorityPath}-journal`;
   const initial = await runner.run(CONTEXT);
   assert.equal(initial.state, "healthy", initial.summary);
@@ -166,7 +166,7 @@ describe("live readiness with an attached owner", () => {
     const closeProfile = cleanups.splice(-2, 1)[0];
     cleanups.push(async () => { await assert.rejects(Promise.resolve().then(closeProfile), hasUnprovedSourceClosure); });
     hooks.offThread = () => Promise.resolve({ kind: "closure-unproved" });
-    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database).run(CONTEXT), hasUnprovedSourceClosure);
+    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT), hasUnprovedSourceClosure);
     assert.throws(() => f.admission.release(), hasUnprovedSourceClosure);
   });
 
@@ -178,7 +178,7 @@ describe("live readiness with an attached owner", () => {
 
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
-    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),
       /storage-doctor-worker-failed/u);
     assert.equal((await runner.run(CONTEXT)).state, "healthy");
@@ -194,7 +194,7 @@ describe("live readiness with an attached owner", () => {
     const f = await fixture();
     mkdirSync(join(f.root, "backups"), { recursive: true, mode: 0o700 });
     symlinkSync(join(f.root, "absent"), join(f.root, "backups", "suspects"));
-    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database).run(CONTEXT);
+    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
     assert.equal(observation.state, "unhealthy");
     assert.match(observation.summary, /span-stream-invalid/u);
   });
@@ -204,7 +204,7 @@ describe("live readiness with an attached owner", () => {
     const suspects = join(f.root, "backups", "suspects");
     mkdirSync(suspects, { recursive: true, mode: 0o700 });
     hooks.offThread = run => { writeFileSync(join(suspects, "unexpected"), "", { mode: 0o600 }); return run(); };
-    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database).run(CONTEXT), PreflightObservationChangedError);
+    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT), PreflightObservationChangedError);
   });
 
   it("treats a store that becomes available during the pass as a changed observation", async () => {
@@ -212,7 +212,7 @@ describe("live readiness with an attached owner", () => {
     const journal = `${f.options.authorityPath}-journal`;
     writeFileSync(journal, "unsettled", { flag: "wx", mode: 0o600 });
     hooks.beforePresence = () => { unlinkSync(journal); };
-    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database).run(CONTEXT), PreflightObservationChangedError);
+    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT), PreflightObservationChangedError);
   });
 });
 
@@ -241,7 +241,7 @@ describe("readiness through the owner's admitted change log", () => {
   it("runs the full pass on a malformed row another connection wrote after the owner's last check, and caches no failure", async () => {
     const f = await fixture();
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     const healthy = await runner.run(CONTEXT);
     assert.equal(healthy.state, "healthy", healthy.summary);
     assert.deepEqual(lastAdmitted(), changePosition(f.options.authorityPath));

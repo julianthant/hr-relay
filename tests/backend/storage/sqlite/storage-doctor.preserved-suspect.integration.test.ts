@@ -22,7 +22,7 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); cleanups.length = 0; });
 const { fixture } = createCredentialDoctorFixtures(cleanups);
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
-const readiness = (f: Awaited<ReturnType<typeof fixture>>) => Promise.all([undefined, f.database].map(owner =>
+const readiness = (f: Awaited<ReturnType<typeof fixture>>) => Promise.all([undefined, f.database.backup].map(owner =>
   new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, owner).run(context)));
 
 function suspectLocation(root: string) {
@@ -121,7 +121,7 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
     const copying = vi.spyOn(childProcesses, "spawnSync");
     syncBuiltinESMExports();
     try {
-      const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+      const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
       const observation = await runner.run(context);
       assert.equal(observation.state, "healthy", observation.summary);
       const waitedForCopy = copying.mock.calls.some(([, args]) =>

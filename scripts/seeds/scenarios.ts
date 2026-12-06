@@ -13,6 +13,7 @@ import { systemIdFactory } from "../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
+import type { SeedScenario } from "../../src/models/dashboard/environment.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { everydayHistory, seedDemoContent } from "./everyday.js";
 import { signUpSeedProfile, withSeedDatabase } from "./seed-profile.js";
@@ -24,15 +25,14 @@ type Content = Readonly<{
 }>;
 
 function seedScenario(content: Content) {
-  return (directory: string, now = systemClock.now()) => seedPreview(directory, now, content);
+  return (scenario: string, directory: string, now = systemClock.now()) => seedPreview({ scenario, directory, now }, content);
 }
 
-/** Run one scenario per process with RELAY_RUNTIME_PROFILE=development so the fixture key store stays local. */
 export const seedScenarios = Object.freeze({
   empty: seedScenario({}),
   everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed) }),
   "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice }),
-});
+} satisfies Record<SeedScenario, unknown>);
 
 function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everydayHistory> {
   const everyday = everydayHistory(now, profileId);
@@ -57,13 +57,13 @@ function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Da
     diagnosticFingerprint: sha256Hex("preview-storage-repair-example") });
 }
 
-async function seedPreview(directory: string, now: Date, content: Content): Promise<void> {
+async function seedPreview({ scenario, directory, now }: Readonly<{ scenario: string; directory: string; now: Date }>, content: Content): Promise<void> {
   if (runtimeProfile !== "development") throw new Error("preview-seed-requires-development-process");
   validatePreviewStoreDirectory(directory);
   statDirectory(directory, "preview seed store", 0o700);
   if (readdirSync(directory).length !== 0) throw new Error("preview-seed-store-not-empty");
   useCopySigninFixtureWorkspace(directory);
-  writeFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "", { mode: 0o600, flag: "wx" });
+  writeFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), scenario, { mode: 0o600, flag: "wx" });
   const lifetime = await acquireRuntimeLifetimeLock(0);
   let retain = false;
   try {
@@ -96,5 +96,5 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined || extra.length > 0) {
     throw new Error(`preview-seed-arguments: expected a scenario (${Object.keys(seedScenarios).join(", ")}) and a store directory`);
   }
-  await seed(directory);
+  await seed(name, directory);
 }

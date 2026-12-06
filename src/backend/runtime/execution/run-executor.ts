@@ -42,7 +42,6 @@ import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError,
 import { prepareRunPlan } from "./run-execution-plan.js";
 import { walkRunPlan } from "./run-execution-walk.js";
 
-// Bound inputs compare in their JSON form: an optional field bound to undefined is absent.
 function boundInputIdentity(value: unknown): string {
   return canonicalJsonStringify(JSON.parse(JSON.stringify(value)));
 }
@@ -146,7 +145,6 @@ export async function executeClaimedRun(
     if (taskStepPending()) throw new Error("run-task-step-already-started");
     activeTaskStep = step;
   };
-  // A terminal failure writes the task span before the run span in the same transaction.
   const finishTaskStep = (outcome: Parameters<RunExecutionContext["finishTaskStep"]>[0], delivery: "after-commit" | "before-run-end" = "after-commit"): void => {
     const active = activeTaskStep;
     if (active === undefined) return;
@@ -252,7 +250,6 @@ export async function executeClaimedRun(
     try {
     const bound = prepared === undefined ? failure
       : FailureRecordSchema.parse({ ...failure, diagnosticBundleId: prepared.bundleId });
-    // The member-Retry hold check and failure admission share one transaction so no Retry or Pause commits between them.
     const settle = (repositories?: AuthorityRepositories): "held" | "settled" => {
       const current = getRun();
       requireOriginalClaim(current);
@@ -292,7 +289,6 @@ export async function executeClaimedRun(
       if (prepared !== undefined && capture !== undefined) capture.discard(prepared);
       return RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: "paused" });
     }
-    // Emitted after commit so a logging fault can neither roll back the failure nor discard its committed bundle.
     disposed = true;
     deliverSettlementDiagnostic(() => deps.debugEvents?.emit({ category: "worker", phase: "failed", area: "run-execution", reason: "run-failed",
       code: bound.code, correlationId: bound.failureId }, { kind: "run", runId }, envelope.workflow), deps.log);
@@ -301,7 +297,6 @@ export async function executeClaimedRun(
       claimLost = confirmedOwnerLoss(error);
       if (!disposed && prepared !== undefined && capture !== undefined) {
         try { capture.discard(prepared); } catch (cleanup) {
-          // The capture service keeps the undiscarded bundle; a lost owner's refusal still goes on unchanged.
           if (claimLost) throw error;
           throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup });
         }
@@ -319,7 +314,6 @@ export async function executeClaimedRun(
   };
 
   const interpret = async (): Promise<RunExecutionOutcome> => {
-    /* ── validating: ref workflow-model entry validation, before any browser ────── */
     await transitionTo({ state: "validating", workerId: claim.workerId, claimedAt, heartbeatAt: instant() });
 
     pauseAtBoundary();
@@ -357,7 +351,7 @@ export async function executeClaimedRun(
     const problems: string[] = [];
     let canonicalInput: JsonValue | undefined;
     try {
-      canonicalInput = JsonValueSchema.parse(parseCanonicalInputSnapshot(descriptor.canonicalInput, initial.input.parsed, { owner: { kind: "run-input", id: runId }, source: initial.input, schemaReader: deps.authority.evidenceSchemaHash?.bind(deps.authority) }));
+      canonicalInput = JsonValueSchema.parse(parseCanonicalInputSnapshot(descriptor.canonicalInput, initial.input.parsed, { owner: { kind: "run-input", id: runId }, source: initial.input, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
     } catch (error) {
       problems.push(error instanceof Error ? error.message : "canonical input snapshot failed to parse");
     }
@@ -413,7 +407,6 @@ export async function executeClaimedRun(
       return await terminalizeAsFailure(failure);
     }
 
-    /* ── running: walk the plan in declaration order ─────────────────────── */
     await transitionTo(runningLifecycle());
 
 
@@ -434,15 +427,12 @@ export async function executeClaimedRun(
       return result;
     };
     const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
-    // A lost owner abandons on its refusal: no cancellation or run reread, no settlement.
     if (confirmedOwnerLoss(error)) return abandoned(error.message);
     let failure = error;
-    // An aborted run settles a requested pause or cancellation from durable state; any other abort abandons.
     if ((input.signal.aborted || taskStepPending()) && (failure instanceof RunAbandonedError || failure instanceof WorkerLogChannelError)
       && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) {
       try {
         const current = getRun(); requireOriginalClaim(current); checkCancellation(); checkPause(current);
-        // Resume withdrew the pause that stopped this step: release the run to continue from its checkpoint.
         if (input.signal.reason instanceof RunControlAbortError) throw new RunPauseRequestedError("resumed");
       } catch (control) { failure = control; }
     }
@@ -451,7 +441,6 @@ export async function executeClaimedRun(
         const current = getRun();
         requireOriginalClaim(current);
         checkCancellation(current);
-        // Resume can withdraw Pause between stale terminal admission and this read.
         if (!(failure instanceof RunTerminalAdmissionLostError) || current.version > failure.admissionVersion) {
           const released = await settleControl(() => requireLifecycleApplied(deps.lifecycle.acknowledgePause({
             commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, ...(current.pause === undefined ? {} : { commandId: current.pause.commandId }) }),
@@ -462,8 +451,6 @@ export async function executeClaimedRun(
         }
       } catch (pauseFailure) { failure = pauseFailure; }
     }
-    // A command can commit cancellation between a boundary read and terminal admission.
-    // Settle it here, after any enclosing evidence transaction has unwound.
     if (failure instanceof RunLifecycleRefusedError && !confirmedOwnerLoss(failure)) {
       try { checkCancellation(); } catch (cancellation) { failure = cancellation; }
     }

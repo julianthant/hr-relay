@@ -115,7 +115,7 @@ try {
       });
     const path = join(state, "state.db"), directory = join(state, "backups", "authority"), processLockRoot = join(root, ${JSON.stringify(rebuildRuntimeIsolation.processLockRoot)});
     const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-crash-test" }, undefined, undefined, undefined, undefined, credentials);
-    const report = await new AuthorityBackupService(admission, db, { directory }).request({ trigger: "schema-migration", requiredGeneration: db.getMeta().authorityGeneration });
+    const report = await new AuthorityBackupService(admission, db.backup, { directory }).request({ trigger: "schema-migration", requiredGeneration: db.getMeta().authorityGeneration });
     db.close();
     const manifestPath = join(directory, report.manifests[0].backupFileName + ".manifest.json");
 

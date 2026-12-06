@@ -43,7 +43,6 @@ function merge(example: JsonValue, value: JsonValue): JsonValue {
   return result;
 }
 
-/** A terminal Separations run whose Kuali finalization committed, as the current build stores it. */
 function currentSource() {
   const evidence = kualiReceiptEvidence(), stored = RunRecordSchema.parse(evidence.run), queued = RunRecordSchema.parse(compositionQueuedRun());
   const run = RunRecordSchema.parse({ ...stored, input: queued.input,
@@ -72,7 +71,6 @@ function currentSource() {
 
 type Source = ReturnType<typeof currentSource>;
 
-/** The same run as the last pre-initials build stored it: its pinned hash, no initials, and the contract it was written under. */
 function retainedAsPreInitials(source: Source): Source {
   const run = RunRecordSchema.parse({ ...preInitialsSeparationsRun(source.run, "pre-initials"),
     envelope: { ...source.run.envelope, contractFingerprint: OLD_CONTRACT_FINGERPRINT } });
@@ -81,7 +79,6 @@ function retainedAsPreInitials(source: Source): Source {
 
 const COMMENT_LIMIT = 4000;
 
-/** The old build's own history at the comment limit: existing Kuali text long enough that its "-DT" filing comment is exactly 4000 characters. */
 function signedAtCommentLimit(source: Source): Source {
   const finalize = descriptorRuntimeNodes(descriptor).find(node => node.id === FINALIZE_NODE);
   assert.ok(finalize?.kind === "transaction");
@@ -122,7 +119,6 @@ function signedAtCommentLimit(source: Source): Source {
   return { run, checkpoints, intent };
 }
 
-/** The checkpoint settled already-present from a durable write another run committed. */
 function inheritedFromForeignRun(source: Source): Source {
   assert.ok(source.intent.status === "committed");
   const bindingProof = { ...source.intent.bindingProof, runId: "88888888-8888-4888-8888-888888888888", afterPrepareSpanPath: "foreign-trace/finalize-kuali/prepare" };
@@ -130,7 +126,6 @@ function inheritedFromForeignRun(source: Source): Source {
   return { ...source, intent, checkpoints: source.checkpoints.map(checkpoint => checkpoint.nodeId !== FINALIZE_NODE ? checkpoint : alreadyPresent(checkpoint, "durable-intent")) };
 }
 
-/** The checkpoint settled already-present from a live probe, whose observed-present intent belongs to no run. */
 function observedByLiveProbe(source: Source): Source {
   const recorded = source.intent;
   assert.ok(recorded.status === "committed");
@@ -163,7 +158,6 @@ function repositoriesOf(source: Source, start: Readonly<Record<string, unknown>>
       case "deletedRuns": return { get: () => undefined };
       case "runs": return { get: () => source.run, listChildren: () => [] };
       case "configSnapshots": return { get: () => undefined };
-      // As production: a run lists only the intents it owns; a live-probe observation owns none.
       case "writeIntents": return { listAttemptingByItem: () => [],
         listByRun: (runId: unknown) => intents.filter(intent => "runId" in intent && intent.runId === runId),
         listByBusinessKey: (system: unknown, digest: unknown) => intents.filter(intent => intent.system === system && intent.idempotencyKeyDigest === digest) };
@@ -176,14 +170,12 @@ function repositoriesOf(source: Source, start: Readonly<Record<string, unknown>>
   } });
 }
 
-/** What production answers for a retired owner: the stored hash, unchanged. */
 const retiredReader: EvidenceSchemaReader = (_owner, _source, stored) => stored;
 
 function sourceOf(run: RunRecord) {
   return { runId: run.envelope.runId, expectedVersion: run.version, intent: "rerun" as const, selectedStepKeys: descriptor.timeline.map(step => step.key) };
 }
 
-/** A fresh plan admitted from an account whose initials are not the letters of its name. */
 function freshPlan() {
   const record = planStart({ authority: { authority: { runs: { listByItem: () => [] } } }, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory(), planTtlMs: 600_000,
     protectedSecrets: protectedSecretSource({ profileName: "Lex Rivers", profileInitials: CURRENT_INITIALS }) },
@@ -233,7 +225,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
 
   it("reads the retired source's transaction evidence for the Rerun values", () => {
     const retained = retainedAsPreInitials(currentSource());
-    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
       reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
     { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
     assert.equal(response.state, "available");
@@ -284,7 +276,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
       throw new Error(`unexpected lifecycle access: ${String(key)}`);
     } });
     const unexpected = (): never => { throw new Error("unexpected external effect"); };
-    const kernel = createCommandKernel({ authority: { withAuthorityTransaction: work => work(startRepositories), evidenceSchemaHash: reader },
+    const kernel = createCommandKernel({ authority: { withAuthorityTransaction: work => work(startRepositories), runLifecycle: { evidenceSchemaHash: reader } },
       lifecycle, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("f"), appVersion: "0.1.0", descriptors: { resolve: () => descriptor },
       configIdentity: { configFingerprint: plan.configFingerprint, configSnapshotId: plan.configSnapshotId },
       intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
@@ -309,7 +301,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const preview = previewRerunWarnings(repositoriesOf(retained), descriptor, sourceOf(retained.run), retiredReader);
     assert.deepEqual(preview.warnings, control.warnings);
     assert.equal(preview.warningDigest, control.warningDigest);
-    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
       reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
     { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
     assert.equal(response.state, "available");
@@ -328,7 +320,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
 
     it(`reads the Rerun values for an already-present step settled from ${label}`, () => {
       const retained = retainedAsPreInitials(history(currentSource()));
-      const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+      const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
         reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
       { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
       assert.equal(response.state, "available");

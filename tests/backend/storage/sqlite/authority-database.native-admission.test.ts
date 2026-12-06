@@ -42,7 +42,7 @@ afterEach(_afterEachFixture0);
   it("creates the current native schema and reopens with genuine baseline evidence",async()=>{
     const f=await fixture();const authority=f.open();
     expect(authority.getMeta()).toMatchObject({schemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,authorityGeneration:0});
-    expect(authority.readUpgradePhases()).toMatchObject({state:"available",phases:[{phase:"baseline",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION}]});
+    expect(authority.backup.readUpgradePhases()).toMatchObject({state:"available",phases:[{phase:"baseline",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION}]});
     authority.close();
     const reopened=f.open();expect(reopened.getMeta().schemaVersion).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);reopened.close();
     const db=new DatabaseSync(f.path,{readOnly:true});

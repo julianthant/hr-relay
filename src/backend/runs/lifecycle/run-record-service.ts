@@ -174,9 +174,9 @@ export interface RunRecordOperationPort {
   transitionRun(repositories: AuthorityRepositories, request: unknown): ReturnType<AuthorityRepositories["runs"]["transition"]>;
   enqueue(repositories: AuthorityRepositories, run: RunRecord): void;
   terminalizeFailure(descriptor: AnyWorkflowDescriptor, request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>["terminal"]):
-    ReturnType<AuthorityDatabase["terminalizeFailure"]>;
+    ReturnType<AuthorityDatabase["runLifecycle"]["terminalizeFailure"]>;
   terminalizeSuccess(request: z.infer<typeof CanonicalSuccessTerminalizeRequestSchema>["terminal"], factoryAuthorization?: object):
-    ReturnType<AuthorityDatabase["terminalizeSuccess"]>;
+    ReturnType<AuthorityDatabase["runLifecycle"]["terminalizeSuccess"]>;
   pause(request: z.input<typeof CanonicalPauseRequestSchema>): RunMutationOutcome | RunExistence;
 }
 
@@ -189,8 +189,8 @@ export class RunRecordService {
     replayRun: result => this.replayRun(result),
     transitionRun: (repositories, request) => repositories.runs.transition(request),
     enqueue: (repositories, run) => repositories.runs.enqueue(run),
-    terminalizeFailure: (descriptor, request) => this.dependencies.database.terminalizeFailure(descriptor, request),
-    terminalizeSuccess: (request, authorization) => this.dependencies.database.terminalizeSuccess(request, authorization),
+    terminalizeFailure: (descriptor, request) => this.dependencies.database.runLifecycle.terminalizeFailure(descriptor, request),
+    terminalizeSuccess: (request, authorization) => this.dependencies.database.runLifecycle.terminalizeSuccess(request, authorization),
     pause: request => this.pause(request),
   };
 
@@ -269,7 +269,7 @@ export class RunRecordService {
   }
 
   assertCurrentExecution(input: unknown): void {
-    try { this.dependencies.database.assertCurrentExecution(input); }
+    try { this.dependencies.database.runLifecycle.assertCurrentExecution(input); }
     catch (error) { throw ownerLostRefusal(error); }
   }
 
@@ -825,7 +825,7 @@ export class RunRecordService {
         this.recordJournal(repositories, journal.command, journalRun(cancelled.run), previous.run.lifecycle);
         return cancelled;
       }
-      const run = this.dependencies.database.recoverCrashedRun(request, lock);
+      const run = this.dependencies.database.runLifecycle.recoverCrashedRun(request, lock);
       this.recordJournal(repositories, journal.command, journalRun(run), previous.run.lifecycle);
       return { state: "applied", run };
     });
@@ -1156,7 +1156,7 @@ export class RunRecordService {
     });
     const presentation = typeof command.request === "object" && command.request !== null && "displayName" in command.request;
     if (result.kind === "run" && !presentation) {
-      this.dependencies.database.settleLifecycleTerminalEvidence(command.commandId);
+      this.dependencies.database.runLifecycle.settleLifecycleTerminalEvidence(command.commandId);
       const run = repositories.runs.get(result.runId);
       if (run?.lifecycle.state === "terminal" && run.envelope.parent !== undefined) repositories.dependencies.reconcile(run.envelope.parent.runId, this.dependencies.clock.now().toISOString());
     }

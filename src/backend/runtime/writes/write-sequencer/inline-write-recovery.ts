@@ -96,7 +96,7 @@ async function settlePresent(
 async function settleConfirmedAbsence(deps: RecoveryDeps, settlement: Settlement, input: ConfirmedAbsence) {
   const { context, intent, absenceOperator, recheck, verdict, resolvedAt, probeCompletedAt } = input;
   try {
-    const resolved = deps.authority.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+    const resolved = deps.authority.writes.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
       expectedIntentVersion: intent.version, claim: context.claim,
       settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId, generation: intent.generation,
         operator: absenceOperator, confirmedAt: resolvedAt, evidence: verdict.evidence },

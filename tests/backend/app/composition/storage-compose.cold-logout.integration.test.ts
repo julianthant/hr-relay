@@ -51,14 +51,14 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     activity: { hasUnquiescedWork: () => true },
     prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
   const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-  const binding = database.getMeta(), source = database.capturePendingLogoutSource();
+  const binding = database.getMeta(), source = database.logout.capturePendingLogoutSource();
   const paths = [join(f.stateRoot, "credentials", "protected.json"), join(f.stateRoot, "credentials", "chatgpt-account.json"),
     join(f.machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`),
     join(f.machine.stateRoot, "machine", "credential-keys", `${active.profileId}.json`)];
@@ -360,7 +360,7 @@ it("keeps the actual old database open while revoking its ordinary source-captur
   try {
     assert.equal(f.database.getMeta().profileId, f.active.profileId);
     const operation = readFileSync(f.operationPath), bytes = readFileSync(f.f.path);
-    assert.throws(() => f.database.capturePendingLogoutSource());
+    assert.throws(() => f.database.logout.capturePendingLogoutSource());
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), bytes); f.assertRetained();
     const registry = f.f.machine.readProfileRegistry();
     assert.equal(registry.sessionGeneration, f.operation.sessionGeneration + 1); assert.equal(registry.activeProfileId, null);
