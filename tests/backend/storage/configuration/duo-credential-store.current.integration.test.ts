@@ -132,11 +132,11 @@ for (const target of ["head", "duo"] as const) {
     await w.fixture.closeController();
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     const machine = acquireEntrypointAdmission(w.fixture.workspace, "exclusive", lifetime);
-    let admission: ReturnType<typeof machine.admitProfile> | undefined;
+    let admission: ReturnType<typeof machine.profiles.admitProfile> | undefined;
     try {
       assert.deepEqual(w.stages(), []);
       signInBoundProfileFixture(machine);
-      admission = machine.admitProfile(binding.profileId);
+      admission = machine.profiles.admitProfile(binding.profileId);
       const reopened = createDuoCredentialStore(admission, w.clock);
       assert.deepEqual(reopened.credentials().map(row => row.credentialId), w.ready);
       assert.deepEqual(reopened.read().credentials.map(row => row.credentialId), w.before.map(([id]) => id));
@@ -178,7 +178,7 @@ it("starts the dashboard to sign-in with development's custody reads and drops t
       assert.deepEqual({ custody: custody.mock.calls.length, frames: frames.mock.calls.length }, { custody: 1, frames: 3 });
       assert.deepEqual(files(), stored);
       signInBoundProfileFixture(machine);
-      admission = machine.admitProfile(w.profileId);
+      admission = machine.profiles.admitProfile(w.profileId);
       const store = createDuoCredentialStore(admission, w.clock);
       assert.deepEqual(files(), stored);
       custody.mockClear(); frames.mockClear();

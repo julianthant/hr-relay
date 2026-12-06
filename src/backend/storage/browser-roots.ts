@@ -572,7 +572,7 @@ export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFact
       const options = createProbe({ ...timing, clock, signal });
       if ("assertLive" in owner && !owner.checks.isFlatBackup()) {
         const admission = requireRuntimeAdmission(owner);
-        const recovery = admission.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
+        const recovery = admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
         const roots = recovery === undefined ? createBrowserRoots(admission) : undefined;
         for (const profile of profiles) {
           const present = fileStatus(profile.profileDirectory, true);

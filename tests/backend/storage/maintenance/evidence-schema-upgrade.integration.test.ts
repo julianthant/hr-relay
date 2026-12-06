@@ -104,7 +104,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
     try {
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-evidence-sign-in-refused");
-      const admission = machine.admitProfile(active.profileId);
+      const admission = machine.profiles.admitProfile(active.profileId);
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
       try {
@@ -182,7 +182,7 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-rerun-sign-in-refused");
       // The account enters initials of its own, so a plan that derived letters from the name would be caught.
       assert.equal(runtime.storage.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
-      const admission = machine.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+      const admission = machine.profiles.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, credentials);
       try {

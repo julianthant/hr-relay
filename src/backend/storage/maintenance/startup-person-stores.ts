@@ -225,7 +225,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
   if (classification.kind === "missing-run-search-projection") {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        const operation = machine.machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
+        const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
         owned.push(admission);
         AuthorityDatabase.repairMissingRunSearchProjection(admission, operation, clock);
       });
@@ -237,7 +237,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
     return;
   }
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const operation = machine.machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
+    const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
     owned.push(admission);
     await restoreNewestPersonBackup(dependencies, admission, operation, clock);
   });
@@ -259,7 +259,7 @@ async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDepende
 async function recoverRegisteredPersonCrash(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock): Promise<void> {
   const { withStoppedMachineStorage, profileBrowserClosure, openStoppedStartupRecovery, reconcileStoppedStartupCrash, StartupCrashRecoveryRefusedError } = dependencies;
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const admission = machine.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
+    const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
     let database: AuthorityDatabase | undefined, primary: { error: unknown } | undefined;
     try {
       await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), machine.machine.maintenanceOperation(), clock, profileBrowserClosure);
@@ -381,7 +381,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
     for (const profileId of registered) if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
       assertMaintenanceCustodyAvailable("backup-retirement");
-      const admission = machine.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
+      const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
       await resumeShutdownBackupRetirement(admission, clock);
     }
     return machine.machine.requiresFlatStoreMigration() ? [] : machine.readPendingLogoutProfileIds();
@@ -470,7 +470,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
           if (person === undefined) throw new Error("protected-settings-upgrade-profile-missing");
           if (person.credentialState !== "saved") continue;
           try {
-            const admission = machine.admitStoppedProfileSettingsUpgrade(profileId, operation); owned.push(admission);
+            const admission = machine.profiles.admitStoppedProfileSettingsUpgrade(profileId, operation); owned.push(admission);
             await withReusableReadonlyAuthoritySnapshots(() => upgradeProtectedSettings(
               admission, profileBrowserClosure, operation, clock, processLockRoot, readableWorkflowDescriptors()));
           } catch (error) {

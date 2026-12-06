@@ -84,7 +84,7 @@ export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmiss
 }
 
 function inventoryBrowserRoots(admission: RuntimeAdmission) {
-  return admission.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
+  return admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
 }
 
 function registryMembership(admission: RuntimeAdmission): BrowserRegistryMembership | undefined {

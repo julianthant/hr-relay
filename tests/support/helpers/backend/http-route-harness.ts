@@ -20,7 +20,6 @@ import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { ActorIdSchema as PublicationActorIdSchema, ConfigSnapshotIdSchema } from "../../../../src/rules/identity/ids.js";
 import { seedInitialSettingsRuntimeConfig } from "../../fixtures/operator-command-fixtures.js";
 import { sqliteRunReader } from "../canonical-run-reader.js";
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync,readFileSync,writeFileSync } from "node:fs";
@@ -75,6 +74,7 @@ import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { AT,DAY,traceOf,uuidOf } from "./dashboard-harness.js";
+import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 export const HASH_B = resolveConfigWithProvenance(initialSettingsFileRecord().settings, hostConfigFacts({}), manualClock(AT)).fingerprint;
 
 export interface Harness {
@@ -401,7 +401,7 @@ export async function harness(options: {
     environment: {}, clock };
   const hub = createDashboardStreamHub({
     projection,
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
+    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus },
     backfillGaps: UNOBSERVED_BACKFILL_GAP_NOTIFIER,
     ...(options.maxPending === undefined ? {} : { maxPending: options.maxPending }),
     ...(options.notificationStatus === undefined ? {} : { notificationStatus: options.notificationStatus }),

@@ -250,10 +250,10 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
   const failure = kind === "aggregate-close" ? new AggregateError([refusal, new Error("injected close failure")])
     : kind === "unproved-native-close" ? new AggregateError([refusal, new AuthoritySourceClosureUnprovedError([new Error("injected native close failure")])])
     : new RuntimeCustodyUncertainError([refusal]);
-  let fault: { mockRestore(): void } | undefined;
+  let fault: { mockRestore(): void } | undefined; const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     await assert.rejects(runSecureEnvironmentBootstrap(["cli", "dashboard"], {
-      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined,
+      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined, exit: code => { throw new Error(`exit ${code}: ${String(stderr.mock.lastCall?.[0])}`); },
       runCli: async (_admission, take) => {
         const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
           isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
@@ -268,10 +268,10 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
         } else fault = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValue(failure);
         take?.(); await application.stop();
       },
-    }), error => error instanceof RuntimeCustodyUncertainError);
+    }), error => error instanceof Error && error.message.startsWith('exit 1: {"code":"RUNTIME_CUSTODY_UNCERTAIN","causes":[{"name":"RuntimeCustodyUncertainError"'));
     f.lifetime.assertHeld();
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
-  } finally { fault?.mockRestore(); await f.close(); }
+  } finally { stderr.mockRestore(); fault?.mockRestore(); await f.close(); }
 });
 
 for (const pending of [undefined, "storage"] as const) it(`keeps Windows current-profile startup and no-work retirement usable (pending draft: ${pending !== undefined})`, async () => {
@@ -598,8 +598,8 @@ for (const kind of ["backup admission", "restore context"] as const) it(`refuses
     host.platform = "win32";
     let failure: unknown;
     try {
-      if (kind === "backup admission") backup = f.machine.admitStoppedProfileBackup(profileId, operation);
-      else stopped.captureProfileRestore(operation);
+      if (kind === "backup admission") backup = f.machine.profiles.admitStoppedProfileBackup(profileId, operation);
+      else stopped.restore.captureProfileRestore(operation);
     } catch (error) { failure = error; }
     backup?.release(); backup = undefined;
     assert.equal(captures, 0, "unavailable maintenance admission must not capture source payloads");

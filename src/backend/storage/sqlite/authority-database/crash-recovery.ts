@@ -1,0 +1,148 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { z } from "zod";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { completionFromAuthorization } from "../../../../models/run/completion.js";
+import { RunRecordSchema, runClaim, runTransitionViolation, type RunRecord } from "../../../../models/run/record.js";
+import { createRunTerminalEvidenceResult, deriveTerminalFailureDigest, type RunResultRecord } from "../../../../models/run/result.js";
+import { FailureTerminalAuthorizationRecordSchema, type TerminalAuthorizationRecord } from "../../../../models/run/terminal-authorization.js";
+import { CanonicalCrashRecoveryRequestSchema } from "../../../../models/run/worker.js";
+import { FailureRecordSchema, settledWriteState, type FailureRecord } from "../../../../models/trust/failure.js";
+import { RunIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
+import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
+import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
+import { sha256Hex } from "../../../../rules/validation/sha256.js";
+import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
+import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../authority-repositories.js";
+
+type RecoveryRepository = {
+  listIntents: AuthorityRepositories["writeIntents"]["listByRun"];
+  authenticateRetry(run: RunRecord): void;
+  writeRunIds(envelope: RunRecord["envelope"]): readonly string[];
+  exclusiveLeases: Pick<AuthorityRepositories["exclusiveSessionLeases"], "held" | "heldByWorker" | "release">;
+};
+
+export type CrashRecoveryConnection = Readonly<{
+  prepare: DatabaseSync["prepare"];
+  readRun(runId: string): RunRecord | undefined;
+  writeRun(run: RunRecord): void;
+  authenticatePristineRetry(run: RunRecord): void;
+  transaction<T>(work: (repositories: RecoveryRepository) => T): T;
+  parseDuo(row: unknown): DuoCeremonyLeaseRecord;
+  writeDuo(lease: DuoCeremonyLeaseRecord): void;
+  assertAuthorizationMatchesRun(authorization: TerminalAuthorizationRecord, run: RunRecord): void;
+  assertAuthorizationConsequence(authorization: TerminalAuthorizationRecord, run: RunRecord): void;
+  insertFailure(record: FailureRecord): void;
+  insertRunResult(record: RunResultRecord, terminal: RunRecord): void;
+  afterFailureStorageStep: NonNullable<AuthorityTerminalizationHooks["afterFailureStorageStep"]>;
+}>;
+
+export function assertPristineQueuedRun(
+  connection: Pick<CrashRecoveryConnection, "readRun" | "prepare" | "authenticatePristineRetry">, runId: string, expectedVersion: number,
+): void {
+  const run = connection.readRun(RunIdSchema.parse(runId));
+  if (run === undefined || run.version !== expectedVersion || run.lifecycle.state !== "queued" || run.claimGeneration !== 0
+    || connection.prepare("SELECT 1 FROM write_intents WHERE run_id=? LIMIT 1").get(runId) !== undefined
+    || connection.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=? LIMIT 1").get(runId) !== undefined) throw new Error("startup-stale-queue-custody-unproved");
+  connection.authenticatePristineRetry(run);
+}
+
+function assertRecoveryLock(lock: RuntimeLifetimeLock): void {
+  if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
+  lock.assertHeld();
+}
+
+type LeaseReleaseConnection = Pick<CrashRecoveryConnection, "prepare" | "parseDuo" | "writeDuo" | "transaction">;
+
+function releaseSessionLeases(connection: LeaseReleaseConnection, lock: RuntimeLifetimeLock, workerId: string | undefined, now: string) {
+  assertRecoveryLock(lock);
+  return connection.transaction(repositories => {
+    const released: { kind: "duo" | "exclusive-session"; id: string; generation: number }[] = [];
+    const duo = workerId === undefined ? connection.prepare("SELECT * FROM auth_leases WHERE state='held'").all()
+      : connection.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId);
+    for (const row of duo) {
+      const current = connection.parseDuo(row);
+      connection.writeDuo(DuoCeremonyLeaseRecordSchema.parse({ ...current, state: "released", releasedAt: now,
+        version: current.version + 1, updatedAt: now }));
+      released.push({ kind: "duo", id: current.credentialKey, generation: current.generation });
+    }
+    const leases = repositories.exclusiveLeases;
+    for (const lease of workerId === undefined ? leases.held() : leases.heldByWorker(workerId)) {
+      leases.release(lease, now);
+      released.push({ kind: "exclusive-session", id: lease.identityKey, generation: lease.generation });
+    }
+    return released;
+  });
+}
+
+export function settleInterruptedWorker(connection: LeaseReleaseConnection, lock: RuntimeLifetimeLock, workerId: string, now: string) {
+  return releaseSessionLeases(connection, lock, WorkerIdSchema.parse(workerId), now);
+}
+
+export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, lock: RuntimeLifetimeLock, now: string) {
+  return releaseSessionLeases(connection, lock, undefined, now);
+}
+
+type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
+
+function parkInterruptedWrite(
+  connection: Pick<CrashRecoveryConnection, "writeRun">, current: RunRecord, now: string,
+  unfinishedIntents: ReturnType<RecoveryRepository["listIntents"]>,
+): RunRecord | undefined {
+  const unfinished = unfinishedIntents[0];
+  if (unfinished === undefined) return undefined;
+  if (unfinishedIntents.length !== 1 || unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
+  const parked = RunRecordSchema.parse({ ...current, version: current.version + 1, updatedAt: now,
+    lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId, intentGeneration: unfinished.generation,
+      parkedAt: now, code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } });
+  connection.writeRun(parked);
+  return parked;
+}
+
+function settleCrashedRun(
+  connection: CrashRecoveryConnection, repositories: Pick<RecoveryRepository, "listIntents" | "writeRunIds">,
+  current: RunRecord, request: RecoveryRequest,
+): RunRecord {
+  const code = "RUN_INTERRUPTED_BY_CRASH", summary = ERROR_CATALOG[code].text;
+  const failure = FailureRecordSchema.parse({ diagnosticSafetyVersion: 1,
+    failureId: lifecycleCommandId("crash-failure", request.commandId),
+    fingerprint: sha256Hex(`hrauto:failure-class:v1\0${current.envelope.workflow}\0absent-node\0absent-task\0${code}`),
+    runId: current.envelope.runId, traceId: current.envelope.traceId, attempt: current.envelope.attempt,
+    workflowId: current.envelope.workflow, code, summary, transient: false,
+    writeState: settledWriteState(repositories.writeRunIds(current.envelope).flatMap(id => repositories.listIntents(id))),
+    causeChain: [{ code, summary, role: "primary", transient: false }],
+    remediation: [{ kind: "operator-action", message: summary }], occurredAt: request.now });
+  const authorization = FailureTerminalAuthorizationRecordSchema.parse({ kind: "failed", runId: current.envelope.runId,
+    workflowId: current.envelope.workflow, attempt: current.envelope.attempt, descriptorVersion: current.envelope.descriptorVersion,
+    contractFingerprint: current.envelope.contractFingerprint, expectedVersion: current.version, claim: request.claim,
+    authorizedAt: request.now, failureId: failure.failureId });
+  connection.assertAuthorizationMatchesRun(authorization, current);
+  const { pause: _pause, ...settled } = current;
+  const terminal = RunRecordSchema.parse({ ...settled, version: current.version + 1, updatedAt: request.now, completion: completionFromAuthorization(authorization),
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: request.now, failureId: failure.failureId,
+      errorSummary: summary, diagnosticSafetyVersion: 1 } });
+  const violation = runTransitionViolation(current.lifecycle, terminal.lifecycle);
+  if (violation !== undefined) throw new Error(`crash-recovery-transition-refused: ${violation}`);
+  connection.insertFailure(failure);
+  connection.afterFailureStorageStep("failure");
+  connection.insertRunResult(createRunTerminalEvidenceResult(terminal, { kind: "failed-evidence", authorization,
+    failureDigest: deriveTerminalFailureDigest(failure) }), terminal);
+  connection.afterFailureStorageStep("result");
+  connection.writeRun(terminal);
+  connection.afterFailureStorageStep("run");
+  connection.assertAuthorizationConsequence(authorization, terminal);
+  return terminal;
+}
+
+export function recoverCrashedRun(connection: CrashRecoveryConnection, input: unknown, lock: RuntimeLifetimeLock): RunRecord {
+  const request = CanonicalCrashRecoveryRequestSchema.parse(input);
+  return connection.transaction(repositories => {
+    const current = connection.readRun(request.runId), claim = current === undefined ? undefined : runClaim(current);
+    if (current === undefined || current.version !== request.expectedVersion || claim?.workerId !== request.claim.workerId
+      || claim.claimGeneration !== request.claim.claimGeneration || Date.parse(request.now) < Date.parse(current.envelope.enqueuedAt)) throw new Error("crash-recovery-claim-changed");
+    assertRecoveryLock(lock);
+    repositories.authenticateRetry(current);
+    const intents = repositories.listIntents(request.runId);
+    const unfinishedIntents = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+    return parkInterruptedWrite(connection, current, request.now, unfinishedIntents) ?? settleCrashedRun(connection, repositories, current, request);
+  });
+}

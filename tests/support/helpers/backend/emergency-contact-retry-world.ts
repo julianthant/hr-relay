@@ -123,7 +123,7 @@ async function copyWorkspace(template: ProfileLocation): Promise<BoundProfileSto
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-ec-copy-")));
   let lifetime: Awaited<ReturnType<typeof RuntimeLifetimeLock.acquire>> | undefined;
   let machine: ReturnType<typeof acquireEntrypointAdmission> | undefined;
-  let admission: ReturnType<ReturnType<typeof acquireEntrypointAdmission>["admitProfile"]> | undefined;
+  let admission: ReturnType<ReturnType<typeof acquireEntrypointAdmission>["profiles"]["admitProfile"]> | undefined;
   let registered = false;
   try {
     cpSync(template.workspace, workspace, { recursive: true });
@@ -131,7 +131,7 @@ async function copyWorkspace(template: ProfileLocation): Promise<BoundProfileSto
     retargetWorkspace(workspace, template.workspace, workspace, template.dbRelative);
     lifetime = await RuntimeLifetimeLock.acquire(0);
     machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-    admission = machine.admitProfile(template.profileId);
+    admission = machine.profiles.admitProfile(template.profileId);
     assert.equal(join(admission.stateRoot, "state.db"), join(workspace, template.dbRelative));
     registerBoundProfile(admission, machine);
     registered = true;

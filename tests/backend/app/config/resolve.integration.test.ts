@@ -281,7 +281,7 @@ const acquired: { profile?: ReturnType<typeof composeProfileRuntime>; admission?
  const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
  assert.equal(active.state, 'active');
  if (active.state !== 'active') throw new Error('config fixture sign-in refused');
- const currentAdmission = owner.machine.admitProfile(active.profileId);
+ const currentAdmission = owner.machine.profiles.admitProfile(active.profileId);
  acquired.admission = currentAdmission;
  const credentials = createOwnedCredentialStore({ admission: currentAdmission, stateRoot });
  const dashboard = await composeDashboardRuntime({ lifetimeLock: owner.lifetime, admission: owner.machine, profile: { runtime: profile, token: active.token },

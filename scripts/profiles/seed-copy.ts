@@ -393,7 +393,7 @@ async function withStoppedCopy<T>(profile: CopyProfile, work: (admission: Runtim
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new SeedCopyError("seed-copy-signin-required: sign in to the copy and stop its dashboard");
-      const admission = machine.admitProfile(activeProfileId);
+      const admission = machine.profiles.admitProfile(activeProfileId);
       try { return await withOperationProof(() => work(admission)); }
       finally { admission.release(); }
     } finally { machine.release(); }
