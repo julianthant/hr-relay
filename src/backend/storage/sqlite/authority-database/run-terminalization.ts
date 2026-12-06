@@ -17,6 +17,8 @@ import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema
 
 type FailureRequest = z.infer<typeof FailureTerminalizationRequestSchema>;
 type SuccessRequest = z.infer<typeof SuccessTerminalizationRequestSchema>;
+const TERMINAL_EVIDENCE_OPERATIONS = new Set(["transition", "terminalize", "requeue", "recover-crash"]);
+
 type TerminalizationRepositories = Readonly<{
   listWriteIntents: AuthorityRepositories["writeIntents"]["listByRun"];
   parkRecheck: AuthorityRepositories["writeIntents"]["parkRecheck"];
@@ -197,7 +199,7 @@ export function settleLifecycleTerminalEvidence(connection: TerminalizationConne
     if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome === "done" || run.lifecycle.outcome === "failed" || run.lifecycle.outcome === "interrupted") return;
     if (run.version !== audit.result.appliedVersion) throw new Error("terminal-evidence-run-version-mismatch");
     const request = z.record(z.string(), z.unknown()).parse(command.request);
-    if (request.runId !== run.envelope.runId || (command.operation !== "transition" && command.operation !== "terminalize" && command.operation !== "requeue" && command.operation !== "recover-crash")) throw new Error("terminal-evidence-command-target-mismatch");
+    if (request.runId !== run.envelope.runId || !TERMINAL_EVIDENCE_OPERATIONS.has(command.operation)) throw new Error("terminal-evidence-command-target-mismatch");
     const result = createRunTerminalEvidenceResult(run, {
       kind: "lifecycle-evidence", outcome: run.lifecycle.outcome,
       commandId: command.commandId, auditId: audit.auditId,
