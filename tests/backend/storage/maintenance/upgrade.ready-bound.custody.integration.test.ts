@@ -105,17 +105,17 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     assert.throws(() => issued.upgrade.forStoppedProfileUpgrade(), { message: "profile-stopped-upgrade-exclusive-refused" });
     assert.throws(() => AuthorityDatabase.open(issued, { path: f.path, migrationOwner: "selected-profile-runtime" }), { message: "profile-bound-authority-required" });
     assert.throws(() => AuthorityDatabase.stopped.initializeProfile(issued), { message: "profile-initialization-authority-required" });
-    assert.throws(() => issued.verifiedReadOnlyCopy(f.path, digest(f.path)), { message: "profile-stopped-upgrade-copy-refused" });
-    assert.throws(() => issued.stoppedStagedAuthority(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`)), { message: "profile-stopped-upgrade-exclusive-refused" });
+    assert.throws(() => issued.copies.verifiedReadOnlyCopy(f.path, digest(f.path)), { message: "profile-stopped-upgrade-copy-refused" });
+    assert.throws(() => issued.stopped.stoppedStagedAuthority(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`)), { message: "profile-stopped-upgrade-exclusive-refused" });
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, issued, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(issued, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
-    const copy = issued.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
+    const copy = issued.copies.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
     try {
       assert.equal(inspectAuthorityBackupReadOnly(copy, verified.backupPath, 8).schemaVersion, 8);
       assert.throws(() => copy.checks.assertReadOnlyAuthorityDatabase(f.path), { message: "profile-stopped-upgrade-path-refused" });
       assert.throws(() => copy.checks.assertCredentialRead(), { message: "profile-stopped-upgrade-credential-read-refused" });
-      assert.throws(() => copy.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256), { message: "profile-stopped-upgrade-copy-refused" });
+      assert.throws(() => copy.copies.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256), { message: "profile-stopped-upgrade-copy-refused" });
       issued.release();
       assert.throws(() => copy.assertLive(), { message: "runtime-admission: missing or released admission" });
     } finally { copy.release(); }

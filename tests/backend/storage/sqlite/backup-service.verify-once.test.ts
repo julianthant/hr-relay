@@ -45,7 +45,7 @@ function fixture() {
   const admission = { stateRoot: root, profileBinding: binding,
     upgrade: { assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory),
       authorityBackupExpectedSource: () => ({ kind: "profile" as const, binding }) }, checks: { assertStateRoot: () => undefined },
-    verifiedReadOnlyCopy: () => ({ release: () => undefined }) };
+    copies: { verifiedReadOnlyCopy: () => ({ release: () => undefined }) } };
   const meta = { authorityGeneration: 7, schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION };
   const source = { getMeta: () => meta, getSourceDatabaseIdentity: () => "unused",
     onlineBackupTo: (path: string) => { writeFileSync(path, "synthetic authority copy bytes", { mode: 0o600 }); return Promise.resolve(); } };

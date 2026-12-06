@@ -263,9 +263,9 @@ it("reads the restore-candidate inventory of a schema-20 copy", async () => {
     const sha256 = createHash("sha256").update(readFileSync(candidate)).digest("hex");
     withOfflineMaintenanceSync(f.admission, operation => {
       operation.consume();
-      const stopped = f.admission.forStoppedMaintenance(operation);
+      const stopped = f.admission.stopped.forStoppedMaintenance(operation);
       try {
-        const copy = stopped.verifiedReadOnlyCopy(candidate, sha256);
+        const copy = stopped.copies.verifiedReadOnlyCopy(candidate, sha256);
         try { assert.ok(AuthorityDatabase.stopped.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
       } finally { if (stopped !== f.admission) stopped.release(); }
     });

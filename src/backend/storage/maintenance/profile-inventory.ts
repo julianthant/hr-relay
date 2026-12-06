@@ -197,7 +197,7 @@ function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: Offl
   layout: Pick<ProfileBrowserClosure, "workerDirectory">) {
   if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.upgrade.flatBackupTiming());
   const owner = admission;
-  admission = owner.forStoppedMaintenance(operation);
+  admission = owner.stopped.forStoppedMaintenance(operation);
   let retain = false;
   try {
     const { custody, config } = stoppedBrowserFacts(admission, clock, processLockRoot);
@@ -276,7 +276,7 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
 export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
   restore: OfflineMaintenanceOperation, clock: Clock, browserClosure: ProfileBrowserClosure): Promise<void> {
   const owner = admission;
-  admission = owner.forStoppedMaintenance(restore);
+  admission = owner.stopped.forStoppedMaintenance(restore);
   let retain = false;
   try {
     let custody: ReturnType<typeof AuthorityDatabase.stopped.readProfileRestoreBrowserInventory>;
