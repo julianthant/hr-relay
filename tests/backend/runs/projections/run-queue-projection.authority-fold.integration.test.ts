@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
-import { it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { instantOffsetOf, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
+import { EXECUTOR_EID, healthyCrmDriver, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+
+const ocrWorld = createOcrReviewWorld();
+afterEach(ocrWorld.cleanup);
 
 async function authorityFoldWorld() {
   let position = 0;
@@ -113,4 +124,90 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
     vi.restoreAllMocks();
     await world.dispose();
   }
+});
+
+it("publishes a native OCR lookup and its record members without materializing sibling runs in the fold", async () => {
+  const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
+    employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
+  const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person],
+    selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
+  const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
+  const f = await ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const ocrId = f.run.envelope.runId;
+  const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
+  const labels = () => projection.buildDashboardDayWire(day).queueSurfaces.find(row => row.runId === ocrId)
+    ?.recordMembers?.members.map(member => member.statusLabel);
+  projection.rebuildFromAuthority();
+
+  assert.deepEqual(labels(), ["Looking up", "Looking up", "Looking up"]);
+  for (const expected of [1, 2]) {
+    const lookup = await f.canonical.step(f.run, new AbortController().signal);
+    assert.equal(lookup.run.envelope.workflow, "person-lookup");
+    assert.equal(lookup.outcome.state, "done");
+    const touched = new Set([ocrId, lookup.run.envelope.runId]);
+    const decode = vi.spyOn(nativeRunRows, "runRecordFromRow");
+    const kinds: string[] = [];
+    const stop = projection.onChange(change => kinds.push(change.kind));
+    try {
+      projection.ingestAuthority();
+      assert.ok(decode.mock.calls.length > 0);
+      const siblings = decode.mock.results.flatMap(result =>
+        result.type === "return" && !touched.has(result.value.envelope.runId) ? [result.value.envelope.workflow] : []);
+      assert.deepEqual(siblings, []);
+      assert.ok(kinds.includes("snapshot"));
+      assert.equal(projection.health().state, "live");
+    } finally { decode.mockRestore(); stop(); }
+    assert.equal(labels()?.filter(label => label === "Verified").length, expected);
+  }
+});
+
+it("settles a background poll after an unrelated heartbeat without listing the live store again", async () => {
+  let position = 1;
+  let runId = uuidOf(1);
+  const world = await makeWorld({ runStateFacts: {
+    list: () => [], lastClaim: () => undefined,
+    changes: after => ({ position, runIds: after === position ? [] : [runId] }),
+  } });
+  try {
+    const { authority, projection, runReader, clock, changes } = world;
+    Object.assign(authority, { changeKey: () => position });
+    const running = { state: "running", workerId: "person-lookup-worker-1", currentNodeId: "lookup", claimedAt: instantOffsetOf(0),
+      heartbeatAt: instantOffsetOf(0) };
+    authority.put(runRecordOf({ seed: 1 }));
+    authority.put(runRecordOf({ seed: 2, claimGeneration: 1, lifecycle: running }));
+    for (let seed = 200; seed < 300; seed += 1) authority.put(runRecordOf({ seed }));
+    projection.rebuildFromAuthority();
+    projection.refreshRun(uuidOf(1));
+    projection.refreshRun(uuidOf(2));
+    const poll = (fingerprint: string) => projection.pollBackground(async ({ after }) => ({
+      through: after, cursor: after, records: [],
+      workers: { fingerprint: FingerprintSchema.parse(fingerprint.repeat(64)), next: null, slotWorkflows: [], batchVersions: [], heldDuoLeases: [] },
+    }), clock.nowMs(), () => ({ readUnchanged: true, startupUnchanged: position === 1 }));
+    await poll("a");
+
+    authority.put(runRecordOf({ seed: 1, version: 2,
+      lifecycle: { state: "terminal", outcome: "done", endedAt: instantOffsetOf(0, 1000) } }));
+    position += 1;
+    changes.length = 0;
+    projection.ingestAuthority();
+    assert.ok(changes.some(change => change.kind === "snapshot"));
+
+    runId = uuidOf(2);
+    authority.put(runRecordOf({ seed: 2, version: 2, claimGeneration: 1, lifecycle: { ...running, heartbeatAt: instantOffsetOf(0, 2000) } }));
+    position += 1;
+    changes.length = 0;
+    projection.ingestAuthority();
+    assert.ok(changes.every(change => change.kind !== "snapshot"));
+
+    changes.length = 0;
+    const list = vi.spyOn(runReader, "list");
+    try {
+      assert.equal(await poll("b"), Infinity);
+      assert.deepEqual(changes, []);
+      assert.equal(list.mock.calls.length, 0);
+    } finally { list.mockRestore(); }
+  } finally { await world.dispose(); }
 });
