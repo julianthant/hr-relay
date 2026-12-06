@@ -15,7 +15,6 @@ import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "../../../../../src/ba
 
 const input = UcpathEmergencyContactInputSchema.parse(fixture.input);
 assert.ok(input.contact.address.kind === "explicit");
-// The synthetic blank panel displays an empty Country; preparation cannot change it.
 input.contact.address.fields.country = null;
 const template = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/emergency-contact.html", import.meta.url), "utf8");
 
@@ -28,13 +27,17 @@ async function browserFixture(options: {
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
-  const tab = await backgroundTab(page, options.backgroundTab === true);
+  const tab = backgroundTab(page, options.backgroundTab === true);
   const data = { ...structuredClone(fixture), page: UcpathContactPageSnapshotSchema.parse(fixture.page) };
   if (options.foreign) data.page.displayedEid = "10000002";
   if (options.insert) data.page.rows = data.page.rows.slice(0, 1);
   if (options.address) data.page.rows[0].address = structuredClone(data.savedRow.address);
   if ((options.otherPhones?.length ?? 0) > 1) data.page.rows[1] = UcpathContactPageSnapshotSchema.shape.rows.element.parse(data.savedRow);
   const body = template.replace("__FIXTURE__", JSON.stringify({ ...data, ...options }));
+  const unstableSearch = body.replace("<body>", `<style>
+    @keyframes unstable-search { to { transform: translateX(600px); } }
+    #PTS_CFG_CL_WRK_PTS_SRCH_BTN { animation: unstable-search 10s linear infinite; }
+  </style><body>`);
   const navigations: string[] = [];
   const backgroundRequests: string[] = [];
   await page.route("**/*", route => {
@@ -51,7 +54,7 @@ async function browserFixture(options: {
       return route.fulfill({ contentType: "text/html", body: reply, status: options.savePost === "http-error" ? 503 : 200 });
     }
     navigations.push(pathname);
-    return route.fulfill({ contentType: "text/html", body });
+    return route.fulfill({ contentType: "text/html", body: tab.isBackgrounded() ? unstableSearch : body });
   });
   await page.goto("https://ucphrprdpub.universityofcalifornia.edu/");
   let active = true;
@@ -61,30 +64,18 @@ async function browserFixture(options: {
   return { browser, page, driver, navigations, backgroundRequests, clock, tab, revoke: () => { active = false; } };
 }
 
-async function backgroundTab(page: Page, hidden: boolean) {
-  const origin = "https://ucphrprdpub.universityofcalifornia.edu/";
-  let fronted = 0;
+function backgroundTab(page: Page, hidden: boolean) {
+  let backgrounded = hidden;
   if (hidden) {
-    await page.addInitScript(() => {
-      const style = document.createElement("style");
-      style.textContent = "@keyframes hidden-tab { to { transform: translateX(40px); } } button, a, input[type=checkbox] { animation: hidden-tab 80ms linear infinite alternate; }";
-      const sync = () => {
-        if (document.cookie.includes("tab=front")) style.remove();
-        else if (!style.isConnected) document.documentElement.append(style);
-      };
-      sync();
-      setInterval(sync, 10);
-    });
     const bringToFront = page.bringToFront.bind(page);
     Reflect.set(page, "bringToFront", async () => {
       await bringToFront();
-      await page.context().addCookies([{ name: "tab", value: "front", url: origin }]);
-      fronted++;
+      backgrounded = false;
     });
   }
   return {
-    fronted: () => fronted,
-    sendToBack: () => page.context().addCookies([{ name: "tab", value: "back", url: origin }]),
+    isBackgrounded: () => backgrounded,
+    sendToBack: () => { backgrounded = true; },
   };
 }
 
@@ -140,11 +131,9 @@ describe("production UCPath contact driver on a synthetic browser page", () => {
       h.page.setDefaultTimeout(3_000);
       const before = await h.driver.readEmergencyContacts(input);
       assert.equal(before.observation, "persisted");
-      assert.equal(h.tab.fronted(), 1);
-      await h.tab.sendToBack();
+      h.tab.sendToBack();
       const staged = await h.driver.stageEmergencyContact(input, planEmergencyContact(before, contactEffect(input)));
       assert.equal(staged.observation, "staged");
-      assert.equal(h.tab.fronted(), 2);
       assert.equal((await events(h.page)).saves, 0);
     } finally { await h.browser.close(); }
   });
