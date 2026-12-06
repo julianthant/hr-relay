@@ -12,10 +12,10 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
-import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
 type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord"> & Readonly<{
-  nativeReads: Pick<AuthorityNativeReads, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
+  nativeOperations: Pick<AuthorityNativeOperations, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
 }>;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
 
@@ -47,10 +47,10 @@ function insertOcrExtraction(connection: EvidenceConnection, input: unknown) {
 function insertEvidenceReceipt(connection: EvidenceConnection, input: unknown) {
   const record = RunEvidenceReceiptSchema.parse(input);
   const json = canonicalJsonStringify(record);
-  const settlement = connection.nativeReads.readRunSettlementRow(record.runId);
+  const settlement = connection.nativeOperations.readRunSettlementRow(record.runId);
   if (settlement === undefined) throw new Error("receipt-current-settlement-unavailable");
   const terminal = runSettlementContext(settlement);
-  connection.nativeReads.assertRefreshedReceiptSettlement(record,settlement);
+  connection.nativeOperations.assertRefreshedReceiptSettlement(record,settlement);
   return connection.authorityWrite("run_receipts", () => {
     const existing = connection.readRecord("run_receipts", record.receiptId, RunEvidenceReceiptSchema);
     if (existing !== undefined) {
@@ -139,7 +139,7 @@ export function createEvidenceReceiptRepositories(connection: EvidenceConnection
     }),
     runCheckpoints: Object.freeze({
       insert: (input: unknown) => insertRunCheckpoint(connection, input),
-      ...connection.nativeReads.runCheckpoints,
+      ...connection.nativeOperations.runCheckpoints,
     }),
   };
 }

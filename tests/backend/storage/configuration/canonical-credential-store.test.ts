@@ -39,7 +39,7 @@ function fixture() {
   vi.mocked(credentialKeyCustody.read).mockReturnValue(material);
   const assertLive = vi.fn<() => void>(), assertCredentialRead = vi.fn(() => assertLive()), retainSourceClosure = vi.fn();
   const admission = { profileBinding: binding, stateRoot, readInstallationContext: () => ({ locator: { installationId: binding.installationId, stateRoot: root } }),
-    assertCredentialRead, assertLive, retainSourceClosure } as unknown as RuntimeAdmission;
+    checks: { assertCredentialRead }, assertLive, retainSourceClosure } as unknown as RuntimeAdmission;
   return { store: createCanonicalCredentials(admission), assertCredentialRead, assertLive, retainSourceClosure, headPath, head, record, material, binding, root };
 }
 

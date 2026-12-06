@@ -548,11 +548,11 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     const owned = admission;
     for (const [operation, reason] of [
       [() => owned.assertProfileRuntime(), "profile-bound-authority-required"],
-      [() => owned.assertProfileInitialization(), "profile-initialization-authority-required"],
+      [() => owned.checks.assertProfileInitialization(), "profile-initialization-authority-required"],
       [() => owned.assertWritable(), "profile-control-upgrade-write-refused"],
-      [() => owned.assertCredentialRead(), "profile-control-upgrade-credential-read-refused"],
-      [() => owned.assertArtifactRoot(join(f.stateRoot, "artifacts")), "profile-control-upgrade-artifact-refused"],
-      [() => owned.assertAuthorityDatabase(f.path), "profile-control-upgrade-write-refused"],
+      [() => owned.checks.assertCredentialRead(), "profile-control-upgrade-credential-read-refused"],
+      [() => owned.checks.assertArtifactRoot(join(f.stateRoot, "artifacts")), "profile-control-upgrade-artifact-refused"],
+      [() => owned.checks.assertAuthorityDatabase(f.path), "profile-control-upgrade-write-refused"],
       [() => owned.readProfileRegistry(), "profile-machine-authority-required"],
       [() => AuthorityDatabase.open(owned, { path: f.path, busyTimeoutMs: 100, migrationOwner: "forbidden-upgrade-runtime" }), "profile-bound-authority-required"],
     ] as const) assert.throws(operation, error => error instanceof Error && error.message === reason);
@@ -560,7 +560,7 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     try {
       assert.throws(() => copy.readStoppedControlCredentialInventorySource(issued), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
       assert.throws(() => copy.assertWritable(), /profile-control-upgrade-write-refused/u);
-      assert.throws(() => copy.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
+      assert.throws(() => copy.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
     } finally { copy.release(); }
     admission.release();
     assert.throws(() => admission?.readStoppedControlCredentialInventorySource(issued));

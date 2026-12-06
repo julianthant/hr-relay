@@ -379,7 +379,7 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   const authorityViews = new WeakSet<ChatGptAccountAuthority>();
   function assertAuthorityAdmission(expectedAdmission: RuntimeAdmission): void {
     requireRuntimeAdmission(expectedAdmission);
-    expectedAdmission.assertStateRoot(options.stateRoot);
+    expectedAdmission.checks.assertStateRoot(options.stateRoot);
     if (expectedAdmission.stateRoot !== options.stateRoot || expectedAdmission !== options.admission && options.admission.stateRoot !== options.stateRoot) throw fault("CHATGPT_AUTH_INVALID");
   }
   function projectAccount(record: ChatGptCredentialRecord | undefined): ChatGptAccountState {

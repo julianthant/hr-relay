@@ -54,7 +54,7 @@ export async function backupStoppedAuthority(closure: StoppedBackupClosure, admi
   let operationFailure: { error: unknown } | undefined;
   let result: Awaited<ReturnType<AuthorityBackupService["request"]>> | undefined;
   try {
-    stopped.assertStoppedAuthorityBackup(join(stateRoot,"state.db"),processLockRoot);stopped.assertStateRoot(stateRoot);
+    stopped.assertStoppedAuthorityBackup(join(stateRoot,"state.db"),processLockRoot);stopped.checks.assertStateRoot(stateRoot);
     verifyHeld();
     requireStopped(stopped,input,clock,true);
     assertMaintenanceCustodyAvailable("backup");
@@ -95,8 +95,8 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admi
   let primary: { error: unknown } | undefined;
   try {
   admission = admission.forStoppedMaintenance(restore);
-  requireRuntimeAdmission(admission).assertStateRoot(input.stateRoot);
-  admission.assertReadOnlyAuthorityDatabase(path);requireDatabaseSourcePath(path);
+  requireRuntimeAdmission(admission).checks.assertStateRoot(input.stateRoot);
+  admission.checks.assertReadOnlyAuthorityDatabase(path);requireDatabaseSourcePath(path);
   requireStopped(admission,input,clock);
   inspection=existsSync(path)?AuthorityDatabase.inspectStoppedUpgrade(admission,path,input.processLockRoot,clock):undefined;
   result = await (async () => {
@@ -208,7 +208,7 @@ export async function upgradeProfileAtStartup(browserClosure: ProfileBrowserClos
 
 async function upgradeRegisteredProfile(browserClosure: ProfileBrowserClosure, machine: RuntimeAdmission, claim: string,
   input: Readonly<{ plan: boolean; hostFacts: HostConfigFacts }>, clock: Clock, purpose: "manual" | "startup", onStage?: (stage: UpgradeStage) => void): Promise<StorageUpgradeReport> {
-  requireRuntimeAdmission(machine).assertExclusive();
+  requireRuntimeAdmission(machine).checks.assertExclusive();
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-stopped-upgrade-installation-required");
   const processLockRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);
@@ -293,7 +293,7 @@ type StoppedMachineControl = ReturnType<RuntimeAdmission["beginStoppedMachineCon
 
 export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, input: Readonly<{ plan: boolean; hostFacts: HostConfigFacts }>, clock: Clock,
   composeInventory: (input: Readonly<{ claim: ReturnType<StoppedMachineControl["profileInventory"]>; hostFacts: HostConfigFacts; clock: Clock }>) => { readonly proof: Parameters<StoppedMachineControl["recordProfileInventory"]>[1]; dispose(): void }, createProbe: BrowserProfileProbeFactory) {
-  requireRuntimeAdmission(machine).assertExclusive();
+  requireRuntimeAdmission(machine).checks.assertExclusive();
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-control-upgrade-machine-membership-unknown");
   const processLockRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);

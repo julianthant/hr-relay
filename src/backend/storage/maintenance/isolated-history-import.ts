@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import { PREVIEW_FOLDER_MARKERS, validatePreviewStoreDirectory } from "../../app/config/launch-workspace.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import type { IsoInstant } from "../../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -19,7 +20,7 @@ function stageHistory(admission: RuntimeAdmission) {
   return { stage, path, local, binding,
     validate() { checkStagedHistory(local, stage, binding); },
     publish() {
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       fsyncPath(stage);
       replacePrivateFile(stage, historyArchivePath(admission.stateRoot));
       fsyncPath(directory);
@@ -49,7 +50,7 @@ export async function withStagedHistory<T>(admission: RuntimeAdmission,
 /** The selected copy owns the staged archive. Its native authority is a read source only. */
 export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: "development" | "staging", seed: CopyHistorySeed) {
   if (profile !== "development" && profile !== "staging") throw new Error("copy-seed-destination-refused");
-  admission.assertExclusive();
+  admission.checks.assertExclusive();
   admission.assertProfileRuntime();
   const workspace = applicationDataWorkspace(undefined, profile), lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock) || lifetime.port !== runtimeProfiles[profile].lockPort
@@ -58,6 +59,26 @@ export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: 
     throw new Error("copy-seed-destination-refused");
   }
   lifetime.assertWorkspace(workspace);
+  return publishSeedHistory(admission, seed);
+}
+
+/** Preview runs stay in the same read-only archive as copy samples, outside worker authority. */
+export async function seedPreviewHistory(admission: RuntimeAdmission, workspace: string, seed: CopyHistorySeed) {
+  validatePreviewStoreDirectory(workspace);
+  admission.checks.assertExclusive();
+  admission.assertProfileRuntime();
+  const lifetime = admission.lifetime;
+  if (!(lifetime instanceof RuntimeLifetimeLock)
+    || lstatSync(join(workspace, PREVIEW_FOLDER_MARKERS.store), { throwIfNoEntry: false })?.isFile() !== true
+    || admission.readInstallationContext()?.workspace !== workspace
+    || admission.stateRoot !== join(workspace, rebuildRuntimeIsolation.stateRoot, "profiles", admission.profileBinding.profileId)) {
+    throw new Error("preview-seed-destination-refused");
+  }
+  lifetime.assertWorkspace(workspace);
+  return publishSeedHistory(admission, seed);
+}
+
+async function publishSeedHistory(admission: RuntimeAdmission, seed: CopyHistorySeed) {
   const staging = stageHistory(admission);
   try {
     const cloned = await cloneHistoryArchive(staging.path, staging.stage);

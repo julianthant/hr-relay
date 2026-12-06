@@ -5,7 +5,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
-  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-reads.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -87,10 +87,9 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 15, command_audits: 4, commands: 8, database_states: 7, database_upgrades: 2,
-      delegation_dependencies: 4, deleted_runs: 7, diagnostic_files: 1, diagnostic_snapshots: 3, exclusive_session_leases: 1,
-      gate_results: 1, run_checkpoints: 4, run_delegations: 2, run_evidence: 4, run_failures: 3, run_receipts: 2, run_references: 2,
-      run_results: 5, run_search: 1, run_state_facts: 1, runs: 43, settings_snapshots: 4, write_attempts: 6, write_intents: 13,
+      auth_leases: 5, authority_changes: 13, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
+      diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
+      run_references: 2, run_results: 5, run_search: 1, run_state_facts: 1, runs: 19, settings_snapshots: 4, write_attempts: 2, write_intents: 3,
     },
     dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
   },
@@ -103,6 +102,7 @@ export const EXTRA_SQL = {
     dynamic: "32b33a293ef785ec4b21c8279083679a414e093267425cbdc849644ac5f58fa6",
   },
   [`${SQLITE}authority-repositories/command-journal.ts`]: { reason: "Journals commands and their audits and admits command identities.", tables: { command_audits: 4, commands: 7 } },
+  [`${SQLITE}authority-repositories/delegation-dependencies.ts`]: { reason: "Stores delegation manifests and dependencies and settles their retries.", tables: { delegation_dependencies: 3, run_delegations: 1 } },
   [`${SQLITE}authority-repositories/diagnostic-bundles.ts`]: {
     reason: "Stores diagnostic bundles and manages their file membership and retention.",
     tables: { diagnostic_files: 5, diagnostic_snapshots: 5 },
@@ -123,16 +123,15 @@ export const EXTRA_SQL = {
     tables: { run_batches: 4 },
   },
   [`${SQLITE}authority-repositories/run-outcome-records.ts`]: {
-    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 },
-  },
-  [`${SQLITE}authority-repositories/start-plans.ts`]: {
-    reason: "Persists start plans and reads them back for request replay.",
-    tables: { run_requests: 2 },
-  },
-  [`${SQLITE}authority-repositories/worker-pools.ts`]: {
-    reason: "Persists and lists worker pool configuration by workflow.",
-    tables: { worker_pools: 3 },
-  },
+    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 } },
+  [`${SQLITE}authority-repositories/run-admission.ts`]: { reason: "Reads application admission holds for the enqueue that honours them.", tables: { commands: 2 } },
+  [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and patches its temp claim routes from the change log.", tables: { authority_changes: 2, runs: 6 } },
+  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { runs: 15, write_intents: 1 } },
+  [`${SQLITE}authority-repositories/run-rows.ts`]: { reason: "Writes run rows and reads the next item attempt and workflow run number.", tables: { deleted_runs: 2, runs: 3 } },
+  [`${SQLITE}authority-repositories/start-plans.ts`]: { reason: "Persists start plans and reads them back for request replay.", tables: { run_requests: 2 } },
+  [`${SQLITE}authority-repositories/worker-pools.ts`]: { reason: "Persists and lists worker pool configuration by workflow.", tables: { worker_pools: 3 } },
+  [`${SQLITE}authority-repositories/write-intent-rows.ts`]: { reason: "Reads and writes write intent and attempt rows under the fence and business-key admission.", tables: { write_attempts: 2, write_intents: 5 } },
+  [`${SQLITE}authority-repositories/write-intents.ts`]: { reason: "Lists write intents and attempts and counts a dry run's write evidence.", tables: { run_evidence: 1, write_attempts: 2, write_intents: 4 } },
   [`${SQLITE}authority-run-evidence.ts`]: {
     reason: "Authenticates retained run evidence against commands, checkpoints, and durable write receipts.",
     tables: {
