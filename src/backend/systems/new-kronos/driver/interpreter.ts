@@ -8,13 +8,10 @@ import {
   parseAppliedRangeLabel,
   parseTimecardDate,
   rangesAreSameDays,
-  resolveTimecardColumns,
 } from "../../../../rules/kronos/separation-timecard.js";
-import { readVirtualizedGrid, type RawTimecardGridRow } from "./grid-scroll.js";
+import { readGrid } from "./timecard-grid-reader.js";
 import { judgeSearchRender, parseSlatIdentity, slatRenderComplete } from "./search-render.js";
 import type { SlatRenderFact } from "./search-render.js";
-import type { TimecardGridRow } from "../../../../rules/kronos/separation-timecard.js";
-import type { TimecardDateRange } from "../../../../rules/time/timecard-period.js";
 import {
   NEW_KRONOS_SEARCH_CLOSE_BUTTON,
   NEW_KRONOS_SEARCH_GO_TO_BUTTON,
@@ -51,23 +48,16 @@ import {
   NEW_KRONOS_UI_REGISTRY,
 } from "./ui-registry.js";
 
-/** Every wait below is a bound on ONE named fact; elapsing one is always a refusal. */
 const PANEL_CONTEXT_TIMEOUT_MS = 15_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-/** Go To -> Timecard measured 6.2s live on a warm session. */
 const TIMECARD_NAVIGATION_TIMEOUT_MS = 45_000;
-/** Apply -> grid repaint measured 6.1s live. */
 const RANGE_APPLY_TIMEOUT_MS = 45_000;
-/** The date field settles within ~1s of the last keystroke; 8s is generous. */
 const RANGE_FIELD_SETTLE_TIMEOUT_MS = 8_000;
-/** Angular enables Go To within a frame of the checkbox commit. */
 const SELECTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 200;
-// Require consecutive sentinel-only polls because search hydration briefly overlaps results and no-results.
 const NO_RESULTS_STABLE_POLLS = 15;
 
 const PANEL_SEARCH_TIMEOUT_MS = 20_000;
-// Read identity from each interpolated slat card; the aria-label can be gated off.
 const NEW_KRONOS_SLAT_TABULAR_DATA_SELECTOR = "krn-slats-tabular-data";
 
 type PanelRoot = FrameLocator | Page;
@@ -114,7 +104,6 @@ function resolveRecipe(root: PanelRoot, id: ElementId): Locator {
   }
 }
 
-// Wait for exactly one node; WFD chrome renders after route settlement.
 async function exactlyOne(assertCurrent: () => void, clock: Clock, root: PanelRoot, id: ElementId): Promise<Locator> {
   const candidates = resolveRecipe(root, id);
   assertCurrent();
@@ -139,7 +128,6 @@ async function tick(ms: number): Promise<void> {
   await new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 }
 
-/** Poll `check` until it answers, bounded. Elapsing the bound is never a value. */
 async function pollUntil<T>(
   clock: Clock,
   timeoutMs: number,
@@ -158,7 +146,6 @@ async function pollUntil<T>(
 export function createNewKronosTimecardDriver(assertCurrent: () => void, page: Page, clock: Clock): NewKronosTimecardDriver {
   const nowIso = (): string => IsoInstantSchema.parse(clock.now().toISOString());
 
-  // Choose search context by the state's anchor; unloaded and populated search panels expose different controls.
   const resolvePanelRoot = async (
     anchor: ElementId,
   ): Promise<{ root: PanelRoot; context: PanelContext }> => {
@@ -189,7 +176,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     return probe.value;
   };
 
-  /** Read WFD's own `Total [N]` / `Selected [N]` counters. */
   const readCounters = async (root: PanelRoot): Promise<{ total: number | null; selected: number | null }> => {
     assertCurrent();
     const texts = await root.locator("p.totals-counter").allTextContents();
@@ -219,7 +205,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     return result;
   };
 
-  /** Every rendered candidate off its row's identity, or a refusal naming the row that has none. */
   const candidatesFrom = (slats: readonly SlatRenderFact[]): NewKronosSearchCandidate[] => slats.map((slat) => {
     const identity = parseSlatIdentity(slat.label);
     if (identity === null) {
@@ -243,8 +228,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
         + `the search answered ${read.state} — this is a navigation failure, not an empty timecard`,
       );
     }
-    // After a search the panel's query field collapses into `Show Search`, so
-    // the Go To button is what proves the context from here on.
     const result = await resolvePanelRoot(NEW_KRONOS_SEARCH_GO_TO_BUTTON);
     assertCurrent();
     return result;
@@ -279,16 +262,13 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
     recordBrowserAction("clicked", NEW_KRONOS_SEARCH_SUBMIT_BUTTON);
 
-    // Poll both search contexts; a real result wins over a briefly overlapping no-results sentinel.
     const roots: PanelRoot[] = [page.frameLocator(NEW_KRONOS_PORTAL_FRAME_SELECTOR), page];
-    // WFD briefly renders results with its sentinel; require consecutive sentinel-only polls for absence.
     let sentinelStreak = 0;
     let hydratingAtLastPoll: readonly SlatRenderFact[] | null = null;
     assertCurrent();
     const outcome = await pollUntil(clock, input.searchTimeoutMs, async () => {
       hydratingAtLastPoll = null;
       for (const candidateRoot of roots) {
-        // Count frames before reading; timecard navigation can remove the portal iframe.
         assertCurrent();
         if (await resolveRecipe(candidateRoot, NEW_KRONOS_SEARCH_RESULT_SLAT).count() === 0) continue;
         assertCurrent();
@@ -299,7 +279,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
           return { kind: "results" as const, root: candidateRoot, slats };
         }
         if (verdict === "hydrating") {
-          // Rows exist, so whatever the sentinel says it is the loading state.
           sentinelStreak = 0;
           hydratingAtLastPoll = slats;
           assertCurrent();
@@ -389,7 +368,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       });
     }
 
-    // The Select Item checkbox registers Angular slat selection; a highlighted row alone does not.
     const checkbox = resolveRecipe(resultRoot, NEW_KRONOS_SEARCH_RESULT_SLAT)
       .nth(candidates.indexOf(matched))
       .getByRole("checkbox", { name: "Select Item", exact: true });
@@ -461,7 +439,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
   };
 
-  // WFD masked date controls revert fill calls; use the verified typing path.
   const setRangeField = async (id: ElementId, value: string, label: string): Promise<void> => {
     assertCurrent();
     const field = await exactlyOne(assertCurrent, clock, page, id);
@@ -480,8 +457,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
     recordBrowserAction("typed", id, value);
     const wanted = parseTimecardDate(value, `${label} date`);
-    // The last value the poll actually SAW, so the refusal below reports the
-    // observation instead of re-reading a field that may already have moved.
     let lastObserved = "";
     assertCurrent();
     const settled = await pollUntil(clock, RANGE_FIELD_SETTLE_TIMEOUT_MS, async () => {
@@ -491,7 +466,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       const parsed = /^\d{1,2}\/\d{1,2}\/\d{4}$/u.test(raw.trim())
         ? parseTimecardDate(raw.trim(), `${label} readback`)
         : null;
-      // WFD date padding varies between fields; compare calendar days rather than strings.
       assertCurrent();
       return parsed !== null && parsed.getTime() === wanted.getTime() ? raw : null;
     });
@@ -519,195 +493,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     }
     assertCurrent();
     return text.replace(/\s+/gu, " ").trim();
-  };
-
-  const readGrid = async (applied: TimecardDateRange): Promise<{
-    rows: TimecardGridRow[];
-    headers: string[];
-    scrollSteps: number;
-  }> => {
-    // Keep page callbacks anonymous and small; tsx helper bindings are unavailable inside page evaluation.
-    const harvestOnce = async () => {
-      assertCurrent();
-      const { dateRows, dataRows, ...windowState } = await page.evaluate(() => {
-        const viewports = [...document.querySelectorAll(".ui-grid-viewport")];
-        const dateViewport = viewports[0];
-        const dataViewport = viewports[viewports.length - 1];
-        if (dateViewport === undefined || dataViewport === undefined || viewports.length < 2) {
-          return {
-            dateRows: [], dataRows: [], headers: [], viewportCount: viewports.length,
-            scrollTop: 0, scrollHeight: 0, clientHeight: 0, renderedThroughEnd: false,
-          };
-        }
-        const angular = "angular" in window ? window.angular : undefined;
-        // The panes share the logical GridRow uid, which is unavailable here without AngularJS debug scope.
-        const rowIdentity = {
-          key(element: Element): string | number | null {
-            if (typeof angular !== "object" || angular === null
-              || !("element" in angular) || typeof angular.element !== "function") return null;
-            const wrapped: unknown = Reflect.apply(angular.element, angular, [element]);
-            if (typeof wrapped !== "object" || wrapped === null
-              || !("isolateScope" in wrapped) || typeof wrapped.isolateScope !== "function") return null;
-            const scope: unknown = Reflect.apply(wrapped.isolateScope, wrapped, []);
-            if (typeof scope !== "object" || scope === null || !("row" in scope)) return null;
-            const row = scope.row;
-            if (typeof row !== "object" || row === null || !("uid" in row)) return null;
-            const uid = row.uid;
-            if (typeof uid === "string" && uid.trim() !== "") return uid;
-            return typeof uid === "number" && Number.isSafeInteger(uid) ? uid : null;
-          },
-        };
-        // Read headers only from the data container; pinned headers would duplicate column names.
-        const container = dataViewport.closest(".ui-grid-render-container");
-        const headers = (container === null ? [] : [...container.querySelectorAll(".ui-grid-header-cell")])
-          .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())
-          .filter((text) => text.length > 0 && text !== ".");
-        const dataRows = [...dataViewport.querySelectorAll("[role=row]")];
-        const { scrollTop, scrollHeight, clientHeight, clientTop } = dataViewport;
-        const bottom = dataViewport.getBoundingClientRect().top + clientTop + clientHeight;
-        // Scroll position updates before virtualized rows repaint.
-        const renderedThroughEnd = clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 1
-          && (scrollHeight <= clientHeight || dataRows.some(row => row.getBoundingClientRect().bottom >= bottom - 1));
-        return {
-          dateRows: [...dateViewport.querySelectorAll("[role=row]")].map(row => ({
-            key: rowIdentity.key(row), label: row.textContent,
-          })),
-          dataRows: dataRows.map(row => ({
-            key: rowIdentity.key(row),
-            cells: [...row.querySelectorAll("[role=gridcell]")]
-              .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim()),
-          })),
-          headers,
-          viewportCount: viewports.length,
-          scrollTop, scrollHeight, clientHeight, renderedThroughEnd,
-        };
-      });
-      assertCurrent();
-
-      if (dateRows.length !== dataRows.length) {
-        throw new NewKronosRowPairingError(
-          `the timecard grid has unaligned date/data row counts ${String(dateRows.length)}/${String(dataRows.length)} `
-          + "— refusing an incomplete row window",
-        );
-      }
-      const dataByKey = new Map<string | number, readonly string[]>();
-      for (const { key, cells } of dataRows) {
-        if (key === null || dataByKey.has(key)) {
-          throw new NewKronosRowPairingError("unpaired timecard row keys: missing or duplicate GridRow uid in the data pane");
-        }
-        dataByKey.set(key, cells);
-      }
-      const rows: RawTimecardGridRow[] = [];
-      let month = 0;
-      let day = 0;
-      for (const { key, label: rawLabel } of dateRows) {
-        const cells = key === null ? undefined : dataByKey.get(key);
-        if (key === null || cells === undefined) {
-          throw new NewKronosRowPairingError("unpaired timecard row keys: missing, duplicate or unmatched GridRow uid in the date pane");
-        }
-        if (rawLabel === null) throw new NewKronosRowPairingError("timecard date row has no text content");
-        dataByKey.delete(key);
-        const label = rawLabel.replace(/\s+/g, " ").trim();
-        const match = /([A-Za-z]{3})\s+(\d{1,2})\/(\d{1,2})/.exec(label);
-        if (match !== null) {
-          month = Number(match[2]);
-          day = Number(match[3]);
-        }
-        rows.push({ key, month, day, rawDateCell: match === null ? "" : label, cells });
-      }
-      return { ...windowState, rows };
-    };
-
-    // Scroll each grid viewport, but read the data body; pinned regions can share the scroll control.
-    const scrollGridTo = async (top: number): Promise<{
-      scrollTop: number;
-      scrollHeight: number;
-      clientHeight: number;
-    }> => {
-      assertCurrent();
-      const result = await page.evaluate((position: number) => {
-      const viewports = [...document.querySelectorAll(".ui-grid-viewport")];
-      for (const viewport of viewports) viewport.scrollTop = Math.max(0, position);
-      const driver = viewports[viewports.length - 1];
-      return driver === undefined
-        ? { scrollTop: -1, scrollHeight: -1, clientHeight: -1 }
-        : {
-          scrollTop: driver.scrollTop,
-          scrollHeight: driver.scrollHeight,
-          clientHeight: driver.clientHeight,
-        };
-    }, top);
-      assertCurrent();
-      return result;
-    };
-
-    assertCurrent();
-    const opening = await harvestOnce();
-    const headers = opening.headers;
-    if (opening.viewportCount < 2) {
-      throw new NewKronosDriverError(
-        `the timecard grid rendered ${String(opening.viewportCount)} viewports, expected the pinned date `
-        + "column plus the data column — the timecard did not load",
-      );
-    }
-    const validateHarvest = (harvest: Awaited<ReturnType<typeof harvestOnce>>): void => {
-      if (harvest.viewportCount < 2) {
-        throw new NewKronosDriverError("the timecard grid lost its date or data viewport during repaint");
-      }
-      if (harvest.headers.length !== headers.length
-        || harvest.headers.some((header, index) => header !== headers[index])) {
-        throw new NewKronosDriverError("the timecard grid headers changed during repaint — refusing a changed column mapping");
-      }
-      for (const row of harvest.rows) {
-        if (row.cells.length !== headers.length) {
-          throw new NewKronosDriverError(
-            `the timecard grid row ${String(row.month)}/${String(row.day)} renders ${String(row.cells.length)} cell(s) against `
-            + `${String(headers.length)} data header(s) — refusing a missing or truncated data row`,
-          );
-        }
-      }
-    };
-    validateHarvest(opening);
-    const columns = resolveTimecardColumns(headers);
-    const cellAt = (cells: readonly string[], column: keyof typeof columns): string =>
-      cells[columns[column]] ?? "";
-    assertCurrent();
-    const read = await readVirtualizedGrid(
-      {
-        harvest: async () => {
-          assertCurrent();
-          const harvest = await harvestOnce();
-          validateHarvest(harvest);
-          assertCurrent();
-          return harvest;
-        },
-        scrollTo: scrollGridTo,
-        settle: async () => {
-          assertCurrent();
-          await tick(POLL_INTERVAL_MS);
-          assertCurrent();
-        },
-        refuse: (message: string) => new NewKronosDriverError(message),
-      },
-      applied,
-    );
-    const rows: TimecardGridRow[] = read.rows.map((row: RawTimecardGridRow) => ({
-      month: row.month,
-      day: row.day,
-      rawDateCell: row.rawDateCell,
-      schedule: cellAt(row.cells, "Schedule"),
-      punchIn: cellAt(row.cells, "In"),
-      punchOut: cellAt(row.cells, "Out"),
-      transfer: cellAt(row.cells, "Transfer"),
-      payCode: cellAt(row.cells, "Pay code"),
-      amount: cellAt(row.cells, "Amount"),
-      shift: cellAt(row.cells, "Shift"),
-      daily: cellAt(row.cells, "Daily"),
-      period: cellAt(row.cells, "Period"),
-      absence: cellAt(row.cells, "Absence"),
-    }));
-    assertCurrent();
-    return { rows, headers: [...headers], scrollSteps: read.scrollSteps };
   };
 
   const readSeparationTimecard = async (
@@ -771,7 +556,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       );
     }
 
-    // Close search before proving the timecard subject; its input echo can masquerade as identity.
     assertCurrent();
     await closeSearchPanel();
     assertCurrent();
@@ -805,7 +589,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       );
     }
 
-    // Apply the window. Everything below runs on the SAME page visit.
     assertCurrent();
     const trigger = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_PERIOD_TRIGGER);
     assertCurrent();
@@ -822,8 +605,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_START_FIELD, input.rangeStart, "start");
     assertCurrent();
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_END_FIELD, input.rangeEnd, "end");
-    // Setting the end can nudge the start (the widget auto-advances between the
-    // two tabs), so the start is re-proved before Apply.
     assertCurrent();
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_START_FIELD, input.rangeStart, "start (re-proof)");
     assertCurrent();
@@ -856,7 +637,15 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     }
 
     assertCurrent();
-    const { rows, headers, scrollSteps } = await readGrid(applied.value.parsed);
+    const { rows, headers, scrollSteps } = await readGrid({
+      applied: applied.value.parsed,
+      assertCurrent,
+      page,
+      tick,
+      POLL_INTERVAL_MS,
+      NewKronosDriverError,
+      NewKronosRowPairingError,
+    });
     const fold = foldSeparationTimecard(rows, applied.value.parsed);
     const daysCovered = new Set(rows.map((row) => `${String(row.month)}/${String(row.day)}`)).size;
     const populatedRows = rows.filter((row) =>
