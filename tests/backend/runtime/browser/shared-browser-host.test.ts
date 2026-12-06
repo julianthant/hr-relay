@@ -12,14 +12,15 @@ function fakeTab(): FakeTab {
 function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => fakeTab()) {
   const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
   const deadlines = new Map<number, () => void>();
-  const processes: { crash(): void; closed: boolean }[] = [];
+  const processes: { crash(): void; closed: boolean }[] = [], launched: boolean[] = [];
   const host = createSharedBrowserHost({
     clock,
     scheduler: { schedule(deadline, callback) {
       deadlines.set(deadline, callback);
       return { cancel() { deadlines.delete(deadline); } };
     } },
-    async launch() {
+    async launch(_mode, config) {
+      launched.push(config.features.duoWebAuthn);
       let disconnect = () => {};
       const process = { closed: false, crash() { this.closed = true; disconnect(); } };
       processes.push(process);
@@ -31,7 +32,8 @@ function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => f
     },
   });
   const signal = new AbortController().signal;
-  return { host, processes, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity" } as const };
+  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity",
+    config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "extension" } } } as const };
 }
 
 it("serves different systems from one process and retains the authenticated tab after worker release", async () => {
@@ -104,4 +106,18 @@ it("cancels a stalled tab open, closes the tab that arrives late and still shuts
   assert.equal(late.isClosed(), true);
   await host.close();
   assert.equal(processes[0]?.closed, true);
+});
+
+it("relaunches with a new run's settings after a settings activation turns the Duo extension off", async () => {
+  const { host, processes, launched, request } = browserSessionInterface();
+  try {
+    const before = await host.acquire({ ...request, system: "crm" });
+    await before.release({ closeTab: false });
+    const manual = { ...request.config, features: { duoWebAuthn: false } };
+    const after = await host.acquire({ ...request, config: manual, system: "crm" });
+    assert.deepEqual(launched, [true, false], "the next run launches without the extension for manual Duo");
+    assert.equal(processes[0]?.closed, true);
+    assert.notEqual(after.tab, before.tab);
+    await after.release({ closeTab: false });
+  } finally { await host.close(); }
 });

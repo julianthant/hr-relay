@@ -9,7 +9,7 @@ import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-hi
 import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
-import { requireStoppedPool, WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
@@ -78,7 +78,8 @@ import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
-import { createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
+import { closingSharedBrowser, createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
+import { authorizeWorkflowBrowser } from "./workflow-browser-scope.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
@@ -147,7 +148,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const nominatim = createNominatimGeocodeAdapter({clock});
   const workerScheduler = input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock);
   const browser = createWorkflowBrowserServer({ admission, clock, scheduler: workerScheduler, config: resolved.config, secrets: protectedSecrets,
-    duo: createDuoCredentialStore(admission, clock), leases: database.authority.duoCeremonyLeases,
+    duo: createDuoCredentialStore(admission, clock), leases: database.authority.duoCeremonyLeases, authorize: authorizeWorkflowBrowser({ snapshot: () => workers.pool.snapshot(), database, resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }),
     onFault: error => reportSupervisorFault(error instanceof Error ? error : new Error("Shared browser host failed", { cause: error })) });
   const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter, { browser,
     ...(assistantAccess === undefined ? {} : { readOcrMode: () => assistantAccess.read().mode }) });
@@ -172,11 +173,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   snapshotWorkers = () => workers.pool.snapshot();
   wakeForWork = workers.pool.wakeForWork;
-  profile.runtime.activity.bindSupervisor(profile.token, workers.pool);
+  profile.runtime.activity.bindSupervisor(profile.token, closingSharedBrowser(workers.pool, browser));
   const stopWorkerControl = requiredClosure(async () => {
     try {
-      requireStoppedPool(await workers.pool.stopAll("shutdown"));
-      await browser.close();
+      await closingSharedBrowser(workers.pool, browser).stopAll("shutdown");
       await nominatim.stop();
     } finally { await stopLogWriter(); }
   });

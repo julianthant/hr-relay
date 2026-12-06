@@ -46,8 +46,9 @@ class WorkflowChromium {
       profileDirectory: this.profileDirectory, credentialFingerprint, owner: { kind: "workflow-host" } };
   }
 
-  async launch(mode: BrowserPresentationMode) {
-    const { config, admission, duo } = this.#options;
+  /** Launches with the requesting run's settings; the profile location stays the boot configuration's. */
+  async launch(mode: BrowserPresentationMode, config: Config) {
+    const { admission, duo } = this.#options;
     const roots = createBrowserRoots(admission);
     admission.assertProfileRuntime();
     assertFastDuoReady(config, duo);
@@ -59,7 +60,7 @@ class WorkflowChromium {
     assertPrivateProfilePath(config.paths.browserProfileRoot, this.profileDirectory);
     const custody = roots.beginLaunch(this.#rootInput(fingerprint));
     profileReservations.add(this.profileDirectory);
-    return await openChromium(this.#options, { custody, mode, profileDirectory: this.profileDirectory, tabs: this.#tabs });
+    return await openChromium({ ...this.#options, config }, { custody, mode, profileDirectory: this.profileDirectory, tabs: this.#tabs });
   }
 
   async attach(page: Page, input: Pick<Parameters<CdpPipe["attach"]>[0], "deliver" | "disconnected">) {
@@ -73,11 +74,11 @@ class WorkflowChromium {
     return { ...connection, revision: native.revision };
   }
 
-  async startDuo(page: Page, assertScope: () => void) {
+  async startDuo(page: Page, config: Config, assertScope: () => void) {
     const native = this.#tabs.get(page);
-    if (native?.tabId === undefined || !this.#options.config.features.duoWebAuthn) throw new DuoProvisioningError();
+    if (native?.tabId === undefined || !config.features.duoWebAuthn) throw new DuoProvisioningError();
     return await provisionWorkflowDuo({
-      config: this.#options.config, context: native.context, source: this.#options.duo,
+      config, context: native.context, source: this.#options.duo,
       accountName: requireSecret("ucpathUserId", this.#options.secrets),
       assertOwner: assertScope, assertSigningScope: assertScope,
       tabId: native.tabId,

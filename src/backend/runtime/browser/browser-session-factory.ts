@@ -602,7 +602,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
                 assertDuoCeremonyLeaseToken(token, { system });
                 if (signingToken !== undefined || token.holder.workerId !== workerId) throw new DuoProvisioningError();
                 signingToken = token;
-                try { const result = await (hosted === undefined ? run() : hosted.withDuo(token, run)); assertCurrent(); return result; }
+                try { const result = await (hosted === undefined || !config.features.duoWebAuthn ? run() : hosted.withDuo(token, run)); assertCurrent(); return result; }
                 finally { signingToken = undefined; }
               },
               ...(claimStaleRequestRecovery === undefined ? {} : { claimStaleRequestRecovery: () => { assertCurrent(); return claimStaleRequestRecovery.call(input); } }),

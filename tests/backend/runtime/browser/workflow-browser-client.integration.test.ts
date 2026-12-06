@@ -5,21 +5,22 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium, type ConnectOverCDPTransport } from "playwright";
-import { afterEach, it, vi } from "vitest";
+import { it } from "vitest";
 import { z } from "zod";
-import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
+import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { createSharedCdpPipe, workerCdpCommand } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 import { createWorkflowBrowserClient } from "../../../../src/backend/runtime/browser/workflow-browser-client.js";
-import { BrowserHostRequest, BrowserHostResponse, type BrowserHostOperation } from "../../../../src/backend/runtime/browser/workflow-browser-messages.js";
+import { BrowserHostResponse, type BrowserHostOperation } from "../../../../src/backend/runtime/browser/workflow-browser-messages.js";
 import {
-  connectWorkflowBrowserChild, serveWorkflowBrowser, type WorkflowBrowserChromium,
+  closingSharedBrowser, connectWorkflowBrowserChild, serveWorkflowBrowser, type WorkflowBrowserChromium,
 } from "../../../../src/backend/runtime/browser/workflow-browser-server.js";
 import { createIpcRouter, type IpcEndpoint } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
-import { installNativeSsoGuard } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
-import { submitPinnedUcsdSsoCredentials } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, type BrowserSystemId } from "../../../../src/rules/identity/ids.js";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
 import { LISTED_SSO } from "../../../support/fixtures/sign-in-refusal-probes.js";
@@ -28,33 +29,75 @@ import { scaledMs } from "../../../support/time-scale.js";
 const SSO = LISTED_SSO;
 const PASSWORD = `synthetic-password-${randomUUID()}`;
 const FORM = `<form action="${SSO}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;
-// Diagnostic switches that would print Playwright protocol frames or Node IPC internals in a worker that inherited them.
+// Diagnostic switches that print Playwright protocol frames or Node IPC internals in a process that keeps them.
 const DIAGNOSTICS = { DEBUG: "pw:*", PWDEBUG: "1", NODE_DEBUG: "child_process,net,stream", DEBUG_COLORS: "0" };
-// The relay is a real Node IPC child launched with the worker's bootstrap environment; every frame crosses its pipe both ways.
-const RelayFrame = z.strictObject({ to: z.enum(["host", "worker"]), frame: z.unknown() });
-const RELAY = "process.on('message', message => process.send(message)); process.on('disconnect', () => process.exit(0)); if (process.env.NODE_DEBUG) console.error('diagnostics inherited');";
+const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
+const Frame = z.looseObject({ kind: z.string() });
 
-afterEach(() => { vi.restoreAllMocks(); });
+// The BFF side: the shared Chromium and its CDP pipe, relaying one leased tab over Node IPC as the host does.
+const HOST = `
+  import { randomUUID } from "node:crypto";
+  import { DEFAULT_BROWSER_LAUNCHER } from "./src/backend/runtime/browser/native-browser.ts";
+  let owned, shared;
+  const directory = process.argv.at(-1);
+  const host = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: directory, headless: true, nativeOnly: true, extensionDirectory: "",
+    acceptDownloads: false, downloadsPath: directory, viewport: null, timeoutMs: 10000, ownedProcess: value => { owned = value; }, sharedPipe: value => { shared = value; } });
+  const [tab, other] = [await host.newPage(), await host.newPage()];
+  await other.setContent("<title>Other system</title>");
+  const probe = await host.newCDPSession(tab);
+  const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());
+  const attachment = randomUUID();
+  const connection = await shared.attach({ targetId: targetInfo.targetId, cookieHost: () => URL.parse(tab.url())?.hostname ?? "",
+    deliver: message => { process.send({ kind: "workflow-browser-message", attachment, message }); }, disconnected: () => undefined });
+  process.on("message", async frame => {
+    if (frame.kind === "workflow-browser-send") { connection.send(frame.command); return; }
+    const title = await other.title();
+    await connection.close();
+    await owned.stop(10000, true);
+    process.send({ kind: "finished", title }, () => process.exit(0));
+  });
+  process.send({ kind: "ready", attachment });
+`;
 
-function captureOutput(): string[] {
-  const lines: string[] = [];
-  const record = (...values: unknown[]) => { lines.push(values.map(value => value instanceof Error ? `${value.message} ${String(value.stack)}` : String(value)).join(" ")); };
-  for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const) vi.spyOn(console, method).mockImplementation(record);
-  for (const stream of [process.stdout, process.stderr]) {
-    vi.spyOn(stream, "write").mockImplementation((chunk: string | Uint8Array) => {
-      record(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
-      return true;
-    });
-  }
-  return lines;
-}
+// The worker side: Playwright over the leased tab, submitting the guarded login.
+const WORKER = `
+  import { chromium } from "playwright";
+  import { workerCdpCommand } from "./src/backend/runtime/browser/shared-cdp-pipe.ts";
+  import { installNativeSsoGuard } from "./src/backend/systems/browser-shared/ucsd-sso-guard.ts";
+  import { submitPinnedUcsdSsoCredentials } from "./src/backend/systems/browser-shared/ucsd-sso.ts";
+  const refusals = [];
+  let attachment, start;
+  const transport = { send: message => { process.send({ kind: "workflow-browser-send", attachment, command: workerCdpCommand(message) }); }, close: () => transport.onclose?.() };
+  process.on("message", frame => {
+    if (frame.kind === "start") { attachment = frame.attachment; start(frame); return; }
+    if (frame.message.error !== undefined) refusals.push(JSON.stringify(frame.message.error));
+    transport.onmessage?.(frame.message);
+  });
+  const input = await new Promise(resolve => { start = resolve; });
+  const worker = await chromium.connectOverCDP(transport, { noDefaults: true, timeout: 10000 });
+  const context = worker.contexts()[0], page = context.pages()[0];
+  await installNativeSsoGuard(context);
+  let posted = null;
+  await context.route("**/*", async route => {
+    if (route.request().method() === "POST") {
+      posted = new URLSearchParams(route.request().postData() ?? "").get("password");
+      await route.fulfill({ contentType: "text/html", body: "Awaiting native MFA" });
+    } else await route.fulfill({ contentType: "text/html", body: input.form });
+  });
+  await page.goto(input.sso);
+  await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: input.password }), () => {}, 10000,
+    "/tritON/profile/SAML2/Redirect/SSO");
+  const result = { kind: "result", pages: context.pages().length, body: await page.locator("body").textContent(), posted: posted === input.password, refusals };
+  await worker.close();
+  process.send(result, () => process.exit(0));
+`;
 
-function startRelay() {
-  const environment = workerBootstrapEnvironment({ ...process.env, ...DIAGNOSTICS });
-  const relay = spawn(process.execPath, ["-e", RELAY], { env: environment, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+function child(script: string, environment: NodeJS.ProcessEnv, profileDirectory = "") {
+  const process_ = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, profileDirectory],
+    { cwd: ROOT, env: environment, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   const output: string[] = [];
-  for (const stream of [relay.stdout, relay.stderr]) stream?.on("data", (chunk: Buffer) => { output.push(chunk.toString("utf8")); });
-  return { relay, environment, output };
+  for (const stream of [process_.stdout, process_.stderr]) stream?.on("data", (chunk: Buffer) => { output.push(chunk.toString("utf8")); });
+  return { process: process_, output };
 }
 
 async function launchSharedChromium(profileDirectory: string) {
@@ -68,74 +111,38 @@ async function launchSharedChromium(profileDirectory: string) {
   return { host, pipe: shared, owned };
 }
 
-it("submits the guarded login over real worker IPC with diagnostics requested, keeping the password out of output, traces and refusals", async () => {
+it("submits the guarded login across the production host and worker bootstraps with diagnostics requested, keeping the password out of every output", async () => {
   const profileDirectory = mkdtempSync(join(tmpdir(), "relay-shared-sso-"));
-  const output = captureOutput(), refusals: string[] = [];
-  const { relay, environment, output: relayOutput } = startRelay();
-  let ipcCarriedPassword = false, posted: string | null = null;
-  let owned: OwnedBrowserProcess | undefined;
+  // The normal development launcher hands the backend the operator's environment; the worker bootstrap filters it.
+  const requested = { ...process.env, ...DIAGNOSTICS, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" }, workerEnvironment = workerBootstrapEnvironment(requested);
+  for (const key of Object.keys(DIAGNOSTICS)) assert.equal(workerEnvironment[key], undefined, `${key} never reaches a worker`);
+  // PWDEBUG opens Playwright's interactive inspector rather than printing, so the unattended backend keeps every printing switch.
+  const host = child(HOST, { ...requested, PWDEBUG: undefined }, profileDirectory), worker = child(WORKER, workerEnvironment);
+  let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown;
   try {
-    for (const key of Object.keys(DIAGNOSTICS)) assert.equal(environment[key], undefined, `${key} never reaches a worker`);
-    const chrome = await launchSharedChromium(profileDirectory);
-    owned = chrome.owned;
-    const [tab, other] = await Promise.all([chrome.host.newPage(), chrome.host.newPage()]);
-    await other.setContent("<title>Other system</title>");
-    const probe = await chrome.host.newCDPSession(tab);
-    const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());
-    const attachment = randomUUID();
-    const connection = await chrome.pipe.attach({ targetId: targetInfo.targetId, cookieHost: () => URL.parse(tab.url())?.hostname ?? "",
-      deliver: message => { relay.send({ to: "worker", frame: { kind: "workflow-browser-message", attachment, message } }); },
-      disconnected: () => transport.onclose?.() });
-    const transport: ConnectOverCDPTransport = {
-      send: message => {
-        const request = { to: "host", frame: { kind: "workflow-browser-send", attachment, command: workerCdpCommand(message) } };
-        ipcCarriedPassword ||= JSON.stringify(request).includes(PASSWORD);
-        relay.send(request);
-      },
-      close: () => transport.onclose?.(),
-    };
-    relay.on("message", (value: unknown) => {
-      const raw = RelayFrame.parse(value);
-      if (raw.to === "host") {
-        const request = BrowserHostRequest.parse(raw.frame);
-        if (request.kind === "workflow-browser-send") connection.send(request.command);
-        return;
-      }
-      const response = BrowserHostResponse.parse(raw.frame);
-      if (response.kind !== "workflow-browser-message") return;
-      const error = response.message["error"];
-      if (error !== undefined) refusals.push(JSON.stringify(error));
-      transport.onmessage?.(response.message);
+    host.process.on("message", (value: unknown) => {
+      const frame = Frame.parse(value);
+      if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, sso: SSO, form: FORM });
+      else if (frame.kind === "finished") title = frame["title"];
+      else worker.process.send(frame);
     });
-    const worker = await chromium.connectOverCDP(transport, { noDefaults: true, timeout: scaledMs(5_000) });
-    const context = worker.contexts()[0], page = context?.pages()[0];
-    assert.ok(context && page);
-    assert.equal(context.pages().length, 1, "the worker sees only its leased tab");
-    await installNativeSsoGuard(context);
-    await context.route("**/*", async route => {
-      if (route.request().method() === "POST") {
-        posted = new URLSearchParams(route.request().postData() ?? "").get("password");
-        await route.fulfill({ contentType: "text/html", body: "Awaiting native MFA" });
-      } else await route.fulfill({ contentType: "text/html", body: FORM });
+    worker.process.on("message", (value: unknown) => {
+      const frame = Frame.parse(value);
+      ipcCarriedPassword ||= JSON.stringify(frame).includes(PASSWORD);
+      if (frame.kind === "result") { result = frame; host.process.send({ kind: "finish" }); } else host.process.send(frame);
     });
-    await page.goto(SSO);
-    await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: PASSWORD }), () => {}, scaledMs(5_000),
-      "/tritON/profile/SAML2/Redirect/SSO");
-    assert.equal(await page.locator("body").textContent(), "Awaiting native MFA");
-    assert.equal(posted, PASSWORD, "the guarded POST carried the password");
-    assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
-    assert.equal(await other.title(), "Other system", "the other system's tab is untouched");
-    await connection.close();
-    await worker.close();
+    await Promise.all([once(worker.process, "exit"), once(host.process, "exit")]);
   } finally {
-    if (relay.connected) relay.disconnect();
-    if (relay.exitCode === null && relay.signalCode === null) await once(relay, "exit");
-    if (owned !== undefined) await owned.stop(scaledMs(5_000), true);
+    for (const process_ of [host.process, worker.process]) if (process_.exitCode === null && process_.signalCode === null) process_.kill("SIGKILL");
     rmSync(profileDirectory, { recursive: true, force: true });
   }
-  for (const line of [...output, ...refusals, ...relayOutput]) assert.equal(line.includes(PASSWORD), false, `password leaked into: ${line.slice(0, 80)}`);
-  assert.deepEqual(relayOutput, [], "the worker-environment process printed no diagnostics");
-});
+  assert.deepEqual(result, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: [] }, [...host.output, ...worker.output].join(""));
+  assert.equal(title, "Other system", "the other system's tab is untouched");
+  assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
+  assert.ok(host.output.join("").includes("pw:"), "the backend's requested Playwright diagnostics were active");
+  for (const line of [...host.output, ...worker.output]) assert.equal(line.includes(PASSWORD), false, `password leaked into: ${line.slice(0, 80)}`);
+  assert.deepEqual(worker.output, [], "the worker process printed no diagnostics");
+}, 120_000);
 
 it("refuses context-wide cookie commands on a page session and scopes page cookie reads to the leased tab", async () => {
   const profileDirectory = mkdtempSync(join(tmpdir(), "relay-shared-cookies-"));
@@ -194,8 +201,9 @@ function fakeHost() {
   const deadlines = new Set<{ at: number; run(): void }>(), faults: unknown[] = [];
   const launches: { closed: boolean; crash(): void }[] = [];
   const attachments: { tab: FakeTab; closed: boolean; disconnected(): void }[] = [];
-  const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void> } = {
-    attachCalls: 0, async closeTab(tab) { await tab.close(); } };
+  const config = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
+  const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void> } = {
+    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase"]) };
   const chrome: WorkflowBrowserChromium<FakeTab> = {
     profileDirectory: PROFILE,
     async launch() {
@@ -203,7 +211,7 @@ function fakeHost() {
       const browser = { closed: false, crash() { lost(); } };
       launches.push(browser);
       return { openTab: async () => fakeTab(),
-        async close() { browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
+        async close() { await control.closeBrowser?.(); browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
       control.attachCalls++;
@@ -219,7 +227,11 @@ function fakeHost() {
   const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} },
     config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 } }, clock,
     scheduler: { schedule(at, run) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } },
-    leases: { get: () => undefined }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); } });
+    leases: { get: () => undefined }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
+    authorize(workerId, system) {
+      if (workerId !== "worker-one" || !control.scope.has(system)) throw new Error("Shared browser system is outside the worker's workflow");
+      return config;
+    } });
   const expire = (ms: number) => {
     clock.advanceMonotonic(ms);
     for (const deadline of [...deadlines]) if (deadline.at <= clock.monotonicMs()) { deadlines.delete(deadline); deadline.run(); }
@@ -348,4 +360,40 @@ it("reports a Chromium crash to the attached worker and relaunches for the next 
   assert.equal((await worker.request(open("crm"))).kind, "workflow-browser-response");
   assert.equal(host.launches.length, 2, "the next claim relaunches the host browser");
   await host.server.close();
+});
+
+it("refuses a tab outside the worker's admitted scope before any browser effect", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  host.control.scope = new Set(["onbase"]);
+  const refused = await worker.request(open("crm"));
+  assert.ok(refused.kind === "workflow-browser-refused" && refused.reason === "unavailable");
+  assert.equal(host.launches.length, 0, "no Chromium launches for a refused system");
+  assert.equal(host.control.attachCalls, 0);
+  assert.equal((await worker.request(open("onbase"))).kind, "workflow-browser-response");
+  await host.server.close();
+});
+
+it("closes a warm shared browser when the drained pool settles, so profile closure sees no open launch", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  const opened = await worker.request(open("crm"));
+  assert.ok(opened.kind === "workflow-browser-response");
+  assert.equal((await worker.request({ type: "release", attachment: opened.id, closeTab: false })).kind, "workflow-browser-done");
+  assert.equal(host.launches[0]?.closed, false, "the released tab keeps the host warm");
+  assert.deepEqual(await closingSharedBrowser({ stopAll: async () => [] }, host.server).stopAll("shutdown"), []);
+  assert.equal(host.launches[0]?.closed, true);
+});
+
+it("still closes the shared browser when worker handoff fails and reports both failures", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  assert.equal((await worker.request(open("crm"))).kind, "workflow-browser-response");
+  const handoff = new Error("worker handoff rejected"), closure = new Error("native closure unproved");
+  host.control.closeBrowser = () => Promise.reject(closure);
+  const failed = await closingSharedBrowser({ stopAll: () => Promise.reject(handoff) }, host.server).stopAll("logout").then(() => undefined, (error: unknown) => error);
+  assert.ok(failed instanceof AggregateError);
+  assert.deepEqual(failed.errors, [handoff, closure]);
+  const alone = fakeHost();
+  await assert.rejects(closingSharedBrowser({ stopAll: () => Promise.reject(handoff) }, alone.server).stopAll("shutdown"), error => error === handoff);
 });

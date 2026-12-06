@@ -22,37 +22,44 @@ interface TabSlot<TabType extends Tab> {
 }
 
 interface Generation<TabType extends Tab> {
-  readonly mode: BrowserPresentationMode;
+  readonly key: string;
   readonly browser: Promise<HostedBrowser<TabType>>;
   readonly tabs: Map<BrowserSystemId, TabSlot<TabType>>;
   active: number;
   closing?: Promise<void>;
 }
 
-interface TabRequest {
+/** The launch-relevant part of a run's settings. */
+type LaunchSettings = Readonly<{ features: Readonly<{ duoWebAuthn: boolean }>; paths: Readonly<{ duoExtensionDir: string }> }>;
+
+interface TabRequest<Settings extends LaunchSettings = LaunchSettings> {
   readonly system: BrowserSystemId;
   readonly fingerprint: string;
   readonly browserMode: BrowserPresentationMode;
+  /** The requesting run's settings; a request whose launch settings differ waits for a relaunch. */
+  readonly config: Settings;
   readonly signal: AbortSignal;
 }
 
-interface Options<TabType extends Tab> {
+const launchKey = (request: TabRequest): string => JSON.stringify([request.browserMode, request.config.features.duoWebAuthn, request.config.paths.duoExtensionDir]);
+
+interface Options<TabType extends Tab, Settings extends LaunchSettings> {
   readonly clock: Clock;
   readonly scheduler: BrowserDeadlineScheduler;
-  launch(mode: BrowserPresentationMode): Promise<HostedBrowser<TabType>>;
+  launch(mode: BrowserPresentationMode, config: Settings): Promise<HostedBrowser<TabType>>;
   closeTab?(tab: TabType, closeMain: boolean): Promise<void>;
   onFault?(error: unknown): void;
 }
 
-class SharedBrowserHost<TabType extends Tab> {
+class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
   #current: Generation<TabType> | undefined;
   #stopped = false;
   #resetting: Promise<void> | undefined;
   #idle: ReturnType<BrowserDeadlineScheduler["schedule"]> | undefined;
   readonly #waiters = new Set<() => void>();
-  readonly #options: Options<TabType>;
+  readonly #options: Options<TabType, Settings>;
 
-  constructor(options: Options<TabType>) { this.#options = options; }
+  constructor(options: Options<TabType, Settings>) { this.#options = options; }
 
   #notify(): void {
     for (const wake of this.#waiters) wake();
@@ -88,9 +95,9 @@ class SharedBrowserHost<TabType extends Tab> {
     return gen.closing;
   }
 
-  #start(mode: BrowserPresentationMode): Generation<TabType> {
-    const browser = Promise.resolve().then(() => this.#options.launch(mode));
-    const gen: Generation<TabType> = { mode, browser, tabs: new Map(), active: 0 };
+  #start(request: TabRequest<Settings>): Generation<TabType> {
+    const browser = Promise.resolve().then(() => this.#options.launch(request.browserMode, request.config));
+    const gen: Generation<TabType> = { key: launchKey(request), browser, tabs: new Map(), active: 0 };
     this.#current = gen;
     void browser.then(
       value => value.onDisconnect(() => { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); }),
@@ -109,14 +116,14 @@ class SharedBrowserHost<TabType extends Tab> {
     });
   }
 
-  async #reserve(request: TabRequest): Promise<Readonly<{ gen: Generation<TabType>; slot: TabSlot<TabType> }>> {
+  async #reserve(request: TabRequest<Settings>): Promise<Readonly<{ gen: Generation<TabType>; slot: TabSlot<TabType> }>> {
     for (;;) {
       request.signal.throwIfAborted();
       if (this.#stopped) throw new Error("Shared browser host is stopped");
       if (this.#resetting) { await this.#wait(request.signal); continue; }
-      const gen = this.#current ?? this.#start(request.browserMode);
+      const gen = this.#current ?? this.#start(request);
       if (gen.closing !== undefined) { await gen.closing; continue; }
-      if (gen.mode !== request.browserMode) {
+      if (gen.key !== launchKey(request)) {
         await (gen.active === 0 ? this.#stop(gen) : this.#wait(request.signal));
         continue;
       }
@@ -130,7 +137,7 @@ class SharedBrowserHost<TabType extends Tab> {
     }
   }
 
-  async acquire(request: TabRequest) {
+  async acquire(request: TabRequest<Settings>) {
     const { gen, slot } = await this.#reserve(request);
     let page: TabType;
     try {
@@ -204,6 +211,6 @@ class SharedBrowserHost<TabType extends Tab> {
   }
 }
 
-export function createSharedBrowserHost<TabType extends Tab>(options: Options<TabType>) {
+export function createSharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings = LaunchSettings>(options: Options<TabType, Settings>) {
   return new SharedBrowserHost(options);
 }
