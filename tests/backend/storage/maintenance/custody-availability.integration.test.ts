@@ -16,7 +16,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
-import nativeFs from "node:fs";
+import nativeFs, { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { acquireStoppedProfileControlUpgrade } from "../../../../src/backend/storage/admission/installation.js";
@@ -30,17 +30,15 @@ import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/boots
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { composeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
-import { AutomaticPersonRepairRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AutomaticPersonRepairRefusedError, RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -55,7 +53,6 @@ vi.mock("node:os", async actual => ({ ...await actual<typeof import("node:os")>(
 const originalArgv = [...process.argv];
 afterEach(() => { host.platform = "win32"; vi.restoreAllMocks(); syncBuiltinESMExports(); process.argv.splice(0, process.argv.length, ...originalArgv); });
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
-
 function files(root: string): Record<string, string> {
   if (!existsSync(root)) return {};
   const result: Record<string, string> = {};
@@ -251,12 +248,12 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
     : kind === "unproved-native-close" ? new AggregateError([refusal, new AuthoritySourceClosureUnprovedError([new Error("injected native close failure")])])
     : new RuntimeCustodyUncertainError([refusal]);
   const exited = new Error("dashboard exited");
-  const exit = vi.fn((_status: number): never => { throw exited; });
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   let fault: { mockRestore(): void } | undefined;
   try {
     await assert.rejects(runSecureEnvironmentBootstrap(["cli", "dashboard"], {
-      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined, exit,
+      acquireLifetimeLock: async () => f.lifetime, acquireAdmission: () => f.machine, assertEnvironment: () => undefined,
+      exit(status) { assert.equal(status, 1); throw exited; },
       runCli: async (_admission, take) => {
         const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
           isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
@@ -265,14 +262,12 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
           fault = vi.spyOn(HttpServer.prototype, "close").mockImplementation(function (this: HttpServer, callback?: (error?: Error) => void) {
             const address = this.address();
             fault?.mockRestore();
-            return this.close(typeof address === "object" && address?.port === application.port
-              ? () => { callback?.(failure); } : callback);
+            return this.close(typeof address === "object" && address?.port === application.port ? () => { callback?.(failure); } : callback);
           });
         } else fault = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValue(failure);
         take?.(); await application.stop();
       },
     }), error => error === exited);
-    assert.deepEqual(exit.mock.calls, [[1]]);
     assert.ok(stderr.mock.calls.some(([line]) => typeof line === "string" && line.startsWith('{"code":"RUNTIME_CUSTODY_UNCERTAIN",')));
     f.lifetime.assertHeld();
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);

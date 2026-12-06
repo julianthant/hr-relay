@@ -69,7 +69,7 @@ function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
       control.discards++;
       discarded.push(profile === "shared" ? PROFILE : OVERFLOW_PROFILE);
     },
-    closeTab: tab => control.closeTab(tab),
+    async closeTab(tab, closeMain) { if (closeMain) await control.closeTab(tab); },
   };
   const scheduler = { schedule(at: number, run: () => void) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } };
   const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} },
