@@ -1,15 +1,41 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { childMixedPolicyModules, childMixedPolicyRoot } from "../../../support/fixtures/child-execution-workflows.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
+import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
+import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { childMixedPolicyModules, childMixedPolicyRoot, childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { Plan1CanonicalInput, Plan1Input, plan1Stores, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
+
+const manualRetry = childWaitModules("manual");
+const retryRoot = compileWorkflow(defineWorkflow({
+  id: "fixture-batch-manual-resume", version: 1, code: "fbm", label: "Synthetic batch", icon: "Search", category: "operations",
+  input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid", surface: { shape: "single" },
+  enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+  identity: { matchKey: input => input.emplId }, presentation: { title: () => "Synthetic batch" },
+  scenarios: ["fixture-plan1/happy"], role: defineWorkflowRole({ kind: "standalone" }),
+  steps: ({ delegate, result }) => {
+    const members = delegate({ id: "members", edgeId: "members", cardinality: "many", await: "terminal", join: "all",
+      target: { id: manualRetry.middle.descriptor.id, input: Plan1Input, result: Plan1Input },
+      policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } },
+    [], { bind: ({ input }) => [input, { ...input, emplId: EidSchema.parse("10800001"), mode: "ok" }],
+      deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "members", label: "Members" }, [members]]], result: result(Plan1Input, [], ({ input }) => input) };
+  },
+}));
+const retryWorld = createDelegationExecutionWorld({ root: retryRoot, modules: [...manualRetry.modules, retryRoot] });
+afterEach(retryWorld.cleanup);
 
 async function delegatedBatch() {
   const h = await world.executorHarness({ descriptor: childMixedPolicyRoot.descriptor, stores: plan1Stores });
@@ -87,5 +113,67 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     assert.equal(batch.run(batch.cascadeId).pause, undefined);
     assert.equal(batch.run(batch.independentId).pause?.state, "paused");
     assert.equal(await batch.step(), batch.cascadeId);
+  });
+
+  it.each(["pending", "settled"] as const)("keeps the nested retry's own Resume available when the page retry is %s", async retryState => {
+    const f = await retryWorld.fixture(plan1TransientFailureStores(() => {}), "fail");
+    const { database, execution, run: root } = f;
+    const rootId = root.envelope.runId;
+    const run = (runId: string) => {
+      const current = database.authority.runs.get(runId);
+      assert.ok(current);
+      return current;
+    };
+    const pause = (runId: string) => requireLifecycleApplied(execution.lifecycle.pause({
+      commandId: randomUUID(), runId, expectedVersion: run(runId).version,
+    }));
+    const operator = (type: "retry" | "resume", runId: string) => execution.kernel.execute({
+      commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+      family: "run", type, target: { runId, expectedVersion: run(runId).version },
+    });
+    const step = () => execution.step(root, retryWorld.SIGNAL);
+    assert.equal((await step()).outcome.state, "yielded-delegation");
+    const members = database.authority.runs.listChildren(rootId);
+    const ocr = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800000"));
+    const sibling = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800001"));
+    assert.ok(ocr && sibling);
+    const ocrId = ocr.envelope.runId, siblingId = sibling.envelope.runId;
+    pause(siblingId);
+    const delegated = await step();
+    assert.equal(delegated.run.envelope.runId, ocrId);
+    assert.equal(delegated.outcome.state, "yielded-delegation");
+    const failedPage = await step();
+    assert.equal(failedPage.outcome.state, "failed");
+    const retry = operator("retry", failedPage.run.envelope.runId);
+    assert.equal(retry.state, "applied", JSON.stringify(retry));
+    const retriedPage = database.authority.runs.listChildren(ocrId).find(page => page.envelope.retryOf === failedPage.run.envelope.runId);
+    assert.ok(retriedPage);
+    const pageId = retriedPage.envelope.runId;
+    if (retryState === "settled") assert.equal((await step()).outcome.state, "done");
+    else pause(pageId);
+    pause(rootId);
+
+    const resumed = operator("resume", rootId);
+    assert.equal(resumed.state, "applied", JSON.stringify(resumed));
+    assert.equal(run(rootId).pause, undefined);
+    assert.equal(run(siblingId).pause, undefined);
+    assert.equal(run(ocrId).pause?.state, "paused");
+    if (retryState === "pending") {
+      assert.equal(run(pageId).pause, undefined);
+      for (let remaining = 4; remaining > 0 && run(pageId).lifecycle.state !== "terminal"; remaining--) await step();
+    }
+    assert.equal(run(pageId).lifecycle.state, "terminal");
+
+    const projection = createOperatorProjection({ database, reader: execution.lifecycle,
+      descriptors: { resolve: id => f.modules.find(module => module.descriptor.id === id)?.descriptor },
+      stateRoot: f.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: root.envelope.contractFingerprint,
+      ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
+    projection.rebuildFromTimeline();
+    assert.equal(projection.queueSurface(ocrId)?.pauseControl?.command, "resume");
+    assert.equal(operator("resume", ocrId).state, "applied");
+    assert.equal(run(ocrId).pause, undefined);
+    const completed = await execution.execute(root, retryWorld.SIGNAL);
+    assert.equal(completed.outcomes.at(-1)?.state, "done");
+    assert.equal(run(rootId).lifecycle.state, "terminal");
   });
 });
