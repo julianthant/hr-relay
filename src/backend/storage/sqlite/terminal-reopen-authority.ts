@@ -23,6 +23,10 @@ export function readTerminalReopens(database: DatabaseSync): TerminalReopens {
   return reopens;
 }
 
+export function pendingTerminalReopens(reopens: TerminalReopens, runId: string): TerminalReopen[] {
+  return [...reopens.get(runId) ?? []];
+}
+
 function claimGenerationOf(event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): number | undefined {
   if (event.t === "run.claimed" || (event.t === "span.ended" && event.kind === "run")) return event.claimGeneration;
   const path = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";

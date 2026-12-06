@@ -37,7 +37,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { consumeTerminalReopen, readTerminalReopens, type TerminalReopens } from "./terminal-reopen-authority.js";
+import { consumeTerminalReopen, pendingTerminalReopens, readTerminalReopens, type TerminalReopens } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -244,7 +244,7 @@ function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
       lastTimestampMs: Date.parse(event.ts),
       terminal: false,
       terminalAtMs: Number.NaN,
-      pendingReopens: [...reopens.get(event.runId) ?? []],
+      pendingReopens: pendingTerminalReopens(reopens, event.runId),
       priorFailedRunEnd: undefined,
       taskSpans: new Map(),
     };
@@ -386,7 +386,7 @@ function displacedAuthorityProblems(currentEvidence: TimelineRecoveryEvidence, p
         throw new SafeSpanCorpusError("preserved authority conflicts with a current run identity");
       }
       if (owner !== undefined && owner.version >= run.version
-        && run.attemptIds.every((id) => owner.attemptIds.includes(id))
+        && run.attemptIds.every((id) => owner.attemptIds.some((attemptId) => attemptId === id))
         && run.confirmations.every((digest) => owner.confirmations.includes(digest))) continue;
       const prior = findings.get(run.runId);
       findings.set(run.runId, { state: owner === undefined ? "missing" : "restore-loss", runId: run.runId,

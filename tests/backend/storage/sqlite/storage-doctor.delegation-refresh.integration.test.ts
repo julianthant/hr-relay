@@ -58,7 +58,7 @@ async function finishedRevisedParent() {
   await f.execution.execute(f.run, world.SIGNAL);
   const parent = f.database.authority.runs.get(f.run.envelope.runId);
   assert.ok(parent?.completion?.kind === "done");
-  return { f, parent, recover: () => { fail = false; } };
+  return { f, parent, completedVersion: parent.completion.expectedVersion, recover: () => { fail = false; } };
 }
 
 async function assertMalformedLateEnd(f: Fixture, run: RunRecord, claimGeneration: number) {
@@ -76,7 +76,7 @@ async function assertMalformedLateEnd(f: Fixture, run: RunRecord, claimGeneratio
 }
 
 it("reconciles span authority after a member Retry refreshes a finished parent that observes data again", async () => {
-  const { f, parent, recover } = await finishedRevisedParent();
+  const { f, parent, completedVersion, recover } = await finishedRevisedParent();
   const before = parentEvidence(f, parent.envelope.runId);
   const failed = f.database.authority.runs.listChildren(parent.envelope.runId).find(child => child.envelope.parent?.edgeId === "pages"
     && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
@@ -85,7 +85,7 @@ it("reconciles span authority after a member Retry refreshes a finished parent t
   assert.equal(command(f, "retry", failed).state, "applied");
   await f.execution.execute(f.run, world.SIGNAL);
   const refreshed = f.database.authority.runs.get(parent.envelope.runId);
-  assert.ok(refreshed?.completion?.kind === "done" && refreshed.completion.expectedVersion > parent.completion.expectedVersion);
+  assert.ok(refreshed?.completion?.kind === "done" && refreshed.completion.expectedVersion > completedVersion);
   const late = parentEvidence(f, parent.envelope.runId).slice(before.length);
   assert.equal(before.at(-1), "span.ended:run");
   assert.ok(late.includes("data.observed"), JSON.stringify(late));
