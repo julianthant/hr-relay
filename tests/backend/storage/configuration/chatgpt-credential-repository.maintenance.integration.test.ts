@@ -34,7 +34,7 @@ it("signed-out credential cleanup preserves current custody", async () => {
       assert.deepEqual(existsSync(entry.directory) ? readdirSync(entry.directory).sort() : [], entry.names);
       for (const file of entry.files) assert.equal(readFileSync(join(entry.directory, file.name)).equals(file.bytes), true);
     }
-    profile.machine.assertExclusive();
+    profile.machine.checks.assertExclusive();
     createChatGptCredentialRepository({ admission: profile.admission, stateRoot: profile.stateRoot }).read();
   } finally { await service.close(); await profile.close(); }
 });

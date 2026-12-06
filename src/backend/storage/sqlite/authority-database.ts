@@ -367,12 +367,12 @@ export class AuthorityDatabase implements Disposable {
   ) {
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     this.#admission = requireRuntimeAdmission(admission);
-    this.#admission.assertAuthorityOpenMode(options.openMode);
+    this.#admission.checks.assertAuthorityOpenMode(options.openMode);
     this.#admitMutation = purpose === "stopped-startup-recovery" ? () => this.#admission.assertStoppedStartupRecoveryDatabase(options.path)
       : purpose === "stopped-layout-target" ? () => this.#admission.assertFixedLayoutDatabase(options.path)
       : purpose === "stopped-layout-source" ? () => { throw new Error("fixed-layout-source-read-only-required"); }
       : purpose === "ordinary" ? () => this.#admission.assertWritable()
-      : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => this.#admission.assertProfileInitialization()
+      : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => this.#admission.checks.assertProfileInitialization()
       : purpose === "stopped-restore-projection" ? () => this.#admission.assertStoppedRestoreProjection(options.path)
       : purpose === "stopped-span-root-repair" ? () => this.#admission.assertStoppedProfile(this.#admission.maintenanceOperation())
       : purpose === "stopped-logout-settlement" ? () => { this.#admission.assertPendingLogoutSettlementDatabase(options.path); }
@@ -380,7 +380,7 @@ export class AuthorityDatabase implements Disposable {
     if (purpose === "stopped-startup-recovery") this.#admission.assertStoppedStartupRecoveryDatabase(options.path);
     else if (purpose === "stopped-layout-source") {
       if (options.openMode === "read-write") throw new Error("fixed-layout-source-read-only-required");
-      this.#admission.assertReadOnlyAuthorityDatabase(options.path);
+      this.#admission.checks.assertReadOnlyAuthorityDatabase(options.path);
     } else if (purpose === "stopped-layout-target") this.#admission.assertFixedLayoutDatabase(options.path);
     else if (purpose === "stopped-logout-inspection") {
       if (options.openMode === "read-write") throw new Error("profile-logout-inspection-read-only-required");
@@ -388,8 +388,8 @@ export class AuthorityDatabase implements Disposable {
     } else if (purpose === "stopped-logout-settlement") {
       const operation = this.#admission.assertPendingLogoutSettlementDatabase(options.path);
       if (operation.settlement?.phase === "done" && options.openMode === "read-write") throw new Error("profile-logout-settlement-already-done");
-    } else if (purpose === "stopped-span-root-repair") this.#admission.assertReadOnlyAuthorityDatabase(options.path);
-    else this.#admission.assertAuthorityDatabase(options.path);
+    } else if (purpose === "stopped-span-root-repair") this.#admission.checks.assertReadOnlyAuthorityDatabase(options.path);
+    else this.#admission.checks.assertAuthorityDatabase(options.path);
     if (credentials !== undefined) assertCredentialStoreOwner(credentials, this.#admission);
     const binding = this.#admission.profileBinding;
     const existed = options.path !== ":memory:" && existsSync(options.path);
@@ -665,7 +665,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   static initializeProfile(admission: RuntimeAdmission, clock: Clock = systemClock): void {
-    admission.assertProfileInitialization();
+    admission.checks.assertProfileInitialization();
     const path = join(admission.stateRoot, "state.db");
     if (existsSync(path)) throw new Error("profile-database-initialization-already-exists");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-initialization" }, clock, undefined, undefined, undefined, undefined, "profile-initialization");
@@ -673,7 +673,7 @@ export class AuthorityDatabase implements Disposable {
     initializeLogDatabases(path, admission.stateRoot);
   }
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
-    admission.assertProfileInitialization();
+    admission.checks.assertProfileInitialization();
     const path = join(admission.stateRoot, "state.db");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock, undefined, undefined, undefined, undefined, "profile-onboarding-debug");
     const mutations: LogMutation[] = [];
@@ -687,17 +687,17 @@ export class AuthorityDatabase implements Disposable {
 
   static inspectExistingReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250, workbookPayloads = true): AuthorityCopyInspection {
     return withOperationProof(() => {
-      requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+      requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
       return withDirectReaderAdmission(admission, () => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, workbookPayloads));
     });
   }
 
   static #registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
-    machine.assertExclusive(); machine.assertOfflineMaintenance(machine.maintenanceOperation());
+    machine.checks.assertExclusive(); machine.assertOfflineMaintenance(machine.maintenanceOperation());
     const id = z.uuid().parse(profileId);
     if (!machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
     const path = join(machine.stateRoot, "profiles", id, "state.db");
-    machine.assertStateRoot(path);
+    machine.checks.assertStateRoot(path);
     return path;
   }
 
@@ -1040,7 +1040,7 @@ export class AuthorityDatabase implements Disposable {
     path: string,
     busyTimeoutMs = 250,
   ): AuthorityReadIdentitySnapshot {
-    requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
     return withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs));
   }
 
@@ -1050,7 +1050,7 @@ export class AuthorityDatabase implements Disposable {
     roots: readonly SpanAuthorityRunRoot[],
     busyTimeoutMs = 250,
   ): SpanAuthorityReadSnapshot {
-    requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
     return withDirectReaderAdmission(admission, () => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs));
   }
 
@@ -1059,7 +1059,7 @@ export class AuthorityDatabase implements Disposable {
     const pages = parseDiagnosticPageCount(pageCount, request.limit);
     const owner = requireRuntimeAdmission(admission);
     owner.assertProfileRuntime();
-    owner.assertReadOnlyAuthorityDatabase(path);
+    owner.checks.assertReadOnlyAuthorityDatabase(path);
     const runId = request.runId;
     const readPage = () => {
       const reader = openDashboardLogReader(owner.stateRoot, owner.profileBinding, 250);
@@ -1098,7 +1098,7 @@ export class AuthorityDatabase implements Disposable {
    */
   static inspectTimelineReadOnly(admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
     busyTimeoutMs = 250, includeRecoveryEvidence = false) {
-    requireRuntimeAdmission(admission).assertReadOnlyAuthorityDatabase(path);
+    requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
     let visited = false;
     let recoveryEvidence: Readonly<{
       runs: readonly Readonly<{ runId: RunRecord["envelope"]["runId"]; workflow: string; traceId: string; version: number;
@@ -1550,7 +1550,7 @@ export class AuthorityDatabase implements Disposable {
   /** Proves this open store is the person's own state.db, opened by exactly this live, exclusive admission. */
   assertOpenedByExclusive(admission: RuntimeAdmission): void {
     if (this.#admission !== admission) throw new Error("authority-database-owner-mismatch");
-    this.#assertOpen(); admission.assertExclusive(); admission.assertAuthorityDatabase(this.#path);
+    this.#assertOpen(); admission.checks.assertExclusive(); admission.checks.assertAuthorityDatabase(this.#path);
     if (resolve(this.#path) !== join(admission.stateRoot, "state.db")) throw new Error("authority-database-owner-mismatch");
   }
 
@@ -2133,7 +2133,7 @@ export class AuthorityDatabase implements Disposable {
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
     this.#assertOpen();
-    if (startup) this.#admission.assertReadOnlyAuthorityDatabase(this.#path); else this.#admission.assertFixedLayoutDatabase(this.#path);
+    if (startup) this.#admission.checks.assertReadOnlyAuthorityDatabase(this.#path); else this.#admission.assertFixedLayoutDatabase(this.#path);
     if (this.#path !== intent.authorityPath || this.#path !== join(this.#admission.stateRoot, "state.db")
       || verifiedBackupPath !== join(this.#admission.stateRoot, "backups", "authority", intent.backupFileName)) throw new Error("fixed-layout-activation-path-mismatch");
     const copy = this.#admission.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);

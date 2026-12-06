@@ -133,7 +133,7 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
 
 /** A restore candidate copy's browser custody, bound to the stopped owner profile. */
 export function readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-  owner.assertStoppedProfile(operation); copy.assertReadOnlyAuthorityDatabase(path);
+  owner.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
   return withAuthorityDatabaseReadOnly(copy, path, database => {
     const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID || !OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)

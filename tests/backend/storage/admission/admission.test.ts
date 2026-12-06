@@ -65,7 +65,7 @@ it("delegates stopped-stage installation context only while its exclusive parent
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "orphan-staged-admission-")));
   initializeAdmissionFixture(workspace, await runtimeLifetimeLock());
   const shared = fixtureAdmission(workspace);
-  assert.throws(() => shared.assertExclusive(), /exclusive offline admission required/u);
+  assert.throws(() => shared.checks.assertExclusive(), /exclusive offline admission required/u);
   releaseAdmissionFixture(workspace);
   const profile = await createBoundProfileFixture({ workspace });
   const parent = profile.admission;
