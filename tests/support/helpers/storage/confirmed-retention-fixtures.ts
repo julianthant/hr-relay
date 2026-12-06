@@ -20,7 +20,7 @@ export function openConfirmedRetentionDatabase(
     migrationOwner: "confirmed-retention-test" }, manualClock(new Date(ts)));
   seedAtomicWriteOwner(database, commit, path);
   fenceWriteFixture(database, { intent, attempt });
-  database.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
+  database.writes.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
   const run = database.authority.runs.get(intent.runId);
   if (run === undefined) throw new Error("missing fixture owner");
   const service=testRunService(database,manualClock(new Date(ts)));

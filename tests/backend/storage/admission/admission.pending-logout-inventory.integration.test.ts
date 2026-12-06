@@ -21,8 +21,8 @@ async function pending(predecessor = false) {
   const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" });
-      let source: ReturnType<typeof database.capturePendingLogoutSource>;
-      try { source = database.capturePendingLogoutSource(); } finally { database.close(); }
+      let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+      try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
       return { source, intentFailed(error): never { throw error; } };
     }, activity: { hasUnquiescedWork: () => true } });
   const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });

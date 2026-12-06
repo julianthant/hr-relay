@@ -15,7 +15,7 @@ export const COMPOSED_LANE_ENTRY = new URL("../../../../src/backend/app/composit
 const APP_VERSION = (JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 const SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
 const HOST_METHODS = new Set(["constructor", "holdCheckpointCustody", "retainDashboardReadSource", "close"]);
-const READ_FACETS = ["changes", "custody", "dashboard", "history"] as const;
+const READ_FACETS = ["backup", "changes", "custody", "dashboard", "history", "logout", "runLifecycle", "writes"] as const;
 
 function refuseReads(target: object, names: readonly string[]): () => void {
   const prior = names.map(name => [name, Object.getOwnPropertyDescriptor(target, name)] as const);

@@ -89,7 +89,7 @@ if (process.argv[2] === "worker") {
   assert.ok(member);
   const directory = join(profile.stateRoot, "backups", "authority");
   const backup = async () => {
-    const report = await new AuthorityBackupService(profile.admission, database, { directory }, clock)
+    const report = await new AuthorityBackupService(profile.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const manifest = report.manifests[0]; assert.ok(manifest);
     return join(directory, manifest.backupFileName + ".manifest.json");
@@ -111,7 +111,7 @@ if (process.argv[2] === "worker") {
       valueFreeProtectedData({ run, commit, checkpoint }, retainedRunProtectedBindings(current)),
     ));
     database.withAuthorityTransaction(() => {
-      database.commitWriteAttempt(commit, checkpoint);
+      database.writes.commitWriteAttempt(commit, checkpoint);
       assert.equal(service.workerTransition({ commandId, ...run, evidenceFingerprint,
         lifecycle: { ...lifecycle, heartbeatAt: commit.confirmedAt, currentNodeId: checkpoint.nodeId },
       }).state, "applied");

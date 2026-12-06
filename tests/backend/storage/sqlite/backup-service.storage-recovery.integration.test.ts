@@ -43,10 +43,10 @@ describe("verified native online backups", () => {
     let copies = 0;
     const source = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: (destinationPath: string) => {
         copies += 1;
-        return database.onlineBackupTo(destinationPath);
+        return database.backup.onlineBackupTo(destinationPath);
       },
     };
     let advanced = false;
@@ -77,7 +77,7 @@ describe("verified native online backups", () => {
     const database = openDatabase(authorityPath);
     const failingSource = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: (destinationPath: string) => {
         mkdirSync(directory, { recursive: true });
         writeFileSync(destinationPath, "partial backup");

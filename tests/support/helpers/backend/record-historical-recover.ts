@@ -18,7 +18,6 @@ import { withCanonicalRunCommandScope } from "../../../../src/backend/storage/sq
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { randomUUID } from "node:crypto";
 
-/** Seeds the journal a prior release left, using the original native lifecycle path. */
 export function recordHistoricalRecover({ database, clock, lifecycle }: { database: AuthorityDatabase; clock: Clock; lifecycle: RunRecordService },
   descriptorOf: AnyWorkflowDescriptor | ((workflow: string) => AnyWorkflowDescriptor | undefined), input: unknown) {
   const request = CommandRequestSchema.parse(input);
@@ -39,7 +38,7 @@ export function recordHistoricalRecover({ database, clock, lifecycle }: { databa
         const descriptor = typeof descriptorOf === "function" ? descriptorOf(source.envelope.workflow) : descriptorOf;
         if (descriptor === undefined) throw new Error("Historical Recover needs the source descriptor");
         repositories.runtimeConfig.requireSettingsCurrent();
-        planRunRecovery(repositories, descriptor, source, request.commandId, database.evidenceSchemaHash.bind(database));
+        planRunRecovery(repositories, descriptor, source, request.commandId, database.runLifecycle.evidenceSchemaHash.bind(database));
         const planning = workflowPlanning(descriptor);
         const related: RelatedRunChange[] = [];
         const run = lifecycleRun(request, lifecycle.recover({ commandId: lifecycleCommandId("operator-recover-run", request.commandId),

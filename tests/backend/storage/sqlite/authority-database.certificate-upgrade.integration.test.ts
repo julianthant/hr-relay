@@ -83,7 +83,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "certificate-readback" },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: fixture.stateRoot }));
       try {
-        const hash = (source: unknown) => database.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
+        const hash = (source: unknown) => database.runLifecycle.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
         assert.equal(hash(run.retained.input), "e".repeat(64));
         assert.throws(() => hash({}), /source-changed/u);
       } finally { database.close(); }

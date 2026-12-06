@@ -56,7 +56,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     activity: { hasUnquiescedWork: () => true },
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-fixture" });
-      try { return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }; }
+      try { return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }; }
       finally { database.close(); }
     } });
   try {
@@ -112,7 +112,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(_profileId, owner) {
       source = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-completion-fixture" });
-      return { source: source.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: source.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     prepareLogoutContinuation(operation) { assert.equal(operation.profileId, profileId); },
     completedLogout: () => completed });
@@ -126,7 +126,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     const readOperation = () => LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(path, "utf8")));
     const operation = readOperation();
     assert.ok(source);
-    const stopped = await source.settlePendingLogout(f.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await source.logout.settlePendingLogout(f.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     try {
       assert.equal(readOperation().settlement?.phase, "done");
       await stopped.complete();

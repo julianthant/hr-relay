@@ -157,7 +157,7 @@ function seedTerminalAuthority(database: AuthorityDatabase) {
     authorizedAt: NOW,
     failureId: failure.failureId,
   };
-  database.terminalizeFailure(personLookupDescriptor, {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure,
     authorization: failureAuthorization,
   });
@@ -208,7 +208,7 @@ function seedTerminalAuthority(database: AuthorityDatabase) {
     authorizedAt: NOW,
     resultDigest: built.record.resultDigest,
   };
-  database.terminalizeSuccess({
+  database.runLifecycle.terminalizeSuccess({
     result: built.record,
     authorization: successAuthorization,
   }, built.authorization);
@@ -339,7 +339,6 @@ function backupDirectory(root: string): string {
   return join(root, "backups", "authority");
 }
 
-/** Offline native evidence corruption; never bypass a production repository owner. */
 function createImportedTimelineFixtureWriter(input: { stateRoot: string; clock: typeof CLOCK; pid: number }) {
   return { emit(value: unknown): void {
     const event = SpanEventWireSchema.parse({ ...(value as Record<string, unknown>), pid: input.pid });
@@ -412,7 +411,7 @@ function manifestPaths(directory: string): string[] {
 }
 
 async function createBackup(database: AuthorityDatabase, directory: string) {
-  const service = new AuthorityBackupService(admissionFor(directory), database, { directory }, CLOCK);
+  const service = new AuthorityBackupService(admissionFor(directory), database.backup, { directory }, CLOCK);
   const report = await service.request({
     trigger: "schema-migration",
     requiredGeneration: database.getMeta().authorityGeneration,

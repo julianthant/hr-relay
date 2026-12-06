@@ -179,7 +179,6 @@ function configureConnection(handle: NativeHandle, existingVersion: number | und
   if (!existed && purpose !== "stopped-restore-projection" && existingVersion === undefined) runMigrations(database, admission, clock);
   configureWritableConnection(database, options.busyTimeoutMs);
   if (options.checkpointOwner === "dashboard-navigation") holdCheckpointCustody();
-  if (existed && purpose === "ordinary" && existingVersion === undefined) runMigrations(database, admission, clock);
 }
 
 type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody: () => void };

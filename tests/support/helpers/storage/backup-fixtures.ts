@@ -61,7 +61,7 @@ export function createBackupFixtures(cleanups: (() => void | Promise<void>)[], C
   }
 
   async function takeBackup(world: Awaited<ReturnType<typeof openCurrentWorld>>) {
-    const service = new AuthorityBackupService(world.admission, world.database, { directory: world.backupDirectory }, CLOCK);
+    const service = new AuthorityBackupService(world.admission, world.database.backup, { directory: world.backupDirectory }, CLOCK);
     const report = await service.request({
       trigger: "schema-migration",
       requiredGeneration: world.database.getMeta().authorityGeneration,

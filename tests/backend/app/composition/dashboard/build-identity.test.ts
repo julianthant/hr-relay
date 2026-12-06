@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { it } from "vitest";
-import { assertDashboardBuildCurrent, computeDashboardBuildInputDigest, dashboardBuildState, writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
+import { assertDashboardBuildCurrent, computeDashboardBuildInputDigest, dashboardBuildState, readDashboardBuildStamp, writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 
 it("keeps test fixtures out of the dashboard digest and detects changed dashboard inputs", () => {
   const root = mkdtempSync(join(tmpdir(), "relay-dashboard-inputs-"));
@@ -32,6 +33,23 @@ it("keeps test fixtures out of the dashboard digest and detects changed dashboar
 
     writeDashboardBuildIdentity({ repoRoot: root, distDir });
     assert.equal(assertDashboardBuildCurrent({ repoRoot: root, distDir }).inputDigest, computeDashboardBuildInputDigest(root));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("stamps the checkout's branch and short commit, the forwarded ref on a detached checkout, and nothing outside git", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-dashboard-stamp-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim();
+  try {
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), {});
+    git("init", "--quiet", "--initial-branch=feature/label");
+    git("commit", "--quiet", "--allow-empty", "-m", "fixture");
+    const commit = git("rev-parse", "--short", "HEAD");
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), { branch: "feature/label", commit });
+    git("checkout", "--quiet", "--detach");
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), { commit });
+    assert.deepEqual(readDashboardBuildStamp(root, "origin/review"), { branch: "origin/review", commit });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

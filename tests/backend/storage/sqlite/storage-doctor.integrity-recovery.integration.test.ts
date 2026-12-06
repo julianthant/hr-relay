@@ -364,7 +364,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
     fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, authorityPath);
     seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, authorityPath);
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     database.authority.artifactOutbox.insert({...ARTIFACT_OUTBOX,sourceRunId:ATOMIC_WRITE_COMMIT.transaction.runId});
     await createBackup(database, directory);
     const generationBeforeDoctor = database.getMeta().authorityGeneration;

@@ -22,7 +22,7 @@ import { runStateFactFromRow } from "../run-state-facts.js";
 import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
 
-type ApplicationActivity = Readonly<{
+export type ApplicationActivity = Readonly<{
   runs: PredecessorRunRecord[];
   writeIntents: WriteIntentRecord[];
   duoLeases: DuoCeremonyLeaseRecord[];

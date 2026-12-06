@@ -90,7 +90,7 @@ it("serves search, calendar and both search export routes with the main read con
         const noMainRead = () => { throw new Error("main-connection read"); };
         const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(noMainRead);
         const calendar = vi.spyOn(database.dashboard, "queryRunCalendar").mockImplementation(noMainRead);
-        const source = vi.spyOn(database, "getSourceDatabaseIdentity").mockImplementation(noMainRead);
+        const source = vi.spyOn(database.backup, "getSourceDatabaseIdentity").mockImplementation(noMainRead);
         try {
           const page = await readPage(url);
           assert.equal(page.totalMatches, 3);

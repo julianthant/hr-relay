@@ -127,7 +127,7 @@ async function fixture() {
     prepareLogout: (_profileId, owner) => {
       logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-      return { source: logoutDatabase.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
+      return { source: logoutDatabase.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
     } });
   const registry = createProfileRegistry(machine);
   const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };

@@ -2,6 +2,7 @@ import { ApplicationLifecycleSchema, type ApplicationLifecycle } from "../../../
 import { CalendarQuerySchema, CalendarWireSchema, type CalendarQuery, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { protocolError } from "../errors.js";
 import { FrontendBootstrapWireSchema,type FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
+import { DashboardEnvironmentSchema, type DashboardEnvironment } from "../../../models/dashboard/environment.js";
 import {
 CrossDateSearchPageSchema,
 CrossDateSearchQuerySchema,
@@ -19,7 +20,8 @@ export interface ShellQueries {
 
   bootstrap(): Promise<FrontendBootstrapWire>;
 
-  /** Bounded cross-date search over exact durable run authority. */
+  environment(): Promise<DashboardEnvironment>;
+
   searchRuns(query: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage>;
 }
 
@@ -36,6 +38,10 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
 
     async bootstrap(): Promise<FrontendBootstrapWire> {
       return parseOrThrow(FrontendBootstrapWireSchema, "GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap"));
+    },
+
+    async environment(): Promise<DashboardEnvironment> {
+      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment"));
     },
 
     async searchRuns(input: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage> {

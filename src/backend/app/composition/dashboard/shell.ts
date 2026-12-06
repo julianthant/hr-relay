@@ -108,7 +108,7 @@ export function composeShell(input: Omit<ShellReadInput, "sourceIdentity">
   })));
   const cursorSigningKey = randomBytes(32);
   const lane = input.readLanes === undefined ? undefined : composeShellLaneReads(input.readLanes, cursorSigningKey);
-  const { routes, sourceIdentity } = composeShellReads({ ...input, database, sourceIdentity: database.getSourceDatabaseIdentity() }, cursorSigningKey, lane);
+  const { routes, sourceIdentity } = composeShellReads({ ...input, database, sourceIdentity: database.backup.getSourceDatabaseIdentity() }, cursorSigningKey, lane);
   const localSearch = { search: routes.search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
   return {
     ...routes,

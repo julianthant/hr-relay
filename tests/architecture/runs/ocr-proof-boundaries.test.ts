@@ -54,7 +54,7 @@ function ocrJournalIssues(kernelText: string, lifecycleText: string): string[] {
   return issues;
 }
 
-type OcrOwners = Readonly<{ authority: string; binding: string; native: string }>;
+type OcrOwners = Readonly<{ authority: string; session: string; binding: string; native: string }>;
 
 function exactCall(source: ts.SourceFile, name: string, expected: string): boolean {
   const calls = nodes(source).filter(ts.isCallExpression).filter(call => compact(call.expression) === name);
@@ -65,21 +65,29 @@ function exactVariable(source: ts.SourceFile, expected: string): boolean {
   return nodes(source).filter(ts.isVariableDeclaration).some(node => compact(node) === expected);
 }
 
-function usesAuthorityOcrPorts({ authority: authorityText, binding, native }: OcrOwners): boolean {
-  const authority = parse(authorityText);
-  const installed = nodes(authority).filter(ts.isCallExpression).filter(call => compact(call.expression) === "bindAuthorityConnection");
-  const row = nodes(authority).filter(ts.isPropertyDeclaration).find(field => compact(field.name) === "#rowAccess")?.initializer;
-  const [handle, owner] = installed[0]?.arguments ?? [];
-  if (installed.length !== 1 || handle === undefined || compact(handle) !== "this.#database"
-    || owner === undefined || !ts.isObjectLiteralExpression(owner)
-    || row === undefined || !ts.isObjectLiteralExpression(row)) return false;
-  const read = owner.properties.map(compact);
-  const write = row.properties.map(compact);
-  return read.includes("...this.#rowAccess")
-    && read.includes("withReadSnapshot:(read)=>withReadSnapshot(this.#readSnapshotConnection,read)")
-    && write.includes("authorityWrite:(table,operation)=>authorityWrite(this.#transactionConnection,table,operation)")
-    && exactCall(authority, "buildAuthorityRepositories", "buildAuthorityRepositories(this.#repositoryConnection,{database:this.#database,state:this.#transactionState,epoch:()=>this.#assistantEpoch(),cursorOffset:()=>this.#historyLanes.cursorOffset,changeKey:()=>this.changeKey(),})")
+function usesAuthorityOcrPorts({ authority, session, binding, native }: OcrOwners): boolean {
+  const root = parse(authority);
+  const owner = parse(session);
+  return exactVariable(root, 'access=()=>session')
+    && exactCall(root, "finishRepositoryConnection", "finishRepositoryConnection(access)")
+    && exactCall(root, "finishAuthorityRepositories", "finishAuthorityRepositories(access,this.#repositoryConnection)")
+    && usesSessionOcrPorts(owner)
     && usesBoundOcrPorts(parse(binding), parse(native));
+}
+
+function usesSessionOcrPorts(owner: ts.SourceFile): boolean {
+  const installed = nodes(owner).filter(ts.isCallExpression).filter(call => compact(call.expression) === "bindAuthorityConnection");
+  const row = nodes(owner).filter(ts.isVariableDeclaration).find(node => compact(node.name) === "rowAccess")?.initializer;
+  const [handle, port] = installed[0]?.arguments ?? [];
+  if (installed.length !== 1 || handle === undefined || compact(handle) !== "session().database"
+    || port === undefined || !ts.isObjectLiteralExpression(port)
+    || row === undefined || !ts.isObjectLiteralExpression(row)) return false;
+  const reads = port.properties.map(compact);
+  const writes = row.properties.map(compact);
+  return reads.includes("...session().rowAccess")
+    && reads.includes("withReadSnapshot:(read)=>withReadSnapshot(session().readSnapshotConnection,read)")
+    && writes.includes("authorityWrite:(table,operation)=>authorityWrite(session().transactionConnection,table,operation)")
+    && exactCall(owner, "buildAuthorityRepositories", "buildAuthorityRepositories(connection,{database:session().database,state:session().transactionState,epoch:()=>session().assistantEpoch(),cursorOffset:()=>session().historyLanes.cursorOffset,changeKey:()=>session().changeKey(),})");
 }
 
 function usesBoundOcrPorts(binding: ts.SourceFile, native: ts.SourceFile): boolean {
@@ -163,7 +171,8 @@ it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions
   const authority = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts"), "utf8");
   const binding = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/repository-binding.ts"), "utf8");
   const native = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/native-repository-binding.ts"), "utf8");
-  const owners = { authority, binding, native };
+  const session = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/session-repositories.ts"), "utf8");
+  const owners = { authority, session, binding, native };
   assert.deepEqual(ocrSqliteIssues(repository, owners), []);
   for (const [from, to] of [
     ['import type { DatabaseSync }', 'import { DatabaseSync }'],
@@ -175,8 +184,8 @@ it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions
     assert.notDeepEqual(ocrSqliteIssues(mutant, owners), []);
   }
   for (const [owner, from, to] of [
-    ["authority", "withReadSnapshot: (read) => withReadSnapshot(this.#readSnapshotConnection, read)", "withReadSnapshot: read => read()"],
-    ["authority", "authorityWrite: (table, operation) => authorityWrite(this.#transactionConnection, table, operation)", "authorityWrite: (_table, work) => work().result"],
+    ["session", "withReadSnapshot: (read) => withReadSnapshot(session().readSnapshotConnection, read)", "withReadSnapshot: read => read()"],
+    ["session", "authorityWrite: (table, operation) => authorityWrite(session().transactionConnection, table, operation)", "authorityWrite: (_table, work) => work().result"],
     ["native", "createOcrReviewRepository({ database", "createOcrReviewRepository({ database: foreignDatabase"],
   ] as const) {
     const mutant = owners[owner].replaceAll(from, to); assert.notEqual(mutant, owners[owner]);
