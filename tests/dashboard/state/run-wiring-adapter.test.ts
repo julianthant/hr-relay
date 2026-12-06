@@ -281,6 +281,7 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     assert.deepEqual(reads, []);
+  });
 });
 
 it("joins task screenshots by exact bundle, artifact, node, attempt and browser session", () => {

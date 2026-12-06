@@ -46,7 +46,6 @@ describe("served Logs wiring", () => {
     assert.doesNotMatch(text, /No actions yet|Approve match|Reading the employment record/);
     assert.deepEqual(reads, []);
   });
-  });
   for (const replacement of ["day", "epoch", "day-request", "scope"] as const) it(`follows the replacing authority's store after ${replacement} authority replacement`, async () => {
     const h = commandBindingFixture();
     const { client, reads } = unreadable();
