@@ -7,10 +7,10 @@ import { bindNativeOperations } from "./authority-repositories/native-operations
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createRunQueryRepository } from "./authority-repositories/run-queries.js";
 import { createRunMutationRepository } from "./authority-repositories/run-mutations.js";
-import { cancelQueuedRunsNative6 } from "./authority-database/flat-queued-run-cancellation.js";
-import {
-  readFlatArchiveInventory, readFlatQueuedRunCancellation, readIncompleteOnboardingInventory, readProfileMaintenanceInventory,
-  readProfileRestoreBrowserInventory, readRestoreCandidateInventory, readStoppedBrowserInventory,
+import { readFlatArchiveInventory } from "./authority-database/flat-archive-inventory.js";
+import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./authority-database/flat-queued-run-cancellation.js";
+import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
+  readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./authority-database/stopped-inventories.js";
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";

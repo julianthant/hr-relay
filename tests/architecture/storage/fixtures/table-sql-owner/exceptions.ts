@@ -5,7 +5,8 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
-  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/flat-queued-run-cancellation.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/flat-archive-inventory.ts",
+  "authority-database/flat-queued-run-cancellation.ts", "authority-database/flat-queued-run-settlement.ts",
   "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
@@ -88,10 +89,12 @@ export const EXTRA_SQL = {
       diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
       run_references: 2, run_results: 4, run_search: 1, run_state_facts: 1, runs: 18, settings_snapshots: 2, write_attempts: 2, write_intents: 3,
     },
-    dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
+    dynamic: "4775391eb9e343cd2beb4fa472616e12b570b335da37f07e835761421b0d28b9",
   },
-  [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { reason: "Cancels a flat native6 database's captured queued runs offline.", tables: { command_audits: 1, database_states: 1, run_results: 1, runs: 1 } },
-  [`${SQLITE}authority-database/stopped-inventories.ts`]: { reason: "Counts a stopped profile's rows and reads its initialization records and archive settings.", tables: { command_audits: 1, commands: 1, settings_snapshots: 2 }, dynamic: "pending" },
+  [`${SQLITE}authority-database/flat-archive-inventory.ts`]: { reason: "Verifies the saved settings and fixed paths in a flat archive.", tables: { settings_snapshots: 1 } },
+  [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { reason: "Invalidates the stopped native6 search projection after cancellation.", tables: { database_states: 1 } },
+  [`${SQLITE}authority-database/flat-queued-run-settlement.ts`]: { reason: "Commits the cancellation and terminal evidence for each captured flat native6 run.", tables: { command_audits: 1, run_results: 1, runs: 1 } },
+  [`${SQLITE}authority-database/stopped-inventories.ts`]: { reason: "Counts a stopped profile's rows and reads its initialization records.", tables: { command_audits: 1, commands: 1, settings_snapshots: 1 }, dynamic: "956da86a6b88733aa0b4a2b88e2cbdf8232df061424fc49208a4d67cd1e783a1" },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
@@ -166,16 +169,13 @@ export const EXTRA_SQL = {
     dynamic: "6d0f0e08d01c169b573ce1d437e083682870785d7d9d4085cc6214f1dc2fd558",
   },
   [`${SQLITE}backup-inspection.ts`]: {
-    reason: "Reads and updates schema metadata while attesting an isolated backup copy.",
-    tables: { database_states: 3 },
+    reason: "Reads and updates schema metadata while attesting an isolated backup copy.", tables: { database_states: 3 },
   },
   [`${SQLITE}backup-service.ts`]: {
-    reason: "Reads upgrade records when resolving the compatible backup generation.",
-    tables: { database_upgrades: 1 },
+    reason: "Reads upgrade records when resolving the compatible backup generation.", tables: { database_upgrades: 1 },
   },
   [`${SQLITE}command-record-row.ts`]: {
-    reason: "Keeps command lifecycle row reads and settlement together.",
-    tables: { commands: 4 },
+    reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 4 },
   },
   [`${SQLITE}exclusive-session-leases.ts`]: {
     reason: "Verifies the acquiring worker and its run before changing exclusive lease custody.",

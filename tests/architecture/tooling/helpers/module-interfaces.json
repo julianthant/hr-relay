@@ -625,11 +625,19 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": ["src/backend/storage/sqlite/authority-database/**"],
-      "privateImporters": [
-        "src/backend/storage/sqlite/authority-database.ts",
-        "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"
+      "private": [
+        "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
+        "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-inventories.ts"
       ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"],
       "frozenImports": []
     },
     {
