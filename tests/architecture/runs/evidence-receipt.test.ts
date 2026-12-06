@@ -25,7 +25,7 @@ import { DESCRIPTORS, CHILD_ONLY_WORKFLOW_MODULES } from "../../../src/backend/a
 import { STEP_PROOF_DESCRIPTORS } from "../../../src/backend/app/registries/step-proof-modules.js";
 
 import { separationsKualiFinalizationDescriptor } from "../../support/helpers/registered-workflows.js";
-import { kualiReceiptEvidence } from "../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../support/fixtures/kuali-receipt-fixture.js";
 import {
   GATE_DECISIONS,
   SNAPSHOT_APPROVAL_DECISIONS,
