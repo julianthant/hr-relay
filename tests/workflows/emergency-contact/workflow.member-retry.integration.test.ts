@@ -29,18 +29,25 @@ import { captureLogs } from "../../support/helpers/storage/captured-logs.js";
 import { testAdmittedWorker, testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 
 const world = createEmergencyContactRetryWorld();
-afterEach(world.cleanup);
+let executionStarted: number | undefined;
+afterEach(async () => {
+  if (executionStarted !== undefined) console.info("EC member Retry execution", Math.round(performance.now() - executionStarted));
+  executionStarted = undefined;
+  await world.cleanup();
+});
 afterAll(world.releaseTemplates);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let fixture: Fixture;
 beforeEach(async context => {
   const started = performance.now(), name = context.task.name;
   const failedBeforeCheckpoint = name === "retries a member whose first approved-record read failed before a checkpoint";
-  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0 : 1,
-    rosterSheets: name.startsWith("retries a settled done") ? "conflicting" : undefined });
-  // The first failure is already in the template. Only the isolated copy needs the second failure.
+  const options = { failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0 : 1,
+    rosterSheets: name.startsWith("retries a settled done") ? "conflicting" as const : undefined };
+  const template = await world.prepareTemplate(options), reopenStarted = performance.now();
+  fixture = await world.reopenTemplate(template, options);
   if (name.startsWith("retries a settled") || name.endsWith("old accounting in a continuation") || name.endsWith("at typed refusal failure admission")) fixture.control.failuresRemaining += 1;
-  console.info("EC member Retry fixture", { milliseconds: Math.round(performance.now() - started) });
+  console.info("EC member Retry fixture", { captureMs: Math.round(reopenStarted - started), reopenMs: Math.round(performance.now() - reopenStarted) });
+  executionStarted = performance.now();
 });
 const signal = () => new AbortController().signal;
 function failed(f: Fixture) {
@@ -55,29 +62,24 @@ function originalBytes(f: Fixture, runId = f.parentRun.envelope.runId) {
       receipts: database.prepare("SELECT id,settlement_version,payload_json FROM run_receipts WHERE run_id=? ORDER BY id").all(runId) };
   } finally { database.close(); }
 }
-
 function assertHistoricalRows(f: Fixture, before: ReturnType<typeof originalBytes>, runId = f.parentRun.envelope.runId) {
   const after = originalBytes(f, runId);
   for (const row of before.results) assert.deepEqual(after.results.find(current => current.id === row.id), row);
   for (const row of before.receipts) assert.deepEqual(after.receipts.find(current => current.id === row.id), row);
 }
-
 function delegationAuthorityIds(f: Fixture) {
   return f.database.authority.dependencies.groups(f.parentRun.envelope.runId).map(({ manifest, group }) => ({
     manifestId: manifest.manifestId, invocationCommandId: group.invocation.commandId,
     members: group.children.map(member => ({ dependencyId: member.dependency.dependencyId, originalRunId: member.original.envelope.runId })) }));
 }
-
 function trust(f: Fixture) {
   return createReceiptService({ database: f.database, runReader: f.canonical.lifecycle,
     descriptors: [f.root.descriptor] });
 }
-
 function ocrBytes(f: Fixture) {
   const runs = [f.run, ...f.database.authority.runs.listChildren(f.run.envelope.runId)];
   return runs.map(run => canonicalJsonStringify(f.database.authority.runs.get(run.envelope.runId)));
 }
-
 async function replaceAndResume(f: Fixture, resumeDelayMs = 0) {
   const ocrBefore = ocrBytes(f), readsBefore = f.pageReads.length;
   const replacement = await replaceAndResumeMember(f, resumeDelayMs);
@@ -85,7 +87,6 @@ async function replaceAndResume(f: Fixture, resumeDelayMs = 0) {
   assert.deepEqual(ocrBytes(f), ocrBefore);
   return replacement;
 }
-
 async function replaceAndResumeMember(f: Fixture, resumeDelayMs: number) {
   const previous = failed(f), command = f.runCommand("retry", previous);
   const previousHold = f.current().pause;
@@ -106,7 +107,6 @@ async function replaceAndResumeMember(f: Fixture, resumeDelayMs: number) {
   assert.equal(f.database.authority.dependencies.readiness(f.parentRun.envelope.runId, "join").state, "ready");
   return replacement;
 }
-
 function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGeneration: number) {
   const parent = f.current(); assert.ok(parent.completion?.kind === "done");
   const result = f.database.authority.runResults.get(parent.envelope.runId); assert.ok(result);
