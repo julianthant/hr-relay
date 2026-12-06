@@ -1,7 +1,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { REFUSAL_CASES, refusalProbePath } from "../../../scripts/seeds/refusal-probe.js";
-import { runEntry } from "../../support/helpers/node-child.js";
+import { runEntry } from "../../../support/helpers/node-child.js";
 
 const archives = (directory: string): string[] => readdirSync(directory, { recursive: true, encoding: "utf8" })
   .filter(entry => entry.includes("imported-history"));
