@@ -76,6 +76,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
+| `fixtures/kuali-receipt-fixture.ts` | committed Kuali receipt evidence and retained contract variants |
+| `fixtures/kuali-receipt-write.ts` | paired Kuali write intent and committed attempt |
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
@@ -88,7 +90,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/preflight/runtime-fixture.ts` | runtime fixture |
 | `fixtures/preflight/served-runtime.ts` | served runtime |
 | `fixtures/preflight-seams.ts` | preflight seams |
-| `fixtures/receipt-run-fixtures.ts` | receipt run fixtures |
+| `fixtures/receipt-run-fixtures.ts` | Person Lookup exit and identity gate receipt histories |
+| `fixtures/receipt-run-person-lookup.ts` | Person Lookup claims and retained receipt checkpoints |
+| `fixtures/receipt-run-provenance.ts` | shared receipt fixture fingerprints and field observations |
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
