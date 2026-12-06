@@ -239,13 +239,8 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/runtime/workers/worker-pool.ts",
-    "reason": "A failed or overdue settlement retry keeps the failed exit and propagates the failure. The reservation lasts until the underlying retry finishes. A failed spawn also releases the reservation and propagates the failure.",
+    "reason": "A failed spawn releases the prior worker reservation and propagates the failure.",
     "statements": [
-      {
-        "kind": "try",
-        "sha256": "b4796405bac08f252140f6e978594453e96f4f0dc33ed0dde5184e1fc270525d",
-        "occurrences": 1
-      },
       {
         "kind": "try",
         "sha256": "1d80392a765f5b88bd188fb97f28377e942a17f5f7416f27bb6c53ab133c79b2",
