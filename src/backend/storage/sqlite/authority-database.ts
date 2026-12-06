@@ -917,14 +917,14 @@ export class AuthorityDatabase implements Disposable {
     if (this.#historyLanes.readSources.size > 0) throw new Error("dashboard-background-reader-open");
     if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
-    if (this.#optimizeOnClose && !this.#database.isTransaction) {
-      let admitted = false;
+    optimizeOnClose: if (this.#optimizeOnClose && !this.#database.isTransaction) {
+      let admitted: boolean;
       try {
         this.#admitMutation();
         const file = fileStatus(this.#path, true);
         admitted = file !== undefined && this.#openedFileIdentity !== undefined
           && sameDirectory(this.#openedFileIdentity, { device: file.dev, inode: file.ino });
-      } catch { /* A failed ownership check only skips planner maintenance. */ }
+      } catch { break optimizeOnClose; }
       if (admitted) {
         try { optimizeAuthorityPlanner(this.#database); }
         catch (error) {
@@ -934,12 +934,12 @@ export class AuthorityDatabase implements Disposable {
     }
     const owner = this.#takeStartupOwner();
     let checkpoint: StartupCheckpoint | undefined;
-    if (owner !== undefined) {
+    prepareCheckpoint: if (owner !== undefined) {
       try {
         const db = this.#database;
         if (!db.isTransaction) {
           db.exec("PRAGMA busy_timeout=0; BEGIN");
-          const cookie = readIntPragma(db, "schema_version"); // Pin the snapshot before observing peer commits.
+          const cookie = readIntPragma(db, "schema_version");
           const observation = readStartupFile(this.#path, owner.file.wal === null ? AUTHORITY_WAL_SIZE_LIMIT_BYTES : undefined);
           const file = observation.state === "observed" ? observation.file : undefined;
           let candidate: StartupCheckpoint | undefined;
@@ -957,7 +957,7 @@ export class AuthorityDatabase implements Disposable {
           db.exec("ROLLBACK");
           checkpoint = candidate;
         }
-      } catch { /* Native close still releases the read transaction. No cache proof was published. */ }
+      } catch { break prepareCheckpoint; }
     }
     try { this.#database.close(); }
     catch (error) { this.#failNativeClosure(plannerFailure === undefined ? [error] : [plannerFailure.error, error]); }

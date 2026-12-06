@@ -90,7 +90,6 @@ const SHARED_CHANGE_SQL = `WITH changed_runs(id) AS (
         )))
         OR (table_name = 'run_state_facts' AND EXISTS (
           SELECT 1 FROM json_each(change.keys_json) key
-          -- A deleted run's own facts go with its runs row, which the incremental path below reads.
           WHERE (key.value IN (SELECT 'run:' || id FROM observed_runs)
               AND NOT (change.op = 'delete' AND substr(key.value,5) IN (SELECT id FROM changed_runs)))
             OR key.value IN (SELECT 'worker:' || id FROM observed_workers)
