@@ -53,7 +53,7 @@ async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock
   });
   syncBuiltinESMExports();
   try {
-    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
       await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createProbe),
         /fixture stopped after the receipt/u);
@@ -67,7 +67,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-steps-")));
   const held: { lifetime: RuntimeLifetimeLock } = { lifetime: await RuntimeLifetimeLock.acquire(0) };
   cleanups.push(async () => { await held.lifetime.close(); rmSync(workspace, { recursive: true, force: true }); });
-  const machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", held.lifetime), state = machine.stateRoot;
+  const machine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", held.lifetime), state = machine.stateRoot;
   machine.release();
   const controlRoot = join(workspace, ".tracker", "control"), control = join(controlRoot, "profile-registry.json");
   const registry = join(state, "machine", "profiles.json"), marker = join(state, "machine", "profile-registry-version.json"), browsers = join(state, "machine", "browser-roots.json");

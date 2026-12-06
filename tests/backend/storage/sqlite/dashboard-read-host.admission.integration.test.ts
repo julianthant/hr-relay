@@ -223,7 +223,7 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   const read = () => lanes.read(laneSleep, { tag: "custody", ms: 0 });
   const assertReusedCustody = async () => {
     for (let attempt = 0; attempt < 5; attempt++) {
-      const unchanged = fixture.profile.admission.observeDashboardReadCustody(fixture.path);
+      const unchanged = fixture.profile.admission.checks.observeDashboardReadCustody(fixture.path);
       assert.ok(unchanged);
       await read();
       const first = registryReads;

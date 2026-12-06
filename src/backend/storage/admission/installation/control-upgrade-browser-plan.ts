@@ -124,7 +124,7 @@ export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPo
   const { pending, prior, priorDocument, sourceEvidence, claims } = prepared;
   const { assertStoppedCredentialSourceFormat } = await import("../../configuration/credential-conversion.js");
   const { RuntimeAdmission } = await import("../admission.js");
-  const admissions = claims.map(claim => RuntimeAdmission.forStoppedControlInventory(claim));
+  const admissions = claims.map(claim => RuntimeAdmission.issue.forStoppedControlInventory(claim));
   let primary: { error: unknown } | undefined;
   try {
     for (const [index, claim] of claims.entries()) assertStoppedCredentialSourceFormat(requireAdmission(admissions, index), claim);
