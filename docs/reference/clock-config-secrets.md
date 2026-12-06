@@ -905,6 +905,7 @@ empty inventory. Run from the CLI, it inspects each ready person's store in turn
 worker readiness details.
 `backup-service.ts` removes only its owned read-only inspection companions and refuses nonempty WAL; live database companions are never cleanup targets.
 `storage-doctor.ts` reconciles exact run/root, attempt, path, and terminal identities in one inspection; malformed authority withholds absence classifications and never selects a substitute database or row.
+A run's terminal run span closes its stream until a native event from a later claim generation reopens it, as when a member Retry refreshes a finished parent; any other event after a terminal run span is malformed. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates
 

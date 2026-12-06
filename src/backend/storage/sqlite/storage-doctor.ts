@@ -1,12 +1,6 @@
 import { createHash } from "node:crypto";
 import { fileModified, fileChanged, fileStatus, privateFileNumber } from "../file-identity.js";
-import {
-existsSync,
-readdirSync,
-statSync,
-type Stats,
-type BigIntStats,
-} from "node:fs";
+import { existsSync, readdirSync, statSync, type Stats, type BigIntStats } from "node:fs";
 import { basename,join,relative,resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
@@ -27,19 +21,10 @@ import type { EarlierRunEvents } from "./authority-repositories.js";
 import { verifyBackupManifestAtPath } from "./backup-service.js";
 import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
-import {
-ProtectedSettingsInspectionSchema,RestoreCandidateSchema,
-SpanAuthorityReconciliationSchema,
-StorageHealthCauseSchema,
-type RestoreCandidate,
-type StorageHealthCause,
-} from "../../../models/storage/storage-status.js";
-import {
-SpanAuthorityRunRootSchema,
-StorageDoctorReportSchema,
-type AuthorityCopyInspection,
-type SpanAuthorityReadSnapshot,type SpanAuthorityRunRoot,type StorageDoctorReport
-} from "./recovery-contracts.js";
+import { ProtectedSettingsInspectionSchema, RestoreCandidateSchema, SpanAuthorityReconciliationSchema, StorageHealthCauseSchema,
+  type RestoreCandidate, type StorageHealthCause } from "../../../models/storage/storage-status.js";
+import { SpanAuthorityRunRootSchema, StorageDoctorReportSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot,
+  type SpanAuthorityRunRoot, type StorageDoctorReport } from "./recovery-contracts.js";
 import { validateSamePersonRestoreCandidate } from "./same-person-restore-candidate.js";
 import { inspectStorageRecovery,recoveryInspectionOf } from "./storage-recovery-status.js";
 import { backupHealthOf } from "../../../rules/storage/backup-health.js";
@@ -96,12 +81,21 @@ type MutableSpanAuthorityRoot = {
   readonly streamIssues: string[];
   lastTimestampMs: number;
   terminal: boolean;
+  terminalClaimGeneration: number | undefined;
   priorFailedRunEnd: PriorFailedRunEnd | undefined;
   readonly taskSpans: Map<string, number>;
 };
 
 function addStreamIssue(root: MutableSpanAuthorityRoot, issue: string): void {
   if (!root.streamIssues.includes(issue)) root.streamIssues.push(issue);
+}
+
+function reopensTerminalRun(root: MutableSpanAuthorityRoot, event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): boolean {
+  const ended = root.terminalClaimGeneration;
+  if (ended === undefined) return false;
+  if (event.t === "run.claimed" || (event.t === "span.ended" && event.kind === "run")) return (event.claimGeneration ?? 0) > ended;
+  const taskPath = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";
+  return Number(/^[^/#]+#([1-9]\d*)\.[1-9]\d*(?:\/|$)/u.exec(taskPath)?.[1] ?? 0) > ended;
 }
 
 function isRootLevelRunEvent(event: SpanEventWire): boolean {
@@ -143,7 +137,7 @@ function validateRunEventAgainstRoot(
     && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
     && PositiveIntSchema.safeParse(Number(taskPath[3])).success
     && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
-  if (native && event.t === "run.requeued") root.terminal = false;
+  if (native && (event.t === "run.requeued" || (root.terminal && reopensTerminalRun(root, event, rootPrefix)))) root.terminal = false;
   if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
   if (key !== undefined && event.t === "span.started") {
@@ -155,6 +149,7 @@ function validateRunEventAgainstRoot(
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
+    root.terminalClaimGeneration = native ? event.claimGeneration : undefined;
     if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
       root.priorFailedRunEnd = {
         pid: event.pid,
@@ -251,6 +246,7 @@ function spanAuthorityFold(sidecar = false) {
       streamIssues: [],
       lastTimestampMs: Date.parse(event.ts),
       terminal: false,
+      terminalClaimGeneration: undefined,
       priorFailedRunEnd: undefined,
       taskSpans: new Map(),
     };
