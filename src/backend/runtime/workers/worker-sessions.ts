@@ -1065,13 +1065,9 @@ export class WorkerSessionManager {
             { cause: error },
           );
         }
-        const { profileDirectory } = await discardProfile.call(this.#factory, {
-          workerId: this.#workerId,
-          system: need.system,
-          ...(instance === undefined ? {} : { instance }),
-          configFingerprint,
-          browserMode,
-        });
+        const { profileDirectory } = await discardProfile.call(this.#factory, { workerId: this.#workerId, system: need.system,
+          ...(instance === undefined ? {} : { instance }), configFingerprint, browserMode });
+        await login.yield(error);
         try {
           value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
         } catch (retryError) {

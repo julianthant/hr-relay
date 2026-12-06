@@ -16,6 +16,12 @@ export function createWorkerLoginScope(signal: AbortSignal) {
       release ??= await authentication.acquireLogin?.(signal);
       signal.throwIfAborted();
     },
+    async yield(cause: unknown) {
+      const held = release;
+      release = undefined;
+      try { await held?.(); }
+      catch (error) { throw new WorkerLoginReleaseError([cause, error]); }
+    },
     async settle<Value>(gate: Pick<DuoCeremonyGateHandle, "dispose">, result: Settlement<Value>): Promise<Value> {
       let settled = result;
       try { gate.dispose(result.state === "threw" ? result.error : undefined); }

@@ -1,11 +1,80 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { createParentLoginMutex } from "../../../../src/backend/runtime/browser/parent-login-mutex.js";
+import { createSharedBrowserHost, type BrowserHostProfile } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { WorkerSessionManager, type WorkerBrowserSessionFactory } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import { DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
+import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import {
+  EXECUTOR_WORKFLOW_ID,
+  FIXTURE_SESSION_ACQUIRE_MS,
+  ManualScheduler,
   healthyUcpathDriver,
   sessionFactoryHarness,
   sessionManagerFor,
 } from "../../../support/helpers/phase1f-executor-harness.js";
+
+const UCPATH_NEED = { system: "ucpath", access: "read", session: "reuse-worker" } as const;
+const RUN_FINGERPRINT = FingerprintSchema.parse("ab".repeat(32));
+
+function fakeTab() {
+  let closed = false;
+  return { isClosed: () => closed, close: async () => { closed = true; } };
+}
+
+function sharedUcpathBrowser(clock: TestClock) {
+  const scheduler = new ManualScheduler(clock);
+  const host = createSharedBrowserHost({ clock, scheduler, secondUcpathProfile: true,
+    launch: async () => ({ openTab: async () => fakeTab(), clearDuoState: async () => undefined,
+      close: async () => undefined, onDisconnect: () => undefined }) });
+  const mutex = createParentLoginMutex(), base = sessionFactoryHarness({ ucpath: () => healthyUcpathDriver() });
+  const served = new Map<string, BrowserHostProfile[]>(), pinned = new Map<string, BrowserHostProfile>();
+  const factoryFor = (authenticate: () => Promise<"logged-in">): WorkerBrowserSessionFactory => ({
+    probeProfile: async () => undefined,
+    discardProfile: async input => {
+      const profile = served.get(input.workerId)?.at(-1);
+      assert.ok(profile);
+      pinned.set(input.workerId, profile);
+      await host.discard(async () => undefined, profile);
+      return { profileDirectory: `/fixture/${profile}` };
+    },
+    open: async input => {
+      const profile = pinned.get(input.workerId);
+      const lease = await host.acquire({ system: input.system, fingerprint: "sign-in", signIn: "sign-in",
+        acquireMs: FIXTURE_SESSION_ACQUIRE_MS, owner: input.workerId, browserMode: "headless", signal: input.signal,
+        config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "/fixture/duo" } },
+        ...(profile === undefined ? {} : { profile }), ...(input.extendAcquisition === undefined ? {} : { waiting: input.extendAcquisition }) });
+      served.set(input.workerId, [...(served.get(input.workerId) ?? []), lease.profile]);
+      const resource = await base.factory.open(input);
+      return { ...resource,
+        authentication: { authenticate, acquireLogin: async signal => { const release = await mutex(signal); return async () => { release(); }; } },
+        close: async closeInput => { await lease.release({ closeTab: true }); return await resource.close(closeInput); } };
+    },
+  });
+  return { factoryFor, served, scheduler };
+}
+
+function manager(clock: TestClock, worker: number, factory: WorkerBrowserSessionFactory, scheduler: ManualScheduler) {
+  const sessions = new WorkerSessionManager({
+    workerId: WorkerIdSchema.parse(`person-lookup-worker-${worker}`), workflowId: EXECUTOR_WORKFLOW_ID,
+    stores: taskStoreRegistry, factory, clock, scheduler, acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS,
+    duoCeremony: { openGate: () => ({
+      withCeremony: async () => { throw new Error("unused fixture ceremony"); },
+      retainedForRecovery: () => true, dispose: () => undefined,
+    }) },
+  });
+  sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
+  return sessions;
+}
+
+async function settledWithin<Value>(work: Promise<Value>, turns: number): Promise<boolean> {
+  let settled = false;
+  void work.then(() => { settled = true; }, () => { settled = true; });
+  for (let turn = 0; turn < turns && !settled; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  return settled;
+}
 
 describe("single-flight login", () => {
 
@@ -26,5 +95,37 @@ describe("single-flight login", () => {
     assert.deepEqual(order, ["first", "second"], "leases must serialize, not interleave");
     assert.equal(harness.opens("ucpath"), 1, "one session open for both leases");
     assert.equal(harness.logins(), 1, "exactly one login for both leases");
+  });
+
+  it("lets a queued UCPath worker sign in while a Duo refusal recovery waits for its pinned profile", async () => {
+    const clock = manualClock(new Date("2026-08-03T09:00:00.000Z")), start = clock.monotonicMs();
+    const browser = sharedUcpathBrowser(clock), signal = new AbortController().signal;
+    const queued = Promise.withResolvers<void>();
+    let refusals = 0;
+    const recovering = manager(clock, 1, browser.factoryFor(async () => {
+      if (refusals++ > 0) return "logged-in";
+      await queued.promise;
+      throw new DuoTerminalRefusalError("ucpath", "fixture refusal", "https://duosecurity.com/");
+    }), browser.scheduler);
+    const loggedIn = async (): Promise<"logged-in"> => "logged-in";
+    const overflow = manager(clock, 2, browser.factoryFor(loggedIn), browser.scheduler);
+    const waiting = manager(clock, 3, browser.factoryFor(loggedIn), browser.scheduler);
+    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, async () => "recovered");
+    await settledWithin(recovered, 5);
+    const servedOverflow = overflow.withDriver(UCPATH_NEED, "prod", signal, async () => "served");
+    await settledWithin(servedOverflow, 5);
+    const servedWaiting = waiting.withDriver(UCPATH_NEED, "prod", signal, async () => "served");
+    await settledWithin(servedWaiting, 5);
+    const others = Promise.all([servedOverflow, servedWaiting]);
+    queued.resolve();
+    assert.equal(await settledWithin(others, 200), true, "the queued worker signs in without waiting out its acquisition budget");
+    assert.deepEqual(await others, ["served", "served"]);
+    await waiting.closeAll("worker-stop");
+    assert.equal(await recovered, "recovered");
+    assert.deepEqual(browser.served.get("person-lookup-worker-1"), ["shared", "shared"]);
+    assert.deepEqual(browser.served.get("person-lookup-worker-2"), ["ucpath-overflow"]);
+    assert.deepEqual(browser.served.get("person-lookup-worker-3"), ["shared"]);
+    assert.equal(clock.monotonicMs(), start);
+    await Promise.all([recovering, overflow].map(sessions => sessions.closeAll("worker-stop")));
   });
 });

@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { describe, it } from "vitest";
+import { createWorkerLoginScope, WorkerLoginReleaseError } from "../../../../src/backend/runtime/workers/worker-login-scope.js";
+
+function countingLock(failRelease = false) {
+  const counts = { acquired: 0, released: 0 };
+  const authentication = {
+    authenticate: async () => "logged-in" as const,
+    acquireLogin: async () => {
+      counts.acquired += 1;
+      return async () => {
+        counts.released += 1;
+        if (failRelease) throw new Error("release failed");
+      };
+    },
+  };
+  return { counts, authentication };
+}
+
+describe("worker login scope", () => {
+  it("yields the held login lock and takes it again on the next acquire", async () => {
+    const lock = countingLock(), login = createWorkerLoginScope(new AbortController().signal);
+    await login.acquire(lock.authentication);
+    await login.yield(new Error("refused"));
+    assert.deepEqual(lock.counts, { acquired: 1, released: 1 });
+    await login.yield(new Error("refused"));
+    assert.deepEqual(lock.counts, { acquired: 1, released: 1 });
+    await login.acquire(lock.authentication);
+    assert.equal(await login.settle({ dispose: () => undefined }, { state: "returned", value: "signed-in" }), "signed-in");
+    assert.deepEqual(lock.counts, { acquired: 2, released: 2 });
+  });
+
+  it("reports a failed yield with the error that caused it", async () => {
+    const lock = countingLock(true), login = createWorkerLoginScope(new AbortController().signal), refusal = new Error("refused");
+    await login.acquire(lock.authentication);
+    await assert.rejects(login.yield(refusal), error => error instanceof WorkerLoginReleaseError && error.errors[0] === refusal);
+  });
+});
