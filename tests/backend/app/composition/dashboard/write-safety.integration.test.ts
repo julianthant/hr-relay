@@ -10,7 +10,7 @@ import { deriveWriteAuthorityReason } from "../../../../../src/rules/write-safet
 import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest } from "../../../../../src/rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
 import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
-import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../../support/fixtures/write-sequencer-fixtures.js";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 
@@ -77,13 +77,29 @@ function resolutionCommand(parked: ReturnType<typeof parkWrite>, type: (typeof R
     target, payload: { occurrenceKeyDigest } };
 }
 
+function recoverUnstartedRecheck(fixture: Fixture, runId: string) {
+  const { clock, context: { database } } = fixture;
+  const { authority } = database;
+  const run = authority.runs.get(runId);
+  if (run?.lifecycle.state !== "queued") return;
+  const { workflow } = run.envelope;
+  const [slot] = authority.workerSlots.active(workflow); assert.ok(slot);
+  const claimed = authority.runs.claimNext({ workflow, workerId: slot.workerId, now: clock.now().toISOString() });
+  assert.ok(claimed.state === "claimed" && claimed.run.envelope.runId === runId);
+  const reset = testRunService(database, clock).requeue({ commandId: randomUUID(), runId, expectedVersion: claimed.run.version,
+    claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, cause: "recovery" });
+  assert.ok(reset.state === "recovery-required" && reset.parked && reset.run.lifecycle.state === "parked-write");
+}
+
 it.each(WORKFLOWS.flatMap(workflowId => RESOLUTIONS.map(type => ({ workflowId, type }))))(
   "admits $type for a parked $workflowId write through the signed-in dashboard", async ({ workflowId, type }) => {
     const fixture = await startAdmissionFixture();
+    let runId: string | undefined;
     try {
       const descriptor = CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
       assert.ok(descriptor);
       const parked = parkWrite(fixture, descriptor, workflowId === "onbase" ? "onbase" : "ucpath");
+      runId = parked.run.envelope.runId;
       const { authority } = fixture.context.database;
       const request = resolutionCommand(parked, type);
       const response = await fixture.post("commands", request);
@@ -98,7 +114,10 @@ it.each(WORKFLOWS.flatMap(workflowId => RESOLUTIONS.map(type => ({ workflowId, t
       assert.equal(intent.recheck?.commandId, request.commandId);
       assert.equal(intent.generation, parked.intent.generation);
       assert.deepEqual(authority.writeAttempts.get(parked.attempt.writeAttemptId), parked.attempt);
-    } finally { await fixture.close(); }
+    } finally {
+      try { if (runId !== undefined) recoverUnstartedRecheck(fixture, runId); }
+      finally { await fixture.close(); }
+    }
   },
 );
 
