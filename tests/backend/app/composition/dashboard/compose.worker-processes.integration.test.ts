@@ -53,7 +53,7 @@ describe("real worker processes under the composed pool", () => {
       assert.equal(children.pidAlive(first.pid), false);
       assert.equal(pools.view(h).state, "exited");
       assert.equal(h.changes.at(-1)?.state, "exited");
-      assert.equal(h.settled.length, 0);
+      assert.deepEqual(h.settled, []);
       assert.equal(finished, false);
     } finally {
       if (outcome === "failed" && reconciling) barrier.reject(failure);
@@ -63,7 +63,7 @@ describe("real worker processes under the composed pool", () => {
     if (outcome === "failed") {
       assert.deepEqual(logFaults, [failure]);
       assert.deepEqual(h.faults, [failure]);
-      assert.equal(h.settled.length, 0);
+      assert.deepEqual(h.settled, [pools.WORKER_1]);
       assert.throws(() => { requireStoppedPool(views); }, { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
       return;
     }

@@ -25,3 +25,13 @@ it("ends the worker span as failed when descriptor resolution throws after a cla
   assert.equal(end.outcome, "failed");
   assert.equal(end.errorSummary?.includes(failure.message) ?? false, false);
 });
+
+it("refuses a claim whose run is missing from authority before preparing execution", async () => {
+  const { authority: { database }, deps } = await loopHarness();
+  database.authority.runs.enqueue(personLookupQueuedRun());
+  await assert.rejects(runWorkerLoop({
+    ...deps,
+    authority: { ...deps.authority, authority: { ...database.authority, runs: { ...database.authority.runs, get: () => undefined } } },
+    resolveExecution: () => assert.fail("the run is missing from authority"),
+  }), { code: "RUN_READ_UNAVAILABLE" });
+});
