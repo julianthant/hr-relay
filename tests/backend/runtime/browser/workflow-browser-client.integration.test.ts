@@ -79,6 +79,7 @@ const WORKER = `
     if (frame.message.error !== undefined) refusals.push(JSON.stringify(frame.message.error));
     transport.onmessage?.(frame.message);
   });
+  process.send({ kind: "listening" });
   const input = await new Promise(resolve => { start = resolve; });
   const worker = await chromium.connectOverCDP(transport, { noDefaults: true, timeout: 10000 });
   const context = worker.contexts()[0], page = context.pages()[0];
@@ -126,13 +127,15 @@ it("submits the guarded login across the production host and worker bootstraps w
   for (const key of Object.keys(DIAGNOSTICS)) assert.equal(workerEnvironment[key], undefined, `${key} never reaches a worker`);
   // PWDEBUG opens Playwright's interactive inspector rather than printing, so the unattended backend keeps every printing switch.
   const host = child(HOST, { ...requested, PWDEBUG: undefined }, profileDirectory), worker = child(WORKER, workerEnvironment);
-  let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown;
+  let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown, attachment: unknown, listening = false;
   const failures: unknown[] = [];
+  // Node drops IPC messages that arrive before the child's listener, so start waits for both sides.
+  const start = () => { if (listening && attachment !== undefined) worker.process.send({ kind: "start", attachment, password: PASSWORD, session: SESSION, sso: SSO, form: FORM }); };
   try {
     host.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
       if (frame.kind === "failed") { failures.push(["host", frame["error"]]); worker.process.kill("SIGKILL"); }
-      else if (frame.kind === "ready") worker.process.send({ kind: "start", attachment: frame["attachment"], password: PASSWORD, session: SESSION, sso: SSO, form: FORM });
+      else if (frame.kind === "ready") { attachment = frame["attachment"]; start(); }
       else if (frame.kind === "finished") title = frame["title"];
       else worker.process.send(frame);
     });
@@ -140,6 +143,7 @@ it("submits the guarded login across the production host and worker bootstraps w
       const frame = Frame.parse(value);
       ipcCarriedPassword ||= JSON.stringify(frame).includes(PASSWORD);
       if (frame.kind === "failed") { failures.push(["worker", frame["error"]]); host.process.send({ kind: "finish" }); }
+      else if (frame.kind === "listening") { listening = true; start(); }
       else if (frame.kind === "result") { result = frame; host.process.send({ kind: "finish" }); } else host.process.send(frame);
     });
     await Promise.all([once(worker.process, "exit"), once(host.process, "exit")]);
