@@ -6,7 +6,8 @@ import { FilingAttemptLinkSchema } from "../projection.js";
 export const FilingAttemptsSchema = z.strictObject({
   currentRunId: RunIdSchema,
   attempts: z.array(FilingAttemptLinkSchema.pick({ runId: true, partitionDay: true, attempt: true, version: true })).min(1),
-  stopAllowed: z.boolean(),
+  /** Served for a post-finish replacement, bound to the current attempt revision. */
+  stopAllowed: z.boolean().optional(),
 }).refine(({ currentRunId, attempts }) => attempts.at(-1)?.runId === currentRunId
   && new Set(attempts.map(attempt => attempt.runId)).size === attempts.length
   && attempts.every((attempt, index) => index === 0 || attempt.attempt > (attempts[index - 1]?.attempt ?? 0)), "filing attempts must identify the ordered slot history");

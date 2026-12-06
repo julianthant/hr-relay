@@ -15,19 +15,20 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
 }) {
   const { row } = selection;
   if (row.parent === null) return null;
-  const replacement = row.parent.filing !== undefined && filingAttempts !== undefined
-    && filingAttempts.attempts.length > 1 && filingAttempts.currentRunId === row.runId;
-  if (!replacement && row.status !== "running") return null;
-  const title = queueRowTitle(row);
+  if (row.parent.filing !== undefined && filingAttempts === undefined) return null;
   const target = { runId: row.runId, expectedVersion: row.rowRevision };
-  const pause = replacement ? undefined : row.actions.find(action => action.kind === "command" && action.command === "pause");
   const stop = row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  const canStop = !replacement || filingAttempts?.stopAllowed === true && filingAttempts.attempts.at(-1)?.version === row.rowRevision;
   const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
+  if (filingAttempts?.currentRunId === row.runId && filingAttempts.stopAllowed !== undefined) {
+    if (stop === undefined || !filingAttempts.stopAllowed || filingAttempts.attempts.at(-1)?.version !== row.rowRevision) return null;
+    return <LogHeaderButton label="Stop OnBase filing" disabled={!controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />;
+  }
+  if (row.status !== "running") return null;
+  const title = queueRowTitle(row);
+  const pause = row.actions.find(action => action.kind === "command" && action.command === "pause");
   return <>
     {pause !== undefined && <LogHeaderButton label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}
-    {stop !== undefined && canStop && <LogHeaderButton label={replacement ? "Stop OnBase filing" : `Stop ${title}`}
-      disabled={replacement && !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
+    {stop !== undefined && <LogHeaderButton label={`Stop ${title}`} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
   </>;
 }
 

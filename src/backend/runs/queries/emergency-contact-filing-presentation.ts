@@ -100,9 +100,11 @@ function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDeta
     return { runId, partitionDay, version, attempt: number };
   });
   const current = slot.child, status = deriveRunStatus(current);
-  const stopAllowed = current.envelope.retryOf !== undefined && (status === "queued" || status === "running")
-    && repositories.writeIntents.listByRun(current.envelope.runId).every(intent =>
-      intent.status !== "parked" && (intent.status !== "attempting" || runClaim(current) !== undefined));
+  // The authenticated retry lineage carries a continuation for held-join retries.
+  const stopAllowed = slot.attempt === "retry" && current.envelope.continuation === undefined
+    ? (status === "queued" || status === "running") && repositories.writeIntents.listByRun(current.envelope.runId).every(intent =>
+        intent.status !== "parked" && (intent.status !== "attempting" || runClaim(current) !== undefined))
+    : undefined;
   return { attempts, currentRunId: current.envelope.runId, stopAllowed };
 }
 

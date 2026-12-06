@@ -379,9 +379,10 @@ current attempts, including attempts started on another day. An attempt opened o
 its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
-pre-Import failure after the batch settles. Legacy held joins continue to offer their in-flight
-Retry. An eligible queued or running replacement has its own Stop in Logs. Review and uncertain
-Import open the filing's own decision. The batch keeps its recorded completion time and receipt.
+pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
+running Pause and Stop controls. An eligible queued or running post-finish retry has its own Stop
+in Logs. Review and uncertain Import open the filing's own decision. The batch keeps its recorded
+completion time and receipt.
 
 ## Notifications
 

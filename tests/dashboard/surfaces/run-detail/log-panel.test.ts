@@ -12,6 +12,7 @@ import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/r
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
 import type { DashboardActionHandler } from '../../../../src/dashboard/surfaces/shared/actions/actions.js';
 import { QueueSurfaceWireSchema } from '../../../../src/models/dashboard/projection.js';
+import type { RunDetailWire } from '../../../../src/models/dashboard/run-detail.js';
 import { createDashboardModelFixtures } from '../../../support/helpers/dashboard-model-fixtures.js';
 import { queueParentFixture } from '../../../support/helpers/dashboard/queue-parent-fixture.js';
 import { RowRevisionSchema } from '../../../../src/models/dashboard/primitives.js';
@@ -110,7 +111,7 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0('offers only Stop OnBase filing on the current retry attempt revision and keeps Pause and Stop on an original in-flight filing', async () => {
+  it_m0('offers only Stop OnBase filing on the current post-finish retry and keeps Pause and Stop on original and legacy filings', async () => {
     const { QUEUE, RUN_2 } = createDashboardModelFixtures();
     const pause = { key: 'pause', label: 'Pause run', intent: 'neutral', icon: 'pause', placement: ['menu'], kind: 'command', command: 'pause', expectedVersion: 1 };
     const row = QueueSurfaceWireSchema.parse({ ...QUEUE, actions: [...QUEUE.actions, pause], parent: queueParentFixture(RUN_2, {
@@ -121,7 +122,7 @@ afterEach_m0(_afterEachFixture1);
     const history = { currentRunId: row.runId, stopAllowed: true, attempts: [earlier, current] };
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host); const onAction = vi.fn<DashboardActionHandler>();
-    const render = (selected: typeof row, filingAttempts?: typeof history, controlsReady = true) => act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null,
+    const render = (selected: typeof row, filingAttempts?: RunDetailWire['filingAttempts'], controlsReady = true) => act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null,
       createElement_m0(MemberRunControls, { selection: { row: selected, workflowLabel: 'OnBase' }, onAction, filingAttempts, controlsReady }))));
     const labels = () => [...host.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
     try {
@@ -137,10 +138,15 @@ afterEach_m0(_afterEachFixture1);
       }
       await render({ ...row, status: 'failed' }, { ...history, currentRunId: earlier.runId, attempts: [current, { ...earlier, attempt: PositiveIntSchema.parse(3) }] });
       assert_m0.deepEqual(labels(), []);
-      for (const original of [undefined, { currentRunId: row.runId, stopAllowed: false, attempts: [current] }]) {
-        await render(row, original);
+      const legacyRetry = { currentRunId: row.runId, attempts: [earlier, current] };
+      for (const ordinary of [{ currentRunId: row.runId, attempts: [current] }, legacyRetry]) {
+        await render(row, ordinary);
         assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);
       }
+      await render(row);
+      assert_m0.deepEqual(labels(), []);
+      await render({ ...row, status: 'queued' }, legacyRetry);
+      assert_m0.deepEqual(labels(), []);
       await render(native);
       assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }

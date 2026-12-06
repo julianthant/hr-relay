@@ -181,9 +181,9 @@ describe("Emergency Contact filing presentation", () => {
     const member = { ...source, envelope: { ...source.envelope, runId: RunIdSchema.parse(randomUUID()), continuation: RunContinuationSchema.parse({
       sources: [{ runId: continued, version: source.version, attempt: source.envelope.attempt, identityDigest: "a".repeat(64) }], checkpoints: [], gates: [] }) } };
     // The replacement's retained groups are its source's, exactly as groups() merges a validated continuation.
-    const dependencies = new Proxy(authority.dependencies, { get: (target, key) => key !== "groups" ? Reflect.get(target, key)
-      : (runId: string, selection?: "current" | "retained") => target.groups(runId === member.envelope.runId ? source.envelope.runId : runId, selection) });
-    const repositories = new Proxy(authority, { get: (target, key) => key === "dependencies" ? dependencies : Reflect.get(target, key) });
+    const repositories = { ...authority, dependencies: { ...authority.dependencies,
+      groups: (runId, selection) => authority.dependencies.groups(runId === member.envelope.runId ? source.envelope.runId : runId, selection),
+    } } satisfies typeof authority;
     const read = () => f.database.withAuthorityReadSnapshot(() => readMemberFiling(repositories, member));
     if (!continues) {
       assert.throws(read, (error: unknown) => error instanceof RunContinuationRefusedError && /filing-slot-owner-mismatch/u.test(error.message));
@@ -193,6 +193,19 @@ describe("Emergency Contact filing presentation", () => {
     assert.equal(inherited?.filing.state, "failed");
     assert.equal(inherited.filing.current.runId, filing.envelope.runId);
     assert.deepEqual(inherited.history, [filing.envelope.runId]);
+  });
+
+  it("keeps legacy retry history without serving the post-finish Stop policy", async () => {
+    const f = await world.fixture({ failures: 0, filingFailures: 1 });
+    const filing = failedFiling(f);
+    assert.notEqual(f.current().lifecycle.state, "terminal");
+    assert.equal(f.canonical.kernel.execute(f.runCommand("retry", filing)).state, "applied");
+    const replacement = f.database.authority.runs.listChildren(filing.envelope.parent.runId)
+      .find(run => run.envelope.retryOf === filing.envelope.runId);
+    assert.ok(replacement?.envelope.continuation);
+    const attempts = served(f).detail(replacement.envelope.runId).filingAttempts;
+    assert.deepEqual(attempts?.attempts.map(attempt => attempt.runId), [filing.envelope.runId, replacement.envelope.runId]);
+    assert.equal(attempts?.stopAllowed, undefined);
   });
 
   it("withholds post-finish Retry from a failed filing whose Save was only previewed", async () => {
