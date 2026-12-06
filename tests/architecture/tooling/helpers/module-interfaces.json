@@ -640,8 +640,10 @@
         "src/backend/storage/admission/admission/liveness-scope.ts",
         "src/backend/storage/admission/admission/machine-lease.ts",
         "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
         "src/backend/storage/admission/admission/profile-access.ts",
         "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
         "src/backend/storage/admission/admission/profile-restore.ts"
       ],
       "frozenImports": []
@@ -655,7 +657,9 @@
         "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/machine-lease.ts",
         "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
         "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
         "src/backend/storage/admission/admission/profile-restore.ts"
       ],
       "frozenImports": []
@@ -668,6 +672,7 @@
         "src/backend/storage/admission/admission.ts",
         "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-registration.ts",
         "src/backend/storage/admission/admission/profile-restore.ts"
       ],
       "frozenImports": []
@@ -684,6 +689,24 @@
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/admission/profile-restore.ts"],
       "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/profile-issuance.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-registration.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/pending-logout.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/pending-logout.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {

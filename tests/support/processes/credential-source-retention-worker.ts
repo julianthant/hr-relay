@@ -765,7 +765,7 @@ async function runLogout(): Promise<void> {
       probes++; assert.deepEqual(profiles, []); assert.ok(owner instanceof RuntimeAdmission);
       assert.equal(owner.stateRoot, join(root, "profiles", profileId));
       assert.equal(owner.lifetime, controller);
-      assert.deepEqual(owner.assertPendingLogoutSettlementDatabase(join(owner.stateRoot, "state.db")), readOperation());
+      assert.deepEqual(owner.logout.assertPendingLogoutSettlementDatabase(join(owner.stateRoot, "state.db")), readOperation());
       throw refusal;
     };
     await startLogout();

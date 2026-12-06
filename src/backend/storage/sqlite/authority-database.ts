@@ -396,7 +396,7 @@ export class AuthorityDatabase implements Disposable {
       : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => this.#admission.checks.assertProfileInitialization()
       : purpose === "stopped-restore-projection" ? () => this.#admission.assertStoppedRestoreProjection(options.path)
       : purpose === "stopped-span-root-repair" ? () => this.#admission.assertStoppedProfile(this.#admission.machine.maintenanceOperation())
-      : purpose === "stopped-logout-settlement" ? () => { this.#admission.assertPendingLogoutSettlementDatabase(options.path); }
+      : purpose === "stopped-logout-settlement" ? () => { this.#admission.logout.assertPendingLogoutSettlementDatabase(options.path); }
       : () => { throw new Error("profile-logout-inspection-read-only-required"); };
     if (purpose === "stopped-startup-recovery") this.#admission.profiles.assertStoppedStartupRecoveryDatabase(options.path);
     else if (purpose === "stopped-layout-source") {
@@ -405,9 +405,9 @@ export class AuthorityDatabase implements Disposable {
     } else if (purpose === "stopped-layout-target") this.#admission.assertFixedLayoutDatabase(options.path);
     else if (purpose === "stopped-logout-inspection") {
       if (options.openMode === "read-write") throw new Error("profile-logout-inspection-read-only-required");
-      this.#admission.assertPendingLogoutInspectionDatabase(options.path);
+      this.#admission.logout.assertPendingLogoutInspectionDatabase(options.path);
     } else if (purpose === "stopped-logout-settlement") {
-      const operation = this.#admission.assertPendingLogoutSettlementDatabase(options.path);
+      const operation = this.#admission.logout.assertPendingLogoutSettlementDatabase(options.path);
       if (operation.settlement?.phase === "done" && options.openMode === "read-write") throw new Error("profile-logout-settlement-already-done");
     } else if (purpose === "stopped-span-root-repair") this.#admission.checks.assertReadOnlyAuthorityDatabase(options.path);
     else this.#admission.checks.assertAuthorityDatabase(options.path);

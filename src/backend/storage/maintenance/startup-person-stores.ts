@@ -384,7 +384,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
       const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
       await resumeShutdownBackupRetirement(admission, clock);
     }
-    return machine.machine.requiresFlatStoreMigration() ? [] : machine.readPendingLogoutProfileIds();
+    return machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readPendingLogoutProfileIds();
   });
   await inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock);
   return pendingLogouts;
@@ -419,9 +419,9 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
     }
     const { registrationProofs, readyReenrolCommits } = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return { registrationProofs: undefined, readyReenrolCommits: [] };
-      const registrationProofs = await machine.captureStartupRegistrationProofs();
+      const registrationProofs = await machine.profiles.captureStartupRegistrationProofs();
       // Onboarding may change the operations directory. In that case read it after recovery.
-      const readyReenrolCommits = registrationProofs.length === 0 ? machine.readDuoReenrolCommitProfileIds() : undefined;
+      const readyReenrolCommits = registrationProofs.length === 0 ? machine.profiles.readDuoReenrolCommitProfileIds() : undefined;
       return { registrationProofs, readyReenrolCommits };
     });
     if (registrationProofs !== undefined && registrationProofs.length !== 0) {
@@ -438,7 +438,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
       catch (error) { throw retainAuthoritySourceClosure(recoveryFailure === undefined ? [error] : [recoveryFailure.error, error], { admission: { recoveryMachine, recovery } }); }
       if (recoveryFailure !== undefined) throw recoveryFailure.error;
     }
-    const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine => machine.machine.requiresFlatStoreMigration() ? [] : machine.readDuoReenrolCommitProfileIds());
+    const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine => machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readDuoReenrolCommitProfileIds());
     if (reenrolCommits.length !== 0) {
       const commitMachine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
       let commits: ReturnType<typeof createProfileSession> | undefined;
@@ -459,7 +459,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
         if (machine.machine.requiresFlatStoreMigration()) return [];
-        const pending = new Set(machine.readPendingLogoutProfileIds());
+        const pending = new Set(machine.profiles.readPendingLogoutProfileIds());
         const registered = machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready"
           && !pending.has(row.profileId) && !isStartupHeld(standings, row.profileId)).map(row => row.profileId);
         upgradeStarted = true;
