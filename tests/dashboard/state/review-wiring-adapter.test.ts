@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
-import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { readRunReview } from "../../../src/dashboard/state/review-wiring-adapter.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
-import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
@@ -105,12 +103,9 @@ it("refuses a review payload for a run the row neither is nor hosts", async () =
 });
 
 async function mountParentRecords(parent: ReturnType<typeof parentRow>, hosted: QueueSurfaceWire) {
-  const world = editorWorld();
-  const day = { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, hosted] };
-  const binding: DashboardCommandBinding = { ...world.binding, authority: { ...world.binding.authority, dayState: { ...world.binding.authority.dayState, day: { state: "loaded", value: day } } } };
+  const world = editorWorld(false, true, { parent, lag: 0, surface: hosted });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client: parentClient(parent), children: createElement(DashboardCommandBindingProvider, { binding,
-    children: createElement(RunReview, { selection: parent }) }) })));
+  await act(async () => root?.render(createElement(world.Harness)));
   return host;
 }
 
@@ -205,7 +200,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   await saveEdits();
   assert.ok(button(host, "Discard local changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
-  assert.deepEqual(h.binding.executor.retainedAttempts()[0].request, original);
+  assert.deepEqual(h.executor.retainedAttempts()[0].request, original);
   await act(async () => button(host, "Discard local changes").click()); await saveEdits();
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Later Native Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);

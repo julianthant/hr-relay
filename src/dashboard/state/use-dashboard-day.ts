@@ -19,7 +19,7 @@ export interface DashboardDayState {
   readonly refresh: () => void;
 }
 
-export function createQueueRowRevisions() {
+function createQueueRowRevisions() {
   let latest: DashboardDayWire | undefined;
   const listeners = new Set<() => void>();
   const publish = (frame: DashboardDayWire | undefined): void => { latest = frame; for (const listener of listeners) listener(); };
@@ -44,11 +44,10 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
   const client = useDashboardClient();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  const [queueRows] = useState(createQueueRowRevisions);
   const request = useMemo(() => {
     const listeners = new Set<(arrival: NotificationArrival) => void>();
     const kept = day === undefined ? undefined : keptDays.get(client, [authorityEpoch, actorId], day);
-    return { rows: createRowStore(), client, day, revision, authorityEpoch, actorId, kept,
+    return { rows: createRowStore(), queueRows: createQueueRowRevisions(), client, day, revision, authorityEpoch, actorId, kept,
       subscribePublications: (listener: (arrival: NotificationArrival) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       publishPublication: (arrival: NotificationArrival) => { for (const listener of listeners) listener(arrival); },
     };
@@ -56,7 +55,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
   const activeRequest = useRef(request);
   activeRequest.current = request;
   const subscribePublications = request.subscribePublications;
-  const rows = request.rows;
+  const rows = request.rows, queueRows = request.queueRows;
   const selectedRun = useRef(run);
   selectedRun.current = run;
   const subscriptionRef = useRef<{ select: (run: string | undefined) => void } | undefined>(undefined);
@@ -91,7 +90,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
             noteRunData(client, next, previous);
           }
           value = { ...value, day: loaded(next) };
-          queueRows.deliver(next);
+          if (owns()) queueRows.deliver(next);
         }
         publish();
       },
@@ -103,7 +102,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           stream = {};
           queueRows.invalidate(); if (owns()) dropKeptResults(client);
         }
-        if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
+        if (connection.state !== "connecting" && connection.state !== "stopped") opened = true; else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
         value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
           ? failed(connection.error) : connection.state === "connecting" ? loadingWith(shown) : value.day, connection, rows, refresh, subscribePublications, ...queueRows.read };
         publish();

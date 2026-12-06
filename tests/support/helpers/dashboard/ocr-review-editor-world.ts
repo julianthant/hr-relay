@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
-import { act, createElement, useMemo, useState } from "react";
+import { act, createElement, useLayoutEffect, useMemo, useState } from "react";
 import type { Root } from "react-dom/client";
 import { vi } from "vitest";
-import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
-import { createDashboardClient, createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { protocolError } from "../../../../src/dashboard/client/errors.js";
+import type { SubscriptionState } from "../../../../src/dashboard/client/subscriptions/subscription.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
-import { createQueueRowRevisions } from "../../../../src/dashboard/state/use-dashboard-day.js";
+import { useDashboardDay, type DashboardDayState } from "../../../../src/dashboard/state/use-dashboard-day.js";
 import { RunReview } from "../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { ReviewPageSchema, RunDetailWireSchema, type ReviewPage } from "../../../../src/models/dashboard/run-detail.js";
 import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } from "../../../../src/models/ocr/review.js";
-import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
+import type { LocalDate } from "../../../../src/rules/identity/ids.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../fixtures/dashboard/fixture-queue.js";
@@ -44,27 +46,39 @@ export function hostedReviewRow(parent: ReturnType<typeof parentRow>): QueueSurf
     parent: { runId: parent.row.runId, visibility: "hidden-unless-failed", partitionDay: "2026-11-18", workflowId: "oath-upload", label: "Oath upload", panelKind: "run", status: "running", title: "Oath upload" } });
 }
 
-type HostedWorld = { parent: ReturnType<typeof parentRow>; lag: number };
-
-function hostedBinding(binding: DashboardCommandBinding, hosted: HostedWorld, revision: number): DashboardCommandBinding {
-  const surface = QueueSurfaceWireSchema.parse({ ...hostedReviewRow(hosted.parent), rowRevision: revision + hosted.lag });
-  const day = { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] };
-  return { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, day: { state: "loaded", value: day } } } };
-}
+type HostedWorld = { parent: ReturnType<typeof parentRow>; lag: number; surface?: QueueSurfaceWire };
+type DayStream = { input: Parameters<DashboardClient["subscribeDay"]>[0]; closed: boolean };
+const ACTOR = "local-operator";
 
 type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatched-result";
 type OcrReview = NonNullable<ReviewPage["ocr"]>;
 type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
   lookup: RecordedLookup; show: () => void; churn: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void>;
-  queueRows: ReturnType<typeof createQueueRowRevisions> };
+  day: LocalDate; open: boolean; streams: DayStream[]; scope?: CommandExecutionScope };
+
+function dayFrame(state: WorldState, day: LocalDate) {
+  if (day !== FIXTURE_DAY_WIRE.day) return { ...FIXTURE_DAY_WIRE, day };
+  const hosted = state.hosted, surface = hosted === undefined ? selection(state.deliveredVersion).row
+    : QueueSurfaceWireSchema.parse({ ...hosted.surface ?? hostedReviewRow(hosted.parent), rowRevision: state.deliveredVersion + hosted.lag });
+  return { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] };
+}
 
 function deliverDay(state: WorldState) {
   state.deliveredVersion = state.runVersion;
-  const surface = state.hosted === undefined ? selection(state.deliveredVersion).row
-    : QueueSurfaceWireSchema.parse({ ...hostedReviewRow(state.hosted.parent), rowRevision: state.deliveredVersion + state.hosted.lag });
-  state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] });
+  for (const stream of state.streams) if (!stream.closed) stream.input.onDay(dayFrame(state, stream.input.day));
   state.show();
+}
+
+function streamState(state: WorldState, connection: SubscriptionState) {
+  for (const stream of state.streams) if (!stream.closed) stream.input.onState(connection);
+}
+
+function serveDay(state: WorldState, input: DayStream["input"]) {
+  const stream: DayStream = { input, closed: false };
+  state.streams.push(stream);
+  if (!state.refreshPaused) input.onDay(dayFrame(state, input.day));
+  return { select: () => undefined, close: () => { stream.closed = true; } };
 }
 
 function editablePage(state: WorldState, ocr: Omit<OcrReview, "digest"> & { digest: string }): ReviewPage {
@@ -133,26 +147,29 @@ async function serveWorld(state: WorldState, url: string, init: RequestInit | un
   return Response.json(hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(state.deliveredVersion)));
 }
 
-function worldBinding(state: WorldState, client: DashboardClient): DashboardCommandBinding {
-  const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP }, day = FIXTURE_DAY_WIRE.day;
-  const dayRequest = { client, day, epoch };
-  const scope = { actorId: "local-operator", client, authority: epoch, dayRequest };
-  return { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
-    authority: { epoch, catalog: [], now: () => FIXTURE_BOOTSTRAP.serverClock.now, today: day, day,
-      dayState: { rows: createRowStore(), request: dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE }, connection: { state: "connecting" },
-        refresh: () => { state.dayRefreshes++; if (!state.refreshPaused) deliverDay(state); }, subscribePublications: () => () => undefined, ...state.queueRows.read },
+type HostParts = { client: DashboardClient; epoch: { client: DashboardClient; bootstrap: typeof FIXTURE_BOOTSTRAP }; executor: CommandExecutor; scope: CommandExecutionScope; dayState: DashboardDayState };
+
+function worldBinding(state: WorldState, { epoch, executor, scope, dayState }: HostParts): DashboardCommandBinding {
+  return { scope, executor, feedback: () => undefined,
+    authority: { epoch, catalog: [], now: () => FIXTURE_BOOTSTRAP.serverClock.now, today: FIXTURE_DAY_WIRE.day, day: state.day,
+      dayState: { ...dayState, refresh: () => { state.dayRefreshes++; dayState.refresh(); } },
       selection: { route: { start: false }, workflowId: "ocr" } } };
 }
 
-function worldHarness(state: WorldState, client: DashboardClient, binding: DashboardCommandBinding) {
-  return function Harness() {
-    const [revision, setRevision] = useState(state.deliveredVersion), [churned, setChurned] = useState(0);
-    state.show = () => setRevision(state.deliveredVersion);
+function dayHost(state: WorldState, client: DashboardClient, executor: CommandExecutor) {
+  const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
+  return function DayHost() {
+    const [, setTick] = useState(0), [churned, setChurned] = useState(0);
+    state.show = () => setTick(value => value + 1);
     state.churn = () => setChurned(value => value + 1);
-    const view = useMemo(() => ({ ...state.hosted === undefined ? binding : hostedBinding(binding, state.hosted, revision) }), [revision, churned]);
-    const selected = state.hosted !== undefined && state.onParent ? state.hosted.parent : selection(revision);
-    return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: view,
-      children: createElement(RunReview, { selection: selected }) }) });
+    const dayState = useDashboardDay(state.day, epoch, ACTOR);
+    const scope = useMemo(() => Object.freeze({ actorId: ACTOR, client, authority: epoch, dayRequest: dayState.request }), [dayState.request]);
+    state.scope = scope;
+    useLayoutEffect(() => { state.scope = scope; return () => { if (state.scope === scope) state.scope = undefined; }; }, [scope]);
+    const binding = useMemo(() => worldBinding(state, { client, epoch, executor, scope, dayState }), [scope, dayState, churned]);
+    const delivered = state.deliveredVersion, onParent = state.hosted !== undefined && state.onParent;
+    const selected = useMemo(() => state.hosted !== undefined && onParent ? state.hosted.parent : selection(delivered), [delivered, onParent]);
+    return createElement(DashboardCommandBindingProvider, { binding, children: state.open ? createElement(RunReview, { selection: selected }) : null });
   };
 }
 
@@ -173,19 +190,32 @@ function externalChange(state: WorldState, values: Readonly<Record<string, strin
   deliverDay(state);
 }
 
+function reshow(state: WorldState, change: (state: WorldState) => void) {
+  change(state);
+  state.show();
+}
+
+function worldClient(state: WorldState): DashboardClient {
+  return { ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => serveWorld(state, String(url), init) }),
+    subscribeDay: input => serveDay(state, input) };
+}
+
 export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
   const state: WorldState = { runVersion: 1, deliveredVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
-    recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(),
-    loseReply: unknownOnce, lookup: "recorded", show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, queueRows: createQueueRowRevisions() };
+    recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(), loseReply: unknownOnce, lookup: "recorded",
+    show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, day: FIXTURE_DAY_WIRE.day, open: true, streams: [] };
   const initial = state.page.ocr; assert.ok(initial);
   state.page = editablePage(state, initial);
-  deliverDay(state);
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => serveWorld(state, String(url), init) });
-  const binding = worldBinding(state, client);
-  return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
-    page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
-    showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
-    resetStream: () => state.queueRows.invalidate(), switchDay: () => { state.queueRows.invalidate(); state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse("2026-11-19") }); },
+  const client = worldClient(state), executor = new CommandExecutor(() => state.scope), DayHost = dayHost(state, client, executor);
+  return { client, executor, commands: state.commands, dayRefreshes: () => state.dayRefreshes, page: () => state.page,
+    Harness: () => createElement(DashboardClientProvider, { client, children: createElement(DayHost) }),
+    pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
+    holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
+    showParent: (value: boolean) => reshow(state, world => { world.onParent = value; }),
+    openRecords: (open: boolean) => reshow(state, world => { world.open = open; }),
+    switchDay: (day: LocalDate) => reshow(state, world => { world.day = day; }),
+    resetStream: () => streamState(state, { state: "connecting" }),
+    failStream: () => streamState(state, { state: "stopped", error: protocolError("synthetic-day-stream-failure") }),
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }
 
