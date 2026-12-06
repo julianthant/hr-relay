@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
@@ -17,8 +17,7 @@ import {
 } from "../../src/backend/transports/http/frontend-owner.js";
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
-import { PREVIEW_DASHBOARD_ENTRY } from "../../src/backend/app/bootstrap/preview-dashboard.js";
-import { validatePreviewRuntime } from "../../src/backend/app/config/runtime-isolation.js";
+import { previewViteCacheDirectory, validatePreviewRuntime } from "../../src/backend/app/config/launch-workspace.js";
 import { definePreviewRuntime, PreviewRuntimeRefusedError, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
@@ -63,15 +62,21 @@ function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proc
 }
 
 // One store serves one preview at a time, from launch until both of its processes have closed.
-function reservePreviewStore(preview: PreviewRuntime | undefined): () => void {
+function reservePreviewDirectories(preview: PreviewRuntime | undefined, launchNonce: string): () => void {
   if (preview === undefined) return () => undefined;
   const claim = join(preview.storeDirectory, ".preview-running");
+  const cache = previewViteCacheDirectory(launchNonce);
   try { mkdirSync(claim, { mode: 0o700 }); }
   catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory",
       "requires a store no other preview is serving; if none is running, remove the .preview-running folder a stopped preview left in it", { cause });
   }
-  return () => { rmdirSync(claim); };
+  try { mkdirSync(cache, { mode: 0o700 }); }
+  catch (cause) {
+    rmdirSync(claim);
+    throw new PreviewRuntimeRefusedError("launch", "could not create a private Vite cache", { cause });
+  }
+  return () => { try { rmSync(cache, { recursive: true, force: true }); } finally { rmdirSync(claim); } };
 }
 
 // A port left out stays missing, so the refusal names its field.
@@ -103,7 +108,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
-  const releasePreviewStore = reservePreviewStore(options.preview);
+  const releasePreview = reservePreviewDirectories(options.preview, launchNonce);
   const signals = options.signals ?? process;
   const managed: Managed[] = [];
   let stopping = false;
@@ -132,8 +137,8 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
         }
       }
     }
-    try { releasePreviewStore(); }
-    catch { writeError("[dashboard] preview store reservation was not released.\n"); result = 1; }
+    try { releasePreview(); }
+    catch { writeError("[dashboard] could not clean up the preview launch directories.\n"); result = 1; }
     finish(result);
   }
 
@@ -188,7 +193,8 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     launch("web", webArgs);
     return done;
   }
-  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined ? [fileURLToPath(PREVIEW_DASHBOARD_ENTRY)] : [
+  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined
+    ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/preview-dashboard.ts", import.meta.url))] : [
     copySignin?.backendEntry ?? fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))),
     ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])])], true);
   progress = setInterval(() => {

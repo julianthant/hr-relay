@@ -473,7 +473,7 @@ does not establish rename, journal-recovery or power-loss durability for Windows
 
 Launch a preview from the checkout with an existing private directory under the operating system's
 temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
-path of the temporary directory.
+path of that private child directory.
 
 ```sh
 npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
@@ -488,11 +488,13 @@ overlap an installed profile's application data. Installed profile ports are res
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
 It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
 route, so it cannot read a credential, start a browser or start a run. It constructs no credential
-store, browser or worker, and `tests/architecture/app/preview-root-isolation.test.ts` keeps those
-owners out of its startup. A store serves one preview at a time: the launcher holds a
+store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts` checks for
+construction in the root and in helpers reached during startup. A store serves one preview at a
+time: the launcher holds a
 `.preview-running` folder in the store until both the backend and Vite have closed, and a launcher
-that was killed leaves that folder behind for the next launch to name. Vite writes nothing into the
-store. Stop the preview before removing its temporary directory.
+that was killed leaves that folder behind for the next launch to name. Each preview gets a private
+Vite optimizer cache beside the store hierarchy in the OS temporary directory. The launcher
+removes the cache after both processes close. Stop the preview before removing its store directory.
 
 ### Environment and private test inputs
 

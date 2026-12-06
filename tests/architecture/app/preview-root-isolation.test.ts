@@ -9,14 +9,17 @@ const PREVIEW_ROOT = "src/backend/app/bootstrap/preview-dashboard.ts";
 // Calls that construct a credential store, a browser or a worker. Importing their modules is allowed.
 const CONSTRUCTORS = new Set([
   "createCredentialStore", "createCanonicalCredentials", "createChatGptCredentialRepository", "createDuoCredentialStore",
-  "launchPersistentContext", "createCommandBrowserManager", "composeWorkerPool", "realWorkerProcessSpawner", "composeOwnedWorkerRuntime",
+  "launchPersistentContext", "createCommandBrowserManager", "createWorkerPool", "composeWorkerPool", "realWorkerProcessSpawner",
+  "composeOwnedWorkerRuntime",
 ]);
 const LAUNCH_READERS: Readonly<Record<string, readonly string[]>> = {
-  previewRuntimeFromEnvironment: ["src/backend/app/bootstrap/preview-dashboard.ts", "src/backend/app/config/runtime-isolation.ts"],
-  readPreviewRuntime: ["src/backend/app/config/runtime-isolation.ts", "src/models/config/secrets.ts"],
+  previewRuntimeFromEnvironment: ["src/backend/app/bootstrap/preview-dashboard.ts", "src/backend/app/config/launch-workspace.ts"],
+  readPreviewRuntime: ["src/backend/app/config/launch-workspace.ts", "src/models/config/secrets.ts"],
 };
 
 type ReadSource = (path: string) => string | undefined;
+interface Effects { readonly loads: string[]; readonly calls: string[] }
+const AT_LOAD = "";
 
 function repositorySource(path: string): string | undefined {
   return existsSync(join(REPO_ROOT, path)) ? readFileSync(join(REPO_ROOT, path), "utf8") : undefined;
@@ -27,45 +30,86 @@ function relativeModule(from: string, specifier: ts.Expression | undefined): str
   return [relative(REPO_ROOT, resolve(REPO_ROOT, dirname(from), specifier.text.replace(/\.js$/u, ".ts"))).replaceAll("\\", "/")];
 }
 
-function calledName(call: ts.CallExpression): string | undefined {
-  const callee = call.expression;
+function calledName(callee: ts.Expression): string | undefined {
   if (ts.isIdentifier(callee)) return callee.text;
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 }
 
-// What one module does when it loads: the modules it loads in turn, and the constructors it calls.
-function startupEffects(path: string, text: string, wholeModule: boolean) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const loads: string[] = [], constructs: string[] = [];
-  const visit = (node: ts.Node, atLoad: boolean): void => {
-    if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly !== true) loads.push(...relativeModule(path, node.moduleSpecifier));
-    if (ts.isExportDeclaration(node) && !node.isTypeOnly) loads.push(...relativeModule(path, node.moduleSpecifier));
-    if (ts.isCallExpression(node) && atLoad) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) loads.push(...relativeModule(path, node.arguments[0]));
-      const name = calledName(node);
-      if (name !== undefined && CONSTRUCTORS.has(name)) constructs.push(name);
-    }
-    ts.forEachChild(node, child => { visit(child, atLoad && (wholeModule || !ts.isFunctionLike(child))); });
-  };
-  visit(source, true);
-  return { loads, constructs };
+function functionName(node: ts.Node): string | undefined {
+  if (!ts.isFunctionLike(node)) return undefined;
+  const parent = node.parent;
+  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
+  if (ts.isConstructorDeclaration(node) && ts.isClassLike(parent)) return parent.name?.text;
+  return node.name !== undefined && ts.isIdentifier(node.name) ? node.name.text : undefined;
 }
 
-/**
- * Constructors a preview backend reaches at startup. Every line of the root counts, because its functions are the preview.
- * In the modules it loads, only code that runs at load counts: a module may define a constructor call without making it.
- */
-function previewStartupViolations(read: ReadSource): string[] {
-  const seen = new Set<string>(), pending = [PREVIEW_ROOT], violations: string[] = [];
-  for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
-    const text = seen.has(path) ? undefined : read(path);
-    if (text === undefined) continue;
-    seen.add(path);
-    const { loads, constructs } = startupEffects(path, text, path === PREVIEW_ROOT);
-    pending.push(...loads);
-    violations.push(...constructs.map(name => `${path}: ${name}`));
+function effectsFor(blocks: Map<string, Effects>, owner: string): Effects {
+  const known = blocks.get(owner);
+  if (known !== undefined) return known;
+  const effects: Effects = { loads: [], calls: [] };
+  blocks.set(owner, effects);
+  return effects;
+}
+
+function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<string, Effects>): void {
+  if (node.importClause?.isTypeOnly === true) return;
+  effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
+  const bindings = node.importClause?.namedBindings;
+  if (bindings === undefined || !ts.isNamedImports(bindings)) return;
+  for (const binding of bindings.elements) {
+    if (!binding.isTypeOnly && binding.propertyName !== undefined) {
+      effectsFor(blocks, binding.name.text).calls.push(binding.propertyName.text);
+    }
   }
-  return violations.sort();
+}
+
+function startupEffects(path: string, text: string): Map<string, Effects> {
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const blocks = new Map<string, Effects>();
+  const visit = (node: ts.Node, enclosing: string): void => {
+    const owner = path === PREVIEW_ROOT ? AT_LOAD : functionName(node) ?? enclosing;
+    if (ts.isImportDeclaration(node)) recordImport(path, node, blocks);
+    if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+      effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
+    }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const effects = effectsFor(blocks, owner);
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) effects.loads.push(...relativeModule(path, node.arguments?.[0]));
+      const name = calledName(node.expression);
+      if (name !== undefined) effects.calls.push(name);
+    }
+    ts.forEachChild(node, child => { visit(child, owner); });
+  };
+  visit(source, AT_LOAD);
+  return blocks;
+}
+
+// Follow named calls from the root and loaded module initializers. An import alone never activates a function body.
+function previewStartupViolations(read: ReadSource): string[] {
+  const modules = new Map<string, Map<string, Effects>>();
+  const reached = new Set([AT_LOAD]);
+  const violations = new Set<string>();
+  const load = (path: string): void => {
+    if (modules.has(path)) return;
+    const text = read(path);
+    modules.set(path, text === undefined ? new Map() : startupEffects(path, text));
+  };
+  load(PREVIEW_ROOT);
+  let previousCount = 0;
+  while (previousCount !== modules.size + reached.size) {
+    previousCount = modules.size + reached.size;
+    for (const [path, blocks] of modules) {
+      blocks.forEach((effects, owner) => {
+        if (!reached.has(owner)) return;
+        effects.loads.forEach(load);
+        for (const name of effects.calls) {
+          reached.add(name);
+          if (CONSTRUCTORS.has(name)) violations.add(`${path}: ${name}`);
+        }
+      });
+    }
+  }
+  return [...violations].sort();
 }
 
 function planted(rootSuffix: string, modules: Readonly<Record<string, string>> = {}): ReadSource {
@@ -83,6 +127,22 @@ describe("preview root isolation", () => {
       'function later() { return createCredentialStore({}); }\nawait import("./planted-owner.js");',
       { [owner]: 'export const browser = await chromium.launchPersistentContext("profile");' },
     )), [`${owner}: launchPersistentContext`, `${PREVIEW_ROOT}: createCredentialStore`]);
+  });
+
+  it("rejects construction reached through a helper the root invokes", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted(
+      'import { boot as start } from "./planted-owner.js";\nstart();',
+      { [owner]: "export function boot() { return open(); }\nconst open = () => createCredentialStore({});" },
+    )), [`${owner}: createCredentialStore`]);
+  });
+
+  it("rejects the production worker-pool factory reached from a module initializer", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted(
+      'import "./planted-owner.js";',
+      { [owner]: "function startWorkers() { return createWorkerPool({}); }\nexport const workers = startWorkers();" },
+    )), [`${owner}: createWorkerPool`]);
   });
 
   it("allows importing a module that only defines a constructor call", () => {

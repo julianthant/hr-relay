@@ -6,10 +6,7 @@ import { PublicProfileStateSchema } from "../../../models/profiles/public-profil
 import { acquireRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { startDashboardHttpServer } from "../../transports/http/http-server.js";
 import type { DashboardApp } from "../../transports/http/routes/api.js";
-import { previewRuntimeFromEnvironment } from "../config/runtime-isolation.js";
-
-/** The module a preview launcher starts as the backend process. */
-export const PREVIEW_DASHBOARD_ENTRY = import.meta.url;
+import { previewRuntimeFromEnvironment } from "../config/launch-workspace.js";
 
 // The preview's whole backend. It mounts no route that reaches a credential, a browser or a worker.
 function previewApp(): DashboardApp {
@@ -36,7 +33,7 @@ async function servePreviewDashboard({ backendPort, lockPort }: PreviewRuntime):
 }
 
 const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === PREVIEW_DASHBOARD_ENTRY) {
+if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const preview = previewRuntimeFromEnvironment();
   if (preview === undefined) throw new PreviewRuntimeRefusedError("launch", "requires launch values");
   const stop = await servePreviewDashboard(preview);

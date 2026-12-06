@@ -46,6 +46,19 @@ function post(origin: string, path: string) {
   }, body: "{}" });
 }
 
+async function loadOptimizedModule(origin: string): Promise<string> {
+  const entry = await fetch(`${origin}/app/main.tsx`);
+  assert.equal(entry.status, 200);
+  const dependency = /"(\/[^"\s]*\/deps\/[^"\s]+)"/u.exec(await entry.text())?.[1];
+  assert.ok(dependency, "the dashboard entry imports an optimized dependency");
+  const url = new URL(dependency, origin);
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /javascript/u);
+  await response.arrayBuffer();
+  return url.pathname;
+}
+
 it("serves two previews on their own ports and stores without credentials, browsers or runs", async () => {
   const stores = [0, 1].map(() => mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-")));
   const running: ReturnType<typeof startPreview>[] = [];
@@ -59,6 +72,8 @@ it("serves two previews on their own ports and stores without credentials, brows
     const signedOut = { state: "signed-out", signUpRequired: true };
     assert.deepEqual(await Promise.all(running.map(preview => preview.ready())), [signedOut, signedOut]);
     assert.deepEqual(await (await fetch(second.backend + profileState)).json(), signedOut);
+    const [firstDependency, secondDependency] = await Promise.all(running.map(preview => loadOptimizedModule(preview.origin)));
+    assert.notEqual(firstDependency, secondDependency, "each Vite server serves its own optimizer output");
     for (const preview of running) {
       await assert.rejects(RuntimeLifetimeLock.acquire(preview.lockPort), { name: "RuntimeAlreadyRunningError" });
     }
@@ -81,7 +96,7 @@ it("serves two previews on their own ports and stores without credentials, brows
     await Promise.all(running.map(preview => preview.stop()));
     for (const store of stores) rmSync(store, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 // Stands in for Vite: answers on the frontend port and takes five seconds to close after SIGTERM.
 const SLOW_FRONTEND = ["-e", `
