@@ -30,30 +30,12 @@ const cleanups:(()=>void | Promise<void>)[]=[];
 export async function closeParkedWriteFixtures() {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 }
-export async function fixture(faultStep?:string) {
-  let activeFault=faultStep;
-  const profile=await profiles.create();
-  const path=profile.path;
-  mkdirSync(join(profile.stateRoot,"locks"),{recursive:true,mode:0o700});
-  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},undefined,{afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}});
-  let db=open();
-  let closed=false;
-  let bindWorkers=()=>{};
-  cleanups.push(async ()=>{
-    if (closed) { db=open(); closed=false; bindWorkers(); }
-    releaseSeededWriteOwners(db,LATEST);db.close();closed=true;await profile.close();
-  });
+function seedParkedRun(db: AuthorityDatabase, path: string) {
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const run=RunRecordSchema.parse({...QUEUED_RUN,envelope:{...QUEUED_RUN.envelope,workflow:WRITE_INTENT_ATTEMPTING.workflowId,
     configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},version:5,claimGeneration:1,
     lifecycle:{state:"parked-write",writeIntentId:WRITE_INTENT_ATTEMPTING.writeIntentId,intentGeneration:1,
       parkedAt:NOW,code:"unknown",message:"offline indeterminate probe"}});
-  bindWorkers=()=>{
-    for (const slot of db.authority.workerSlots.list(run.envelope.workflow)) {
-      if (slot.retiredAt !== null) continue;
-      registerBoundFixtureWorker({ database: db, path, workerId: slot.workerId, clock: capturedInstantClock(LATEST) });
-    }
-  };
   const admitted=testAdmittedWorker(db,capturedInstantClock(NOW),{path,workflow:run.envelope.workflow,poolIndex:1,browserSystems:[]});
   const worker=admitted.workerId;
   db.authority.runs.enqueue({...run,version:1,claimGeneration:0,lifecycle:{state:"queued"}});
@@ -80,6 +62,12 @@ export async function fixture(faultStep?:string) {
   const original=db.authority.writeAttempts.get(WRITE_ATTEMPT.writeAttemptId)!;
   const parked=db.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)!;
   if(parked.status !== "parked")throw new Error("fixture park failed");
+  return { run, parked, original };
+}
+
+type SeededParkedRun = ReturnType<typeof seedParkedRun>;
+
+function absenceRecords({ run, parked }: SeededParkedRun) {
   const resolution={commandId:UUID_5,auditId:UUID_6,writeIntentId:parked.writeIntentId,writeAttemptId:parked.currentAttemptId,
     generation:1,bindingProofDigest:parked.bindingProofDigest,idempotencyKeyDigest:parked.idempotencyKeyDigest,
     runId:run.envelope.runId,runAttempt:1,expectedRunVersion:5,decision:"absent" as const,resolvedAt:LATER};
@@ -97,7 +85,15 @@ export async function fixture(faultStep?:string) {
     completedAt:LATER,versionChanges:[{target:{family:"run",runId:run.envelope.runId},before:5,after:6}],affectedDependencyIds:[],writeResolution:requested};
   const historicalAudit={...audit,writeResolution:historical};
   const settlement={...historicalSettlement,evidence:{...absentProbeEvidence(LATER).evidence,idempotencyKeyDigest:parked.idempotencyKeyDigest}};
+  return { base, command, audit, historicalAudit, historicalSettlement, settlement, resolution, recheck };
+}
+
+function parkedAbsence(getDatabase: () => AuthorityDatabase, seeded: SeededParkedRun) {
+  const { run, parked, original } = seeded;
+  const { base, ...records } = absenceRecords(seeded);
+  const { command, audit, settlement, resolution, recheck } = records;
   const requestRead=(request=recheck)=>{
+    const db = getDatabase();
     const intent=db.authority.writeIntents.requestRecheck({writeIntentId:parked.writeIntentId,generation:1,expectedVersion:2,recheck:request});
     const service=new RunRecordService({database:db,clock:capturedInstantClock(LATER),ids:sequentialIdFactory("b"),publishQueued:()=>{}});
     const resumed=runContinuationPort(service).transition({commandId:lifecycleCommandId("write-recheck",request.commandId),
@@ -108,6 +104,7 @@ export async function fixture(faultStep?:string) {
     return {run:resumed.run,intent};
   };
   const claimRead=(now=LATER)=>{
+    const db = getDatabase();
     const {claim}=writeFenceFixtureInput(db,{intent:{...WRITE_INTENT_ATTEMPTING,fencedAt:now},attempt:{...WRITE_ATTEMPT,fencedAt:now}});
     const running=db.authority.runs.get(run.envelope.runId);
     if(running?.lifecycle.state !== "running")throw new Error("fixture read claim failed");
@@ -116,24 +113,48 @@ export async function fixture(faultStep?:string) {
     if(active.state !== "applied")throw new Error("fixture node transition failed");
     return {run:active.run,claim};
   };
-  const apply=(fault?:"audit"|"intent"|"run")=>db.withAuthorityTransaction(repositories=>{
+  const apply=(fault?:"audit"|"intent"|"run")=>getDatabase().withAuthorityTransaction(repositories=>{
     repositories.commands.insert(command);repositories.commandAudits.insert(audit);
     if(fault === "audit")throw new Error("resolution-fault");
     requestRead();
     if(fault === "run")throw new Error("resolution-fault");
     const active=claimRead();
-    const result=db.writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
+    const result=getDatabase().writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
     if(fault === "intent")throw new Error("resolution-fault");
     expect(result).toEqual({...base,status:"retryable",settlement,resolvedAt:LATER,updatedAt:LATER,version:4,resolution});
     return active.run;
   });
+  return { ...records, requestRead, claimRead, apply };
+}
+
+export async function fixture(faultStep?:string) {
+  let activeFault=faultStep;
+  const profile=await profiles.create();
+  const path=profile.path;
+  mkdirSync(join(profile.stateRoot,"locks"),{recursive:true,mode:0o700});
+  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},undefined,{afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}});
+  let db=open();
+  let closed=false;
+  let bindWorkers=()=>{};
+  cleanups.push(async ()=>{
+    if (closed) { db=open(); closed=false; bindWorkers(); }
+    releaseSeededWriteOwners(db,LATEST);db.close();closed=true;await profile.close();
+  });
+  const seeded = seedParkedRun(db, path);
+  const { run } = seeded;
+  bindWorkers=()=>{
+    for (const slot of db.authority.workerSlots.list(run.envelope.workflow)) {
+      if (slot.retiredAt !== null) continue;
+      registerBoundFixtureWorker({ database: db, path, workerId: slot.workerId, clock: capturedInstantClock(LATEST) });
+    }
+  };
+  const absence = parkedAbsence(() => db, seeded);
   const rawMutation=(work:(raw:DatabaseSync)=>void)=>{const raw=new DatabaseSync(path);try{work(raw);}finally{raw.close();}};
   const inspect=()=>{const raw=new DatabaseSync(path,{readOnly:true});try{return inspectNormalAuthority(raw);}finally{raw.close();}};
   const restart=()=>{
     detachBoundFixtureWorkers(db);db.close();closed=true;db=open();closed=false;bindWorkers();
   };
-  return {path,get db(){return db;},run,parked,original,command,audit,historicalAudit,historicalSettlement,settlement,resolution,
-    recheck,requestRead,claimRead,apply,rawMutation,inspect,setFault:(step:string)=>{activeFault=step;},restart};
+  return {path,get db(){return db;},...seeded,...absence,rawMutation,inspect,setFault:(step:string)=>{activeFault=step;},restart};
 }
 export function positive(f:Awaited<ReturnType<typeof fixture>>) {
   const resolution={...f.resolution,decision:"present" as const};
