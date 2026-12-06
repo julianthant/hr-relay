@@ -103,6 +103,12 @@ it("opens Records during a retained lookup bound to the pre-manual compact check
 
 for (const dryRun of [false, true]) {
   it(`reads the full day and restarts a retained approved ${dryRun ? "preview" : "ordinary"} tree with its original record schema and omitted member associations`, async () => {
+    let phaseStarted = performance.now();
+    const phase = (name: string) => {
+      const now = performance.now();
+      console.info(`retained OCR ${dryRun ? "preview" : "ordinary"} ${name}: ${Math.round(now - phaseStarted)} ms`);
+      phaseStarted = now;
+    };
     const employee = UcpathCandidateSchema.parse({ emplId: "10800000", name: "Example, Avery", department: "Housing Dining Hospitality",
       jobTitle: "Fixture employee", employeeStatus: "active", hdh: true, hrStatus: "Active",
       startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" });
@@ -116,19 +122,23 @@ for (const dryRun of [false, true]) {
       const session = persistence.session();
       return createDeterministicUcpathPersonOrgDriver(lookup, undefined, session.port, session.save);
     }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
+    phase("filing setup");
     const f = await world.fixture({ coordinator: true, parent: historicalParent, ocr: historicalOcr, member: historicalMember,
       approvedStore: retainedSnapshotStore,
       approvedReader: deps => createRetainedApprovedRecordReader({ ...deps, snapshotContract: retainedSnapshotContract }),
       record: true, pageCount: 1, dryRun, operatorEvidence: true, sessions, documentBytes: filing.bytes,
       reviewedPages: [{ employeeName: employee.name, contactName: "Original Contact", correctedContactName: "Released Contact" }],
       screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+    phase("OCR fixture");
     assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
     const currentResolve = (id: string) => id === "ocr" ? ocrModule.descriptor : id === "emergency-contact" ? workflowModuleOf(id).descriptor
       : id === "emergency-contact-member" ? childWorkflowModuleOf("emergency-contact", id).descriptor : f.resolve(id);
     const unrelatedDescriptor = f.resolve("person-lookup"); assert.ok(unrelatedDescriptor);
     const unrelated = f.canonical.start(unrelatedDescriptor, PersonLookupInput.parse({ emplId: "10800001" }), { dryRun: false });
+    phase("approval and unrelated run");
     const execution = await f.canonical.execute(f.parentRun, new AbortController().signal);
+    phase("parent execution");
     const settledParent = execution.run;
     assert.ok(settledParent?.lifecycle.state === "terminal" && settledParent.lifecycle.outcome === "done");
     const native = f.database.authority.dependencies.groups(f.parentRun.envelope.runId).find(({ group }) => group.invocation.nodeId === "members");
@@ -153,6 +163,7 @@ for (const dryRun of [false, true]) {
       parent: f.database.authority.runs.get(f.parentRun.envelope.runId), ocr: f.database.authority.runs.get(f.run.envelope.runId),
       groups: f.database.authority.dependencies.groups(f.parentRun.envelope.runId),
       snapshots: f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), result: f.database.authority.runResults.get(member.child.envelope.runId) };
+    phase("execution assertions");
     const projection = createOperatorProjection({ database: f.database, stateRoot: f.harness.authority.stateRoot, clock: f.clock,
       reader: f.canonical.lifecycle, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
       ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: currentResolve } });
@@ -175,6 +186,7 @@ for (const dryRun of [false, true]) {
     assert.deepEqual(exactRows?.members.map(member => member.childRunIds), records.members.map(member => member.childRunIds));
     assert.deepEqual(projection.buildDashboardDayWire(f.clock.todayLocal()), wire);
     assert.throws(() => f.database.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
+    phase("full day reads");
     const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories,
       f.canonical.lifecycle, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
     const readWith = (groups: typeof authorityBefore.groups) => readQuery({ ...f.database.authority,
@@ -237,10 +249,12 @@ for (const dryRun of [false, true]) {
       parent: f.database.authority.runs.get(f.parentRun.envelope.runId), ocr: f.database.authority.runs.get(f.run.envelope.runId),
       groups: f.database.authority.dependencies.groups(f.parentRun.envelope.runId),
       snapshots: f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), result: f.database.authority.runResults.get(member.child.envelope.runId) }, authorityBefore);
+    phase("refusal reads");
     await f.harness.manager.closeAll("worker-stop"); f.database.close();
     const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "retained-approved-parent-read" }, f.clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
     f.harness.authority.replaceClosedDatabase(reopened);
+    phase("database restart");
     const currentReader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID }, resolveDescriptor: currentResolve,
       publishQueued: () => { throw new Error("retained-parent-read-is-readonly"); } });
     const generation = reopened.getMeta().authorityGeneration;
@@ -257,5 +271,6 @@ for (const dryRun of [false, true]) {
     assert.equal(reopened.getMeta().authorityGeneration, generation);
     assert.throws(() => reopened.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(reopened.authority,
       currentReader, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
+    phase("reopened reads");
   });
 }
