@@ -332,11 +332,11 @@ export function requireFixedLayoutProfileClaim(claim: FixedLayoutProfileClaim, m
 
 function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
   activation: FixedLayoutActivation): FixedLayoutProfileClaim {
-  machine.assertExclusive(); machine.assertOfflineMaintenance(operation);
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(operation);
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("fixed-layout-installation-required");
   const registry = machine.readProfileRegistry();
-  if (!machine.readStartupProfileIds().includes(activation.profileId)) throw new Error("fixed-layout-registered-person-required");
+  if (!machine.machine.readStartupProfileIds().includes(activation.profileId)) throw new Error("fixed-layout-registered-person-required");
   const stateRoot = join(machine.stateRoot, "profiles", activation.profileId), artifactRoot = join(stateRoot, "artifacts");
   const binding = { installationId: machine.locator.installationId, profileId: activation.profileId };
   const plan = deepFreeze(FixedLayoutActivationSchema.parse(activation));
@@ -349,7 +349,7 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
   const physical = fileStatus(plan.authorityPath);
   const ancestry = new Map<string, DirectoryIdentity>();
   const assertHeld = () => {
-    machine.assertExclusive(); machine.assertOfflineMaintenance(operation);
+    machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(operation);
     const current = readFixedLayoutIntent(context.workspace);
     if (current?.phase !== "configuring" || canonicalJsonStringify(current) !== journalIdentity || current.installationId !== binding.installationId
       || canonicalJsonStringify(current.profiles.find(profile => profile.profileId === binding.profileId)) !== canonicalJsonStringify(plan)
@@ -366,11 +366,11 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
 }
 
 export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Promise<void> {
-  machine.assertExclusive();
+  machine.checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
-  const context = machine.readInstallationContext(), operation = machine.maintenanceOperation();
+  const context = machine.readInstallationContext(), operation = machine.machine.maintenanceOperation();
   if (context === undefined) throw new Error("fixed-layout-installation-required");
-  const intent = readFixedLayoutIntent(context.workspace), profiles = machine.readStartupProfileIds();
+  const intent = readFixedLayoutIntent(context.workspace), profiles = machine.machine.readStartupProfileIds();
   if (intent?.phase !== "configuring" || intent.installationId !== machine.locator.installationId
     || intent.profiles.length !== profiles.length || profiles.some(profileId => !intent.profiles.some(plan => plan.profileId === profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
   const { RuntimeAdmission } = await import("../admission/admission.js");
@@ -378,7 +378,7 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
   const { verifyBackupManifestAtPath } = await import("../sqlite/backup-service.js");
   const completed = new Map<string, ReturnType<typeof profileAuthorityFileWitnesses>>();
   for (const plan of intent.profiles) {
-    machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
+    machine.machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
     const admission = RuntimeAdmission.forFixedLayoutProfile(machine, issueFixedLayoutProfile(machine, operation, plan));
     let retain = false;
     try {
@@ -396,7 +396,7 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
       throw error;
     } finally { if (!retain) admission.release(); }
   }
-  machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
+  machine.machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
   proveProfileRootsUnused([machine.stateRoot]);
   for (const [root, files] of completed) if (canonicalJsonStringify(profileAuthorityFileWitnesses(root)) !== canonicalJsonStringify(files)) throw new Error("fixed-layout-completed-person-changed");
   publishFixedLayoutIntent(operation, { ...intent, phase: "complete" });

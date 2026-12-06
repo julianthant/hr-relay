@@ -177,7 +177,7 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
   const claim = binding.profileId;
   const processLockRoot = join(profile.workspace, rebuildRuntimeIsolation.processLockRoot);
   return { ...profile, binding, claim, command, saved, processLockRoot,
-    acquireRestore: () => profile.machine.acquireOfflineMaintenance() };
+    acquireRestore: () => profile.machine.machine.acquireOfflineMaintenance() };
 }
 
 export function assertGrantTableRetired(path: string) {

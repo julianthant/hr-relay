@@ -20,7 +20,7 @@ function personReportPath(output: string, profileId: string): string {
 export function composeTransactionExportCommand(admission: RuntimeAdmission, args: readonly string[]): string {
   const command = parseTransactionExportArgs(args);
   if (command.kind === "help") return TRANSACTION_COMMAND_HELP;
-  if (!admission.isInstallation()) return `${JSON.stringify(readStore(admission, "transaction-export", exportFrom(command.request)))}\n`;
+  if (!admission.checks.isInstallation()) return `${JSON.stringify(readStore(admission, "transaction-export", exportFrom(command.request)))}\n`;
   const { ready, signedIn, notChecked } = selectPersonStores(admission);
   if (signedIn === null) {
     process.exitCode = 1;

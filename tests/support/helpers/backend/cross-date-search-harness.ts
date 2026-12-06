@@ -8,7 +8,7 @@ import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/a
 import { runRecordOf, type SeedRunInput } from "./dashboard-harness.js";
 
 
-export function insertMeasuredSearchRun(database: AuthorityDatabase, input: SeedRunInput & { authorityPath: string; actorId?: string }): RunRecord {
+export function insertMeasuredSearchRun(database: AuthorityDatabase, input: SeedRunInput & { authorityPath: string; actorId?: string; runInput?: RunRecord["input"] }): RunRecord {
   const base = runRecordOf({
     ...input,
     workflow: "separations",
@@ -22,6 +22,7 @@ export function insertMeasuredSearchRun(database: AuthorityDatabase, input: Seed
   if (active === undefined) throw new Error("search fixture settings admission missing");
   const queued = RunRecordSchema.parse({
     ...base,
+    ...(input.runInput === undefined ? {} : { input: input.runInput }),
     envelope: {
       ...base.envelope,
       configSnapshotId: active.configSnapshotId,

@@ -36,7 +36,6 @@ import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-l
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-/** The members a read lane answers; everything else on the admission must refuse. */
 const READ_MEMBERS = ["assertLive", "assertReadable", "assertProfileRuntime", "assertAuthorityDatabase", "assertReadOnlyAuthorityDatabase", "assertCheckpointOnlyDatabase",
   "assertAuthorityOpenMode", "assertStorageRootsSafe", "profileBinding", "stateRoot", "retainSourceClosure", "release"];
 
@@ -132,16 +131,16 @@ it("refuses a group-writable source, a hard-linked source and a missing write-ah
 
 it("grants the checkpoint-only connection to the navigation lane alone", async () => {
   const { fixture, start } = await laneFixture();
-  assert.throws(() => { fixture.profile.admission.assertCheckpointOnlyDatabase(fixture.path); }, /read-lane-checkpoint-admission-required/u);
+  assert.throws(() => { fixture.profile.admission.checks.assertCheckpointOnlyDatabase(fixture.path); }, /read-lane-checkpoint-admission-required/u);
   const search = prepareReadLaneStart(fixture.profile.admission, fixture.database, "search");
   assert.equal(search.checkpoint, false);
   assert.throws(() => admitReadLane({ ...search, checkpoint: true }), /read-lane-checkpoint-refused/u);
   assert.throws(() => admitReadLane({ ...start, checkpoint: false }), /read-lane-checkpoint-refused/u);
   const lanes = [admitReadLane(start), admitReadLane(search)];
   try {
-    lanes[0].admission.assertCheckpointOnlyDatabase(fixture.path);
-    assert.throws(() => { lanes[0].admission.assertCheckpointOnlyDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
-    assert.throws(() => { lanes[1].admission.assertCheckpointOnlyDatabase(fixture.path); },
+    lanes[0].admission.checks.assertCheckpointOnlyDatabase(fixture.path);
+    assert.throws(() => { lanes[0].admission.checks.assertCheckpointOnlyDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
+    assert.throws(() => { lanes[1].admission.checks.assertCheckpointOnlyDatabase(fixture.path); },
       (error: unknown) => error instanceof ReadLaneWriteRefusedError && error.member === "checkpoint-only");
   } finally { for (const lane of lanes) lane.admission.release(); }
 });
@@ -158,31 +157,47 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
       assert.throws(() => AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "read-lane-admission", openMode }),
         ReadLaneWriteRefusedError);
     }
-    assert.throws(() => { admission.assertAuthorityDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
-    admission.assertReadOnlyAuthorityDatabase(fixture.path);
+    assert.throws(() => { admission.checks.assertAuthorityDatabase(`${fixture.stateRoot}/other.db`); }, /read-lane-path-refused/u);
+    admission.checks.assertReadOnlyAuthorityDatabase(fixture.path);
     admission.assertProfileRuntime();
 
-    const members = Object.keys(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype)).filter(member => member !== "constructor");
+    const classMembers = Object.keys(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype)).filter(member => member !== "constructor");
+    const facets = Object.entries(Object.getOwnPropertyDescriptors(admission)).flatMap(([name, descriptor]) => {
+      const value: unknown = descriptor.value;
+      return typeof value === "object" && value !== null ? [{ name, facet: value }] : [];
+    });
+    assert.deepEqual(facets.map(entry => entry.name).sort(), ["browserRegistry", "checks", "machine", "profiles", "restore"]);
+    const members: readonly { owner: object; member: string }[] = [...classMembers.map(member => ({ owner: admission, member })),
+      ...facets.flatMap(({ facet }) => Object.getOwnPropertyNames(facet).map(member => ({ owner: facet, member })))];
     for (const member of READ_MEMBERS) {
-      assert.ok(members.includes(member), member);
-      assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member);
+      const entry = members.find(candidate => candidate.member === member);
+      assert.ok(entry, member);
+      if (entry.owner === admission) { assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member); continue; }
+      assertAnswers(entry.owner, member);
     }
-    const refused = members.filter(member => !READ_MEMBERS.includes(member));
+    const refused = members.filter(entry => !READ_MEMBERS.includes(entry.member));
     assert.ok(refused.length > 20);
-    for (const member of refused) {
+    for (const { owner, member } of refused) {
       assert.throws(() => {
-        const value: unknown = Reflect.get(admission, member);
-        if (typeof value === "function") Reflect.apply(value, admission, []);
+        const value: unknown = Reflect.get(owner, member);
+        if (typeof value === "function") Reflect.apply(value, owner, []);
       }, (error: unknown) => error instanceof ReadLaneWriteRefusedError && error.code === "read-lane-write-refused" && error.member === member, member);
     }
   } finally { admission.release(); }
 });
 
+function assertAnswers(owner: object, member: string): void {
+  const value: unknown = Reflect.get(owner, member);
+  assert.equal(typeof value, "function", member);
+  try { if (typeof value === "function") Reflect.apply(value, owner, []); } catch (error) {
+    assert.ok(!(error instanceof ReadLaneWriteRefusedError && error.member === member), member);
+  }
+}
+
 it("answers writes through both lane connections with a refusal", async () => {
   const { fixture } = await laneFixture();
   const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock, lanes: ["navigation"], entry: LANE_READS_ENTRY });
   try {
-    // Without an archive the history reader is the native connection, already inside the read's snapshot.
     const result = z.strictObject({ native: z.string(), history: z.string() }).parse(JSON.parse((await lanes.read(laneWrite, {})).body));
     assert.match(result.native, /cannot run inside an authority read snapshot/u);
     assert.match(result.history, /cannot run inside an authority read snapshot/u);
@@ -207,7 +222,6 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   syncBuiltinESMExports();
   const read = () => lanes.read(laneSleep, { tag: "custody", ms: 0 });
   const assertReusedCustody = async () => {
-    // SQLite readers can update WAL shared memory even without a new commit.
     for (let attempt = 0; attempt < 5; attempt++) {
       const unchanged = fixture.profile.admission.observeDashboardReadCustody(fixture.path);
       assert.ok(unchanged);
@@ -299,7 +313,6 @@ it("pages runs through TEMP tables without an archive while the lane's connectio
     assert.equal(database.authority.workerPools.get("person-lookup"), undefined);
   } finally { await lanes.close(); }
 
-  // The lane's native connection: opened through its admission, TEMP writes allowed, trusted_schema off, main refused by the read-only open.
   const lane = openReadLane(admitReadLane(prepareReadLaneStart(fixture.profile.admission, database, "navigation")), 250);
   try {
     assert.equal(lane.history, lane.native);
@@ -349,7 +362,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
 
   const machine = acquireEntrypointAdmission(destination.workspace, "exclusive", lock);
   cleanups.push(() => { machine.release(); });
-  const admission = machine.admitProfile(binding.profileId);
+  const admission = machine.profiles.admitProfile(binding.profileId);
   cleanups.push(() => { admission.release(); });
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-history" },
@@ -375,14 +388,12 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"], entry: LANE_READS_ENTRY });
   try {
     assert.deepEqual(JSON.parse((await lanes.read(laneHistory, { after: 0, limit: 1000 })).body), JSON.parse(JSON.stringify(expected)));
-    // The history reader's snapshot is paired with the native connection's, so a native write meets that snapshot before the lane's admission.
     assert.deepEqual(JSON.parse((await lanes.read(laneWrite, {})).body),
       { native: "authority mutation cannot run inside an authority read snapshot", history: "isolated-history-read-only" });
   } finally { await lanes.close(); }
 
   assert.throws(() => openReadLane(admitReadLane({ ...start, cursorOffset: offset + 1 }), 250), /read-lane-history-cursor-mismatch/u);
 
-  // The lane's history connection: read-only open, query_only off for its TEMP views, the archive attached read-only and immutable.
   const archive = historyArchivePath(admission.stateRoot);
   const connection = new DatabaseSync(destination.path, { readOnly: true });
   try {
@@ -397,7 +408,6 @@ it("attaches a profile copy's history archive in the lane with the host's logica
     }
   } finally { connection.close(); }
 
-  // A lane only validates the archive: an outdated one, or one missing a native index, is refused and left unchanged.
   const onArchive = <T>(use: (edit: DatabaseSync) => T) => { const edit = new DatabaseSync(archive); try { return use(edit); } finally { edit.close(); } };
   const stale = (sql: string) => { onArchive(edit => { edit.exec(sql); }); };
   const nativeIndexes = new DatabaseSync(destination.path, { readOnly: true });
@@ -405,7 +415,6 @@ it("attaches a profile copy's history archive in the lane with the host's logica
     return nativeIndexes.prepare("SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL").all()
       .map(row => z.object({ name: z.string() }).parse(row).name);
   } finally { nativeIndexes.close(); } })();
-  // One native index the archive carries; without it the archive needs an upgrade.
   const index = onArchive(edit => z.object({ name: z.string(), sql: z.string() }).parse(edit.prepare(
     "SELECT name,sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL AND name IN (SELECT value FROM json_each(?)) ORDER BY name LIMIT 1")
     .get(JSON.stringify(required))));
@@ -432,12 +441,10 @@ it("joins an already started lane before a partial start failure lets the store 
   });
   let failure: unknown;
   try {
-    // Only a parallel start launches a second lane while the first is already running.
     createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock, lanes: ["navigation", "search"], entry: LANE_READS_ENTRY, start: "parallel" });
   } catch (error) { failure = error; } finally { spy.mockRestore(); }
   assert.ok(failure instanceof ReadLaneStartError);
   assert.match(failure.message, /injected-second-lane-failure/u);
-  // The navigation lane started and still holds its source until it exits.
   assert.throws(() => { fixture.database.close(); }, /dashboard-background-reader-open/u);
   await failure.exited;
   await fixture.close();

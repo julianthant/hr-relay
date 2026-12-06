@@ -43,7 +43,7 @@ describe("authority.health preflight and static recovery boundary", () => {
   });
 
   it("keeps native SQLite use in the reviewed recovery boundaries and bans copy or VACUUM fallbacks", () => {
-    const adapterPath = "src/backend/storage/sqlite/authority-database.ts";
+    const backupOwner = "src/backend/storage/sqlite/authority-database/native-closure.ts";
     const sqliteBoundaryPaths = [...SQLITE_BOUNDARY_PATHS].sort();
     const sourceFiles = gitVisibleFiles(["src"]).filter(
       (path) => (path.endsWith(".ts") || path.endsWith(".tsx"))
@@ -59,11 +59,11 @@ describe("authority.health preflight and static recovery boundary", () => {
     }
     assert.deepEqual(sqliteImports, sqliteBoundaryPaths);
     assert.deepEqual(nativeHandleMentions, sqliteBoundaryPaths);
-    const adapter = readFileSync(join(REPO_ROOT, adapterPath), "utf8");
+    const backupSource = readFileSync(join(REPO_ROOT, backupOwner), "utf8");
     const boundarySources = sqliteBoundaryPaths
       .map((path) => readFileSync(join(REPO_ROOT, path), "utf8"))
       .join("\n");
-    assert.match(adapter, /backup as sqliteBackup/);
+    assert.match(backupSource, /backup as sqliteBackup/);
     assert.doesNotMatch(boundarySources, /\bcopyFile(?:Sync)?\b/);
     assert.doesNotMatch(readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/index.ts"), "utf8"), /DatabaseSync|node:sqlite/);
   });

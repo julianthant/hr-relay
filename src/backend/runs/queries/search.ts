@@ -589,8 +589,8 @@ export function createAuthorityCrossDateSearchService(input: {
           const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
             && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
           return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
-            ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId },
-              { latestCheckpoint: (workflowId, item, node) => database.authority.runCheckpoints.latest(workflowId, item, node) })
+            ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId, runId },
+              { latestCheckpoint: (workflowId, item, node, owner) => database.authority.runCheckpoints.latest(workflowId, item, node, owner) })
             ?? queuedTitle(runId) ?? runId;
         })();
       },

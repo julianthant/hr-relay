@@ -41,6 +41,7 @@ const releasedAdmission = "runtime-admission: missing or released admission";
 const offlineRequired = "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-unissued)";
 
 type Call = readonly [method: string, args: readonly unknown[]];
+type AdmissionCallKey = keyof RuntimeAdmission | `checks.${keyof RuntimeAdmission["checks"]}` | `machine.${keyof RuntimeAdmission["machine"]}` | `profiles.${keyof RuntimeAdmission["profiles"]}`;
 type Outcome = Readonly<{ message: string }> | readonly [] | readonly [boolean | number | string];
 
 function conversionStatement(binding: { installationId: string; profileId: string }, sourceFingerprint: string,
@@ -64,8 +65,8 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     forStoppedProfileLayout: [null, profileId, null, null, hostFacts],
     forStartupProfileUpgrade: [null, profileId, null, null, hostFacts],
     assertStoppedAuthorityBackup: [path, processLockRoot],
-    isFlatBackup: [],
-    isInstallation: [],
+    "checks.isFlatBackup": [],
+    "checks.isInstallation": [],
     flatBackupTiming: [],
     assertStoppedProfileUpgrade: [path, processLockRoot],
     assertReadyStoppedProfileUpgradeOwner: [null],
@@ -84,14 +85,14 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     assertStoppedProtectedSettingsWrite: [],
     sealStoppedEvidenceSchemaConversion: [null],
     assertEvidenceSchemaConversion: [{ ...statement, evidenceSchemaMac: "f".repeat(64) }],
-    assertCredentialRead: [],
-    admitStoppedProfile: [profileId, null],
-    admitStoppedProfileSettingsUpgrade: [profileId, null],
-    admitStoppedProfileBackup: [profileId, null],
-    admitStoppedProfileRepair: [profileId, null],
-    assertStoppedStartupRecoveryDatabase: [path],
+    "checks.assertCredentialRead": [],
+    "profiles.admitStoppedProfile": [profileId, null],
+    "profiles.admitStoppedProfileSettingsUpgrade": [profileId, null],
+    "profiles.admitStoppedProfileBackup": [profileId, null],
+    "profiles.admitStoppedProfileRepair": [profileId, null],
+    "profiles.assertStoppedStartupRecoveryDatabase": [path],
     readStoppedControlCredentialInventorySource: [{ profileId }],
-    beginStoppedMachineControlUpgrade: [null],
+    "machine.beginStoppedMachineControlUpgrade": [null],
     forStoppedIncompleteProfileInventory: [profileId],
     upgradeBrowserRoots: [null, null],
     startCleanFlatStore: [null],
@@ -99,8 +100,8 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     readIncompleteProfileRegistration: [null],
     reclassifyIncompleteProfileAsDraft: [profileId],
     assertStoppedIncompleteProfileInventory: [],
-    requiresFlatStoreMigration: [],
-  } satisfies Partial<Record<keyof RuntimeAdmission, readonly unknown[]>>;
+    "machine.requiresFlatStoreMigration": [],
+  } satisfies Partial<Record<AdmissionCallKey, readonly unknown[]>>;
 }
 
 type OrdinaryMethod = keyof ReturnType<typeof ordinaryCalls>;
@@ -121,8 +122,8 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     forStoppedProfileLayout: shared ? exclusiveInstallation : offline,
     forStartupProfileUpgrade: shared ? exclusiveInstallation : offline,
     assertStoppedAuthorityBackup: shared ? exclusive : boundProfile,
-    isFlatBackup: [false],
-    isInstallation: [true],
+    "checks.isFlatBackup": [false],
+    "checks.isInstallation": [true],
     flatBackupTiming: refused("flat-backup-authority-required"),
     assertStoppedProfileUpgrade: shared ? exclusive : boundProfile,
     assertReadyStoppedProfileUpgradeOwner: upgradeOwner,
@@ -141,14 +142,14 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     assertStoppedProtectedSettingsWrite: settings,
     sealStoppedEvidenceSchemaConversion: settings,
     assertEvidenceSchemaConversion: boundProfile,
-    assertCredentialRead: [],
-    admitStoppedProfile: shared ? exclusive : offline,
-    admitStoppedProfileSettingsUpgrade: shared ? exclusive : offline,
-    admitStoppedProfileBackup: shared ? exclusive : offline,
-    admitStoppedProfileRepair: shared ? exclusive : offline,
-    assertStoppedStartupRecoveryDatabase: refused(startupRecoveryRequired),
+    "checks.assertCredentialRead": [],
+    "profiles.admitStoppedProfile": shared ? exclusive : offline,
+    "profiles.admitStoppedProfileSettingsUpgrade": shared ? exclusive : offline,
+    "profiles.admitStoppedProfileBackup": shared ? exclusive : offline,
+    "profiles.admitStoppedProfileRepair": shared ? exclusive : offline,
+    "profiles.assertStoppedStartupRecoveryDatabase": refused(startupRecoveryRequired),
     readStoppedControlCredentialInventorySource: refused("stopped-control-inventory-unissued"),
-    beginStoppedMachineControlUpgrade: shared ? exclusive : offline,
+    "machine.beginStoppedMachineControlUpgrade": shared ? exclusive : offline,
     forStoppedIncompleteProfileInventory: shared ? exclusive : stopped,
     upgradeBrowserRoots: shared ? exclusive : stopped,
     startCleanFlatStore: shared ? exclusive : stopped,
@@ -156,7 +157,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     readIncompleteProfileRegistration: incomplete,
     reclassifyIncompleteProfileAsDraft: shared ? exclusive : stopped,
     assertStoppedIncompleteProfileInventory: incomplete,
-    requiresFlatStoreMigration: [flat],
+    "machine.requiresFlatStoreMigration": [flat],
   } satisfies Record<OrdinaryMethod, Outcome>;
 }
 
@@ -189,10 +190,12 @@ function adoptFlatStore(workspace: string, lifetime: RuntimeLifetimeLock) {
 async function observeCalls(admission: RuntimeAdmission, calls: readonly Call[]) {
   const result: Record<string, unknown> = {};
   for (const [method, args] of calls) {
-    const invoke: unknown = Reflect.get(admission, method);
+    const [facet, member] = method.includes(".") ? method.split(".") : [undefined, method];
+    const owner: unknown = facet === undefined ? admission : Reflect.get(admission, facet);
+    const invoke: unknown = typeof owner === "object" && owner !== null && member !== undefined ? Reflect.get(owner, member) : undefined;
     if (typeof invoke !== "function") throw new Error(`Missing admission method ${method}`);
     try {
-      const value: unknown = await Reflect.apply(invoke, admission, args);
+      const value: unknown = await Reflect.apply(invoke, owner, args);
       result[method] = value === undefined ? [] : [value];
     } catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -236,10 +239,13 @@ it.each(["dashboard", "worker", "machine", "initial", "read-lane"] as const)("pi
       admission = RuntimeAdmission.forReadLane({ stateRoot: root, path: join(root, "state.db"), binding: { installationId: randomUUID(), profileId }, assertSource: () => {}, checkpoint: false });
       const lane = admission;
       for (const [method, args] of calls) {
-        const invoke: unknown = Reflect.get(lane, method);
+        const [facet, member] = method.includes(".") ? method.split(".") : [undefined, method];
+        const owner: unknown = facet === undefined ? lane : Reflect.get(lane, facet);
+        assert.ok(typeof owner === "object" && owner !== null && member !== undefined, method);
+        const invoke: unknown = Reflect.get(owner, member);
         assert.ok(typeof invoke === "function", method);
-        assert.throws(() => Reflect.apply(invoke, lane, args), {
-          name: "ReadLaneWriteRefusedError", code: "read-lane-write-refused", member: method,
+        assert.throws(() => Reflect.apply(invoke, owner, args), {
+          name: "ReadLaneWriteRefusedError", code: "read-lane-write-refused", member,
           message: "read-lane-write-refused",
         });
       }
@@ -331,23 +337,23 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
   const profileId = fixture.admission.profileBinding.profileId;
   const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
   try {
-    fixture.admission.assertCredentialRead();
+    fixture.admission.checks.assertCredentialRead();
     await withOfflineMaintenance(fixture.machine, async operation => {
-      const stopped = fixture.machine.admitStoppedProfile(profileId, operation);
+      const stopped = fixture.machine.profiles.admitStoppedProfile(profileId, operation);
       try {
         stopped.assertStoppedAuthorityBackup(fixture.path, processLockRoot);
         assert.throws(() => stopped.assertStoppedProtectedSettingsUpgrade(), { message: stoppedSettingsRequired });
-        assert.throws(() => stopped.assertCredentialRead(), { message: "profile-settlement-credential-read-refused" });
+        assert.throws(() => stopped.checks.assertCredentialRead(), { message: "profile-settlement-credential-read-refused" });
       } finally { stopped.release(); }
-      const backup = fixture.machine.admitStoppedProfileBackup(profileId, operation);
+      const backup = fixture.machine.profiles.admitStoppedProfileBackup(profileId, operation);
       try {
         backup.assertStoppedAuthorityBackup(fixture.path, processLockRoot);
-        assert.throws(() => backup.assertStoppedStartupRecoveryDatabase(fixture.path), { message: startupRecoveryRequired });
+        assert.throws(() => backup.profiles.assertStoppedStartupRecoveryDatabase(fixture.path), { message: startupRecoveryRequired });
       } finally { backup.release(); }
-      const repair = fixture.machine.admitStoppedProfileRepair(profileId, operation);
-      try { repair.assertStoppedStartupRecoveryDatabase(fixture.path); }
+      const repair = fixture.machine.profiles.admitStoppedProfileRepair(profileId, operation);
+      try { repair.profiles.assertStoppedStartupRecoveryDatabase(fixture.path); }
       finally { repair.release(); }
-      const settings = fixture.machine.admitStoppedProfileSettingsUpgrade(profileId, operation);
+      const settings = fixture.machine.profiles.admitStoppedProfileSettingsUpgrade(profileId, operation);
       try {
         settings.assertStoppedProtectedSettingsUpgrade();
         assert.throws(() => settings.assertStoppedProtectedSettingsWrite(), { message: "protected-settings-upgrade-verified-backup-required" });
@@ -382,12 +388,12 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
     try {
       assert.throws(() => RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime),
         { message: "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-busy)" });
-      assert.equal(machine.requiresFlatStoreMigration(), true);
+      assert.equal(machine.machine.requiresFlatStoreMigration(), true);
       const flat = await machine.forStoppedFlatBackup();
       try {
         const path = join(flat.stateRoot, "state.db");
-        assert.equal(flat.isFlatBackup(), true);
-        assert.equal(flat.isInstallation(), false);
+        assert.equal(flat.checks.isFlatBackup(), true);
+        assert.equal(flat.checks.isInstallation(), false);
         assert.equal(flat.profileMaintenanceSchemaVersion(), 6);
         assert.equal(flat.flatBackupTiming(), undefined);
         flat.assertStoppedAuthorityBackup(path, join(workspace, rebuildRuntimeIsolation.processLockRoot));
@@ -395,7 +401,7 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
         assert.throws(() => flat.assertAuthorityBackupWrite(join(flat.stateRoot, "backups", "authority")), { message: "flat-backup-archive-only" });
         assert.throws(() => flat.assertAuthorityBackupSource(path, "a".repeat(64)), { message: "flat-backup-archive-only" });
         assert.throws(() => flat.authorityBackupExpectedSource(), { message: "flat-backup-archive-only" });
-        assert.throws(() => flat.requiresFlatStoreMigration(), { message: "profile-machine-authority-required" });
+        assert.throws(() => flat.machine.requiresFlatStoreMigration(), { message: "profile-machine-authority-required" });
       } finally { flat.release(); }
     } finally { machine.release(); }
     const clean = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
@@ -412,8 +418,8 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
     writeStoppedProfileControlPredecessor(fixture, 1);
     const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
     try {
-      const operation = stopped.maintenanceOperation();
-      const control = stopped.beginStoppedMachineControlUpgrade(operation);
+      const operation = stopped.machine.maintenanceOperation();
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
       try {
         const claim = control.profileInventory(fixture.profileId);
         assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ ...claim }), { message: "runtime-control: profile-control-upgrade-inventory-unissued" });

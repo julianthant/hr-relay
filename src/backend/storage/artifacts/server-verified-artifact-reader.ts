@@ -111,8 +111,8 @@ async function initializeRoots(admission: RuntimeAdmission): Promise<ReaderRoots
   admission.assertWritable();
   const artifactPath = admission.artifactRoot;
   const scratchPath = join(admission.stateRoot, "scratch");
-  admission.assertArtifactRoot(artifactPath);
-  admission.assertStateRoot(scratchPath);
+  admission.checks.assertArtifactRoot(artifactPath);
+  admission.checks.assertStateRoot(scratchPath);
   await rejectSymlink(artifactPath, "rebuild artifact root");
   admission.assertLive();
   await rejectSymlink(scratchPath, "verified-byte scratch root");
@@ -1121,8 +1121,8 @@ export function createServerVerifiedArtifactReader(
     retain: boolean,
   ): Promise<VerifiedByteLease | undefined> => {
     admission.assertLive();
-    admission.assertArtifactRoot(admission.artifactRoot);
-    admission.assertStateRoot(admission.stateRoot);
+    admission.checks.assertArtifactRoot(admission.artifactRoot);
+    admission.checks.assertStateRoot(admission.stateRoot);
     const ref = ArtifactRefSchema.parse(refInput);
     let roots: ReaderRoots;
     try {

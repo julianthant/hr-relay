@@ -155,7 +155,7 @@ export async function runBrowserRootRetentionCase(input: Readonly<{ scenario: st
       assert.ok(busy); assert.equal(busy.code, "BROWSER_PROFILE_STILL_CLOSING"); assert.equal(contains(busy, fault), true);
       assert.equal(failure, busy); assert.ok(busyLaunchFailure); assert.equal(busy.cause, busyLaunchFailure); assert.equal(busyLaunchFailure.cause, fault);
       assert.equal(hasUnprovedSourceClosure(failure), false);
-      f.admission.assertProfileRuntime(); f.admission.assertBrowserRegistryCustody();
+      f.admission.assertProfileRuntime(); f.admission.browserRegistry.assertBrowserRegistryCustody();
       f.lifetime.assertSourceCustody(); f.lifetime.assertRuntimeAvailable();
       const retainedBytes = fs.readFileSync(registryPath);
       assert.deepEqual(roots.inventory().roots[0], retained); assert.deepEqual(fs.readFileSync(registryPath), retainedBytes);
@@ -226,7 +226,7 @@ async function runUnknownHandoff(input: Readonly<{ scenario: string; workspace: 
   assert.deepEqual(closed, { nonce: input.nonce, processId: seed.processId, seedHash: hash(seedBytes), code: null, signal: "SIGKILL" });
   const lifetime = await RuntimeLifetimeLock.acquire(seed.lifetimePort);
   assert.equal(lifetime.port, seed.lifetimePort); lifetime.assertHeld();
-  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime), admission = machine.admitProfile(seed.profileId);
+  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime), admission = machine.profiles.admitProfile(seed.profileId);
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-resume" }, systemClock,
     undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
   const roots = createBrowserRoots(admission); retainedOwners.add({ lifetime, machine, admission, database, roots });

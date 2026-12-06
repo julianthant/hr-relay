@@ -101,5 +101,7 @@ export function preflightSessionFactory(factory: WorkerBrowserSessionFactory, pr
       return factory.probeProfile(request);
     },
     ...(factory.discardProfile === undefined ? {} : { discardProfile: factory.discardProfile.bind(factory) }),
+    // Close proofs are judged by this flag; a wrapper that drops it fails every shared-tab close.
+    ...(factory.sharedBrowserHost === undefined ? {} : { sharedBrowserHost: factory.sharedBrowserHost }),
   });
 }

@@ -10,6 +10,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
 import { FIXTURE_DUO_CREDENTIAL_KEY, fixtureDuoCeremonyGate } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { fixtureDuoSigningSource, fixtureWorkflowWorker } from "../../../support/helpers/browser/duo-signing.js";
+import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 
 const modes = ["valid", "valid-and-cleared", "absent", "forged", "retired", "wrong-system", "wrong-worker", "wrong-credential", "expired"] as const;
 
@@ -73,5 +74,31 @@ describe("actual factory and recipe signing scope", () => {
         assert.equal(tokenStillCurrentAfterScope, mode === "valid-and-cleared");
       } finally { await resource.close({ reason: "worker-stop" }); gate.dispose(); }
     });
+  });
+});
+
+it("requires the stored SSO password only when a login recipe submits it, never on a Duo-first sign-in", async () => {
+  const clock = manualClock(new Date("2026-11-01T00:00:00Z")), workerId = WorkerIdSchema.parse("person-lookup-worker-1");
+  const gate = await fixtureDuoCeremonyGate("ucpath", workerId, clock);
+  const { withTempRuntime, factoryFor, fakeLauncher, recordingBindings } = createBrowserSessionFactoryFixtures(clock, randomUUID(), { schedule: () => ({ cancel() {} }) });
+  await withTempRuntime(async ({ config }) => {
+    // No password is stored: any read of it throws, so a sign-in that completes never read it.
+    let submitsForm = false;
+    const baseBindings = recordingBindings();
+    assert.ok(baseBindings.ucpath);
+    // The Duo-first branch of every recipe returns without touching the password; the form branch reads it at submission.
+    const bindings = { ...baseBindings, ucpath: { ...baseBindings.ucpath, login: async (context: SystemLoginContext) => {
+      assert.equal(context.credentials.userId, "fixture-user");
+      if (submitsForm) assert.fail(`the form path read ${String(context.credentials.password.length)} password characters`);
+      return "logged-in" as const;
+    } } };
+    const resource = await factoryFor(config, fakeLauncher(), bindings, undefined, protectedSecretSource({ ucpathUserId: "fixture-user" }))
+      .open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
+        configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: gate });
+    try {
+      assert.equal(await resource.authentication.authenticate("ucpath", {}), "logged-in");
+      submitsForm = true;
+      await assert.rejects(resource.authentication.authenticate("ucpath", {}), /ucpathPassword is missing from registered source protected-store/u);
+    } finally { await resource.close({ reason: "worker-stop" }); gate.dispose(); }
   });
 });

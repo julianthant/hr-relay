@@ -84,16 +84,16 @@ export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmiss
 }
 
 function inventoryBrowserRoots(admission: RuntimeAdmission) {
-  return admission.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
+  return admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
 }
 
 function registryMembership(admission: RuntimeAdmission): BrowserRegistryMembership | undefined {
-  if (!admission.hasCurrentBrowserRegistry()) return undefined;
+  if (!admission.browserRegistry.hasCurrentBrowserRegistry()) return undefined;
   return captureBrowserMembership(admission);
 }
 
 function captureBrowserMembership(admission: RuntimeAdmission): BrowserRegistryMembership {
-  const binding = admission.captureBrowserRegistryContext();
+  const binding = admission.browserRegistry.captureBrowserRegistryContext();
   if (binding.profileId === null) throw new Error('profile-inventory-browser-membership-unavailable');
   return { machineRoot: binding.machineRoot, profileId: binding.profileId, roots: inventoryBrowserRoots(admission).inventory().roots };
 }
@@ -196,7 +196,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
 
 function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string,
   layout: Pick<ProfileBrowserClosure, "workerDirectory">) {
-  if (admission.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.flatBackupTiming());
+  if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.flatBackupTiming());
   const owner = admission;
   admission = owner.forStoppedMaintenance(operation);
   let retain = false;
@@ -225,7 +225,7 @@ function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: Offl
 export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowserClosure, admission: RuntimeAdmission,
   operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string): Promise<StoppedBackupClosure> {
   const held = () => {
-    admission.assertOfflineMaintenance(operation);
+    admission.machine.assertOfflineMaintenance(operation);
     assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
   };
   const layout = { workerDirectory: (input: Parameters<ProfileBrowserClosure["workerDirectory"]>[0]) => browserClosure.workerDirectory(input) };
@@ -234,12 +234,12 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
     assertMaintenanceCustodyAvailable("backup");
     const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, clock, processLockRoot, layout));
     const before = capture();
-    const flatSource = admission.isFlatBackup() ? { operation, capture } : undefined;
+    const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
     await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
     held();
     const after = capture();
     if (before.identity !== after.identity) throw new StorageBackupClosureUnprovedError();
-    if (admission.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
+    if (admission.checks.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
     held();
     const issued: StoppedBackupClosure = { [stoppedBackupClosureBrand]: true };
     stoppedBackupClosures.set(issued, { admission, operation, processLockRoot, clock, census: after, layout });
@@ -257,7 +257,7 @@ export function assertStoppedBackupClosure(closure: StoppedBackupClosure, admiss
 
 function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission: RuntimeAdmission,
   operation: OfflineMaintenanceOperation): Pick<ProfileBrowserClosure, "workerDirectory"> {
-  admission.assertOfflineMaintenance(operation);
+  admission.machine.assertOfflineMaintenance(operation);
   assertMaintenanceCustodyAvailable("backup");
   const issued = stoppedBackupClosures.get(closure);
   if (issued === undefined || issued.admission !== admission || issued.operation !== operation) throw new StorageBackupClosureUnprovedError();
@@ -265,12 +265,12 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
   const census = stoppedBackupBrowserCensus(admission, operation, issued.clock, issued.processLockRoot, issued.layout);
   if (census.identity !== issued.census.identity) {
     const original = issued.census;
-    if (!admission.isFlatBackup() || admission.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
+    if (!admission.checks.isFlatBackup() || admission.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
       || census.identities.some(row => !original.identities.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))
       || census.profiles.some(row => !original.profiles.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))) throw new StorageBackupClosureUnprovedError();
   }
-  if (admission.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
-  admission.assertOfflineMaintenance(operation);
+  if (admission.checks.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
+  admission.machine.assertOfflineMaintenance(operation);
   return issued.layout;
 }
 
@@ -363,7 +363,7 @@ function restoreBrowserCensus(admission: RuntimeAdmission, scope: "browser-roots
         if (!child.isDirectory() || child.name !== "sharepoint") throw new ProfileRestoreBrowserCustodyUnprovedError();
         addProfile(profileRoot, join(path, child.name));
       }
-    } else if (rows.some(row => row.owner.kind === "signup" && join(binding.machineRoot, row.profileRoot) === profileRoot
+    } else if (rows.some(row => (row.owner.kind === "signup" || row.owner.kind === "workflow-host") && join(binding.machineRoot, row.profileRoot) === profileRoot
       && join(binding.machineRoot, row.directory) === path)) addProfile(profileRoot, path);
     else throw new ProfileRestoreBrowserCustodyUnprovedError();
   }
@@ -385,10 +385,10 @@ async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission,
   const operation = restore;
   let primary: { error: unknown } | undefined;
   const assertHeld = () => {
-    admission.assertExclusive(); admission.assertOfflineMaintenance(operation);
+    admission.checks.assertExclusive(); admission.machine.assertOfflineMaintenance(operation);
     const context = admission.readInstallationContext();
     if (context === undefined) throw new ProfileRestoreBrowserCustodyUnprovedError();
-    admission.assertFixedProcessLockRoot(context.workspace, processLockRoot);
+    admission.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
     assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
   };
   try {
@@ -431,7 +431,7 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
     return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex"), companion: /-(?:wal|shm)$/u.test(name) };
   });
   const registry = registryMembership(admission);
-  return admission.withStatePaths(assertPath => enumerateCredentialMembership(root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry));
+  return admission.checks.withStatePaths(assertPath => enumerateCredentialMembership(root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry));
 }
 
 export function enumerateFlatBackupRecoveryMembership<Custody extends CredentialMembershipCustody>(root: string, custody: Custody, browserClosure: ProfileBrowserClosure) {
@@ -549,8 +549,8 @@ function readStoppedProfileInventory(input: Parameters<typeof readStoppedProfile
     else if (admission.assertReadyStoppedProfileUpgradeOwner(machine) !== purpose) throw new Error("profile-stopped-upgrade-purpose-changed");
   };
   assertOwner();
-  const operation = machine.maintenanceOperation();
-  machine.assertOfflineMaintenance(operation);
+  const operation = machine.machine.maintenanceOperation();
+  machine.machine.assertOfflineMaintenance(operation);
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-stopped-upgrade-installation-required");
   assertOfflineMaintenanceForProcessRoot(operation, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));

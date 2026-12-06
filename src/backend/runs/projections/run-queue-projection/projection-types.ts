@@ -43,7 +43,7 @@ export interface QueueProjectionReadDeps {
     delegationWait?(runId: string): DelegationWaitState | null;
     reviewAvailable?(runId: string): boolean;
     recordMembers?(run: RunRecord, children: readonly RunRecord[]): QueueRecordMembers | undefined;
-    listCheckpoints(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
+    listCheckpoints(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
     listGateResults(runId: string): readonly GateResultRecord[];
     runStateFacts: Pick<AuthorityRepositories["runStateFacts"], "list" | "lastClaim" | "changes">;
 
@@ -77,7 +77,7 @@ export interface QueueProjectionReadDeps {
     latestCheckpoint(
       workflowId: string,
       itemId: string,
-      nodeId: string,
+      nodeId: string, runId?: string,
     ): RunCheckpointRecord | undefined;
   };
   readonly queueCapabilities?: (workflowId: string) => Readonly<{

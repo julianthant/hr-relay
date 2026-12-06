@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { Button, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { BareButton, Button, dsFocus, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/utils.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -62,11 +62,21 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
     <Browsers worker={worker} wide={wide} />
     {!removing && <WorkerOperationNote operation={operation} />}
     <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2"><WorkerElapsed worker={worker} /><span className="flex h-7 items-center gap-1">
-      {settled ? <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Retry" title="Retry" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Retry</Button>
+      {settled ? <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Restart" title="Restart" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Restart</Button>
         : <>{worker.state === "running" && icon("Pause", "pause", Pause)}{worker.state === "paused" && icon("Resume", "resume", Play)}
           {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>}
     </span></footer>
   </article>;
+}
+
+/** Ended workers behind one toggle, so a crash chain leaves a single line in the strip. */
+export function EndedWorkers({ ended, disabled, operations, onControl }: { ended: readonly SessionWorker[]; disabled: boolean; operations: Readonly<Record<string, SessionPreviewOperation>>; onControl: (id: string, control: SessionControl) => void }) {
+  const [shown, setShown] = useState(false);
+  if (ended.length === 0) return null;
+  return <>
+    <BareButton type="button" disabled={disabled} aria-expanded={shown} className={cn("shrink-0 self-center px-3 text-body text-ui-muted", dsFocus)} onClick={() => setShown(value => !value)}>{shown ? "Hide" : "Show"} {ended.length} ended</BareButton>
+    {shown && ended.map(worker => <WorkerCard key={worker.id} worker={worker} operation={operations[worker.id]} disabled={disabled} onControl={onControl} />)}
+  </>;
 }
 
 /** An add in flight: a card of the strip's own shape until the worker is served. */

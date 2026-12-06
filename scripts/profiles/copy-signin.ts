@@ -5,7 +5,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import type { BrowserContext } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { z } from "zod";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
@@ -175,6 +175,34 @@ export function copySigninLaunchOptions(headless: boolean) {
   };
 }
 
+type BindableContext = { browser(): Pick<Browser, "bind" | "unbind"> | null };
+
+/** Shares the signed-in browser with playwright-cli for this session, on loopback only. Prints the attach command, never the endpoint. */
+export async function bindCopySigninBrowser(context: BindableContext, profile: CopyProfile): Promise<string> {
+  const browser = context.browser(), name = `relay-${profile}`;
+  if (browser === null) throw new CopySigninError("copy-signin-bind-failed");
+  const { endpoint } = await browser.bind(name, { host: "127.0.0.1", port: 0 });
+  if (new URL(endpoint).hostname !== "127.0.0.1") {
+    await browser.unbind();
+    throw new CopySigninError("copy-signin-bind-failed");
+  }
+  process.stdout.write(`attach: playwright-cli attach ${name}\n`);
+  return endpoint;
+}
+
+/** Keeps the resume proof only in the signed-in window, opens the dashboard there and shares that window with playwright-cli. */
+export async function handOverCopySignin(context: BrowserContext, page: Page,
+  handover: Readonly<{ profile: CopyProfile; origin: string; resumeProof: string; summary: string }>): Promise<string> {
+  const { profile, origin, resumeProof, summary } = handover;
+  await page.evaluate(({ origin, resumeKey, resumeProof }) => {
+    if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
+    localStorage.setItem(resumeKey, resumeProof);
+  }, { origin, resumeKey, resumeProof });
+  await page.goto(origin);
+  process.stdout.write(summary);
+  return bindCopySigninBrowser(context, profile);
+}
+
 async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string | undefined): Promise<void> {
   if (fixtureWorkspace !== undefined) useCopySigninFixture(profile, fixtureWorkspace);
   const ports = runtimeProfiles[profile], workspace = applicationDataWorkspace(undefined, profile);
@@ -218,13 +246,8 @@ async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string 
       return response;
     } });
     const result = await driveCopySignin(profile, dashboard, operatorCredentials);
-    const resumeProof = z.string().min(1).parse(proof);
-    await page.evaluate(({ origin, resumeKey, resumeProof }) => {
-      if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
-      localStorage.setItem(resumeKey, resumeProof);
-    }, { origin, resumeKey, resumeProof });
-    await page.goto(origin);
-    process.stdout.write(`${profile}: ${result} (${String(approvals)} Duo phone approvals)\n`);
+    await handOverCopySignin(context, page, { profile, origin, resumeProof: z.string().min(1).parse(proof),
+      summary: `${profile}: ${result} (${String(approvals)} Duo phone approvals)\n` });
     await Promise.race([closed, finished]);
   } finally {
     try { await context?.close(); }
@@ -242,9 +265,9 @@ async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   delete process.env.DEBUG;
+  const args = process.argv.slice(2);
+  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
   try {
-    const args = process.argv.slice(2);
-    const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
     const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
     const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
     if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development>");
@@ -252,6 +275,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     else await openCopyDashboard(profile.data, fixture ? args[2] : undefined);
   } catch (error) {
     process.stderr.write(`${error instanceof CopySigninError ? error.message : "copy-signin-failed"}\n`);
+    if (child) process.exit(1);
     process.exitCode = 1;
   }
 }

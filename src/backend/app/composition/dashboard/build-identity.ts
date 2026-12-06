@@ -19,15 +19,13 @@ import { systemClock } from "../../../../rules/time/clock.js";
 
 export const DASHBOARD_BUILD_IDENTITY_FILE = "dashboard-build-identity.json";
 export const DASHBOARD_BUILD_COMMAND = "npm run web:build";
-export const MOCK_BUILD_COMMAND = "npm exec vite -- build --config vite.mocks.config.ts";
-export type DashboardBuildCommand = typeof DASHBOARD_BUILD_COMMAND | typeof MOCK_BUILD_COMMAND;
 
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
 export const DashboardBuildIdentitySchema = z.strictObject({
   stampVersion: z.literal(1),
   inputDigest: Sha256Schema,
   outputDigest: Sha256Schema,
-  buildScript: z.enum([DASHBOARD_BUILD_COMMAND, MOCK_BUILD_COMMAND]),
+  buildScript: z.literal(DASHBOARD_BUILD_COMMAND),
   builtAt: z.string().datetime({ offset: true }),
 });
 export type DashboardBuildIdentity = z.infer<typeof DashboardBuildIdentitySchema>;
@@ -41,15 +39,11 @@ const INPUT_FILES = [
   "package-lock.json",
 ] as const;
 
-const MOCK_INPUT_ROOTS = ["tests/support/helpers/dashboard/controls", "tests/support/fixtures/dashboard/workflow-mocks"] as const;
-const MOCK_INPUT_FILES = ["vite.mocks.config.ts", "tests/support/helpers/dashboard/mock-world/app-entry.tsx", "tests/support/helpers/dashboard/mock-world/workflow-composition.ts"] as const;
-
-export function computeDashboardBuildInputDigest(repoRoot: string, buildScript: DashboardBuildCommand = DASHBOARD_BUILD_COMMAND): string {
+export function computeDashboardBuildInputDigest(repoRoot: string): string {
   const root = resolve(repoRoot);
   const files: string[] = [];
   for (const inputRoot of INPUT_ROOTS) filesUnder(join(root, inputRoot), files);
-  if (buildScript === MOCK_BUILD_COMMAND) for (const inputRoot of MOCK_INPUT_ROOTS) filesUnder(join(root, inputRoot), files);
-  for (const inputFile of [...INPUT_FILES, ...(buildScript === MOCK_BUILD_COMMAND ? MOCK_INPUT_FILES : [])]) {
+  for (const inputFile of INPUT_FILES) {
     const path = join(root, inputFile);
     if (!lstatSync(path).isFile()) throw new Error(`dashboard build input is not a regular file: ${inputFile}`);
     files.push(path);
@@ -105,12 +99,12 @@ export function readDashboardBuildIdentity(distDir: string): DashboardBuildIdent
   return DashboardBuildIdentitySchema.parse(parsed);
 }
 
-export function writeDashboardBuildIdentity(input: Readonly<{ repoRoot: string; distDir: string; buildScript?: DashboardBuildCommand }>): DashboardBuildIdentity {
+export function writeDashboardBuildIdentity(input: Readonly<{ repoRoot: string; distDir: string }>): DashboardBuildIdentity {
   const identity = DashboardBuildIdentitySchema.parse({
     stampVersion: 1,
-    inputDigest: computeDashboardBuildInputDigest(input.repoRoot, input.buildScript),
+    inputDigest: computeDashboardBuildInputDigest(input.repoRoot),
     outputDigest: computeDashboardBuildOutputDigest(input.distDir),
-    buildScript: input.buildScript ?? DASHBOARD_BUILD_COMMAND,
+    buildScript: DASHBOARD_BUILD_COMMAND,
     builtAt: systemClock.now().toISOString(),
   });
   const path = dashboardBuildIdentityPath(input.distDir);
@@ -135,12 +129,11 @@ export type DashboardBuildState =
   | Readonly<{ state: "current"; identity: DashboardBuildIdentity }>
   | Readonly<{ state: "stale"; reason: string }>;
 
-export function dashboardBuildState(input: Readonly<{ distDir: string; repoRoot: string; buildScript?: DashboardBuildCommand }>): DashboardBuildState {
+export function dashboardBuildState(input: Readonly<{ distDir: string; repoRoot: string }>): DashboardBuildState {
   try {
     const identity = readDashboardBuildIdentity(input.distDir);
     if (identity === undefined) return { state: "stale", reason: `missing ${DASHBOARD_BUILD_IDENTITY_FILE}` };
-    if (identity.buildScript !== (input.buildScript ?? DASHBOARD_BUILD_COMMAND)) return { state: "stale", reason: "bundle build command does not match the required composition" };
-    const inputDigest = computeDashboardBuildInputDigest(input.repoRoot, input.buildScript);
+    const inputDigest = computeDashboardBuildInputDigest(input.repoRoot);
     if (identity.inputDigest !== inputDigest) return { state: "stale", reason: "bundle inputs changed after build" };
     const outputDigest = computeDashboardBuildOutputDigest(input.distDir);
     if (identity.outputDigest !== outputDigest) return { state: "stale", reason: "bundle bytes changed after build" };
@@ -151,8 +144,8 @@ export function dashboardBuildState(input: Readonly<{ distDir: string; repoRoot:
   }
 }
 
-export function assertDashboardBuildCurrent(input: Readonly<{ distDir: string; repoRoot: string; buildScript?: DashboardBuildCommand }>): DashboardBuildIdentity {
+export function assertDashboardBuildCurrent(input: Readonly<{ distDir: string; repoRoot: string }>): DashboardBuildIdentity {
   const result = dashboardBuildState(input);
   if (result.state === "current") return result.identity;
-  throw new Error(`dashboard bundle refused: ${result.reason}; run \`${input.buildScript ?? DASHBOARD_BUILD_COMMAND}\``);
+  throw new Error(`dashboard bundle refused: ${result.reason}; run \`${DASHBOARD_BUILD_COMMAND}\``);
 }

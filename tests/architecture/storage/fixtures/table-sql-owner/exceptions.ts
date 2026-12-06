@@ -1,57 +1,26 @@
+import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
+
 const SQLITE = "src/backend/storage/sqlite/";
 
-/** SQLite adapters admitted by the native-handle and recovery guards. */
 export const SQLITE_BOUNDARY_PATHS = Object.freeze([
-  "assistant-applied-edits.ts",
-  "assistant-chains.ts",
-  "assistant-attachments.ts",
-  "assistant-authorization.ts",
-  "assistant-effort-migration.ts",
-  "assistant-grant-retirement.ts",
-  "assistant-history.ts",
-  "assistant-model-preference.ts",
-  "assistant-proposals.ts",
-  "assistant-run-watches.ts",
-  "authority-change-admission.ts",
-  "authority-connection.ts",
-  "authority-dashboard-snapshot.ts",
-  "authority-database.ts",
-  "authority-inspection.ts",
-  "authority-run-evidence.ts",
-  "authority-stopped-reads.ts",
-  "authority-stored-rows.ts",
-  "authority-upgrades.ts",
-  "backup-inspection.ts",
-  "command-record-row.ts",
-  "dashboard-read-host.ts",
-  "exclusive-session-leases.ts",
-  "failure-note-removal-migration.ts",
-  "failure-resolution.ts",
-  "generated-artifacts.ts",
-  "imported-artifacts.ts",
-  "isolated-history-store.ts",
-  "log-database-maintenance.ts",
-  "log-database-reconcile.ts",
-  "native-run-deletion.ts",
-  "notification-publications.ts",
-  "pre-build-run-deletion.ts",
-  "worker-custody-migration.ts",
-  "ocr-review.ts",
-  "profile-local-databases.ts",
-  "readonly-authority-snapshot.ts",
-  "run-record-row.ts",
-  "run-search-index.ts",
-  "run-settlement-row.ts",
-  "run-state-facts.ts",
-  "run-summaries.ts",
-  "settings-activation.ts",
-  "settings-storage.ts",
-  "timeline-repository.ts",
-  "transaction-selection.ts",
-  "workbook-library-repository.ts",
-  "workbook-migrations.ts",
-  "workbook-storage-shared.ts",
-  "worker-slots.ts",
+  "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
+  "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
+  "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/activity-reads.ts", "authority-database/change-position.ts", "authority-database/crash-recovery.ts", "authority-database/diagnostic-retention.ts", "authority-database/flat-archive-inventory.ts",
+  "authority-database/flat-queued-run-cancellation.ts", "authority-database/flat-queued-run-settlement.ts",
+  "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/history-lanes.ts",
+  "authority-database/native-closure.ts", "authority-database/native-open.ts", "authority-database/native-rows.ts", "authority-database/native-schema.ts",
+  "authority-database/startup-checkpoints.ts", "authority-database/profile-custody.ts", "authority-database/queue-day-reads.ts", "authority-database/registered-person-startup.ts",
+  "authority-database/read-only-inspections.ts", "authority-database/read-snapshots.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/transaction-scope.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
+  "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
+  "failure-resolution.ts", "generated-artifacts.ts", "history-archive-admission.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
+  "isolated-history-store.ts", "log-database-maintenance.ts", "log-database-reconcile.ts", "native-run-deletion.ts",
+  "notification-publications.ts", "pre-build-run-deletion.ts", "worker-custody-migration.ts", "ocr-review.ts",
+  "profile-local-databases.ts", "readonly-authority-snapshot.ts", "run-checkpoint-reads.ts", "run-record-row.ts", "run-search-index.ts",
+  "run-settlement-row.ts", "run-state-facts.ts", "run-summaries.ts", "settings-activation.ts", "settings-storage.ts",
+  "timeline-repository.ts", "transaction-selection.ts", "workbook-library-repository.ts", "workbook-migrations.ts",
+  "workbook-storage-shared.ts", "worker-slots.ts",
 ].map(file => SQLITE + file));
 
 export const EXTRA_SQL = {
@@ -59,19 +28,15 @@ export const EXTRA_SQL = {
     reason: "Reads every registered predecessor or native table to assess protected credential retirement.",
     dynamic: "71aa30d99ebbd385545cac5e7a26ad5f836bfa4447a36ee036ca1a67405e394c",
   },
-  [`${SQLITE}assistant-attachments.ts`]: {
-    reason: "Checks conversation ownership and links retained attachment rows to their messages.",
-    tables: { assistant_conversations: 3, assistant_messages: 1 },
-  },
+  [`${SQLITE}assistant-attachments.ts`]: { reason: "Checks conversation ownership and links retained attachment rows to their messages.",
+    tables: { assistant_conversations: 3, assistant_messages: 1 } },
   [`${SQLITE}assistant-authorization.ts`]: {
     reason: "Validates action and chat authority against the bound profile and transactional command audit.",
     tables: { assistant_actions: 4, assistant_chats: 2, command_audits: 1, database_states: 2 },
     dynamic: "4042ecafccb91a7d5af78bf77f46e47539d248003ea0715554cc13513b097718",
   },
-  [`${SQLITE}assistant-chains.ts`]: {
-    reason: "Resolves the active conversation, proposal, and claim before advancing a chain step.",
-    tables: { assistant_conversations: 5, assistant_proposals: 2, assistant_session_claims: 2 },
-  },
+  [`${SQLITE}assistant-chains.ts`]: { reason: "Resolves the active conversation, proposal, and claim before advancing a chain step.",
+    tables: { assistant_conversations: 5, assistant_proposals: 2, assistant_session_claims: 2 } },
   [`${SQLITE}assistant-effort-migration.ts`]: {
     reason: "Rewrites retained assistant model-effort settings and command evidence in a forward conversion.",
     tables: { assistant_model_preference: 1, command_audits: 1, commands: 1 },
@@ -122,17 +87,10 @@ export const EXTRA_SQL = {
     dynamic: "641afb7a84076ed43a68a9135890abe9bc134d092ad9e3f81cb39574dd8a42ee",
   },
   [`${SQLITE}authority-database.ts`]: {
-    reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
-    tables: {
-      artifacts: 2, auth_leases: 5, authority_changes: 15, command_audits: 10, commands: 26, database_states: 7,
-      database_upgrades: 2, delegation_dependencies: 4, deleted_runs: 8, diagnostic_files: 1,
-      diagnostic_snapshots: 3, dryrun_results: 2, exclusive_session_leases: 1, gate_results: 2,
-      history_command_order: 1, run_checkpoints: 9, run_delegations: 2, run_evidence: 5, run_failures: 6, run_receipts: 5,
-      run_references: 3, run_results: 8, run_search: 1, run_state_facts: 1, runs: 45, settings_snapshots: 4,
-      write_attempts: 6, write_intents: 13,
-    },
-    dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
+    reason: "Reads the existing authority generation on the admitted connection.",
+    tables: { database_states: 1 },
   },
+  ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
@@ -141,6 +99,8 @@ export const EXTRA_SQL = {
     },
     dynamic: "32b33a293ef785ec4b21c8279083679a414e093267425cbdc849644ac5f58fa6",
   },
+  [`${SQLITE}authority-repositories/command-journal.ts`]: { reason: "Journals commands and their audits and admits command identities.", tables: { command_audits: 4, commands: 7 } },
+  [`${SQLITE}authority-repositories/delegation-dependencies.ts`]: { reason: "Stores delegation manifests and dependencies and settles their retries.", tables: { delegation_dependencies: 3, run_delegations: 1 } },
   [`${SQLITE}authority-repositories/diagnostic-bundles.ts`]: {
     reason: "Stores diagnostic bundles and manages their file membership and retention.",
     tables: { diagnostic_files: 5, diagnostic_snapshots: 5 },
@@ -149,6 +109,9 @@ export const EXTRA_SQL = {
     reason: "Reads and persists Duo ceremony leases and their settlement state.",
     tables: { auth_leases: 2 },
   },
+  [`${SQLITE}authority-repositories/evidence-receipts.ts`]: { reason: "Stores evidence receipts and run checkpoints and reads them back by run or source.", tables: { artifacts: 2, run_checkpoints: 1, run_receipts: 3, run_results: 1, runs: 1 } },
+  [`${SQLITE}authority-repositories/lifecycle-command-lookups.ts`]: { reason: "Batches a read snapshot's lifecycle commands for the journal's lookups.", tables: { commands: 1, history_command_order: 1, run_references: 1 } },
+  [`${SQLITE}authority-repositories/lifecycle-journal.ts`]: { reason: "Journals run lifecycle commands and audits and answers their indexed lookups.", tables: { command_audits: 2, commands: 10 } },
   [`${SQLITE}authority-repositories/notifications.ts`]: {
     reason: "Enqueues and reads notifications within the actor and deduplication boundaries.",
     tables: { notifications: 5 },
@@ -157,14 +120,16 @@ export const EXTRA_SQL = {
     reason: "Persists and reads run-session batches for their workflow.",
     tables: { run_batches: 4 },
   },
-  [`${SQLITE}authority-repositories/start-plans.ts`]: {
-    reason: "Persists start plans and reads them back for request replay.",
-    tables: { run_requests: 2 },
-  },
-  [`${SQLITE}authority-repositories/worker-pools.ts`]: {
-    reason: "Persists and lists worker pool configuration by workflow.",
-    tables: { worker_pools: 3 },
-  },
+  [`${SQLITE}authority-repositories/run-outcome-records.ts`]: {
+    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 } },
+  [`${SQLITE}authority-repositories/run-admission.ts`]: { reason: "Reads application admission holds for the enqueue that honours them.", tables: { commands: 2 } },
+  [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and patches its temp claim routes from the change log.", tables: { authority_changes: 2, runs: 6 } },
+  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { runs: 15, write_intents: 1 } },
+  [`${SQLITE}authority-repositories/run-rows.ts`]: { reason: "Writes run rows and reads the next item attempt and workflow run number.", tables: { deleted_runs: 2, runs: 3 } },
+  [`${SQLITE}authority-repositories/start-plans.ts`]: { reason: "Persists start plans and reads them back for request replay.", tables: { run_requests: 2 } },
+  [`${SQLITE}authority-repositories/worker-pools.ts`]: { reason: "Persists and lists worker pool configuration by workflow.", tables: { worker_pools: 3 } },
+  [`${SQLITE}authority-repositories/write-intent-rows.ts`]: { reason: "Reads and writes write intent and attempt rows under the fence and business-key admission.", tables: { write_attempts: 2, write_intents: 5 } },
+  [`${SQLITE}authority-repositories/write-intents.ts`]: { reason: "Lists write intents and attempts and counts a dry run's write evidence.", tables: { run_evidence: 1, write_attempts: 2, write_intents: 4 } },
   [`${SQLITE}authority-run-evidence.ts`]: {
     reason: "Authenticates retained run evidence against commands, checkpoints, and durable write receipts.",
     tables: {
@@ -200,16 +165,13 @@ export const EXTRA_SQL = {
     dynamic: "6d0f0e08d01c169b573ce1d437e083682870785d7d9d4085cc6214f1dc2fd558",
   },
   [`${SQLITE}backup-inspection.ts`]: {
-    reason: "Reads and updates schema metadata while attesting an isolated backup copy.",
-    tables: { database_states: 3 },
+    reason: "Reads and updates schema metadata while attesting an isolated backup copy.", tables: { database_states: 3 },
   },
   [`${SQLITE}backup-service.ts`]: {
-    reason: "Reads upgrade records when resolving the compatible backup generation.",
-    tables: { database_upgrades: 1 },
+    reason: "Reads upgrade records when resolving the compatible backup generation.", tables: { database_upgrades: 1 },
   },
   [`${SQLITE}command-record-row.ts`]: {
-    reason: "Keeps command lifecycle row reads and settlement together.",
-    tables: { commands: 4 },
+    reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 4 },
   },
   [`${SQLITE}exclusive-session-leases.ts`]: {
     reason: "Verifies the acquiring worker and its run before changing exclusive lease custody.",
@@ -232,14 +194,19 @@ export const EXTRA_SQL = {
     reason: "Verifies intake identity when persisting imported artifact rows.",
     tables: { artifacts: 5 },
   },
+  [`${SQLITE}history-archive-admission.ts`]: {
+    reason: "Admits the preview archive and reads its timeline and cursor.", tables: { history_header: 1, run_evidence: 1, timeline_events: 1 },
+  },
+  [`${SQLITE}isolated-history-identities.ts`]: {
+    reason: "Checks attached history ids against the copy's own rows and admits only source-local checkpoint owners.",
+    tables: { deleted_runs: 4, run_checkpoints: 3, runs: 2 },
+    dynamic: "1f47a4da3d8fa86070d054d7f43d15f3404d15d11cebdda8052cdd4446a00691",
+  },
   [`${SQLITE}isolated-history-store.ts`]: {
     reason: "Materializes and upgrades the isolated historical projection of retained authority rows.",
-    tables: {
-      commands: 3, delegation_dependencies: 2, deleted_runs: 4, notifications: 2, run_batches: 4,
-      run_checkpoints: 2, run_evidence: 5, run_results: 1, run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2,
-      timeline_events: 9,
-    },
-    dynamic: "9705221401b424cddf183f07d464ef4ac4c0efa84c96fc84a91a31bf698df817",
+    tables: { commands: 3, delegation_dependencies: 2, notifications: 2, run_batches: 4, run_evidence: 5, run_results: 1,
+      run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2, timeline_events: 9 },
+    dynamic: "597242274b32e33caa4d383ede9663d903ff847b3f11c0bbcfd656f4d4d49898",
   },
   [`${SQLITE}log-database-maintenance.ts`]: {
     reason: "Adopts and verifies predecessor log rows across the original and destination databases.",
@@ -311,6 +278,11 @@ export const EXTRA_SQL = {
   [`${SQLITE}run-state-facts.ts`]: {
     reason: "Appends and reads validated facts in the table declared by its migration.",
     tables: { run_state_facts: 4 },
+  },
+  [`${SQLITE}run-checkpoint-reads.ts`]: {
+    reason: "Reads checkpoints by key, owner run, and the owner's history source.",
+    tables: { run_checkpoints: 3 },
+    dynamic: "c636ca6c71994be94acbb986f554bd6db0c0225f2a9c3b5697c2de8131994992",
   },
   [`${SQLITE}run-summaries.ts`]: {
     reason: "Builds paged summaries from native run, delegation, fact, and result rows.",

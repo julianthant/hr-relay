@@ -183,7 +183,7 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/config/credential-store.ts:CredentialEntryWriter",
   "src/models/config/dashboard-workflow-sources.ts:WorkflowSourcePolicy",
   "src/models/config/define-runtime-isolation.ts:RuntimeIsolation",
-  "src/backend/app/config/runtime-isolation.ts:ApplicationDataHostFacts",
+  "src/backend/app/config/launch-workspace.ts:ApplicationDataHostFacts",
   // Catalog keys and derived display values, plus inputs to in-process projections.
   "src/models/dashboard/assistant/attachments.ts:AssistantAttachmentMediaType",
   "src/models/dashboard/assistant/proposals.ts:AssistantToolTier",
@@ -295,7 +295,7 @@ const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
   ["src/backend/transports/http/routes/search-schema.ts", ["Record<string, unknown>", "Record<string, unknown>", "key as keyof typeof raw"]],
   // HTTP failure projection reads metadata; settings reads keep decoded JSON unknown until validation.
   ["src/backend/transports/http/routes/failure-status.ts", ["Record<string, unknown>"]],
-  ["src/backend/transports/http/routes/settings-preflight.ts", ["JSON.parse(text) as unknown", "JSON.parse(raw) as unknown"]],
+  ["src/backend/transports/http/routes/preflight-reads.ts", ["JSON.parse(raw) as unknown"]], ["src/backend/transports/http/routes/settings-preflight.ts", ["JSON.parse(text) as unknown"]],
   // An unavailable optional history service returns an explicit refusal.
   ["src/backend/transports/http/routes/storage.ts", [
     'ClearRunHistoryResultSchema.parse(deps.runHistory?.clear(request) ?? { state: "refused", commandId: request.commandId, reason: "unavailable" })',

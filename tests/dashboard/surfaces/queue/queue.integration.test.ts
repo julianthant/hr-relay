@@ -8,6 +8,7 @@ import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-
 import {
 groupQueueAttempts,
 partition,
+queueMemberLines,
 queueRowAccessibleName,
 queueRowTitle,
 rowInfoFacts,
@@ -161,12 +162,70 @@ describe("Queue consumes the served day boundary", () => {
     const served = [parent, nested, failed];
     assert.equal(queueScopeWorkflow(failed, served), parent.workflowId);
     assert.equal(queueScopeWorkflow(nested, served), parent.workflowId);
-    assert.deepEqual(visibleQueueKeys(served), [parent.runId, nested.runId, failed.runId]);
+    assert.deepEqual(visibleQueueKeys(served), [parent.runId, failed.runId]);
     const markup = panelMarkup(served);
-    for (const row of served) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
-    assert.match(markup, /I-9 lookup/u);
-    assert.match(markup, /Members of Inner group/u);
+    for (const row of [parent, failed]) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
+    assert.doesNotMatch(markup, /Members of Inner group|Inner group/u);
     assert.match(markup, /Page 9/u);
+  });
+
+  it("shows a member's Save and OnBase filing on one row and opens each target", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const source = rowWhere(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
+    if (source.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
+    const [save, filed] = source.memberRunIds;
+    assert.ok(save && filed);
+    const link = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs" };
+    const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "failed", attempt: 1, version: 5 };
+    const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members: [{ kind: "record",
+      record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: "Example, Avery", status: "done", statusLabel: "Saved",
+      childRunIds: [save, filed], target: { ...link, runId: save, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" },
+      filing: { state: "failed", saveLabel: "Saved", current } }] } });
+    if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) throw new Error("record fixture missing");
+    const [member] = surface.recordMembers.members;
+    const host = document.createElement("div"); document.body.append(host);
+    const root = createRoot(host);
+    const selected: QueueRecordMember[] = [];
+    try {
+      await act(async () => root.render(createElement(QueuePanel, {
+        surfaces: [surface, ...source.memberRunIds.map(runId => rowWhere(row => row.runId === runId))],
+        state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
+        workflowLabelOf: () => "Emergency Contact", panelLabel: "Emergency Contact", day: FIXTURE_DAY,
+      })));
+      const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
+      assert.ok(line);
+      assert.match(line.lastElementChild?.textContent ?? "", /^Saved\s*·\s*OnBase filing failed$/u);
+      assert.equal(line.title, "Example, Avery — saved, onbase filing failed");
+      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="OnBase filing failed for Example, Avery"]');
+      assert.ok(filing);
+      assert.match(filing.className, /text-ui-danger/u);
+      assert.doesNotMatch(line.lastElementChild?.querySelector("span")?.className ?? "", /text-ui-danger/u);
+      await act(async () => filing.click());
+      assert.deepEqual(selected, [{ ...member, target: current }]);
+      selected.length = 0;
+      await act(async () => line.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
+      assert.deepEqual(selected, [member]);
+    } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    ["no records yet", { kind: "reading", title: "2 pages", status: "running", statusLabel: "Reading", target: "logs" }],
+    ["OCR failed before records", { kind: "page-failure", sourcePage: 1, title: "Page 1", status: "failed", statusLabel: "Failed", target: "logs" }],
+  ])("lists one people-only line for an OCR child with %s", (_story, served) => {
+    const base = rowWhere(row => row.surfaceKind === "operation");
+    const { target, ...fields } = served;
+    const ocrId = uuidOf(4311);
+    const owner = { runId: ocrId, workflowId: "ocr", partitionDay: FIXTURE_DAY, label: "OCR", status: "running", panelKind: "run", section: target };
+    const ocr = QueueSurfaceWireSchema.parse({ ...base, runId: ocrId, workflowId: "ocr", title: "scan.pdf", memberRunIds: [], memberRollup: { total: 0, terminal: 0, failed: 0 },
+      parent: queueParentFixture(uuidOf(4310), { workflowId: base.workflowId }),
+      recordMembers: { runIds: [ocrId], members: [{ ...fields, ownerRunId: ocrId, childRunIds: [ocrId], target: owner }] } });
+    const parent = QueueSurfaceWireSchema.parse({ ...base, runId: uuidOf(4310), parent: null, title: "Emergency Contact", memberRunIds: [ocrId],
+      memberRollup: { total: 1, terminal: 0, failed: 0 }, recordMembers: undefined });
+    assert.equal(parent.surfaceKind, "operation");
+    assert.equal(ocr.surfaceKind, "operation");
+    if (parent.surfaceKind !== "operation") return;
+    const lines = queueMemberLines(parent, [ocr], new Map([[ocrId, [] as QueueSurfaceWire[]]]));
+    assert.deepEqual(lines.map(line => line.kind === "record" ? line.member.title : "run"), [fields.title]);
   });
 
   it("selects the member from the whole line and retains its keyboard button", async () => {

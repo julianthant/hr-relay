@@ -56,7 +56,7 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
     const record = AuthorityUpgradeRecordSchema.parse(JSON.parse(settled.payload_json));
     assert.ok(record.phase === 'settled');
     const manifestPath = assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const verified = verifyStoppedBackupManifestAtPath(fresh, manifestPath);
       assert.equal(verified.manifest.schemaVersion, 24);
@@ -70,14 +70,16 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
 });
 
 it.each(workbookFormats)(
-  'refuses the schema 24 startup upgrade with an active $format run reference and preserves the source rows', async ({ schema, value }) => {
+  'names the queued run blocking the schema 24 upgrade with an active $format reference and preserves the source rows', async ({ schema, value }) => {
   const f = await readyBoundEight('queued', 24, false,
     { owner: 'run', schemaHash: deriveSchemaHash(schema, 'output'), value: JsonValueSchema.parse(schema.parse(value)) });
   try {
     const originalFingerprint = replantOlderBuildAuthority(f.path, 24);
     const before = rawEight(f.path, 24);
+    const queued = before.runs?.[0];
+    assert.ok(queued && typeof queued.id === 'string');
     await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock),
-      { message: 'workbook-no-versions-active-historical-reference' });
+      { message: `workbook-no-versions-active-historical-reference: ${queued.id} (queued). Settle these runs in the dashboard before upgrading.` });
     assert.deepEqual(rawEight(f.path, 24), before);
     assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
   } finally { await f.close(); }

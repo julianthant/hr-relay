@@ -61,7 +61,7 @@ it("serves only the genuine token-owned profile and refuses its later missing ca
     const fresh = acquireEntrypointAdmission(workspace, "exclusive", profile.lifetime); restarted = fresh;
     assert.throws(() => {
       const claim = active.profileId;
-      fresh.admitProfile(claim);
+      fresh.profiles.admitProfile(claim);
     }, /profile-database-binding-required/u);
     assert.equal(existsSync(authorityPath), false);
     assert.equal(existsSync(`${authorityPath}-wal`), false);
@@ -110,7 +110,7 @@ try {
     const { RuntimeLifetimeLock } = await import(${JSON.stringify(url("src/backend/storage/admission/lifetime-lock.ts"))});
     const lifetime = await RuntimeLifetimeLock.acquire(Number(process.argv[2]));
     const root = process.argv[1], machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
-    const admission = machine.admitProfile(${JSON.stringify(profileId)}), state = admission.stateRoot;
+    const admission = machine.profiles.admitProfile(${JSON.stringify(profileId)}), state = admission.stateRoot;
     const credentials = createCredentialStore({ admission, stateRoot: state,
       });
     const path = join(state, "state.db"), directory = join(state, "backups", "authority"), processLockRoot = join(root, ${JSON.stringify(rebuildRuntimeIsolation.processLockRoot)});
@@ -120,7 +120,7 @@ try {
     const manifestPath = join(directory, report.manifests[0].backupFileName + ".manifest.json");
 
 
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const service = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path, suspectDirectory: join(state, "backups", "suspects"),
       processLockRoot, busyTimeoutMs: 250}, async () => {}, undefined,
       { copyFile: copyFileSync, atomicReplace(source, destination) {
@@ -160,11 +160,11 @@ try {
   const restoredRegistry = admission.readProfileRegistry();
   assert.equal(restoredRegistry.activeProfileId, profileId);
   assert.equal(restoredRegistry.sessionGeneration, priorRegistry.sessionGeneration + 1);
-  const resumed = admission.admitProfile(message.profileId);
+  const resumed = admission.profiles.admitProfile(message.profileId);
   resumed.assertReadable();
   createProfileRegistry(admission).advanceSession(message.profileId);
   assert.throws(() => resumed.assertReadable(), /profile-storage-claim-generation-changed/u); resumed.release();
-  const childAdmission = admission.admitProfile(message.profileId);
+  const childAdmission = admission.profiles.admitProfile(message.profileId);
   try { const db = AuthorityDatabase.open(childAdmission, { path: join(childAdmission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "native-crash-reopen" });
     try { assert.equal(db.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION); } finally { db.close(); }
   } finally { childAdmission.release(); admission.release(); }
@@ -204,7 +204,7 @@ it("supported single-authority restore re-checks healthy without inventing repai
     AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},clock,undefined,undefined,undefined,boundProfileCredentials(admission)).close();
     const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot)).then(closure => backupStoppedAuthority(closure, admission, stateRoot, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot), operation, "schema-migration")));
     const manifest=backup.manifests.at(-1);assert.ok(manifest);
-    const restored=await restoreNewestPersonBackup(admission,admission.acquireOfflineMaintenance(),clock);
+    const restored=await restoreNewestPersonBackup(admission,admission.machine.acquireOfflineMaintenance(),clock);
     assert.equal(restored.state,"restored");
     const renewed = profile.renewAfterRestore();
     assert.throws(() => admission.assertLive(), /profile-restore-context-expired|released admission/u);
@@ -285,7 +285,7 @@ it("fresh machine admission creates its private fixed lock root before profile c
     assert.equal(nativeFirstBootFs.existsSync(processLockRoot), false);
     const lifetime = await runtimeLifetimeLock();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = machine;
-    machine.assertFixedProcessLockRoot(workspace, processLockRoot);
+    machine.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     const lock = nativeFirstBootFs.lstatSync(processLockRoot);
     assert.ok(lock.isDirectory() && !lock.isSymbolicLink());
     assert.equal(lock.mode & 0o777, 0o700);
@@ -296,7 +296,7 @@ it("fresh machine admission creates its private fixed lock root before profile c
     const registry = machine.readProfileRegistry(); assert.deepEqual(registry.profiles, []);
     machine.release();
     const reopened = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = reopened;
-    reopened.assertFixedProcessLockRoot(workspace, processLockRoot);
+    reopened.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     assert.equal(reopened.readInstallationContext()?.locator.installationId, context.locator.installationId);
     assert.deepEqual(reopened.readProfileRegistry(), registry);
     const sameLock = nativeFirstBootFs.lstatSync(processLockRoot);
@@ -315,7 +315,7 @@ it.each(["missing", "permissions"] as const)("ordinary admission refuses an exis
     const lifetime = await runtimeLifetimeLock();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = machine;
     const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
-    machine.assertFixedProcessLockRoot(workspace, processLockRoot);
+    machine.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     const context = machine.readInstallationContext(); assert.ok(context);
     const registry = machine.readProfileRegistry();
     machine.release();
@@ -325,7 +325,7 @@ it.each(["missing", "permissions"] as const)("ordinary admission refuses an exis
     const reopened = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = reopened;
     reopened.assertLive();
     assert.equal(reopened.readInstallationContext()?.locator.installationId, context.locator.installationId);
-    assert.throws(() => reopened.assertFixedProcessLockRoot(workspace, processLockRoot), (error: unknown) => error instanceof Error
+    assert.throws(() => reopened.machine.assertFixedProcessLockRoot(workspace, processLockRoot), (error: unknown) => error instanceof Error
       && (kind === "missing" ? Reflect.get(error, "code") === "ENOENT" : error.message === `runtime-control: unsafe directory ${processLockRoot}`));
     assert.deepEqual(reopened.readProfileRegistry(), registry);
     if (kind === "missing") assert.equal(nativeFirstBootFs.existsSync(processLockRoot), false);

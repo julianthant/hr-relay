@@ -39,7 +39,6 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   for (const member of queue.members) {
     assert.doesNotMatch(member.getText(projection), timelineAccess, member.name?.getText(projection) ?? "Queue constructor");
   }
-  // The Logs observer alone reads the timeline for the Queue projection.
   assert.match(source("backend/runs/projections/run-queue-projection/projection-logs.ts").text, timelineAccess);
 
   const authority = source("backend/storage/sqlite/authority-database.ts");
@@ -55,7 +54,6 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   assert.doesNotMatch(queuedTitle.getText(search), timelineAccess);
 });
 
-// Readers of timeline.db and dashboard.db: presentation, the log writer and the lanes that serve Logs. No state decision opens one.
 const logDatabaseAccess = /\b(?:openTimelineLogReader|openDashboardLogReader|openLogDatabases|readLaneLogSources|readLogFiles)\b|\b(?:timeline|dashboard)\.db\b|\blogs\.(?:timeline|dashboard)\(/u;
 const logDatabaseReaders = new Set([
   "backend/app/composition/dashboard/activity.ts",
@@ -67,7 +65,7 @@ const logDatabaseReaders = new Set([
   "backend/runs/queries/run-detail/read-lane.ts",
   "backend/storage/events/log-writer-thread.ts",
   "backend/storage/maintenance/isolated-library-import.ts",
-  "backend/storage/sqlite/authority-database.ts",
+  "backend/storage/sqlite/authority-database/read-only-inspections.ts",
   "backend/storage/sqlite/backup-inspection.ts",
   "backend/storage/sqlite/log-database-maintenance.ts",
   "backend/storage/sqlite/dashboard-background-read-worker.ts",
@@ -75,7 +73,6 @@ const logDatabaseReaders = new Set([
   "backend/storage/sqlite/profile-local-databases.ts",
   "backend/storage/sqlite/read-lane-admission.ts",
 ]);
-// Run-state decisions read run_evidence and run_state_facts in state.db only.
 const decisionReaders = [
   ...stateReaders,
   "backend/runs/start/rerun.ts",
@@ -89,7 +86,6 @@ const srcFiles = () => walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", "
   .map(path => relative(join(REPO_ROOT, "src"), path).split(sep).join("/"));
 const logDatabaseViolations = (files: readonly string[], read: (path: string) => string) => files
   .filter(path => !logDatabaseReaders.has(path) && logDatabaseAccess.test(read(path)));
-// Comments may name the log files; only code is matched.
 const readSource = (path: string) => readFileSync(join(REPO_ROOT, "src", path), "utf8")
   .replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
 
@@ -109,12 +105,11 @@ it("fails a decision reader that opens a log database", () => {
 
 it("does not route log mutations through the state authority", () => {
   const state = source("backend/storage/sqlite/authority-database.ts");
-  assert.doesNotMatch(state.text, /#authorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
+  assert.doesNotMatch(state.text, /\bauthorityWrite\(\s*this\.#transactionConnection\s*,\s*["'](?:timeline_events|debug_events)["']/u);
   assert.doesNotMatch(state.text,
     /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
 });
 
-// Writers of a table named like a log table that is not state.db: the log files, the history archive, and migration 39's predecessor step.
 const logTableWriters = new Map([
   ["backend/storage/sqlite/profile-local-databases.ts", "timeline.db and dashboard.db, owned by the log writer"],
   ["backend/storage/sqlite/log-database-reconcile.ts", "the log files' reconcile and prune, run by the log writer"],
@@ -128,11 +123,9 @@ it("writes no log row to state.db", () => {
     .map(path => relative(join(REPO_ROOT, "src"), path).split(sep).join("/"))
     .filter(path => logTableWrite.test(readFileSync(join(REPO_ROOT, "src", path), "utf8")));
   assert.deepEqual(writers.filter(path => !logTableWriters.has(path)), []);
-  // Run evidence is the only timeline table state.db keeps, and its schema admits evidence kinds alone.
   const migrations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/migrations.ts"), "utf8");
   assert.match(migrations, /CHECK\(\$\{RUN_EVIDENCE_SQL\}\)/u);
   const repository = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/timeline-repository.ts"), "utf8");
-  // Task spans stay log rows: the only span.ended state keeps is the run's own.
   assert.match(repository, /payload\.event\.t === "span\.ended" && payload\.event\.kind === "run"/u);
   assert.match(migrations, /"DROP TABLE timeline_events",\s*"DROP TABLE debug_events",/u);
 });

@@ -302,7 +302,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
 
   const admit = (start: ReadLaneStart) => withOperationProof(() => {
     owner.assertProfileRuntime();
-    owner.assertReadOnlyAuthorityDatabase(start.path);
+    owner.checks.assertReadOnlyAuthorityDatabase(start.path);
     if (!sameDirectory(readLaneSourceIdentity(start.path), start.identity)) throw new Error("profile-database-open-source-changed");
   });
   const walBytes = () => {
@@ -682,7 +682,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   try {
     if (start.checkpoint) {
       // Checkpoint-only: read-write so it may checkpoint, query_only so it never writes, and it never begins a transaction.
-      lane.admission.assertCheckpointOnlyDatabase(start.path);
+      lane.admission.checks.assertCheckpointOnlyDatabase(start.path);
       checkpoint = new DatabaseSync(existingDatabaseLocation(start.path), { timeout: 0, allowExtension: false, defensive: true,
         enableDoubleQuotedStringLiterals: false, readBigInts: false, returnArrays: false });
       checkpoint.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=0");

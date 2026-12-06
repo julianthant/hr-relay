@@ -262,7 +262,7 @@ type TimelineAppendResult = Readonly<{ state: "inserted" | "existing"; record: T
 export interface TimelineRepository {
   withReadSnapshot<T>(read: () => T): T;
   append(input: unknown): TimelineAppendResult;
-  get(eventId: string): TimelineEventRecord | undefined;
+  get(eventId: string, runId?: string): TimelineEventRecord | undefined;
   page(input: z.input<typeof TimelinePageRequestSchema>): readonly TimelineEventRecord[];
   highWaterMark(): number;
   /** Asks the log writer to remove expired log rows; run evidence is removed only with its run. */

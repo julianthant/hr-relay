@@ -50,11 +50,29 @@ function allowedArchiveSectionSql(relative: string, node: ts.Node): boolean {
   }
   return false;
 }
-function allowedNativeDeletionSql(relative: string, node: ts.Node): boolean {
-  if (relative !== "src/backend/storage/sqlite/native-run-deletion.ts" || !ts.isStringLiteralLike(node)
-    || node.text !== "INSERT INTO deleted_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)") return false;
+const FLAT_RUN_SETTLEMENT = "src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts";
+const FLAT_RUN_RESULT_SQL = "INSERT INTO run_results(run_id,workflow,attempt,result_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)";
+const RUN_DELETION_FILES = "src/backend/storage/sqlite/authority-database/run-deletion-files.ts";
+const COMPLETE_DELETION_SQL = "UPDATE deleted_runs SET cleanup_state='complete' WHERE run_id=? AND cleanup_state='pending'";
+function allowedNativeLifecycleSql(relative: string, node: ts.Node): boolean {
+  if (!ts.isStringLiteralLike(node)) return false;
+  const name = relative === "src/backend/storage/sqlite/native-run-deletion.ts"
+    && node.text === "INSERT INTO deleted_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)" ? "executeNativeRunDeletion"
+    : relative === FLAT_RUN_SETTLEMENT && node.text === FLAT_RUN_RESULT_SQL ? "cancelQueuedRun"
+      : relative === RUN_DELETION_FILES && node.text === COMPLETE_DELETION_SQL ? "removeCommittedDeletionFiles" : undefined;
+  if (name === undefined) return false;
   for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "executeNativeRunDeletion";
+    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === name;
+  }
+  return false;
+}
+const TERMINAL_RESULT_ROWS = "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts";
+const INSERT_TERMINAL_RESULT = "c43cb53f9d486f62f5432e5831e13140a8f7038f4e6fc54bbdafb106bcefab0f";
+function allowedTerminalResultSql(relative: string, node: ts.Node): boolean {
+  if (relative !== TERMINAL_RESULT_ROWS || !ts.isTemplateExpression(node)
+    || sha256Hex(node.getText()) !== INSERT_TERMINAL_RESULT) return false;
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "insertRunResult";
   }
   return false;
 }
@@ -81,11 +99,11 @@ function allowedSettlementMigrationSql(relative: string, node: ts.Node): boolean
   }
   return false;
 }
-function nativeDeletionSqlFixture(path: string, functionName: string, sql: string): boolean {
+function nativeLifecycleSqlFixture(path: string, functionName: string, sql: string): boolean {
   const source = ts.createSourceFile(path, `function ${functionName}() { database.prepare(${JSON.stringify(sql)}); }`, ts.ScriptTarget.Latest, true);
   let accepted = false;
   const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteralLike(node)) accepted = allowedNativeDeletionSql(path, node);
+    if (ts.isStringLiteralLike(node)) accepted = allowedNativeLifecycleSql(path, node);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -105,7 +123,6 @@ function moduleReference(node: ts.StringLiteralLike): boolean {
 }
 
 function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners: ReadonlySet<ts.SourceFile>): ReadonlySet<ts.SourceFile> {
-  // Follow type reachability, including renamed methods whose names never appear at the call site.
   const sources = program.getSourceFiles();
   const dependents = new Map<ts.SourceFile, Set<ts.SourceFile>>();
   const ambient = new Set<ts.SourceFile>();
@@ -113,7 +130,6 @@ function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners
   for (const source of sources) {
     if (program.isSourceFileDefaultLibrary(source)) continue;
     if (!ts.isExternalModule(source)) ambient.add(source);
-    // A custom JSX runtime is an implicit import.
     if (source.text.includes("@jsxImportSource")) reachable.add(source);
     function visit(node: ts.Node): void {
       if (ts.isNamespaceExportDeclaration(node) || (ts.isModuleDeclaration(node)
@@ -135,7 +151,6 @@ function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners
     }
   }
   for (const source of reachable) {
-    // Ambient declarations can expose a mutator without an import at the call site.
     if (ambient.has(source)) return new Set(sources);
     for (const importer of dependents.get(source) ?? []) reachable.add(importer);
   }
@@ -162,7 +177,6 @@ function collectAudit(): readonly string[] {
   }));
   const mutatorSources = mutatorSourceFiles(program, checker, owners);
   const isMutator = (declaration: ts.Declaration | undefined) => mutator(declaration, owners);
-  // Only lifecycle mutators need overload resolution; resolving every call also infers unrelated arguments.
   const possibleMutators = new WeakMap<ts.Type, boolean>();
   function mayCallMutator(expression: ts.Expression): boolean {
     if (ts.isIdentifier(expression) || ts.isPropertyAccessExpression(expression)) {
@@ -170,7 +184,6 @@ function collectAudit(): readonly string[] {
       if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
       const declarations = symbol?.declarations;
       if (declarations?.length && declarations.every(ts.isFunctionDeclaration)) return false;
-      // A declared method owns its signatures. Mapped, union and property types still need resolution.
       if (symbol && !(symbol.flags & ts.SymbolFlags.Transient) && declarations?.length
         && declarations.every(declaration => (ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration))
           && !isMutator(declaration))) return false;
@@ -208,7 +221,6 @@ function collectAudit(): readonly string[] {
     function visit(node: ts.Node): void {
       visited++;
       if (ts.isPropertyAccessExpression(node)) {
-        // Renamed callables are checked by signature. A property symbol keeps its declared key.
         if (checkMutators && MUTATOR_NAMES.has(node.name.text)
           && checker.getSymbolAtLocation(node.name)?.declarations?.some(isMutator)) report("mutator", node);
         if (checkViewReads && (node.name.text === "get" || node.name.text === "list")
@@ -218,8 +230,9 @@ function collectAudit(): readonly string[] {
       } else if ((checkLifecycleSql || checkViewSql) && (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
         const text = node.getText();
         if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
-          && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
-          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql", node);
+          && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeLifecycleSql(relative, node)
+          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
+          && !allowedTerminalResultSql(relative, node)) report("sql", node);
         if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
       }
       ts.forEachChild(node, visit);
@@ -229,8 +242,6 @@ function collectAudit(): readonly string[] {
   assert.ok(visited > 1000 && roots.includes("src/backend/runs/commands/command-kernel.ts"), "walker must inspect production commands");
   return Object.freeze(violations);
 }
-// One immutable program covers both the production census and disjoint virtual
-// modules. Reusing its completed census avoids a second compiler under coverage.
 let auditSnapshot: readonly string[] | undefined;
 function audit(fixtures = false): readonly string[] {
   auditSnapshot ??= collectAudit();
@@ -240,10 +251,40 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
   it("admits native tombstone SQL only at its exact deletion owner", () => {
     const path = "src/backend/storage/sqlite/native-run-deletion.ts";
     const sql = "INSERT INTO deleted_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)";
-    assert.equal(nativeDeletionSqlFixture(path, "executeNativeRunDeletion", sql), true);
-    assert.equal(nativeDeletionSqlFixture("src/backend/transports/http/forged.ts", "executeNativeRunDeletion", sql), false);
-    assert.equal(nativeDeletionSqlFixture(path, "forgedDeletion", sql), false);
-    assert.equal(nativeDeletionSqlFixture(path, "executeNativeRunDeletion", "DELETE FROM deleted_runs"), false);
+    assert.equal(nativeLifecycleSqlFixture(path, "executeNativeRunDeletion", sql), true);
+    assert.equal(nativeLifecycleSqlFixture("src/backend/transports/http/forged.ts", "executeNativeRunDeletion", sql), false);
+    assert.equal(nativeLifecycleSqlFixture(path, "forgedDeletion", sql), false);
+    assert.equal(nativeLifecycleSqlFixture(path, "executeNativeRunDeletion", "DELETE FROM deleted_runs"), false);
+  });
+  it("admits the stopped cancellation result only in its exact settlement function", () => {
+    assert.equal(nativeLifecycleSqlFixture(FLAT_RUN_SETTLEMENT, "cancelQueuedRun", FLAT_RUN_RESULT_SQL), true);
+    assert.equal(nativeLifecycleSqlFixture("src/backend/transports/http/forged.ts", "cancelQueuedRun", FLAT_RUN_RESULT_SQL), false);
+    assert.equal(nativeLifecycleSqlFixture(FLAT_RUN_SETTLEMENT, "ordinaryRuntime", FLAT_RUN_RESULT_SQL), false);
+    assert.equal(nativeLifecycleSqlFixture(FLAT_RUN_SETTLEMENT, "cancelQueuedRun", "DELETE FROM run_results"), false);
+  });
+  it("admits the cleanup-state write only in committed run deletion", () => {
+    assert.equal(nativeLifecycleSqlFixture(RUN_DELETION_FILES, "removeCommittedDeletionFiles", COMPLETE_DELETION_SQL), true);
+    assert.equal(nativeLifecycleSqlFixture("src/backend/transports/http/forged.ts", "removeCommittedDeletionFiles", COMPLETE_DELETION_SQL), false);
+    assert.equal(nativeLifecycleSqlFixture(RUN_DELETION_FILES, "forgedDeletion", COMPLETE_DELETION_SQL), false);
+    assert.equal(nativeLifecycleSqlFixture(RUN_DELETION_FILES, "removeCommittedDeletionFiles", "DELETE FROM deleted_runs"), false);
+  });
+  it("admits the result insert only in its terminal writer", () => {
+    const sql = ['`INSERT INTO run_results (${Object.keys(columns).join(",")})',
+      '        VALUES (${Object.keys(columns).map(() => "?").join(",")})`'].join("\n");
+    const allowed = (path: string, owner: string, statement: string) => {
+      const source = ts.createSourceFile(path, `function ${owner}() { database.prepare(${statement}); }`, ts.ScriptTarget.Latest, true);
+      let result = false;
+      const visit = (node: ts.Node): void => {
+        if (allowedTerminalResultSql(path, node)) result = true;
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      return result;
+    };
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "insertRunResult", sql), true);
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "otherWriter", sql), false);
+    assert.equal(allowed("src/core/forged.ts", "insertRunResult", sql), false);
+    assert.equal(allowed(TERMINAL_RESULT_ROWS, "insertRunResult", sql.replace("INSERT INTO", "INSERT OR REPLACE INTO")), false);
   });
   it("admits only the exact reviewed settlement backfill in migration 20", () => {
     const path = "src/backend/storage/sqlite/migrations.ts";

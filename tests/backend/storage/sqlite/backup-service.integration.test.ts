@@ -77,7 +77,7 @@ describe("DB-only authority backups", () => {
       const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
       assert.equal(manifests.length, 1);
       const manifestPath = join(directory, manifests[0]);
-      const admission = f.machine.admitProfile(f.claim);
+      const admission = f.machine.profiles.admitProfile(f.claim);
       let verified: Awaited<ReturnType<typeof verifyBackupManifestAtPath>>;
       try {
         verified = await verifyBackupManifestAtPath(admission, manifestPath);

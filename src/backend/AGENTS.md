@@ -1,6 +1,6 @@
 # Backend compositions, runtime and BFF
 
-Read [the architecture](../../docs/ARCHITECTURE.md) and
+Read [the architecture](../../docs/architecture.md) and
 [codebase map](../../docs/reference/codebase-structure.md#backend) for composition and module owners.
 
 ## Product boundaries

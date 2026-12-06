@@ -55,7 +55,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
-  const owner = f.machine.admitProfile(active.profileId);
+  const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
   const binding = database.getMeta(), source = database.capturePendingLogoutSource();
@@ -81,7 +81,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   const pending = session.logoutOperations()[0]; assert.ok(pending);
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
   const readOperation = () => LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-  if (phase === "incomplete") f.machine.publishProfileOperation({ ...readOperation(), phase });
+  if (phase === "incomplete") f.machine.machine.publishProfileOperation({ ...readOperation(), phase });
   const operation = readOperation();
   assert.equal(operation.sessionGeneration, active.epoch);
   assert.deepEqual(operation.source, source);
@@ -334,13 +334,13 @@ it("refuses a second composition under the same live controller before a stopped
 for (const dimension of ["sessionGeneration", "source", "operationId"] as const) it(`binds genuine cold boot observation to immutable ${dimension}`, async () => {
   const f = await fixture(), stopped = await f.restart();
   try {
-    stopped.machine.assertColdPendingLogout(f.operation);
+    stopped.machine.machine.assertColdPendingLogout(f.operation);
     const changed = LogoutOperationSchema.parse({ ...f.operation,
       ...(dimension === "sessionGeneration" ? { sessionGeneration: f.operation.sessionGeneration + 1 }
         : dimension === "source" ? { source: { database: { ...f.operation.source.database, inode: (BigInt(f.operation.source.database.inode) + 1n).toString() } } }
           : { operationId: randomUUID() }) });
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
     assert.deepEqual(readFileSync(f.f.path), before); assert.deepEqual(readFileSync(f.operationPath), operation); f.assertRetained();
   } finally { await stopped.close(); }
 });
@@ -371,10 +371,10 @@ it("does not transfer a genuine boot observation to an operation published after
   const f = await fixture(), stopped = await f.restart();
   try {
     const changed = LogoutOperationSchema.parse({ ...f.operation, at: "2026-10-21T12:02:00.000Z" });
-    stopped.machine.publishProfileOperation(changed);
+    stopped.machine.machine.publishProfileOperation(changed);
     const operation = readFileSync(f.operationPath), bytes = readFileSync(f.f.path);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
-    assert.throws(() => stopped.machine.assertColdPendingLogout(f.operation), /profile-logout-cold-source-changed/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(changed), /profile-logout-cold-source-unobserved/u);
+    assert.throws(() => stopped.machine.machine.assertColdPendingLogout(f.operation), /profile-logout-cold-source-changed/u);
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), bytes); f.assertRetained();
   } finally { await stopped.close(); }
 });

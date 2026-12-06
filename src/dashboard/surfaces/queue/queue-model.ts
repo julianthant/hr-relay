@@ -382,16 +382,16 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
 export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
   | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
 
-export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[]): readonly QueueMemberLine[] {
+/** One flat, people-only list: operation children contribute their own members, never a row of their own. */
+export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item }))
     .sort((a, b) => MEMBER_TIER[dsStatusOf(a.item.representative.status)] - MEMBER_TIER[dsStatusOf(b.item.representative.status)]);
-  const covered = new Set(surface.recordMembers?.runIds ?? []);
-  const runs: QueueMemberLine[] = groupQueueAttempts(members.filter(member => !covered.has(member.runId)))
-    .map(item => ({ kind: "run", key: item.key, item }));
-  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? [])
-    .map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
+  const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
+  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
+  const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
   const status = (line: QueueMemberLine) => line.kind === "run" ? line.item.representative.status : line.member.status;
-  return [...runs, ...records].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
+  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
 }
 
 /** Assistive name of a member row: "<name>, <workflow>, <status>". */
@@ -423,9 +423,9 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
     native: { surface, item } };
 }
 
-export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[]) {
+export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>) {
   if (!("kind" in surface) && surface.recordMembers === undefined) return surface.memberRollup;
-  const statuses = queueMemberLines(surface, members).map(line => line.kind === "run" ? line.item.representative.status : line.member.status);
+  const statuses = queueMemberLines(surface, members, membersOf).map(line => line.kind === "run" ? line.item.representative.status : line.member.status);
   return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,
     failed: statuses.filter(status => status === "failed").length };
 }
@@ -468,7 +468,7 @@ export function queueScopeWorkflow(selected: QueueSurfaceWire, surfaces: readonl
     if (visited.has(current.runId)) throw new Error("queue-parent-cycle");
     visited.add(current.runId);
     const parent = rows.get(current.parent.runId);
-    if (parent === undefined) return current.parent.workflowId;
+    if (parent === undefined) return current.parent.filing?.rootWorkflowId ?? current.parent.workflowId;
     current = parent;
   }
   return current.workflowId;
@@ -485,7 +485,7 @@ export function queueKeyboardEntries(
     entries.push(...item.attempts.toReversed().map(attempt => ({ kind: "run" as const, key: String(attempt.runId),
       runId: String(attempt.runId), status: item.representative.status })));
     if (surface.surfaceKind !== "operation") return;
-    for (const line of queueMemberLines(surface, membersOf.get(surface.runId) ?? [])) {
+    for (const line of queueMemberLines(surface, membersOf.get(surface.runId) ?? [], membersOf)) {
       if (line.kind === "run") append(line.item.representative, line.item);
       else entries.push({ kind: "record", key: line.key, member: line.member, status: line.member.status });
     }

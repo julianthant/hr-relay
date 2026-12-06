@@ -1,10 +1,11 @@
+/// <reference types="vite/client" />
 import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-policy.js";
 /** Development proxies keep the typed client on the BFF's same origin. */
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { writeDashboardBuildIdentity, DASHBOARD_BUILD_COMMAND, type DashboardBuildCommand } from "./src/backend/app/composition/dashboard/build-identity.js";
+import { writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
 import {
   DASHBOARD_FRONTEND_HOST,
   DASHBOARD_FRONTEND_OWNER_PATH,
@@ -14,17 +15,25 @@ import {
 
 prepareWindowsObserverPolicy(import.meta.dirname);
 
+import { previewRuntimeFromEnvironment, previewViteCacheDirectory } from "./src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
+import { PreviewRuntimeRefusedError } from "./src/models/config/define-runtime-isolation.js";
 
-const BACKEND = `http://127.0.0.1:${rebuildRuntimeIsolation.backendPort}`;
+const previewRuntime = previewRuntimeFromEnvironment();
+const { backendPort, frontendPort } = previewRuntime ?? rebuildRuntimeIsolation;
+const BACKEND = `http://127.0.0.1:${backendPort}`;
 const ownerNonceInput = process.env[DASHBOARD_LAUNCH_NONCE_ENV];
 const ownerNonce = ownerNonceInput === undefined
   ? undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
+if (previewRuntime !== undefined && ownerNonce === undefined) throw new PreviewRuntimeRefusedError("launch", "requires a dashboard launch nonce");
+const previewCache = previewRuntime !== undefined && ownerNonce !== undefined ? previewViteCacheDirectory(ownerNonce) : undefined;
 
-export function dashboardConfig(distDir = resolve(import.meta.dirname, "dist/dashboard"), buildScript: DashboardBuildCommand = DASHBOARD_BUILD_COMMAND) {
+export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
 return defineConfig({
   root: "src/dashboard",
+  // A preview reads no environment files.
+  ...(previewCache === undefined ? {} : { envDir: false, cacheDir: previewCache }),
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
     configureServer(server) {
@@ -50,8 +59,7 @@ return defineConfig({
     closeBundle() {
       writeDashboardBuildIdentity({
         repoRoot: import.meta.dirname,
-        distDir,
-        buildScript,
+        distDir: outDir,
       });
     },
   }, react(), tailwindcss()],
@@ -61,7 +69,7 @@ return defineConfig({
     },
   },
   build: {
-    outDir: distDir,
+    outDir,
     emptyOutDir: true,
     // Build the dashboard and design-system specimen together.
     rolldownOptions: {
@@ -74,8 +82,9 @@ return defineConfig({
   },
   server: {
     host: DASHBOARD_FRONTEND_HOST,
-    port: rebuildRuntimeIsolation.frontendPort,
+    port: frontendPort,
     strictPort: true,
+    ...(previewCache === undefined ? {} : { fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), previewCache] } }),
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },
       "/artifacts": { target: BACKEND, changeOrigin: false },
@@ -83,11 +92,10 @@ return defineConfig({
     },
   },
   preview: {
-    port: rebuildRuntimeIsolation.frontendPort,
+    port: frontendPort,
     strictPort: true,
   },
 });
-
 }
 
 export default dashboardConfig();

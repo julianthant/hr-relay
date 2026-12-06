@@ -23,7 +23,7 @@ describe("workflow timekeeper identity after a profile details edit", () => {
     worlds.push(machine);
     const session = machine.open();
     const alex = await machine.signUp(session, { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z" });
-    const owner = machine.machine.admitProfile(alex.profileId);
+    const owner = machine.machine.profiles.admitProfile(alex.profileId);
     releases.push(() => owner.release());
     const store = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot });
     const protectedSecrets = createCredentialSecretSource(store, () => readAdmittedProfileIdentity(machine.machine, owner));

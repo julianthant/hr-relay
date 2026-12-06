@@ -58,10 +58,10 @@ type PreparePublication = FixedLayoutOwner & Readonly<{
 export async function prepareFixedLayoutPublication({ lease, readLocator, machine, operation, input, sources }: PreparePublication): Promise<FixedLayoutPublication> {
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
   assertIssuedInstallationLease(lease); lease.assertHeld(); lease.assertOfflineMaintenance(operation);
-  requireRuntimeAdmission(machine).assertExclusive();
+  requireRuntimeAdmission(machine).checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
   if (!(lease.lifetime instanceof RuntimeLifetimeLock)) fail("fixed-layout-root-required");
-  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.readStartupProfileIds();
+  const intent = FixedLayoutIntentSchema.parse(input), context = lease.readInstallationContext(), profiles = machine.machine.readStartupProfileIds();
   if (intent.phase !== "moving" || intent.sourceWorkspace !== context.workspace || intent.operationId !== operation.operationId
     || intent.installationId !== readLocator().installationId || sources.length !== profiles.length
     || intent.profiles.length !== profiles.length

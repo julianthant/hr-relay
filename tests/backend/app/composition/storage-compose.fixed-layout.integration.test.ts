@@ -109,9 +109,9 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   const activate = AuthorityDatabase.publishFixedLayoutActivation.bind(AuthorityDatabase);
   const publication = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementation(admission => {
     assert.throws(() => admission.assertWritable(), /fixed-layout-runtime-refused/u);
-    assert.throws(() => admission.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
-    assert.throws(() => admission.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
-    assert.throws(() => admission.assertBrowserRegistryCustody(), /fixed-layout-browser-mutation-refused/u);
+    assert.throws(() => admission.checks.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
+    assert.throws(() => admission.checks.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
+    assert.throws(() => admission.browserRegistry.assertBrowserRegistryCustody(), /fixed-layout-browser-mutation-refused/u);
     assert.equal(stoppedProfileOwnsCredentialCommand(admission, "layout", f.before.protectedCommandId), true);
     assert.equal(stoppedProfileOwnsCredentialCommand(admission, "layout", randomUUID()), false);
     return activate(admission);
@@ -122,10 +122,10 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
       const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
       try {
         if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.maintenanceOperation(), systemClock, hostFacts),
+          await assert.rejects(stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
             /fixed-layout-current-schema-required/u);
         } else {
-          const source = await stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.maintenanceOperation(), systemClock, hostFacts);
+          const source = await stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
           try {
             assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
             assert.throws(() => source.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
@@ -147,7 +147,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
     assert.deepEqual(machine.readProfileRegistry(), f.before.registry);
     assert.deepEqual(fixedLayoutEntries(join(machine.stateRoot, "machine", "credential-keys")), f.keys);
-    profile = machine.admitProfile(f.before.binding.profileId);
+    profile = machine.profiles.admitProfile(f.before.binding.profileId);
     assert.deepEqual(fixedLayoutEntries(join(profile.stateRoot, "credentials")), f.credentials);
     database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" }, systemClock,
       undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
@@ -230,8 +230,8 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   let observedLayoutOwner = false;
   const openSource = AuthorityDatabase.openFixedLayoutSource.bind(AuthorityDatabase);
   const layout = vi.spyOn(AuthorityDatabase, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
-    assert.equal(admission.hasCurrentBrowserRegistry(), true);
-    const binding = admission.captureBrowserRegistryContext();
+    assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
+    const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);
     assert.ok(row); assert.equal(row.profileId, operation.profileId);
     assert.equal(row.launch.state, "closed"); assert.equal(row.native, undefined);

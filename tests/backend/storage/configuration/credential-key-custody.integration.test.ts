@@ -42,7 +42,7 @@ async function pending() {
     const entry = new FakeKeyringEntry("Relay", f.admission.profileBinding.installationId + ":" + f.admission.profileBinding.profileId);
     return { f, operation, record, keyPath, planPath, paths, entry,
       initialize: () => initializeCanonicalCredentials(f.machine, f.admission, operation, record),
-      ready: () => f.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } }) };
+      ready: () => f.machine.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } }) };
   } catch (error) { await f.close(); throw error; }
 }
 
@@ -178,7 +178,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
     const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       unchanged(before); assert.equal(entry.getPassword(), null);
-      assert.throws(() => maintenance.admitProfile(f.profileId));
+      assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
       const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
       const child = maintenance.forStoppedIncompleteProfileInventory(f.profileId);
@@ -189,7 +189,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
         assert.equal(document.record.lastApplied?.commandId, f.operation.commandId);
         assert.equal(entry.getPassword() === key, true);
         assert.equal(readFileSync(f.keyPath).includes(key), false);
-        assert.throws(() => child.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
+        assert.throws(() => child.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
       } finally { child.release(); }
     } finally { maintenance.release(); }
   } finally { await f.close(); }

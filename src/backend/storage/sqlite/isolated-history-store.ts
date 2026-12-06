@@ -1,6 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { join } from "node:path";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
@@ -10,7 +9,7 @@ import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionRecord } from "../../../models/run/session.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { FailureRecordSchema, type FailureRecord } from "../../../models/trust/failure.js";
-import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteAttemptRecord, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { capturedInstantClock, localDatePart } from "../../../rules/time/clock.js";
 import { createTimelineEmitter } from "../events/timeline-emitter.js";
@@ -25,22 +24,15 @@ import { backfillRunSearchOcrSubjects, copySeedSearchColumns } from "./run-searc
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { isRunEvidence, RUN_EVIDENCE_SQL, runEvidenceTable, timelineEventColumns } from "./timeline-repository.js";
-import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
+import { checkHistoryIdentities } from "./isolated-history-identities.js";
+import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
 
-export function historyArchivePath(stateRoot: string): string {
-  const directory = join(stateRoot, "files");
-  const stat = lstatSync(directory, { throwIfNoEntry: false });
-  if (stat !== undefined && (!stat.isDirectory() || realpathSync(directory) !== directory || privatePathRejects(directory, stat, "group-write"))) {
-    throw new Error("isolated-history-directory-unsafe");
-  }
-  return join(directory, "imported-history.sqlite");
-}
+export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
 
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
-const archiveFormat = 2;
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
   settings_snapshots: " WHERE id IN (SELECT settings_snapshot_id FROM runs)",
@@ -59,8 +51,6 @@ const historyTables = {
   ...dashboardEvidenceTables,
 } as const;
 const tables = Object.entries(historyTables);
-const headers = z.strictObject({ format: z.literal(archiveFormat), schema_version: z.literal(CURRENT_AUTHORITY_SCHEMA_VERSION),
-  installation_id: z.uuid(), profile_id: z.uuid() });
 const Column = z.string().regex(/^[a-z_][a-z0-9_]*$/u);
 type HistoryValidation = Readonly<{ version: number; schemaCookie: number; through: number }>;
 const historyValidation = new WeakMap<DatabaseSync, HistoryValidation | undefined>();
@@ -76,6 +66,15 @@ function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): stri
 /** An index hint applies to a native table. The planner selects each side's index independently on the history union. */
 export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_workflow_day_idx" | "runs_parent_idx" | "runs_nonterminal_idx"): string {
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
+}
+
+export function checkpointHistoryTable(database: DatabaseSync, runId: string | undefined): string {
+  if (!historyValidation.has(database)) return "run_checkpoints";
+  if (runId === undefined) throw new Error("isolated-history-checkpoint-owner-required");
+  const owner = RunIdSchema.parse(runId);
+  if (database.prepare("SELECT 1 FROM main.runs WHERE id=?").get(owner) !== undefined) return "main.run_checkpoints";
+  if (database.prepare("SELECT 1 FROM history.runs WHERE id=?").get(owner) !== undefined) return "history.run_checkpoints";
+  throw new Error("isolated-history-checkpoint-owner-unavailable");
 }
 
 type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
@@ -320,24 +319,9 @@ export function readCopySeedSamples(path: string, binding: ProfileDatabaseBindin
   } finally { archive.close(); }
 }
 
-/** Refuse ambiguous identities before replacing the last usable archive, and after local commits while serving it. */
-function checkIdentities(database: DatabaseSync): void {
+function checkIdentities(database: DatabaseSync, allowSourceLocal: boolean): void {
   const evidence = runEvidenceTable(database);
-  for (const table of tables.map(([name]) => name === "run_evidence" ? evidence : name)) {
-    const hasId = database.prepare(`SELECT * FROM history.${table} LIMIT 0`).columns().some(column => column.name === "id");
-    if (hasId && database.prepare(`SELECT 1 FROM history.${table} JOIN main.${table} USING(id) LIMIT 1`).get()) {
-      throw new Error(`isolated-history-local-id-collision: ${table}`);
-    }
-  }
-  if (database.prepare(`SELECT run_id FROM history.deleted_runs INTERSECT SELECT run_id FROM main.deleted_runs`).get()
-    || database.prepare("SELECT 1 FROM history.deleted_runs h JOIN main.runs l ON l.id=h.run_id LIMIT 1").get()
-    || database.prepare("SELECT 1 FROM history.runs h JOIN main.deleted_runs l ON l.run_id=h.id LIMIT 1").get()) {
-    throw new Error("isolated-history-local-id-collision: deleted_runs");
-  }
-  if (database.prepare(`SELECT 1 FROM history.run_checkpoints JOIN main.run_checkpoints
-    USING(workflow,item_id,node_id,attempt,claim_generation) LIMIT 1`).get()) {
-    throw new Error("isolated-history-local-checkpoint-collision");
-  }
+  checkHistoryIdentities(database, tables.map(([name]) => name === "run_evidence" ? evidence : name), allowSourceLocal);
 }
 
 export function validateHistoryRead(database: DatabaseSync, version: number): void {
@@ -358,7 +342,7 @@ export function validateHistoryRead(database: DatabaseSync, version: number): vo
         throw new Error(`isolated-history-local-id-collision: ${table}`);
       }
     }
-  } else checkIdentities(database);
+  } else checkIdentities(database, true);
   historyValidation.set(database, { version, schemaCookie, through });
 }
 
@@ -366,13 +350,8 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
   const local = openReadOnlyDatabase(localPath, 5000);
   try {
     attach(local, archivePath, binding);
-    checkIdentities(local);
+    checkIdentities(local, false);
   } finally { local.close(); }
-}
-
-function assertArchiveFile(path: string) {
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.nlink !== 1 || privatePathRejects(path, stat, "private")) throw new Error("isolated-history-unsafe");
 }
 
 /** `upgrade` lifts a stale archive in place; `validate` refuses it and opens the archive read-only only. */
@@ -385,7 +364,7 @@ function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBi
   const url = pathToFileURL(path);
   url.search = "mode=ro&immutable=1";
   database.prepare("ATTACH DATABASE ? AS history").run(url.href);
-  const header = headers.parse(database.prepare("SELECT * FROM history.history_header").get());
+  const header = ArchiveHeaderSchema.parse(database.prepare("SELECT * FROM history.history_header").get());
   if (header.installation_id !== binding.installationId || header.profile_id !== binding.profileId) throw new Error("isolated-history-binding-mismatch");
 }
 
@@ -440,15 +419,6 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   57: () => undefined, // Reused write checkpoint links add no archive tables.
   58: () => undefined, // Workbook snapshots and history lived in the person database.
 };
-const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
-
-function readArchiveVersion(archive: DatabaseSync, binding: ProfileDatabaseBinding) {
-  const header = ArchiveVersion.parse(archive.prepare("SELECT format,schema_version,installation_id,profile_id FROM history_header").get());
-  if (header.installation_id !== binding.installationId || header.profile_id !== binding.profileId) throw new Error("isolated-history-binding-mismatch");
-  if (header.schema_version > CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("isolated-history-schema-unsupported");
-  return header;
-}
-
 /** Whether an archive is at the current schema and format with every native index, read through a read-only probe. */
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });
@@ -512,7 +482,7 @@ export function attachHistoryArchive(database: DatabaseSync, path: string, bindi
   database.exec(`CREATE TEMP VIEW history_command_order AS
     SELECT id AS command_id, 0 AS source, rowid AS ordinal FROM history.commands
     UNION ALL SELECT id AS command_id, 1 AS source, rowid AS ordinal FROM main.commands`);
-  checkIdentities(database);
+  checkIdentities(database, true);
   historyValidation.set(database, undefined);
   return offset;
 }

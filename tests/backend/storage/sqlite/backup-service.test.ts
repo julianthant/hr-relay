@@ -72,7 +72,7 @@ describe("native authority backup", () => {
     const report = await f.service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
     const manifest = report.manifests[0], manifestPath = join(f.directory, `${manifest.backupFileName}.manifest.json`);
     f.database.close(); const processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"),
       busyTimeoutMs: 250, processLockRoot}, async () => undefined, f.clock, undefined, f.credentials);
     await expect(restore.restore({ manifestPath }, operation)).resolves.toMatchObject({ state: "restored" });
@@ -98,7 +98,7 @@ describe("native authority backup", () => {
     mkdirSync(join(f.root, "files"), { recursive: true, mode: 0o700 });
     expect(statSync(credentials).isDirectory()).toBe(true); writeFileSync(credentialPath, "synthetic-independent-credential", { mode: 0o600 });
     const credentialBytes = readFileSync(credentialPath), credentialStat = statSync(credentialPath), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     let rebuilds = 0;
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, { authorityPath: f.path,
       suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
@@ -119,7 +119,7 @@ describe("native authority backup", () => {
     const f = await fixture(), report = await f.service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
     const manifest = report.manifests[0], manifestPath = join(f.directory, `${manifest.backupFileName}.manifest.json`);
     f.database.close(); const original = readFileSync(f.path), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot), suspects = join(f.root, "backups", "suspects");
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, { authorityPath: f.path, suspectDirectory: suspects,
       busyTimeoutMs: 250, processLockRoot}, async () => undefined, f.clock,
       { copyFile: copyFileSync, atomicReplace: (source, destination) => {
@@ -134,7 +134,7 @@ describe("native authority backup", () => {
     const copy = f.machine.verifiedReadOnlyCopy(f.path, createHash("sha256").update(readFileSync(f.path)).digest("hex"));
     try { expect(inspectAuthorityBackupReadOnly(copy, f.path).authorityContentFingerprint).toBe(manifest.authorityContentFingerprint); } finally { copy.release(); }
     if (phase === "before-swap") expect(readFileSync(f.path)).toEqual(original);
-    const reacquired = f.machine.acquireOfflineMaintenance();
+    const reacquired = f.machine.machine.acquireOfflineMaintenance();
     reacquired.release();
   });
   it.each([false,true])("keeps exact SQLite companion custody on rollback and retains an unfinished operation on rollback fault: %s", async rollbackFault => {
@@ -146,7 +146,7 @@ describe("native authority backup", () => {
     for(const row of companions)writeFileSync(`${f.path}${row.suffix}`,row.bytes,{mode:0o600});
     const before = companions.map(row => ({...row, inode:statSync(`${f.path}${row.suffix}`).ino}));
     const original = readFileSync(f.path), processLockRoot = join(f.workspace,rebuildRuntimeIsolation.processLockRoot), journalPath = join(f.workspace,".tracker","control","journal.json");
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission,{authorityPath:f.path,suspectDirectory:join(f.root,"backups","suspects"),
       busyTimeoutMs:250,processLockRoot},async()=>undefined,f.clock,{
       copyFile:copyFileSync,atomicReplace(){throw new Error("before-authority-replacement");},renamePath(source,destination){
@@ -171,7 +171,7 @@ describe("native authority backup", () => {
     const f = await fixture(), report = await f.service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
     const manifest = report.manifests[0], manifestPath = join(f.directory, `${manifest.backupFileName}.manifest.json`);
     f.database.close(); const original = readFileSync(f.path), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const service = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"),
       busyTimeoutMs: 250, processLockRoot}, async () => undefined, f.clock,
       { copyFile: copyFileSync, atomicReplace(source, destination) {
@@ -196,10 +196,10 @@ describe("native authority backup", () => {
       recovered = acquireRecoveryRuntimeRestore(f.workspace, f.lifetime, journal.restore.operationId, restore);
       const currentRecovery = recovered;
       let wrongBindingVerifications = 0;
-      expect(() => currentRecovery.admission.settleAuthorityRestore({ ...currentRecovery.input, authorityGeneration: currentRecovery.input.authorityGeneration + 1 },
+      expect(() => currentRecovery.admission.restore.settleAuthorityRestore({ ...currentRecovery.input, authorityGeneration: currentRecovery.input.authorityGeneration + 1 },
         () => { wrongBindingVerifications += 1; throw new Error("wrong binding reached verifier"); }, restore)).toThrow("profile-restore-custody-mismatch");
       expect(wrongBindingVerifications).toBe(0);
-      expect(() => currentRecovery.admission.settleAuthorityRestore(currentRecovery.input, () => ({
+      expect(() => currentRecovery.admission.restore.settleAuthorityRestore(currentRecovery.input, () => ({
         authorityGeneration: currentRecovery.input.authorityGeneration + 1, authorityContentFingerprint: currentRecovery.input.authorityContentFingerprint,
       }), restore)).toThrow(/authority proof mismatch/u);
       expect(readFileSync(journalPath)).toEqual(journalBytes);
@@ -269,26 +269,26 @@ describe("native authority backup", () => {
     const f = await fixture(), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot); f.database.close();
     for (const role of ["live-smoke", "workers", "geocode"] as const) {
       plantOldBuildArtifact(processLockRoot, role);
-      const operation = f.admission.acquireOfflineMaintenance(), before = readFileSync(f.path);
+      const operation = f.admission.machine.acquireOfflineMaintenance(), before = readFileSync(f.path);
       try {
         await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, operation, "schema-migration"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
         await expect(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.root, processLockRoot, plan: false }, f.clock, operation)).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
         expect(readFileSync(f.path)).toEqual(before);
       } finally { operation.release(); }
     }
-    const oldOperation = f.admission.acquireOfflineMaintenance();
+    const oldOperation = f.admission.machine.acquireOfflineMaintenance();
     try {
       await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, oldOperation, "schema-migration"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
     } finally { oldOperation.release(); }
     const clean = await fixture(); clean.database.close();
-    const cleanRoot = join(clean.workspace, rebuildRuntimeIsolation.processLockRoot), upgrade = clean.admission.acquireOfflineMaintenance();
+    const cleanRoot = join(clean.workspace, rebuildRuntimeIsolation.processLockRoot), upgrade = clean.admission.machine.acquireOfflineMaintenance();
     try {
       await expect(upgradeStorage(profileBrowserClosure, clean.admission, { stateRoot: clean.root, processLockRoot: cleanRoot, plan: false }, clean.clock, upgrade)).resolves.toMatchObject({ state: "already-upgraded" });
     } finally { upgrade.release(); }
-    const backup = clean.admission.acquireOfflineMaintenance();
+    const backup = clean.admission.machine.acquireOfflineMaintenance();
     try {
       await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, clean.clock, cleanRoot).then(closure => backupStoppedAuthority(closure, clean.admission, clean.root, clean.clock, cleanRoot, backup, "schema-migration"))).resolves.toMatchObject({ state: "verified" });
-      expect(() => clean.admission.beginOfflineMaintenance()).toThrow(/offline-maintenance-busy/u);
+      expect(() => clean.admission.machine.beginOfflineMaintenance()).toThrow(/offline-maintenance-busy/u);
     } finally { backup.release(); }
   });
 
@@ -312,7 +312,7 @@ describe("native authority backup", () => {
       const companions=["-wal","-shm"].map(suffix=>({suffix,bytes:readFileSync(`${f.path}${suffix}`)}));f.database.close();
       for(const row of companions)writeFileSync(`${f.path}${row.suffix}`,row.bytes,{mode:0o600});
       const processLockRoot=join(f.workspace,rebuildRuntimeIsolation.processLockRoot),suspects=join(f.root,"backups","suspects"),journalPath=join(f.workspace,".tracker","control","journal.json");
-      const fresh=()=>f.admission.acquireOfflineMaintenance();
+      const fresh=()=>f.admission.machine.acquireOfflineMaintenance();
       const restore=new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission,{authorityPath:f.path,suspectDirectory:suspects,
         busyTimeoutMs:250,processLockRoot},async()=>undefined,f.clock,{
         copyFile:copyFileSync,atomicReplace(source,destination){

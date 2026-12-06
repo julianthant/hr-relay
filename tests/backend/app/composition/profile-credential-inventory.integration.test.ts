@@ -64,7 +64,7 @@ for (const state of ["earlier", "current", "future", "unknown"] as const)
       original = readFileSync(path);
       const document = BrowserRootsSchema.parse(JSON.parse(original.toString("utf8")));
       const row = document.roots[0]; assert.ok(row); assert.equal(document.roots.length, 1);
-      const generation = f.admission.captureBrowserRegistryContext().sessionGeneration;
+      const generation = f.admission.browserRegistry.captureBrowserRegistryContext().sessionGeneration;
       assert.ok(generation > 0);
       row.sessionGeneration = state === "earlier" ? generation - 1 : state === "future" ? generation + 1 : generation;
       if (state === "unknown") row.launch.state = "unknown";
@@ -111,7 +111,7 @@ async function stoppedFixture(archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURR
     ...(archivedAuthorityCopy === undefined ? {} : { archivedAuthorityCopy }) }), clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
   const held: { f: typeof f; owners: unknown[] } = { f, owners: [] }; heldStoppedInventories.add(held);
   const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime); held.owners.push(maintenance);
-  const control = maintenance.beginStoppedMachineControlUpgrade(maintenance.maintenanceOperation()), claim = control.profileInventory(f.profileId);
+  const control = maintenance.machine.beginStoppedMachineControlUpgrade(maintenance.machine.maintenanceOperation()), claim = control.profileInventory(f.profileId);
   const source = RuntimeAdmission.forStoppedControlInventory(claim), inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
   held.owners.push(control, source, inventories);
   let uncertain: unknown;
@@ -123,7 +123,7 @@ async function stoppedFixture(archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURR
     revalidate(inventory: ReturnType<typeof composeStoppedControlCredentialInventory>) { return guarded(() => readStoppedCredentialConversion(inventory.proof, claim)); },
     verifyArchive(path: string) { return guarded(() => verifyStoppedBackupManifestAtPath(source, path)); },
     inspectPrimary() { return guarded(() => inspectAuthorityBackupReadOnly(source, f.databasePath)); },
-    async cleanup() { if (uncertain !== undefined) throw retainAuthoritySourceClosure([uncertain], { admission: held }); releaseStoppedMachineControlUpgrade(control, maintenance.maintenanceOperation(), false, { inventories, admission: maintenance }); source.release(); maintenance.release(); await f.close(); heldStoppedInventories.delete(held); },
+    async cleanup() { if (uncertain !== undefined) throw retainAuthoritySourceClosure([uncertain], { admission: held }); releaseStoppedMachineControlUpgrade(control, maintenance.machine.maintenanceOperation(), false, { inventories, admission: maintenance }); source.release(); maintenance.release(); await f.close(); heldStoppedInventories.delete(held); },
   };
 }
 function causeHas(error: unknown, message: string): boolean {
@@ -142,7 +142,7 @@ for (const version of [7, 8] as const) it(`qualifies a genuine bound SQL${versio
     assert.equal(verified.manifest.schemaVersion, version); assert.equal(verified.manifest.profileId, f.profileId);
     assert.equal(verified.manifest.installationId, f.source.profileBinding.installationId);
     const inventory = f.inspect(); f.revalidate(inventory);
-    assert.throws(() => f.source.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
+    assert.throws(() => f.source.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
     assert.deepEqual(paths.map(path => readFileSync(path)), before);
   } finally { await f.cleanup(); }
 });
@@ -382,7 +382,7 @@ it("reads the upgrade authority a fixed number of times per stopped enumeration 
   let stopped: RuntimeAdmission | undefined, restore: OfflineMaintenanceOperation | undefined, primary: { error: unknown } | undefined;
   try {
     await f.context.account.close(); f.context.database.close(); f.admission.release();
-    restore = f.machine.acquireOfflineMaintenance();
+    restore = f.machine.machine.acquireOfflineMaintenance();
     stopped = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, profileId, restore, f.clock, { primaryDisplay: null });
     const admission = stopped, facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
     const keychainReads = () => {

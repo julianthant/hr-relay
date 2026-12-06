@@ -4,7 +4,6 @@ import type { OnboardingDuoProviderOptions } from "../../../runtime/browser/onbo
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import type { RuntimePreflightRunnerFactory } from "../../preflight/runtime-runners.js";
 import type { probeOwnedViteServer } from "../../host/local-vite-probe.js";
-import type { DashboardBuildCommand } from "./build-identity.js";
 import { createTrustNotifications } from "./notifications.js";
 import type { createProfileSettingsProcesses } from "./profile-settings-processes.js";
 import { z } from "zod";
@@ -13,12 +12,30 @@ import type { RuntimeIsolation } from "../../../../models/config/define-runtime-
 import { type IdFactory } from "../../../../rules/identity/identifiers.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
-import { type WorkerCliLaunchSpec,type WorkerProcessSpawner,type WorkerSpawnRequest } from "./worker-process.js";
+import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } from "./worker-process.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
 import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
+import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
+import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
+
+export function docsDemoRegistryBinding(machine: RuntimeAdmission) {
+  const workspace = machine.readInstallationContext()?.workspace;
+  if (workspace === undefined || runtimeProfile !== "development" || copySigninFixtureWorkspace() !== workspace
+    || !hasDocsDemoMarker(workspace)) return undefined;
+  const registry = machine.readProfileRegistry();
+  const [person] = registry.profiles;
+  if (registry.profiles.length !== 1 || person === undefined || person.profileId !== registry.activeProfileId || person.firstName !== docsDemo.firstName
+    || person.lastName !== docsDemo.lastName || person.relayEmail !== docsDemo.email) throw new Error("docs-demo-profile-invalid");
+  return { installationId: registry.installationId, profileId: person.profileId, epoch: registry.sessionGeneration };
+}
+
+export function docsDemoRefuses(request: Request, profileRoute = false): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return false;
+  return !profileRoute || request.method !== "POST" || new URL(request.url).pathname !== "/api/v1/profile/resume";
+}
 
 export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
 
@@ -61,7 +78,6 @@ export interface DashboardComposeInput {
   readonly repoRoot?: string;
   // `vite-dev` delegates frontend bytes to Vite; `built-bundle` serves the validated local bundle.
   readonly frontend?: DashboardFrontendMode;
-  readonly frontendBuildScript?: DashboardBuildCommand;
   readonly startPlanTtlMs?: number;
   // Port 0 requests an ephemeral test port.
   readonly backendPortOverride?: number;

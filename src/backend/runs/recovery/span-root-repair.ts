@@ -77,7 +77,7 @@ export class OfflineSpanRootRepairService {
   ) {
     this.#browserClosure = browserClosure;
     this.#runtimeAdmission = requireRuntimeAdmission(runtimeAdmission);
-    this.#runtimeAdmission.assertExclusive();
+    this.#runtimeAdmission.checks.assertExclusive();
     const options = OfflineSpanRootRepairOptionsSchema.parse(input);
     this.#authorityPath = resolve(options.authorityPath);
     this.#processLockRoot = resolve(options.processLockRoot);
@@ -88,7 +88,7 @@ export class OfflineSpanRootRepairService {
   }
 
   async repair(input: unknown, admission: OfflineMaintenanceOperation): Promise<SpanRootRepairReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(admission);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(admission);
     admission.consume();
     let outcome: { report: SpanRootRepairReport } | { error: unknown };
     let stopped: RuntimeAdmission | undefined;

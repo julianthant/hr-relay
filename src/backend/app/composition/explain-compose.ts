@@ -83,14 +83,14 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
   if (subject === "diagnostics") {
     const options = parseDiagnosticArgs(input.args.slice(1));
     if (options.boot) {
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       const stored = readLocalDebugLog(admission.stateRoot);
       const report = stored.state === "present" ? { ...stored, records: stored.records.map(debugRecordView) } : stored;
       return options.json ? JSON.stringify(report, null, 2) : report.state === "absent" ? `boot diagnostics: absent (${report.reason})`
         : report.records.map(record => `${record.occurredAt} ${JSON.stringify(record.payload)}`).join("\n");
     }
     const selected = captureSelectedProfileStorage(admission);
-    const person = admission.admitProfile(selected.profileId);
+    const person = admission.profiles.admitProfile(selected.profileId);
     let stored: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>;
     try {
       selected.assertCurrent();
@@ -131,7 +131,7 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
 
   const clock = input.clock ?? systemClock;
   const selected = captureSelectedProfileStorage(admission);
-  const person = admission.admitProfile(selected.profileId);
+  const person = admission.profiles.admitProfile(selected.profileId);
   let database: AuthorityDatabase | undefined;
   const close = (primary?: { error: unknown }): void => {
     try { database?.close(); }

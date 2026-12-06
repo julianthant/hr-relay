@@ -37,7 +37,7 @@ function leavePendingLogout(fixture: Awaited<ReturnType<typeof createBoundProfil
   try {
     const active = session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at });
     assert.ok(active.state === "active");
-    const owner = fixture.machine.admitProfile(active.profileId);
+    const owner = fixture.machine.profiles.admitProfile(active.profileId);
     try {
       database = AuthorityDatabase.open(owner, { path: fixture.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));

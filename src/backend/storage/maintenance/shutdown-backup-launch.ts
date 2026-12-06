@@ -77,16 +77,16 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) throw new Error("shutdown-backup-installation-missing");
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        const operation = machine.maintenanceOperation(); operation.consume();
+        const operation = machine.machine.maintenanceOperation(); operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
         if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
         const verified = new Set<string>();
         for (const row of ready) {
           if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", row.profileId))) {
-            const repair = machine.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
+            const repair = machine.profiles.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
             await resumeShutdownBackupRetirement(repair, clock);
           }
-          const admission = machine.admitStoppedProfileBackup(row.profileId, operation); owned.push(admission);
+          const admission = machine.profiles.admitStoppedProfileBackup(row.profileId, operation); owned.push(admission);
           assertStoppedProfileResourcesClosed(AuthorityDatabase.readProfileMaintenanceInventory(admission));
           const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);

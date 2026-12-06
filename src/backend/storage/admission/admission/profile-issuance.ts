@@ -1,0 +1,217 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, type OpenableAuthoritySchemaVersion } from "../../../../models/config/authority-schema-versions.js";
+import { SignUpOperationSchema, type ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
+import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
+import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
+import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
+import type { RuntimeAdmission } from "../admission.js";
+import { assertInstallationLease, PROFILE_CUSTODY_PROOF, type InstallationLease, type ProfilePublicationRead } from "../installation.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
+import { recordOf, type AdmissionAuthority, type IssueAdmission } from "./admission-record.js";
+import { readLaneFacet } from "./liveness-scope.js";
+import { assertMachineRuntime, exclusiveInstallationLease } from "./machine-lease.js";
+import { captureProfileAccess, captureSettlementAccess, type ProfileAccess } from "./profile-access.js";
+import { profileRestoreCustody } from "./profile-restore.js";
+
+type ProfileIssueOptions = Readonly<{
+  maintenance?: OfflineMaintenanceOperation;
+  publication?: boolean;
+  stoppedPurpose?: "repair" | "backup" | "settings";
+}>;
+
+function admitProfilePublication(machine: RuntimeAdmission, issue: IssueAdmission, operationId: string): RuntimeAdmission {
+  assertMachineRuntime(machine);
+  if (!(machine.lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-publication-controller-required");
+  const id = z.uuid().parse(operationId), file = readPrivateFile(join(recordOf(machine).stateRoot, "machine", "operations", `${id}.json`), { label: "lock", maxBytes: 1_048_576 });
+  if (file === undefined) throw new Error("profile-publication-operation-required");
+  const operation = SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  if (operation.operationId !== id || operation.phase !== "publishing" || operation.onboarding?.finish === undefined
+    || operation.onboarding.abort !== undefined || operation.credentials.phase !== "ready") throw new Error("profile-publication-operation-required");
+  const access = captureProfileAccess(machine, operation.profileId);
+  if (access.phase !== "setup") throw new Error("profile-publication-operation-required");
+  return admitProfile(machine, issue, access, { publication: true });
+}
+
+function admitProfileAbort(machine: RuntimeAdmission, issue: IssueAdmission, operationId: string): RuntimeAdmission {
+  assertMachineRuntime(machine);
+  if (!(machine.lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-abort-controller-required");
+  const id = z.uuid().parse(operationId), file = readPrivateFile(join(recordOf(machine).stateRoot, "machine", "operations", `${id}.json`), { label: "lock", maxBytes: 1_048_576 });
+  if (file === undefined) throw new Error("profile-abort-operation-required");
+  const operation = SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  if (operation.operationId !== id || operation.phase !== "applying" || operation.onboarding?.abort === undefined
+    || operation.onboarding.finish !== undefined) throw new Error("profile-abort-operation-required");
+  const access = captureProfileAccess(machine, operation.profileId);
+  if (access.phase !== "setup") throw new Error("profile-abort-operation-required");
+  return admitProfile(machine, issue, access, { publication: true });
+}
+
+function admitStoppedProfile(machine: RuntimeAdmission, issue: IssueAdmission, profileId: string, maintenance: OfflineMaintenanceOperation): RuntimeAdmission {
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(maintenance);
+  const access = captureProfileAccess(machine, profileId);
+  if (access.phase !== "runtime") throw new Error("profile-onboarding-incomplete");
+  access.verify("runtime");
+  return admitProfile(machine, issue, access, { maintenance });
+}
+
+function admitStoppedProfileSettingsUpgrade(machine: RuntimeAdmission, issue: IssueAdmission, profileId: string, maintenance: OfflineMaintenanceOperation): RuntimeAdmission {
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(maintenance);
+  const access = captureProfileAccess(machine, profileId);
+  if (access.phase !== "runtime") throw new Error("profile-onboarding-incomplete");
+  return admitProfile(machine, issue, access, { maintenance, stoppedPurpose: "settings" });
+}
+
+function admitStoppedProfileBackup(machine: RuntimeAdmission, issue: IssueAdmission, profileId: string, maintenance: OfflineMaintenanceOperation): RuntimeAdmission {
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(maintenance);
+  assertMaintenanceCustodyAvailable("backup");
+  const access = captureProfileAccess(machine, profileId);
+  if (access.phase !== "runtime") throw new Error("profile-onboarding-incomplete");
+  return admitProfile(machine, issue, access, { maintenance, stoppedPurpose: "backup" });
+}
+
+function admitStoppedProfileRepair(machine: RuntimeAdmission, issue: IssueAdmission, profileId: string, maintenance: OfflineMaintenanceOperation): RuntimeAdmission {
+  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(maintenance);
+  const registry = machine.readProfileRegistry();
+  if (!registry.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) throw new Error("profile-repair-registration-required");
+  return admitProfile(machine, issue, captureProfileAccess(machine, profileId), { maintenance, stoppedPurpose: "repair" });
+}
+
+function assertStoppedStartupRecoveryDatabase(self: RuntimeAdmission, path: string): void {
+  const r = recordOf(self);
+  if (r.scope !== "profile-maintenance" || r.repairSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
+    || path !== join(r.stateRoot, "state.db")) throw new Error("startup-recovery-admission-required");
+  self.assertStoppedProfile(self.machine.maintenanceOperation());
+}
+
+function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, stoppedPurpose: ProfileIssueOptions["stoppedPurpose"]): void {
+  if (stoppedPurpose !== "settings") {
+    claim.verify(stoppedPurpose === "repair" ? "repair" : stoppedPurpose === undefined ? "runtime" : "issue");
+    return;
+  }
+  claim.verify("custody");
+  const row = machine.readProfileRegistry().profiles.find(row => row.profileId === claim.profileId);
+  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined) throw new Error("profile-settings-upgrade-registration-changed");
+}
+
+function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): OpenableAuthoritySchemaVersion | undefined {
+  const { maintenance, publication, stoppedPurpose } = options;
+  const path = join(root, "state.db");
+  const binding = (): ProfileDatabaseBinding => ({ installationId: machine.locator.installationId, profileId: claim.profileId });
+  if (claim.phase === "setup" && !publication) {
+    const base = recordOf(machine).stateRoot;
+    ensureChildDirectory(base, join(base, "profiles"), "profiles", 0o700, 0o700);
+    ensureChildDirectory(join(base, "profiles"), root, "profile", 0o700, 0o700);
+    ensureChildDirectory(root, join(root, "artifacts"), "profile artifacts", 0o700, 0o700);
+    if (existsSync(path) && readProfileDatabaseBinding(path).state === "bound") assertCanonicalProfileBinding(path, binding());
+  } else if (stoppedPurpose === "repair") {
+    assertProfileRestoreDatabaseBinding(path, binding());
+    return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
+  } else if (!publication && claim.phase === "runtime") {
+    assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
+  } else if (!publication) {
+    assertCanonicalProfileBinding(path, binding());
+  }
+  return undefined;
+}
+
+function assertClaimCustody(claim: ProfileAccess, root: string, ancestry: Map<string, DirectoryIdentity>, publication?: ProfilePublicationRead): void {
+  const proof = outermostOperationProof();
+  const verified = proof?.slots.get(PROFILE_CUSTODY_PROOF);
+  if (verified instanceof WeakSet && verified.has(claim)) return;
+  if (!noSymlinkAncestry(root, ancestry)) throw new Error("profile-storage-root-disappeared");
+  claim.verify("custody", publication);
+  if (proof === undefined) return;
+  if (verified instanceof WeakSet) verified.add(claim);
+  else proof.slots.set(PROFILE_CUSTODY_PROOF, new WeakSet([claim]));
+}
+
+function profileAuthority(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): AdmissionAuthority {
+  const { maintenance, stoppedPurpose } = options;
+  const ancestry = new Map<string, DirectoryIdentity>();
+  noSymlinkAncestry(root, ancestry);
+  const { custody, authority } = profileRestoreCustody(machine, claim.profileId);
+  const lease = recordOf(machine).authority as InstallationLease;
+  assertInstallationLease(lease);
+  return {
+    ...authority,
+    assertHeld: publication => {
+      machine.assertLive();
+      if (custody.settled) throw new Error("profile-restore-context-expired");
+      if (maintenance !== undefined) machine.machine.assertOfflineMaintenance(maintenance);
+      if (custody.pending !== undefined) {
+        exclusiveInstallationLease(machine).assertProfileRestoreHeld(custody.pending.input, custody.pending.restore);
+        return;
+      }
+      if (maintenance !== undefined) verifyStoppedClaim(machine, claim, stoppedPurpose);
+      assertClaimCustody(claim, root, ancestry, publication);
+    },
+    assertProfileRuntime: publication => {
+      if (custody.pending !== undefined || custody.settled) throw new Error("profile-restore-runtime-refused");
+      if (stoppedPurpose === "settings" || stoppedPurpose === "repair") verifyStoppedClaim(machine, claim, stoppedPurpose);
+      else claim.verify(stoppedPurpose === undefined ? "runtime" : "issue", publication);
+    },
+    observeDashboardReadCustody: path => {
+      const unchanged = lease.observeDashboardReadCustody(path);
+      if (unchanged === undefined) return undefined;
+      return () => {
+        if (custody.pending !== undefined || custody.settled) throw new Error("profile-restore-runtime-refused");
+        return unchanged();
+      };
+    },
+    assertPendingLogoutCustody: operationId => {
+      machine.assertLive();
+      if (custody.settled) throw new Error("profile-restore-context-expired");
+      if (custody.pending !== undefined) {
+        exclusiveInstallationLease(machine).assertProfileRestoreHeld(custody.pending.input, custody.pending.restore);
+      } else if (!noSymlinkAncestry(root, ancestry)) throw new Error("profile-storage-root-disappeared");
+      if (claim.phase !== "settlement" || claim.operationId !== operationId) throw new Error("profile-settlement-operation-unavailable");
+    },
+    readInstallationContext: () => machine.readInstallationContext(),
+    release() {},
+  };
+}
+
+function admitProfile(machine: RuntimeAdmission, issue: IssueAdmission, claim: ProfileAccess, options: ProfileIssueOptions = {}): RuntimeAdmission {
+  const { maintenance, publication, stoppedPurpose } = options;
+  machine.assertWritable();
+  const r = recordOf(machine);
+  if (r.scope !== "installation") throw new Error("profile-machine-authority-required");
+  if (maintenance !== undefined) {
+    machine.machine.assertOfflineMaintenance(maintenance);
+    verifyStoppedClaim(machine, claim, stoppedPurpose);
+  } else claim.verify(publication ? "custody" : "issue");
+  const root = join(r.stateRoot, "profiles", claim.profileId);
+  machine.checks.assertStateRoot(root);
+  const repairSchema = verifyProfileDatabase(machine, root, claim, options);
+  const authority = profileAuthority(machine, root, claim, options);
+  const admitted = issue({
+    authority, stateRoot: root, artifactRoot: join(root, "artifacts"), authorityDatabasePaths: [join(root, "state.db")],
+    scope: maintenance !== undefined ? "profile-maintenance" : claim.phase === "setup" ? "profile-initialization" : claim.phase === "settlement" ? "profile-settlement" : "profile",
+    mode: r.mode, locator: r.locator, binding: { installationId: machine.locator.installationId, profileId: claim.profileId }, profileParent: machine,
+  });
+  const admittedRecord = recordOf(admitted);
+  admittedRecord.repairSchemaVersion = repairSchema;
+  if (stoppedPurpose === "settings") admittedRecord.protectedSettingsUpgrade = { kind: "inspection" };
+  return admitted;
+}
+
+export type AdmissionProfiles = ReturnType<typeof createProfiles>;
+
+export function createProfiles(self: RuntimeAdmission, issue: IssueAdmission) {
+  const profiles = {
+    admitProfile: (profileId: string) => {
+      assertMachineRuntime(self);
+      return admitProfile(self, issue, captureProfileAccess(self, profileId));
+    },
+    admitProfilePublication: (operationId: string) => admitProfilePublication(self, issue, operationId),
+    admitProfileAbort: (operationId: string) => admitProfileAbort(self, issue, operationId),
+    admitStoppedProfile: (profileId: string, operation: OfflineMaintenanceOperation) => admitStoppedProfile(self, issue, profileId, operation),
+    admitStoppedProfileSettingsUpgrade: (profileId: string, operation: OfflineMaintenanceOperation) => admitStoppedProfileSettingsUpgrade(self, issue, profileId, operation),
+    admitStoppedProfileBackup: (profileId: string, operation: OfflineMaintenanceOperation) => admitStoppedProfileBackup(self, issue, profileId, operation),
+    admitProfileSettlement: (operationId: string) => admitProfile(self, issue, captureSettlementAccess(self, operationId)),
+    admitStoppedProfileRepair: (profileId: string, operation: OfflineMaintenanceOperation) => admitStoppedProfileRepair(self, issue, profileId, operation),
+    assertStoppedStartupRecoveryDatabase: (path: string) => assertStoppedStartupRecoveryDatabase(self, path),
+  };
+  return Object.freeze(recordOf(self).scope === "read-lane" ? readLaneFacet(profiles) : profiles);
+}

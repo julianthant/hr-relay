@@ -63,10 +63,10 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).manifests[0];
     assert.ok(manifest);
   } finally { database.close(); }
-  const operation = f.admission.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
   operation.consume();
   await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
-  const profile = stopped.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));
+  const profile = stopped.restore.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));
   const prior = StoppedBrowserRootsV1Schema.parse({ schemaVersion: 1, installationId: current.installationId,
     revision: current.revision, nextGeneration: current.nextGeneration, roots: current.roots.map(({ handle: _handle, ...row }) => row) });
   assert.ok(prior.roots.length > 0);
@@ -91,7 +91,7 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
     browserMembershipDigest: originalDigest, retainedFilesDigest: restoreRetainedFilesDigest(f.stateRoot), unresolvedWriteDigest: hash(fences),
     backupTime: manifest.createdAt, restoredAt: systemClock.now().toISOString(), live: fileIdentity(f.path), staged: fileIdentity(stagedPath), suspect: fileIdentity(suspectPath), companions };
   writeFileSync(browserPath, canonicalJsonStringify(prior));
-  stopped.beginAuthorityRestore(input, operation);
+  stopped.restore.beginAuthorityRestore(input, operation);
   const journalPath = join(f.workspace, ".tracker", "control", "journal.json"), originalJournal = readFileSync(journalPath);
   if (replaced) {
     for (const row of companions) renameSync(f.path + row.suffix, stagedPath + row.suffix + ".live-companion");

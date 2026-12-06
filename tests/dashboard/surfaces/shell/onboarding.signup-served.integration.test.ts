@@ -63,7 +63,7 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
     assert.equal((await fresh.signInProfile(relay)).state, "active");
     await runtime.stop(); runtime = undefined;
     const machine = acquireEntrypointAdmission(fixture.root, "exclusive", fixture.lifetime);
-    const owner = machine.admitProfile(active.profileId);
+    const owner = machine.profiles.admitProfile(active.profileId);
     try {
       const stored = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }).read().entries;
       assert.equal(stored.ucpathUserId?.value, ucpath.username);

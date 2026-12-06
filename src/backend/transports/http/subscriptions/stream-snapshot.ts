@@ -90,11 +90,11 @@ export class StreamSnapshots {
       request.subscribers.add(subscriber);
       subscriber.push({ kind: "pending-snapshot", request });
     }
-    this.#dispatchSnapshot(request);
+    this.#dispatchSnapshot(request, true);
   }
 
   /** One read at this dispatch; a projection that builds the day itself answers in this turn. */
-  #dispatchSnapshot(request: SnapshotRequest): void {
+  #dispatchSnapshot(request: SnapshotRequest, propagateChangeFailure = false): void {
     if (request.subscribers.size === 0) return;
     request.attempts += 1;
     let read: DashboardDayRead | Promise<DashboardDayRead>;
@@ -103,11 +103,14 @@ export class StreamSnapshots {
         ...(request.origin === "handoff" ? { initialSnapshot: true } : {}) });
     } catch (error) {
       // A day built here fails in the turn that drove the change: its connections resubscribe and the failure reaches that caller.
-      if (request.origin === "change") { this.#snapshotGap(request); throw error; }
-      this.#snapshotFailed(request, error);
+      if (request.origin === "change") {
+        this.#snapshotGap(request);
+        if (propagateChangeFailure) throw error;
+      } else this.#snapshotFailed(request, error);
       return;
     }
-    if (read instanceof Promise) read.then(answered => { this.#settleSnapshot(request, answered); }, (error: unknown) => { this.#snapshotFailed(request, error); });
+    if (read instanceof Promise) void read.then(answered => { this.#settleSnapshot(request, answered); })
+      .catch((error: unknown) => { this.#snapshotFailed(request, error); });
     else this.#settleSnapshot(request, read);
   }
 
@@ -123,8 +126,8 @@ export class StreamSnapshots {
     const position = read.facts.position;
     if (!read.foldedHere && this.#projection.position() < position) {
       // A wait ends early only when every connection gave up its place, which aborts it.
-      this.#projection.whenFolded(position, request.controller.signal).then(() => { this.#settleSnapshot(request, read); },
-        (error: unknown) => { if (!request.controller.signal.aborted) this.#snapshotFailed(request, error); });
+      void this.#projection.whenFolded(position, request.controller.signal).then(() => { this.#settleSnapshot(request, read); })
+        .catch((error: unknown) => { if (!request.controller.signal.aborted) this.#snapshotFailed(request, error); });
       return;
     }
     const baseline = this.#baseline(read, request.origin);

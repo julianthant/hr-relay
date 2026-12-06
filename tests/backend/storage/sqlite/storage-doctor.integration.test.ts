@@ -67,9 +67,9 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8")));
     session.close();
-    const owner = f.machine.admitProfileSettlement(operation.operationId);
+    const owner = f.machine.profiles.admitProfileSettlement(operation.operationId);
     try {
-      const restore = f.machine.beginOfflineMaintenance();
+      const restore = f.machine.machine.beginOfflineMaintenance();
       try {
         const stopped = f.machine.forStoppedLogoutSettlement(owner, operation, restore);
         try {
@@ -95,7 +95,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
               database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());
             assert.equal(row?.profile_id, active.profileId);
             fs.truncateSync(snapshot.path, 4096);
-            assert.throws(() => admission.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
+            assert.throws(() => admission.checks.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
           } finally { dispose(); }
         } finally { stopped.release(); }
       } finally { restore.release(); }

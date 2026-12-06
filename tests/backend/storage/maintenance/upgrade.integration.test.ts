@@ -454,7 +454,7 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture();
   f.admission.release();
 
-  const admission=f.machine.admitProfile(f.profileId);
+  const admission=f.machine.profiles.admitProfile(f.profileId);
   closers.push(()=>admission.release());
   assert.throws(()=>AuthorityDatabase.open(admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},clock),/profile-bound-authority-required/u);
   assert.equal((await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, f.input, clock, operation))).state,"upgraded");
@@ -517,7 +517,7 @@ describe("stopped native upgrade admission",()=>{
  });
  it("atomically rolls back the real migration when current validation rejects",async()=>{
   const f=await baselineFixture();
-  const operation=f.admission.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const source=AuthorityDatabase.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock);
   const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
@@ -566,7 +566,7 @@ describe("stopped native upgrade admission",()=>{
   const credentials=boundProfileCredentials(f.admission);
 
 
-  const operation=f.admission.acquireOfflineMaintenance();
+  const operation=f.admission.machine.acquireOfflineMaintenance();
   const restore=new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission,{authorityPath:f.path,suspectDirectory:join(f.root,"backups","suspects"),
    busyTimeoutMs:250,processLockRoot:f.input.processLockRoot},async()=>{throw new Error("unexpected projection rebuild");},clock,undefined,credentials);
   const before=storageTree(f.root);
@@ -630,14 +630,14 @@ describe("stopped native upgrade admission",()=>{
  });
  it("leaves current authority untouched after failed restore admission and admits exact retry",async()=>{
   const f=await fixture(),before=storageTree(f.root);
-  const expired = f.admission.acquireOfflineMaintenance(); expired.release();
+  const expired = f.admission.machine.acquireOfflineMaintenance(); expired.release();
   await assert.rejects(upgradeStorage(profileBrowserClosure, f.admission,f.input,clock,expired),/offline-maintenance-unissued/u);
   assert.deepEqual(storageTree(f.root),before);assert.equal((await f.run()).state,"initialized");
  });
 });
 
 for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files unchanged when native browser closure is ${failure}`,async()=>{
-  const f=await baselineFixture(),operation=f.admission.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  const f=await baselineFixture(),operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const error=failure==="busy"?new BrowserProfileStillClosingError(new Error("synthetic native busy")):new NativeBrowserClosureUnprovedError([new Error("synthetic unproved close")]);
   const probe=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(error);
@@ -653,15 +653,15 @@ for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files
 it("binds legacy conversion issuance and expiry to the same actual maintenance operation", async () => {
   const f=await baselineFixture();
   assert.throws(()=>f.admission.forStoppedProfileUpgrade(), /offline-maintenance/u);
-  const first=f.admission.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
+  const first=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
   try {
-    stopped.assertReadOnlyAuthorityDatabase(f.path);
+    stopped.checks.assertReadOnlyAuthorityDatabase(f.path);
     first.release();
-    const second=f.admission.acquireOfflineMaintenance();
+    const second=f.admission.machine.acquireOfflineMaintenance();
     try {
-      assert.throws(()=>stopped.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
+      assert.throws(()=>stopped.checks.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
       const current=f.admission.forStoppedProfileUpgrade();
-      try { current.assertReadOnlyAuthorityDatabase(f.path); } finally { current.release(); }
+      try { current.checks.assertReadOnlyAuthorityDatabase(f.path); } finally { current.release(); }
     } finally { second.release(); }
   } finally { stopped.release(); first.release(); }
 });

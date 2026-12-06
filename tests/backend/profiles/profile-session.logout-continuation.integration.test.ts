@@ -44,7 +44,7 @@ async function fixture(withForeign = false) {
     } });
   const active = await finishProfileOnboarding(source, source.signUp(withFixtureUcpath({ ...fields, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-22T12:00:00.000Z" })));
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("actual fixture signup required");
-  const sourceOwner = originalMachine.admitProfile(active.profileId);
+  const sourceOwner = originalMachine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(sourceOwner, { path: join(sourceOwner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test", openMode: "read-write" }, clock,
     undefined, undefined, undefined, createCredentialStore({ admission: sourceOwner, stateRoot: sourceOwner.stateRoot }));
   const pending = source.logOut(active.token, { at: fields.at });
@@ -114,7 +114,7 @@ for (const mutation of ["operation", "epoch", "owner-close"] as const) it(`refus
     if (mutation === "operation") {
       const path = join(f.machine.stateRoot, "machine", "operations", `${f.pending.operationId}.json`);
       const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-      f.machine.publishProfileOperation({ ...operation, phase: "incomplete" });
+      f.machine.machine.publishProfileOperation({ ...operation, phase: "incomplete" });
     } else if (mutation === "epoch") createProfileRegistry(f.machine).advanceSession(null);
     else session.close();
     assert.equal(authorized.resume().state, "refused"); f.assertRetained(); assert.equal(session.logoutOperations().length, 1);

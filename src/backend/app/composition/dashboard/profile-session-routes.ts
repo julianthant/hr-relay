@@ -48,7 +48,7 @@ import { dispatchMountedRequest,startDashboardHttpServer } from "../../../transp
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import { createDashboardApp } from "../../../transports/http/routes/api.js";
 import { registerDebugResponses } from "../../../transports/http/routes/debug-responses.js";
-import { failureStatus } from "../../../transports/http/routes/failure-status.js";
+import { failureStatus, wireError } from "../../../transports/http/routes/failure-status.js";
 import { operatorMutationIngressGuard } from "../../../transports/http/routes/operator-mutation-ingress.js";
 import { openStaticBundle,staticBundleHandler } from "../../../transports/http/static-bundle.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
@@ -57,7 +57,7 @@ import { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
-import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type DashboardRuntime } from "./runtime-contracts.js";
+import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type DashboardRuntime,docsDemoRefuses,docsDemoRegistryBinding } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
 import { composeApplicationStop,retainPublicFailureCustody } from "./shutdown-custody.js";
 
@@ -70,7 +70,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   if (requireRuntimeAdmission(input.admission).lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   const env = input.env ?? hostAwareResolutionEnvironment(probePrimaryDisplay);
   assertNoMigratedEnvironmentKeys(env);
-  const machine = requireRuntimeAdmission(input.admission), clock = input.clock ?? systemClock;
+  const machine = requireRuntimeAdmission(input.admission), clock = input.clock ?? systemClock, demo = docsDemoRegistryBinding(machine) !== undefined;
   const installation = machine.readInstallationContext();
   if (installation === undefined) throw new Error("profile-application-installation-required");
   if (input.copySignin !== undefined) {
@@ -85,7 +85,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   }
   const repoRoot = input.repoRoot ?? process.cwd();
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
-  const bundle = frontend === "built-bundle" ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot, input.frontendBuildScript) : undefined;
+  const bundle = frontend === "built-bundle" ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot) : undefined;
   const profileRuntime = await (async () => {
     const facts = hostConfigFacts(env);
     let onboardingDuo = input.onboardingDuo;
@@ -199,7 +199,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const code = replies[ask];
     if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: profileRuntime.logout.busyCounts(held.profileId) });
   };
-  /** An expected wait returned as a value is still a 409. */
   const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
   const publicFailure = (error: Error) => {
     const custodyUnproved = retainPublicFailureCustody(error, retainedCustodyFailures);
@@ -220,6 +219,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   let frontendOwned = false;
   app.use("/api/v1/profile/*", async (c, next) => {
     if (!loopback(c.req.raw)) return c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 403);
+    if (demo && docsDemoRefuses(c.req.raw, true)) return c.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, 403);
     // Vite proxies with the browser's Host, so a dev-frontend request names the frontend port; direct BFF requests are not probed.
     if (frontend === "vite-dev" && !frontendOwned && new URL(`http://${c.req.header("host") ?? ""}`).port === String(frontendPort)) {
       const probe = await (input.frontendProbe ?? probeOwnedViteServer)({ port: frontendPort, signal: c.req.raw.signal,
@@ -258,7 +258,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
     }
     const mounted = selection;
-    const state = await machine.withDashboardRegistryProof(() => {
+    const state = await machine.machine.withDashboardRegistryProof(() => {
       if (transitioning || selection !== mounted) return undefined;
       if (!carries(c.req.raw, mounted.sessionId)) {
         profileRuntime.storage.assertCurrent(mounted.token);
@@ -308,7 +308,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         if (selected.token !== result.token || selected.profileId !== result.profileId || selected.epoch !== result.epoch) {
           throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         }
-        await machine.withDashboardRegistryProof(() => {
+        await machine.machine.withDashboardRegistryProof(() => {
           if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
           profileRuntime.storage.assertCurrent(selected.token);
         });
@@ -319,6 +319,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         return c.json(PublicProfileStateSchema.parse({ state: "refused", code: error.code }), 401);
       }
       if (selectedApp === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+      if (demo && docsDemoRefuses(request)) return c.json(wireError("PROFILE_TRANSITION_BLOCKED", "This demo profile is read-only.", false), 403);
       admitted.add(request);
       try { return dispatchMountedRequest(selectedApp, request); }
       finally { admitted.delete(request); }
@@ -333,7 +334,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     selection = { sessionId: randomUUID(), token: result.token, profileId: result.profileId, epoch: result.epoch, runtime };
     return activeState(result.profileId, result.epoch);
   };
-  /** `login` is the sign-in body, read by the route before the lifecycle is classified. */
   const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
     if (transitioning || pending !== undefined) {
       const incumbent = selection ?? pending;

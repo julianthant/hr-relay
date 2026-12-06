@@ -194,6 +194,9 @@ changed browser and Duo paths, and checks the 1,048,576-byte ordinary document b
 new snapshot and activates it. `settings-command.ts` journals the command and audit and advances saved
 settings before the same transaction commits. Failure rolls back ordinary activation and journal
 changes. An ordinary success returns `restartRequired: false`.
+If SQLite cannot acquire the writer before the Settings transaction starts, the command returns
+`DATABASE_WRITER_UNAVAILABLE` with HTTP 422. The operator can retry the same command after the
+writer becomes available.
 
 `authenticateSavedSettings` binds the whole command and audit to the saved revision and fingerprint,
 including result, affected target, version change, and commit time. A settings save is not proven by
@@ -469,6 +472,60 @@ identity, calls `FlushFileBuffers` and checks handle closure. Failed native hand
 allocations remain retained through the existing source-closure error. A successful native flush
 does not establish rename, journal-recovery or power-loss durability for Windows maintenance.
 
+### Dashboard preview runtime
+
+Launch a preview from the checkout with an existing private directory under the operating system's
+temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
+path of that private child directory.
+
+```sh
+npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
+  --frontend-port 45102 --store-directory "$preview_directory"
+```
+
+The launcher passes the validated binding to the backend and Vite through the private
+`RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
+backend, lifetime lock, and frontend. Installed profile ports are reserved.
+
+Every folder a preview owns carries a marker file naming its kind: `.relay-preview-store` in the
+store, `.relay-preview-vite-cache` in its Vite cache and `.relay-preview-reservation` in its
+reservation. A disposable profile workspace carries `.relay-disposable-profile`. One check admits
+a store before the launcher reserves it or starts a process. The store must be a canonical
+absolute path under the temporary directory and cannot overlap an installed profile's application
+data. No ancestor up to the filesystem root may hold any of the four markers, wherever the
+temporary directory of the launch is. The store itself must be empty or carry the store marker. A
+store with another marker or with unmarked content is refused.
+The launcher refuses the port and store options unless the profile is `preview`.
+
+A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
+It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
+state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
+private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
+The preview folds archived spans and retained timeline rows, and serves log search in its own
+process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
+mounts no write route, so it cannot write the store, read a credential, start a browser or start a
+run. Preflight reports sign-in as missing.
+
+The preview constructs no credential store, browser or worker.
+`tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
+code reached during startup. A plain call reaches the function in its own module, or the export of
+the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the
+modules it imports. An anonymous function assigned to an object property is reached when its builder
+is reached and any reached module calls that member name. A package import is checked only against
+the constructor names. An undeclared global matches by name everywhere. The guard follows a function
+passed as a value, returned, assigned or held in a local. A class method reached only through
+injection from a module the caller does not import remains outside the walk.
+
+A store serves one preview at a time. The launcher holds the reservation folder
+`<store>.preview-running` beside the store until both the backend and Vite have closed. Each preview
+has a private Vite optimizer cache in the OS temporary directory. On a normal stop the launcher
+removes both folders only while their markers still name its launch. A killed launcher can leave
+both folders behind. The next launch for that store names the remaining folders in its refusal.
+Before removing the named folders, confirm that the preview launcher, backend and Vite have stopped.
+Then launch the preview again using the same store. If reservation or cache creation fails, the store
+keeps its original contents and any existing marker. Stop the preview before removing its store directory.
+
 ### Environment and private test inputs
 
 The secure bootstrap does not load `.env` or `.env.providers`. Provider families and their file
@@ -507,6 +564,13 @@ Ignored `config/test-data.local.json` owns private canary values and private doc
 `src/backend/storage/configuration/test-data-local.ts` own those schemas and readers.
 Unknown, unavailable, or pending subjects block before private input reads or browser composition.
 Application settings, credentials, and environment files are not test-input fallbacks.
+
+Private subjects, PDFs, and workbook values for dry runs and manual tests live in ignored
+`tests/data/<workflow-id>/`, with one folder per workflow ID. This directory lives only in the
+main checkout. Workers in linked worktrees read it by absolute path from the main checkout.
+It holds no credentials. The privacy check rejects indexed entries under `tests/data/` before
+reading their contents and reports only the directory and the `private-test-data-path` rule.
+
 [Guards and tests](guards-and-tests.md) owns test command and fixture details.
 
 ## Installation roots, boot, and maintenance
@@ -540,10 +604,10 @@ invalidates them around installation mutations. Stopped control receipts, their 
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
-registered profile's setup or ready state and current session generation. `admitProfile(profileId)`
-issues setup or runtime access, `admitProfileSettlement(operationId)` binds the matching durable logout
-operation, and `admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
-it to the exact live native maintenance operation. `admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
+registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
+issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
+operation, and `profiles.admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
+it to the exact live native maintenance operation. `profiles.admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
 profile paths or a database. `assertLive()` proves held custody; it does not authorize ordinary data access. SQLite
 repository reads and writes, credential metadata reads, and artifact callbacks check current readable,
 writable, or credential access. Root ordinary runtime access refuses while stopped maintenance is
@@ -597,7 +661,7 @@ including when a source disappears during opening. Only `initializeProfile`, aft
 admission check, creates the absent canonical profile database and its current baseline.
 Schema 56 admits durable Assistant turn queues and stored reply navigation. The stopped upgrade
 preserves existing chats and messages. A chat with no queue history starts with an empty queue.
-Schema 59 promotes each spreadsheet's selected content, preserves its Sync key witnesses and retires the named snapshot and revision history tables. The stopped upgrade refuses unsettled workbook operations and active runs with historical spreadsheet references. Terminal run references and settled workbook operation receipts keep their original bytes.
+Schema 59 promotes each spreadsheet's selected content, preserves its Sync key witnesses and retires the named snapshot and revision history tables. The stopped upgrade refuses unsettled workbook operations and lists the ID and state of each active run with a historical spreadsheet reference. Settle the listed runs in the existing dashboard before upgrading. Terminal run references and settled workbook operation receipts keep their original bytes.
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.

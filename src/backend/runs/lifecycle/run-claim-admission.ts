@@ -7,7 +7,6 @@ import { finishedEmergencyContactFilingClaim } from "../../storage/sqlite/emerge
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-/** Configuration authorization is separate from worker ownership fencing. */
 export function runRuntimeMatches(repositories:Pick<AuthorityRepositories,"runtimeConfig"|"settingsCurrent">,token:RuntimeConfigClaimToken):boolean {
  return repositories.runtimeConfig.matchesClaim(token);
 }
@@ -41,7 +40,6 @@ export function delegatedCandidateEligible(repositories: AuthorityRepositories, 
     const { manifest, group } = delegationGroupForChild(repositories,parent.envelope.runId,child.envelope.runId);
     if (child === candidate && !group.children.some(member => member.child.envelope.runId === child.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
     const { invocation } = group;
-    // A queued child that carries its own cancel request is claimed only to settle cancelled before any step.
     if (parent.cancelRequested === true && manifest.policy.cascadeCancel !== "independent"
       && (child.cancelRequested !== true || runClaim(child) !== undefined)) return false;
     const producer = resolveDescriptor(parent.envelope.workflow), target = resolveDescriptor(child.envelope.workflow);

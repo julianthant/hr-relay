@@ -654,7 +654,7 @@ export function readStoppedProtectedRecord(admissionInput: RuntimeAdmission, pur
   const admission = requireRuntimeAdmission(admissionInput), path = join(admission.stateRoot, "state.db");
   const current = () => {
     if (purpose === "layout") admission.assertFixedLayoutDatabase(path);
-    else if (purpose === "startup-recovery") admission.assertStoppedStartupRecoveryDatabase(path);
+    else if (purpose === "startup-recovery") admission.profiles.assertStoppedStartupRecoveryDatabase(path);
     else admission.assertPendingLogoutSettlementDatabase(path);
   };
   current();
@@ -1083,7 +1083,7 @@ export function eraseCanonicalDraftCredentials(machine: RuntimeAdmission, profil
 
 export function createCanonicalCredentials(admission: RuntimeAdmission,
   options: Readonly<{ afterReplace?: (target: CanonicalCredentialKind | "head") => void; clock?: Clock }> = {}) {
-  return canonicalCredentialOwner(admission, options, () => admission.assertCredentialRead(), options.clock ?? systemClock);
+  return canonicalCredentialOwner(admission, options, () => admission.checks.assertCredentialRead(), options.clock ?? systemClock);
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {

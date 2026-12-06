@@ -8,7 +8,7 @@ import { createCiPlan } from "../../../scripts/test/ci-plan.js";
 const file = "src/backend/runs/commands/command-refusal.ts";
 const shards = [1, 2].map(shard => ({ suite: "unit", shard, shards: 2 }));
 const plan = {
-  ...createCiPlan({ workflow: "full", event: "schedule", base: "", head: "development", draft: false, filters: {} }),
+  ...createCiPlan({ workflow: "full", event: "push", base: "development", head: "staging", draft: false, filters: {} }),
   ubuntu: { include: shards },
   macos: { include: [] },
   testJobs: shards.length,

@@ -41,7 +41,7 @@ const writer = `
   const clock = manualClock(new Date(now));
   const lifetime = await RuntimeLifetimeLock.acquire(Number(port));
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  const admission = machine.admitProfile(profileId);
+  const admission = machine.profiles.admitProfile(profileId);
   const root = admission.stateRoot, path = join(root, "state.db");
   const credentials = createCredentialStore({ admission, stateRoot: root });
   const kill = () => process.kill(process.pid, "SIGKILL");
@@ -76,7 +76,7 @@ const writer = `
     const owner = createCanonicalCredentials(admission), current = owner.readRecord("protected");
     owner.replaceRecord("protected", current.revision, current.value);
   } else if (crash.startsWith("restore")) {
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path,
       suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => { if (crash === "restore stage") kill(); },

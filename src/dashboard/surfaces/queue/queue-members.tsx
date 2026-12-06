@@ -2,13 +2,13 @@ import { Fragment, type ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import {
-  canViewAllMembers, NO_MEMBERS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
+  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
   queueRowTitle, type OperationSurfaceWire, type QueueBatch, type QueueMemberLine, type QueueSurfaceWire,
 } from "./queue-model.js";
 import { linkedRunPresentation } from "./queue-row-model.js";
@@ -41,19 +41,21 @@ function MemberWell({
   );
 }
 
-function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, onSelectRun }: {
+function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, onOpenMember }: {
   line: QueueMemberLine;
   workflowLabel: string;
   selectedRunId?: string;
   selected: boolean;
   onSelect?: () => void;
   onSelectRun: (runId: string) => void;
+  onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
   const Icon = view.icon;
+  const record = line.kind === "record" && line.member.kind === "record" ? line.member : undefined;
   return <tr data-demo-row-id={view.key}
-    data-queue-record-id={line.kind === "record" && line.member.kind === "record" ? line.member.record.recordId : undefined}
-    title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
+    data-queue-record-id={record?.record.recordId}
+    title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}${record?.filing === undefined ? "" : `, ${FILING_LABELS[record.filing.state].toLowerCase()}`}`}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
     className={cn(dsText.body, dsMotion.fast, "h-[var(--ds-h-queue-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
@@ -69,11 +71,45 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.tone)}>
-      <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
-      {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
-    </td>
+    <MemberStatusCell view={view} record={record} onOpenMember={onOpenMember} />
   </tr>;
+}
+
+type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
+type FilingState = NonNullable<RecordMember["filing"]>["state"];
+const FILING_LABELS: Record<FilingState, string> = {
+  queued: "OnBase queued", filing: "Filing to OnBase", "retry-queued": "OnBase retry queued", retrying: "Retrying OnBase",
+  failed: "OnBase filing failed", review: "OnBase needs review", verification: "OnBase Import needs verification",
+  cancelled: "OnBase filing stopped", filed: "Filed to OnBase", "filed-after-stop": "Filed to OnBase · Stopped", previewed: "OnBase previewed",
+};
+const FILING_TONES: Record<FilingState, string> = {
+  queued: "text-ui-info", filing: "text-ui-info", "retry-queued": "text-ui-info", retrying: "text-ui-info",
+  failed: "text-ui-danger", review: "text-ui-warning", verification: "text-ui-warning", cancelled: "text-ui-warning",
+  filed: "text-ui-muted", "filed-after-stop": "text-ui-muted", previewed: "text-ui-muted",
+};
+function MemberStatusCell({ view, record, onOpenMember }: {
+  view: ReturnType<typeof queueMemberPresentation>; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
+}) {
+  const filing = record?.filing;
+  return <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right",
+    filing === undefined && ["w-px whitespace-nowrap", view.tone])}>
+    <span className={filing === undefined ? undefined : view.tone} aria-label={filing?.saveLabel ?? view.statusAccessibleLabel}>{filing?.saveLabel ?? view.statusLabel}</span>
+    {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}
+    {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+  </td>;
+}
+
+function FilingStatus({ record, filing, onOpenMember }: {
+  record: RecordMember; filing: NonNullable<RecordMember["filing"]>; onOpenMember?: QueueHandlers["onOpenMember"];
+}) {
+  const label = FILING_LABELS[filing.state];
+  const open = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    onOpenMember?.({ ...record, target: filing.current });
+  };
+  return <> <span aria-hidden>·</span> <BareButton type="button" className={cn("underline underline-offset-2", FILING_TONES[filing.state], dsFocus)}
+    aria-label={`${label} for ${record.title}. Open OnBase attempt ${filing.current.attempt} in Logs`}
+    disabled={onOpenMember === undefined} onClick={open}>{label}</BareButton></>;
 }
 
 
@@ -102,8 +138,8 @@ export function GroupMemberList({
   state: QueueViewState;
   handlers: QueueHandlers;
 }) {
-  const ordered = queueMemberLines(surface, members);
-  const rollup = queueMemberRollup(surface, members);
+  const ordered = queueMemberLines(surface, members, membersOf);
+  const rollup = queueMemberRollup(surface, members, membersOf);
   const wellOpen = state.openWells.has(itemKey);
   const canExpand = ordered.length > MEMBER_WELL_LINES;
   /** Offer roster navigation only when its destination handler exists. */
@@ -187,6 +223,7 @@ export function GroupMemberList({
             if (line.kind === "record") {
               const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
               return <MemberLine key={line.key} line={line} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
+                onOpenMember={handlers.onOpenMember}
                 onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(line.member)} />;
             }
             const item = line.item;
@@ -196,14 +233,9 @@ export function GroupMemberList({
               <MemberLine line={line} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
                 onSelect={() => handlers.onSelect(String(visible.runId))}
                 onSelectRun={handlers.onSelect} />
-              {(visible.linkedRuns.length > 0 || visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0)) && <tr><td colSpan={2}>
-                {visible.linkedRuns.length > 0 && <div className="flex flex-wrap gap-2 px-3 py-2">
-                  {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-                </div>}
-                {visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0) && <GroupMemberList
-                  surface={visible} itemKey={item.key} members={membersOf?.get(visible.runId) ?? NO_MEMBERS}
-                  membersOf={membersOf} state={state} handlers={handlers} workflowLabelOf={workflowLabelOf} />}
-              </td></tr>}
+              {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
+                {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
+              </div></td></tr>}
             </Fragment>;
           })}
         </tbody>

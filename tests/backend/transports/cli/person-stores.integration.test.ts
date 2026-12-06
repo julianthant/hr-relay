@@ -133,7 +133,7 @@ async function installation(holders: ReadonlyArray<"first" | "second">, signedOu
     /** Both people's store files, to show a refusal wrote nothing. */
     stores: () => [readFileSync(first.path), readFileSync(second.path)],
     /** The machine is back to an ordinary stopped state: no maintenance operation is left held. */
-    assertMaintenanceReleased() { second.machine.acquireOfflineMaintenance().release(); },
+    assertMaintenanceReleased() { second.machine.machine.acquireOfflineMaintenance().release(); },
     runId: firstRun ?? secondRun ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     repair(args: readonly string[]) {
       return composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, first.workspace, second.machine);
@@ -354,7 +354,7 @@ describe("signed-in person storage reports", () => {
 describe("storage repair-span-root on a store that is not an installation", () => {
   it("repairs that store under the admission it was given and prints the bare report", async () => {
     const world = await installation(["second"]);
-    assert.equal(world.person.isInstallation(), false);
+    assert.equal(world.person.checks.isInstallation(), false);
     const run = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, "/unused", world.person);
     const outcome = await run(["--run", world.runId, "--json"]);
     assert.equal(outcome.exitCode, 0, outcome.output);

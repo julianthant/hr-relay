@@ -185,11 +185,13 @@ export const crmLoginRecipe = defineVerifiedLoginRecipe({
     // The form must exist BEFORE its login type can be read: the entry route is
     // still redirecting into `a5.ucsd.edu` when `goto` resolves.
     context.assertCurrent();
-    await waitForSsoForm(SYSTEM, context, token);
-    context.assertCurrent();
-    await ensureActiveDirectorySelected(context, token);
-    context.assertCurrent();
-    await submitCrmSsoForm(context, token);
+    // Duo-first: an existing SSO session skipped the form, so nothing is selected or submitted.
+    if (await waitForSsoForm(SYSTEM, context, token) === "sso-form") {
+      context.assertCurrent();
+      await ensureActiveDirectorySelected(context, token);
+      context.assertCurrent();
+      await submitCrmSsoForm(context, token);
+    }
     context.assertCurrent();
     // The default entry can visit a Salesforce redirect page under /hr/ before Communities home.
     await waitForAuthenticatedLanding(

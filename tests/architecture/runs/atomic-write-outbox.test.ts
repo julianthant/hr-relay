@@ -62,9 +62,16 @@ describe("atomic write authority commit", () => {
 
     const adapterPath = join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts");
     const adapter = readFileSync(adapterPath, "utf8");
-    assert.match(adapter, /commitWriteAttempt\(input: unknown, checkpointInput: unknown\)[\s\S]*?return this\.withAuthorityTransaction\(\(\) => \{/);
-    assert.doesNotMatch(adapter, /writeAttempts:\s*Object\.freeze\(\{\s*insert:/);
-    assert.doesNotMatch(adapter, /durableOutbox:\s*Object\.freeze\(\{\s*insert:/);
+    const confirmations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/write-confirmations.ts"), "utf8");
+    assert.match(adapter, /commitWriteAttempt\(input: unknown, checkpointInput: unknown\): AtomicWriteCommitReport \{\s*return commitWriteAttempt\(this\.#writeConfirmationConnection, input, checkpointInput\);/u);
+    assert.match(adapter, /#writeConfirmationConnection: WriteConfirmationConnection = \{[^}]*\btransaction: work => this\.withAuthorityTransaction\(work\),/u);
+    const commit = confirmations.split(/^export function /mu).find(section => section.startsWith("commitWriteAttempt("));
+    assert.ok(commit);
+    assert.match(commit, /return connection\.transaction\(\(\) => \{/u);
+    assert.equal([...commit.matchAll(/\bconnection\.transaction\(/gu)].length, 1);
+    const implementation = `${adapter}\n${confirmations}`;
+    assert.doesNotMatch(implementation, /writeAttempts:\s*Object\.freeze\(\{\s*insert:/u);
+    assert.doesNotMatch(implementation, /durableOutbox:\s*Object\.freeze\(\{\s*insert:/u);
 
     const sourceText = gitVisibleFiles(["src"])
       .filter((path) => path.endsWith(".ts") || path.endsWith(".tsx"))

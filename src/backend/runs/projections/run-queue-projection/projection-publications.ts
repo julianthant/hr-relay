@@ -27,6 +27,7 @@ class PublicationPass {
   snapshotNeeded: boolean;
   batchChanged = false;
   crossDay = false;
+  filingChanged = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
 
@@ -49,8 +50,19 @@ function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRe
       current = byId.get(current.envelope.parent.runId);
     }
   }
-  for (const runId of [...affected]) for (const child of children.get(runId) ?? []) affected.add(child.envelope.runId);
+  for (const child of [...affected].flatMap(runId => children.get(runId) ?? [])) {
+    affected.add(child.envelope.runId);
+    if (child.envelope.parent?.edgeId !== "approved-records") continue;
+    for (const filing of children.get(child.envelope.runId) ?? []) {
+      if (filing.envelope.parent?.edgeId === "onbase-filing") affected.add(filing.envelope.runId);
+    }
+  }
   return affected;
+}
+
+function hasFiling(surface: QueueSurfaceWire): boolean {
+  return surface.parent?.filing !== undefined || (surface.surfaceKind === "operation"
+    && surface.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined) === true);
 }
 
 /** Whether a holder above the run, up to its linked parent, sits on another day. */
@@ -132,6 +144,7 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
+    if (hasFiling(replacement)) pass.filingChanged = true;
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {
@@ -158,7 +171,7 @@ export class QueuePublications {
   }
 
   #publish(pass: PublicationPass, runs: readonly RunRecord[], workerChanged: boolean): RunQueueProjectionChange[] {
-    const snapshotOnly = pass.batchChanged || pass.crossDay || pass.patches.length > 1;
+    const snapshotOnly = pass.batchChanged || pass.crossDay || pass.filingChanged || pass.patches.length > 1;
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs);
     // Each emitted change takes its own cursor, in emission order.

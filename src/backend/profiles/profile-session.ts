@@ -138,7 +138,7 @@ export function createProfileSession(input: {
 }) {
   const admission = requireRuntimeAdmission(input.admission);
   admission.assertWritable();
-  admission.assertStateRoot(input.machineRoot);
+  admission.checks.assertStateRoot(input.machineRoot);
   if (admission.stateRoot !== resolve(input.machineRoot)) throw new Error("profile machine root differs from admission");
   mkdirSync(input.machineRoot, { recursive: true, mode: 0o700 });
   const machineRoot = realpathSync(input.machineRoot);
@@ -158,16 +158,16 @@ export function createProfileSession(input: {
   const commitHolds = new Set<string>();
 
   function writeOperation(operation: ProfileOperation): void {
-    admission.publishProfileOperation(operation);
+    admission.machine.publishProfileOperation(operation);
   }
 
   function readOperations(): readonly ProfileOperation[] {
     registry.read();
-    return admission.readProfileOperations();
+    return admission.machine.readProfileOperations();
   }
 
   function deleteOperation(operationId: string): void {
-    admission.publishProfileOperation(operationId);
+    admission.machine.publishProfileOperation(operationId);
   }
 
   function storeFor(profileId: string, capability = admittedProfile(profileId), purpose: "ordinary" | "settlement" = "ordinary") {
@@ -205,15 +205,15 @@ export function createProfileSession(input: {
 
   function admittedProfile(profileId: string): RuntimeAdmission {
     admission.assertLive();
-    admission.assertStateRoot(machineRoot);
+    admission.checks.assertStateRoot(machineRoot);
     let capability = storageAdmissions.get(profileId)?.ordinary;
     if (capability === undefined) {
-      capability = admission.admitProfile(profileId);
-      if (capability.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
+      capability = admission.profiles.admitProfile(profileId);
+      if (capability.checks.isProfileInitialization() && !existsSync(join(capability.stateRoot, "state.db"))) AuthorityDatabase.initializeProfile(capability);
       storageAdmissions.set(profileId, { ...storageAdmissions.get(profileId), ordinary: capability });
     }
     if (capability.stateRoot !== registry.profileRoot(profileId)) throw new Error("profile root differs from admission");
-    capability.assertStateRoot(capability.stateRoot);
+    capability.checks.assertStateRoot(capability.stateRoot);
     return capability;
   }
 
@@ -231,7 +231,7 @@ export function createProfileSession(input: {
     if (current.activeProfileId !== session.profileId || current.sessionGeneration !== session.epoch
       || row?.lifecycle !== "ready" || row.relayEmail === undefined || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined
       || commitHolds.has(session.profileId)
-      || admission.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
+      || admission.machine.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
         : operation.profileId === session.profileId && (operation.kind === "sign-up" || operation.commit !== undefined))) {
       sessions.delete(token);
       return refusal("PROFILE_SESSION_STALE");
@@ -379,7 +379,7 @@ export function createProfileSession(input: {
     admission.assertWritable();
     assertFinishedProfileOnboarding(operation);
     if (operation.phase !== "publishing") { operation = { ...operation, phase: "publishing" }; writeOperation(operation); }
-    const profile = admission.admitProfilePublication(operation.operationId);
+    const profile = admission.profiles.admitProfilePublication(operation.operationId);
     try { registry.publishSignUp(operation, profile, proof); }
     finally { profile.release(); }
     releaseOrdinary(operation.profileId);
@@ -499,7 +499,7 @@ export function createProfileSession(input: {
       return refusal("PROFILE_OTHER_EMAIL");
     }
     const { emailKey, salt, passwordVerifier } = verifiers.derive(fields.email, fields.password);
-    let operation = admission.beginProfileSignUp({
+    let operation = admission.machine.beginProfileSignUp({
       emailKey, relay: { email: fields.email, salt, passwordVerifier },
       firstName: names.firstName, lastName: names.lastName, createdAt: IsoInstantSchema.parse(fields.createdAt), commandFingerprint: "a".repeat(64),
     });
@@ -610,7 +610,7 @@ export function createProfileSession(input: {
   function onboardingTimeline(profileId: string, clock: Clock, write: (repository: TimelineRepository) => void): void {
     const capability = admittedProfile(profileId);
     // A ready profile's database belongs to its runtime, so a Duo re-enrolment's events stay in the machine Duo log.
-    if (capability.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
+    if (capability.checks.isProfileInitialization()) AuthorityDatabase.withProfileOnboardingTimeline(capability, clock, write);
   }
 
   const onboarding = createProfileOnboarding({
@@ -729,16 +729,16 @@ export function createProfileSession(input: {
     return withProfileLock(machineRoot, () => {
       const operation = requireOnboarding(token, operationId, true);
       onboarding.assertAbortable(operationId);
-      if (admission.abortUnpublishedProfile(operation)) {
+      if (admission.machine.abortUnpublishedProfile(operation)) {
         for (const [current, pending] of onboardingSessions) if (pending.operationId === operationId) onboardingSessions.delete(current);
         return { state: "signed-out" };
       }
-      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.admitProfileAbort(operation.operationId);
+      const profile = storageAdmissions.get(operation.profileId)?.ordinary ?? admission.profiles.admitProfileAbort(operation.operationId);
       storageAdmissions.set(operation.profileId, { ...storageAdmissions.get(operation.profileId), ordinary: profile });
       eraseCanonicalDraftCredentials(admission, profile, operation);
       const head = captureCanonicalDraftErasure(admission, profile, operation);
       releaseOrdinary(operation.profileId);
-      admission.abortUnpublishedProfile(operation, head);
+      admission.machine.abortUnpublishedProfile(operation, head);
       for (const [current, pending] of onboardingSessions) if (pending.operationId === operationId) onboardingSessions.delete(current);
       return { state: "signed-out" };
     });
@@ -1121,7 +1121,7 @@ export function createProfileSession(input: {
           if (operation.onboarding?.abort === undefined) onboarding.recoverClosed(operation.operationId);
           const draft = readOperations().find((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.operationId === operation.operationId);
           if (draft === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
-          if (draft.onboarding?.abort !== undefined && admission.abortUnpublishedProfile(draft)) continue;
+          if (draft.onboarding?.abort !== undefined && admission.machine.abortUnpublishedProfile(draft)) continue;
           const session = issueOnboardingSession(draft);
           await cancelOnboarding(session.token, operation.operationId);
         }
@@ -1140,7 +1140,7 @@ export function createProfileSession(input: {
      */
     reconcileDuoReenrolCommits(): readonly Readonly<{ profileId: string; error: ProfileSessionRefusedError }>[] {
       admission.assertWritable();
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       if (sessions.size !== 0) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const unproved: { profileId: string; error: ProfileSessionRefusedError }[] = [];
       for (const operation of readOperations()) {
@@ -1360,7 +1360,7 @@ export function createProfileSession(input: {
       if (completed === undefined || document.activeProfileId !== null || document.sessionGeneration !== completed.epoch
         || storageAdmissions.has(completed.profileId) || sessions.size !== 0) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       if (reenrolmentFor(completed.profileId) !== undefined) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_OPEN");
-      try { admission.deleteProfileAccount(completed.profileId, completed.epoch); }
+      try { admission.machine.deleteProfileAccount(completed.profileId, completed.epoch); }
       catch (cause) { throw new ProfileSessionRefusedError("PROFILE_ACCOUNT_DELETION_REFUSED", { cause }); }
     },
     logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[] {
@@ -1392,7 +1392,7 @@ export function createProfileSession(input: {
         if ("state" in session) return session;
         try {
           const path = contained(session.admission.stateRoot, relativePath);
-          session.admission.assertStateRoot(path);
+          session.admission.checks.assertStateRoot(path);
           const ancestry = new Map<string, DirectoryIdentity>();
           if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
           const expected = fileStatus(path);
@@ -1408,7 +1408,7 @@ export function createProfileSession(input: {
             const bytes = readFileSync(descriptor);
             if (!matches(descriptorStatus(descriptor)) || !matches(fileStatus(path)) || bytes.byteLength !== privateFileNumber(expected.size)
               || !noSymlinkAncestry(dirname(path), ancestry)) throw new Error("profile file read refused");
-            session.admission.assertStateRoot(path);
+            session.admission.checks.assertStateRoot(path);
             const current = requireSession(token);
             if ("state" in current) return current;
             return bytes;

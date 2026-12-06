@@ -17,7 +17,7 @@ import { RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, requireStoredRunWorkflow, resolveDescriptorOrReject, type RunCommand } from "./run-command-context.js";
+import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
 
 export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "bump" | "pause" | "resume" }>;
 
@@ -25,6 +25,16 @@ type RunRecoveryCommand = RunBasicCommand;
 
 type RunRenameCommand = Extract<RunCommand, { type: "rename" }>;
 type RunDeleteCommand = Extract<RunCommand, { type: "delete" }>;
+
+function storedRunDescriptors(dependencies: CommandKernelDependencies) {
+  return dependencies.readableDescriptors ?? dependencies.descriptors;
+}
+
+function storedRunDescriptor(dependencies: CommandKernelDependencies, request: RunRecoveryCommand, run: RunRecord) {
+  const descriptor = storedRunDescriptors(dependencies).resolve(run.envelope.workflow);
+  if (descriptor === undefined) reject(request, "target-not-found", `workflow ${run.envelope.workflow} is not registered in this build`);
+  return descriptor;
+}
 
 export function executeRetry(
   dependencies: CommandKernelDependencies,
@@ -51,7 +61,7 @@ export function executeRetry(
       `run ${request.target.runId} is ${current.lifecycle.state}; only a terminal run can be retried`,
     );
   }
-  const descriptor = resolveDescriptorOrReject(dependencies, request, current.envelope.workflow);
+  const descriptor = storedRunDescriptor(dependencies, request, current);
   requireDescriptorMatchesEnvelope(request, descriptor, current);
   if (descriptor.enqueue === "reject-active") {
     const active = activeRunsForItem(repositories, current.envelope.workflow, current.envelope.itemId);
@@ -74,7 +84,7 @@ export function executeRetry(
   try {
     if (current.envelope.parent !== undefined && filingAncestors === undefined) {
       const parent = repositories.runs.get(current.envelope.parent.runId);
-      const parentDescriptor = parent === undefined ? undefined : dependencies.descriptors.resolve(parent.envelope.workflow);
+      const parentDescriptor = parent === undefined ? undefined : storedRunDescriptors(dependencies).resolve(parent.envelope.workflow);
       const authorization = parent === undefined || parentDescriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(parentDescriptor, parent);
       if (parent !== undefined && parent.lifecycle.state === "terminal" && authorization !== undefined
         && workflowDelegationAccounting(authorization, parent) !== undefined) {
@@ -121,7 +131,6 @@ interface CancelTarget {
   readonly dependencyId?: string;
 }
 
-// Cancel cannot change an unresolved fenced write intent.
 function refuseCancelOverUnresolvedWrite(
   repositories: AuthorityRepositories,
   request: RunBasicCommand,
@@ -132,7 +141,6 @@ function refuseCancelOverUnresolvedWrite(
     const runId = target.run.envelope.runId;
     for (const intent of repositories.writeIntents.listByRun(runId)) {
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
-      // A claimed run is only marked cancel-requested: its fenced write finishes and settles once, then the run ends at its next boundary.
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;
       const scope = runId === request.target.runId
         ? `run ${runId}`
@@ -241,7 +249,6 @@ export function executeDelete(
       `run ${request.target.runId} is ${current.lifecycle.state}; only a terminal run can be deleted — cancel it first`,
     );
   }
-  // Delete a delegated member with its group; deleting it alone would break manifest membership.
   if (current.envelope.parent !== undefined) {
     reject(
       request,
@@ -336,7 +343,6 @@ export function executeBump(
 }
 
 
-/** An empty name after trimming clears the rename; anything else must be a valid display name. */
 function trimmedDisplayName(request: RunRenameCommand) {
   const name = request.payload.displayName.trim();
   if (name.length === 0) return null;
@@ -352,7 +358,6 @@ export function executePresentation(
   _now: string,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
-  // Compare the caller revision, never the revision just read from authority.
   if (current.version !== request.target.expectedVersion) {
     conflict(
       request,
