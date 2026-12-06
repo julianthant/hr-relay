@@ -22,7 +22,7 @@ async function signupFixture() {
 it("refuses predecessor browser access without an exact captured restore even under stopped custody", async () => {
   const f = await createBoundProfileFixture();
   const path = join(f.machine.stateRoot, "machine", "browser-roots.json"), before = readFileSync(path);
-  const operation = f.admission.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
   try {
     for (const admission of [f.machine, f.admission, stopped]) {
       assert.equal(admission.hasCapturedAuthorityRestore(), false);
@@ -40,7 +40,7 @@ it("keeps the same handle on a later launch and allocates a distinct handle for 
     assert.equal(reopened.input.profileDirectory, first.input.profileDirectory); reopened.closing(); reopened.closed();
     assert.ok(w.operation.onboarding);
     const operation = SignUpOperationSchema.parse({ ...w.operation, onboarding: { ...w.operation.onboarding, generation: w.operation.onboarding.generation + 1 } });
-    w.f.machine.publishProfileOperation(operation);
+    w.f.machine.machine.publishProfileOperation(operation);
     const next = w.roots.beginSignupLaunch({ ...w.request, owner: { ...w.request.owner, providerGeneration: w.request.owner.providerGeneration + 1 } });
     assert.notEqual(next.input.profileDirectory, first.input.profileDirectory); next.closing(); next.closed();
     const rows = w.roots.inventory().roots;

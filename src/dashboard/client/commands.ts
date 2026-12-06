@@ -19,4 +19,4 @@ export type { SettingsCommands } from "./commands/settings-commands.js";
 export { createSharedCommands } from "./commands/shared-commands.js";
 export type { SharedCommands } from "./commands/shared-commands.js";
 export { createStartCommands } from "./commands/start-commands.js";
-export type { StartCommands,StartPlanResponse } from "./commands/start-commands.js";
+export type { StartCommands } from "./commands/start-commands.js";

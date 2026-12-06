@@ -14,7 +14,40 @@ import { UCPATH_UI_REGISTRY } from "../../../src/backend/systems/ucpath/driver/u
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const OPERATION_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-operation.ts");
+const PAGE_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-page.ts");
 const DETAIL_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-detail.ts");
+const RESULTS_READ = "await readExpandedResults(assertCurrent, page, resultsGrid);";
+const GRID_READ = 'await resultsGrid.locator("tr").evaluateAll(';
+const FRAME_READY = "await waitForUcpathContentFrameDocument(assertCurrent, page, OUTCOME_TIMEOUT_MS);";
+
+function personOrgSource(): string {
+  return [OPERATION_PATH, PAGE_PATH].map(path => readFileSync(path, "utf8")).join("\n");
+}
+
+function auditPageOrder(source: string): readonly string[] {
+  const issues: string[] = [];
+  const search = source.indexOf("async search(query) {");
+  const drill = source.indexOf("async drill(rowIndex) {");
+  const restored = source.indexOf("async returnToResults() {");
+  const searchRead = source.indexOf(RESULTS_READ, search);
+  const restoredRead = source.indexOf(RESULTS_READ, restored);
+  if (search < 0 || searchRead < 0 || drill <= searchRead || restored < 0 || restoredRead < 0) {
+    issues.push("missing search-result expansion before extraction or after Return to Search");
+  }
+  const reader = source.indexOf("async function readExpandedResults(");
+  const expansion = source.indexOf("await ensurePersonOrgViewAllExpanded(", reader);
+  const extraction = source.indexOf(GRID_READ, reader);
+  const parse = source.indexOf("return parsePersonOrgGridRows(cellsByRow);", reader);
+  const end = source.indexOf("async function ensureEmploymentInstancesExpanded(", reader);
+  if (reader < 0 || expansion < 0 || extraction <= expansion || parse <= extraction || end <= parse) {
+    issues.push("search-result expansion must precede grid extraction and parsing");
+  }
+  const frameReady = source.indexOf(FRAME_READY);
+  if (frameReady < 0 || source.indexOf("await navigation.click();") <= frameReady) {
+    issues.push("the content frame must be ready before clicking Person Org navigation");
+  }
+  return issues;
+}
 
 export function auditStrictPersonOrgSource(source: string, detailSource = ""): readonly string[] {
   const issues: string[] = [];
@@ -40,21 +73,17 @@ export function auditStrictPersonOrgSource(source: string, detailSource = ""): r
   ] as const) {
     if (!source.includes(required)) issues.push(`missing ${label}`);
   }
-  const resultExpansions = source.match(/await ensureResultsExpanded\(assertCurrent, page\);/gu)?.length ?? 0;
-  if (resultExpansions < 2) {
-    issues.push("missing search-result expansion before extraction or after Return to Search");
-  }
   const employmentExpansion = source.indexOf("await ensureEmploymentInstancesExpanded(assertCurrent, page);");
   const assignmentExtraction = source.indexOf("await readPersonOrgEmploymentInstances(assertCurrent, resolveUcpathElement(page, UCPATH_PERSON_ORG_ASSIGNMENTS_GRID)");
   if (employmentExpansion === -1 || assignmentExtraction === -1 || employmentExpansion > assignmentExtraction) {
     issues.push("Employment Instances expansion must precede assignment extraction");
   }
-  return issues;
+  return [...issues, ...auditPageOrder(source)];
 }
 
 describe("strict UCPath Person Org operation", () => {
   it("preserves fail-loud outcomes and both subject checks", () => {
-    assert.deepEqual(auditStrictPersonOrgSource(readFileSync(OPERATION_PATH, "utf8"), readFileSync(DETAIL_PATH, "utf8")), []);
+    assert.deepEqual(auditStrictPersonOrgSource(personOrgSource(), readFileSync(DETAIL_PATH, "utf8")), []);
   });
 
   it("keeps every raw operation locator behind an exact semantic registry element", () => {
@@ -131,11 +160,28 @@ describe("strict UCPath Person Org operation", () => {
   });
 
   it("catches pagination extraction that omits either required expansion boundary", () => {
-    const withoutExpansion = readFileSync(OPERATION_PATH, "utf8")
-      .replaceAll("await ensureResultsExpanded(assertCurrent, page);", "")
+    const withoutExpansion = personOrgSource()
+      .replaceAll(RESULTS_READ, "")
       .replace("await ensureEmploymentInstancesExpanded(assertCurrent, page);", "");
     const issues = auditStrictPersonOrgSource(withoutExpansion).join("\n");
     assert.match(issues, /search-result expansion/);
     assert.match(issues, /Employment Instances expansion/);
+  });
+
+  it.each(["initial search", "Return to Search"] as const)("catches a missing complete grid read after %s", surface => {
+    const source = personOrgSource();
+    const call = surface === "initial search" ? source.indexOf(RESULTS_READ) : source.lastIndexOf(RESULTS_READ);
+    const altered = source.slice(0, call) + source.slice(call + RESULTS_READ.length);
+    assert.match(auditStrictPersonOrgSource(altered).join("\n"), /missing search-result expansion/);
+  });
+
+  it("requires expansion before collecting cells and parsing the results grid", () => {
+    const source = personOrgSource().replace(GRID_READ, "collectCells(");
+    assert.match(auditStrictPersonOrgSource(source).join("\n"), /search-result expansion must precede grid extraction and parsing/);
+  });
+
+  it("requires a content-frame document before clicking Person Org navigation", () => {
+    const source = personOrgSource().replace(FRAME_READY, "");
+    assert.match(auditStrictPersonOrgSource(source).join("\n"), /the content frame must be ready/);
   });
 });

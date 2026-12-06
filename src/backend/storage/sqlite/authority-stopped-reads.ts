@@ -89,8 +89,8 @@ export function requireStoppedUpgradeSource(admission: RuntimeAdmission, path: s
   if (backup) requireRuntimeAdmission(admission).assertStoppedAuthorityBackup(path, processLockRoot);
   else requireRuntimeAdmission(admission).assertStoppedProfileUpgrade(path, processLockRoot);
   requireDatabaseSourcePath(path);
-  const operation = admission.maintenanceOperation();
-  admission.assertOfflineMaintenance(operation);
+  const operation = admission.machine.maintenanceOperation();
+  admission.machine.assertOfflineMaintenance(operation);
   assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
 }
 

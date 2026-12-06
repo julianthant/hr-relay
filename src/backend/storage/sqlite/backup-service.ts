@@ -237,7 +237,7 @@ async function verifyManifest(
     return { manifestPath, expected, manifest, backupPath: join(dirname(manifestPath), manifest.backupFileName) };
   };
   const { manifestPath, expected, manifest, backupPath } = offThread === undefined
-    ? prepare() : await admission.withDashboardReadProof(prepare);
+    ? prepare() : await admission.machine.withDashboardReadProof(prepare);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
   const copyAdmission = offThread === undefined ? admission.verifiedReadOnlyCopy(backupPath, manifest.sha256)
@@ -246,8 +246,8 @@ async function verifyManifest(
   try {
     if (offThread === undefined) inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion);
     else {
-      inspection = await admission.withDashboardReadProof(() => inspectAuthorityBackupOffThread(copyAdmission, backupPath, manifest.schemaVersion, offThread));
-      await admission.withDashboardReadProof(() => copyAdmission.assertLive());
+      inspection = await admission.machine.withDashboardReadProof(() => inspectAuthorityBackupOffThread(copyAdmission, backupPath, manifest.schemaVersion, offThread));
+      await admission.machine.withDashboardReadProof(() => copyAdmission.assertLive());
     }
   }
   finally { copyAdmission.release(); }
@@ -370,7 +370,7 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
       const admission = requireRuntimeAdmission(owner);
       const assertHeld = () => {
         admission.assertReadyStoppedProfileUpgradeOwner(machine);
-        admission.assertOfflineMaintenance(operation);
+        admission.machine.assertOfflineMaintenance(operation);
       };
       assertHeld();
       reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.readProfileMaintenanceInventory(admission).upgrades);
@@ -380,7 +380,7 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
 
 export function reconcileStartupAuthorityStages(machine: RuntimeAdmission, profileId: string, operation: OfflineMaintenanceOperation): number {
   const id = z.uuid().parse(profileId), root = join(machine.stateRoot, "profiles", id);
-  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
+  const assertHeld = () => { machine.machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
   assertHeld();
   const context = machine.readInstallationContext();
   if (context === undefined || fileStatus(join(context.workspace, ".tracker", "control", "journal.json"), true) !== undefined) {
@@ -399,7 +399,7 @@ export function reconcileStartupAuthorityStages(machine: RuntimeAdmission, profi
   const logRestores = noSymlinkAncestry(scratch, ancestry) ? readdirSync(scratch).filter(name => RestoreLogStageName.test(name)) : [];
   if (restores.length > 0 || logRestores.length > 0) assertMaintenanceCustodyAvailable("restore");
   const backups = reconcileAbandonedBackups(root, assertHeld, () => {
-    if (!machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
+    if (!machine.machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
     const binding = { installationId: context.locator.installationId, profileId: id };
     return withReadonlyAuthoritySnapshot(join(root, "state.db"), database => {
       const { user_version: version } = z.strictObject({ user_version: z.number().int().positive() }).parse(database.prepare("PRAGMA user_version").get());

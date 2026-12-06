@@ -1,16 +1,14 @@
 import { readProtectedCredentials } from "../../../models/config/secrets.js";
-import { fileStatus, privateFileNumber } from "../../storage/file-identity.js";
 import type { ExclusiveSessionLease } from "../../../models/sessions/exclusive-session-lease.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { createNativeBrowserProbe, BrowserLaunchUncertainError, chromiumProfileInUse, DEFAULT_BROWSER_LAUNCHER as DEFAULT_LAUNCHER, closeContextWithProof, observeContextLifecycle, type ContextLifecycle, type BrowserDeadlineScheduler, type PersistentContextLauncher } from "./native-browser.js";
 import { BrowserProfileStillClosingError, BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
-import { privatePathRejects } from "../../storage/private-path.js";
 import type { BrowserRoots, BrowserRootLaunch, BrowserRootLaunchInput } from "../../storage/browser-roots.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../storage/source-closure.js";
 import { provisionWorkflowDuo } from "./workflow-duo-provider.js";
 import type { DuoSigningSource } from "../../storage/configuration/duo-signing.js";
-import { stageFastDuoExtension } from "./fast-duo-extension.js";
+import { deleteOwnedExtension, stageFastDuoExtension } from "./fast-duo-extension.js";
 import { ProfileCustodyUnavailableError, profileReservations, assertPrivateProfilePath, workerProfileDirectory } from "../../storage/browser-roots.js";
 export { ProfileCustodyUnavailableError, PROFILE_CUSTODY_UNAVAILABLE_TEXT, workerProfileDirectory } from "../../storage/browser-roots.js";
 export type { BrowserDeadlineScheduler, PersistentContextLauncher } from "./native-browser.js";
@@ -19,8 +17,8 @@ import { UCPATH_HIRE_UI } from "../../systems/ucpath/driver/hire-ui-registry.js"
 import { I9_CREATION_UI, I9_UI_REGISTRY } from "../../systems/i9/driver/ui-registry.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { lstatSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { mkdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { BrowserContext, Frame, Locator, Page } from "playwright";
 import type {
   BrowserSessionCloseProof,
@@ -61,6 +59,8 @@ import type { DebugEvent } from "../../../models/events/timeline.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { captureFullPage, FullPageCaptureFailedError, FullPageCaptureRefusedError, FullPageCaptureRestoreError } from "./full-page-capture.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
+import { WORKFLOW_BROWSER_DIRECTORY } from "../../storage/browser-root-contract.js";
+import type { WorkflowBrowserClient } from "./workflow-browser-client.js";
 
 export const BrowserProfileAdmissionSchema = z.strictObject({
   workerId: WorkerIdSchema, system: BrowserSystemIdSchema, instance: RuntimeInstanceSchema,
@@ -87,6 +87,7 @@ export interface BrowserSessionFactoryOptions {
     configFingerprint: Fingerprint; signInFingerprint: Fingerprint; browserMode: BrowserPresentationMode; profileDirectory: string }>, purpose?: "acquire" | "cleanup") => Promise<BrowserProfileAdmission>;
   readonly bindings?: BrowserSystemBindings;
   readonly launcher?: PersistentContextLauncher;
+  readonly host?: WorkflowBrowserClient;
   // Session proof diagnostics name the observed marker, never its sensitive value.
   readonly onAuthenticationEvidence?: (evidence: AuthenticatedApplicationEvidence) => void;
 
@@ -101,7 +102,6 @@ interface SsoCredentials {
 }
 
 
-
 function browserModeFor(
   requested: BrowserPresentationMode | undefined,
   configuredHeadless: boolean,
@@ -109,7 +109,6 @@ function browserModeFor(
   const configured = configuredHeadless ? "headless" : "headed";
   return BrowserPresentationModeSchema.parse(requested === undefined ? configured : requested);
 }
-
 
 export function assertFastDuoReady(config: Config, duo?: DuoSigningSource): void {
   if (!config.features.duoWebAuthn) return;
@@ -259,17 +258,20 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
   readonly #launcher: PersistentContextLauncher;
   readonly #launches = new Map<string, BrowserRootLaunch>();
   readonly #owned = new Map<string, Readonly<{ context: BrowserContext; lifecycle: ContextLifecycle; duo?: Awaited<ReturnType<typeof provisionWorkflowDuo>> }>>();
+  readonly sharedBrowserHost: boolean;
 
   constructor(options: BrowserSessionFactoryOptions) {
     this.#options = options;
     this.#bindings = options.bindings ?? BROWSER_SYSTEM_BINDINGS;
     this.#launcher = options.launcher ?? DEFAULT_LAUNCHER;
+    this.sharedBrowserHost = options.host !== undefined;
   }
 
   async probeProfile(input: Parameters<WorkerBrowserSessionFactory["probeProfile"]>[0]): Promise<void> {
     input.signal.throwIfAborted();
     this.#options.assertCurrent(WorkerIdSchema.parse(input.workerId));
     const { config, clock, scheduler } = this.#options, system = BrowserSystemIdSchema.parse(input.system);
+    if (this.#options.host !== undefined) return this.#options.host.probe(join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY), input.signal);
     const profileDirectory = workerProfileDirectory({ profileRoot: config.paths.browserProfileRoot,
       slotOrdinal: this.#options.slotOrdinal(WorkerIdSchema.parse(input.workerId), system), system });
     assertPrivateProfilePath(config.paths.browserProfileRoot, profileDirectory);
@@ -301,12 +303,14 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     claimStaleRequestRecovery?: () => boolean;
     replacesSessionId?: string;
   }>): Promise<WorkerBrowserResource> {
-    const { config } = this.#options;
+    const { config, host } = this.#options;
     const workerId = WorkerIdSchema.parse(input.workerId);
+    let hosted: Awaited<ReturnType<WorkflowBrowserClient["open"]>> | undefined;
     let refusal: Readonly<{ error: unknown }> | undefined;
     const assertCurrent = (): void => {
       if (refusal !== undefined) throw refusal.error;
       this.#options.assertCurrent(workerId);
+      if (hosted?.page.isClosed()) throw new Error("Shared browser attachment is disconnected");
     };
     assertCurrent();
     WorkflowIdSchema.parse(input.workflowId);
@@ -317,14 +321,15 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     const binding = bindingFor(this.#bindings, system);
     if ((binding.exclusive === true) !== input.exclusive) throw new Error("browser-session-exclusivity-mismatch");
     if (input.signal.aborted) throw new Error(`${system} browser session open was cancelled before launch`);
-
-    const profileDirectory = workerProfileDirectory({
+    const profileDirectory = host === undefined ? workerProfileDirectory({
       profileRoot: config.paths.browserProfileRoot,
       slotOrdinal: this.#options.slotOrdinal(workerId, system), system,
-    });
+    }) : join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
     const signInFingerprint = browserSignInFingerprint(config, this.#options.protectedSecrets, system, instance, this.#options.duo);
     const profileIdentity = { workerId, system, instance, configFingerprint, signInFingerprint, browserMode, profileDirectory };
-    const { profileRevision, resetRequired, ...admittedIdentity } = BrowserProfileAdmissionSchema.parse(await this.#options.admitProfile(profileIdentity));
+    const { profileRevision, resetRequired, ...admittedIdentity } = host === undefined
+      ? BrowserProfileAdmissionSchema.parse(await this.#options.admitProfile(profileIdentity))
+      : { ...profileIdentity, profileRevision: 1, resetRequired: false };
     assertCurrent();
     if (canonicalJsonStringify(admittedIdentity) !== canonicalJsonStringify(profileIdentity)) throw new ProfileCustodyUnavailableError();
     if (profileReservations.has(profileDirectory)) throw new ProfileCustodyUnavailableError();
@@ -333,28 +338,22 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     const sessionId = BrowserSessionIdSchema.parse(this.#options.newSessionId());
     const exclusiveLease = input.exclusive ? await this.#acquireExclusiveSession({ workerId, workflowId: input.workflowId, sessionId, system, instance,
       ...(input.extendAcquisition === undefined ? {} : { extendAcquisition: input.extendAcquisition }), signal: input.signal, assertCurrent, ...(input.replacesSessionId === undefined ? {} : { replacesSessionId: input.replacesSessionId }), ...(input.acquisitionRemainingMs === undefined ? {} : { remainingMs: input.acquisitionRemainingMs }) }) : undefined;
-    let launch: BrowserRootLaunch | undefined;
-    let reserved = false;
+    const custody: { launch?: BrowserRootLaunch; reserved?: true } = {};
     let context: BrowserContext;
     try {
       input.signal.throwIfAborted(); assertCurrent();
-      if (profileReservations.has(profileDirectory)) throw new ProfileCustodyUnavailableError();
-      profileReservations.add(profileDirectory);
-      reserved = true;
-      const rootOwner = this.#rootInput(workerId, profileDirectory, signInFingerprint);
-      if (resetRequired) {
-        profileReservations.delete(profileDirectory);
-        reserved = false;
-        await this.#unusedProfile(rootOwner, async unused => { assertCurrent(); unused.remove(); });
-        profileReservations.add(profileDirectory);
-        reserved = true;
+      if (host === undefined) {
+        context = await this.#launchProfile({ workerId, system, profileDirectory, signInFingerprint, browserMode,
+          acceptDownloads: input.acceptDownloads, resetRequired }, custody, () => { input.signal.throwIfAborted(); assertCurrent(); });
+      } else {
+        if (input.acceptDownloads) throw new Error("Shared browser attachment cannot accept downloads");
+        hosted = await host.open({ system, browserMode, profileDirectory, fingerprint: signInFingerprint,
+          signal: input.signal, timeoutMs: config.timeouts.sessionAcquireMs, ...(input.extendAcquisition === undefined ? {} : { waiting: input.extendAcquisition }) });
+        context = hosted.page.context();
       }
-      input.signal.throwIfAborted(); assertCurrent();
-      launch = this.#options.browserRoots.beginLaunch(rootOwner);
-      context = await this.#launchProfile(profileDirectory, launch, browserMode, input.acceptDownloads, system);
     } catch (error) {
-      if (launch === undefined && !hasUnprovedSourceClosure(error)) {
-        if (reserved) profileReservations.delete(profileDirectory);
+      if (custody.launch === undefined && !hasUnprovedSourceClosure(error) && !(host !== undefined && error instanceof BrowserSessionClosureUnprovedError)) {
+        if (custody.reserved) profileReservations.delete(profileDirectory);
         if (exclusiveLease !== undefined) {
           try { this.#options.browserOwner.database.authority.exclusiveSessionLeases.release(exclusiveLease, this.#options.clock.now().toISOString()); }
           catch (releaseError) { throw new AggregateError([error, releaseError], "exclusive session prelaunch cleanup failed", { cause: releaseError }); }
@@ -362,13 +361,22 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       }
       throw error;
     }
-
     const lifecycle = observeContextLifecycle(context);
+    const closeBrowser = async (reason: BrowserSessionCloseReason) => {
+      if (hosted !== undefined) {
+        const closeTab = input.exclusive || (reason !== "worker-stop" && reason !== "parked");
+        await hosted.close(closeTab);
+        return closeTab ? { tabReleased: true, pagesClosed: true } as const : { tabReleased: true } as const;
+      }
+      await this.#closeWithProof(context, lifecycle, system, reason);
+      this.#releaseProfile(profileDirectory);
+      return { pagesClosed: true, contextClosed: true } as const;
+    };
     let signingToken: DuoCeremonyLeaseToken | undefined;
     try {
-      this.#owned.set(profileDirectory, { context, lifecycle });
+      if (hosted === undefined) this.#owned.set(profileDirectory, { context, lifecycle });
       assertCurrent();
-      if (config.features.duoWebAuthn) {
+      if (hosted === undefined && config.features.duoWebAuthn) {
         const source = this.#options.duo;
         if (source === undefined) throw new DuoProvisioningError();
         const duo = await provisionWorkflowDuo({ context, config, source, accountName: requireSecret("ucpathUserId", this.#options.protectedSecrets),
@@ -383,8 +391,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         this.#owned.set(profileDirectory, { context, lifecycle, duo });
       }
       assertCurrent();
-      const existing = context.pages();
-      const page = existing[0] ?? await context.newPage();
+      const page = hosted?.page ?? context.pages()[0] ?? await context.newPage();
       assertCurrent();
       const recordEvidence = (evidence: AuthenticatedApplicationEvidence): void => { assertCurrent(); this.#options.onAuthenticationEvidence?.(evidence); };
       let pageVersion = 1;
@@ -422,7 +429,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       page.on("frameattached", frameChanged);
       page.on("framedetached", frameChanged);
       let closeProof: BrowserSessionCloseProof | undefined;
-      let profileReleased = false;
+      let browserClosed: Awaited<ReturnType<typeof closeBrowser>> | undefined;
       const emit = (phase: DebugEvent["phase"], code?: string): void => { assertCurrent(); this.#options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
       const label = `worker ${workerId} ${system} session`;
       const resource: WorkerBrowserResource = {
@@ -433,7 +440,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         signInFingerprint,
         browserMode,
         profileDirectory,
-        profileRevision,
+        profileRevision: hosted?.revision ?? profileRevision,
         acceptDownloads: input.acceptDownloads,
         exclusive: input.exclusive,
         driver: binding.createDriver(page, this.#options.clock, assertCurrent),
@@ -595,7 +602,8 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
                 assertDuoCeremonyLeaseToken(token, { system });
                 if (signingToken !== undefined || token.holder.workerId !== workerId) throw new DuoProvisioningError();
                 signingToken = token;
-                try { const result = await run(); assertCurrent(); return result; } finally { signingToken = undefined; }
+                try { const result = await (hosted === undefined || !config.features.duoWebAuthn ? run() : hosted.withDuo(token, run)); assertCurrent(); return result; }
+                finally { signingToken = undefined; }
               },
               ...(claimStaleRequestRecovery === undefined ? {} : { claimStaleRequestRecovery: () => { assertCurrent(); return claimStaleRequestRecovery.call(input); } }),
               ...(acquisitionRemainingMs === undefined ? {} : { acquisitionRemainingMs: () => { assertCurrent(); return acquisitionRemainingMs.call(input); } }),
@@ -620,14 +628,10 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         close: async (closeInput): Promise<BrowserSessionCloseProof> => {
           if (closeProof !== undefined) return closeProof;
           detach();
-          if (!profileReleased) {
-            await this.#closeWithProof(context, lifecycle, system, closeInput.reason);
-            this.#releaseProfile(profileDirectory);
-            profileReleased = true;
-          }
+          browserClosed ??= await closeBrowser(closeInput.reason);
           diagnostics.dispose();
           if (exclusiveLease !== undefined) this.#options.browserOwner.database.authority.exclusiveSessionLeases.release(exclusiveLease, this.#options.clock.now().toISOString());
-          closeProof = Object.freeze({ sessionId, system, pagesClosed: true, contextClosed: true,
+          closeProof = Object.freeze({ sessionId, system, ...browserClosed,
             ...(exclusiveLease === undefined ? {} : { exclusiveLeaseReleased: true }) });
           if (observeEvent().state === "current") emit("released");
           return closeProof;
@@ -635,11 +639,9 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       };
       return Object.freeze(resource);
     } catch (error) {
-      // The context exists but the resource does not, so nothing else can ever
-      // close it. Prove the cleanup here or surface BOTH failures.
+      // Setup failed before returning a resource, so the factory must prove closure.
       try {
-        await this.#closeWithProof(context, lifecycle, system, "login-failed");
-        this.#releaseProfile(profileDirectory);
+        await closeBrowser("login-failed");
         if (exclusiveLease !== undefined) this.#options.browserOwner.database.authority.exclusiveSessionLeases.release(exclusiveLease, this.#options.clock.now().toISOString());
       } catch (closeError) {
         throw new BrowserSessionClosureUnprovedError(
@@ -652,7 +654,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     }
   }
 
-
   async discardProfile(input: Readonly<{
     workerId: WorkerId;
     system: BrowserSystemId;
@@ -662,6 +663,11 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
   }>): Promise<Readonly<{ profileDirectory: string }>> {
     const { config } = this.#options;
     this.#options.assertCurrent(input.workerId);
+    if (this.#options.host !== undefined) {
+      const profileDirectory = join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
+      await this.#options.host.discard(profileDirectory);
+      return Object.freeze({ profileDirectory });
+    }
     const browserMode = browserModeFor(input.browserMode, config.browser.headless);
     const profileDirectory = workerProfileDirectory({
       profileRoot: config.paths.browserProfileRoot,
@@ -691,9 +697,17 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       signal: new AbortController().signal }), body, owner);
   }
 
-  async #launchProfile(profileDirectory: string, launch: BrowserRootLaunch, browserMode: BrowserPresentationMode,
-    acceptDownloads: boolean, system: BrowserSystemId, timeoutMs?: number): Promise<BrowserContext> {
-    const { config } = this.#options;
+  async #launchProfile(input: Readonly<{ workerId: WorkerId; system: BrowserSystemId; profileDirectory: string;
+    signInFingerprint: Fingerprint; browserMode: BrowserPresentationMode; acceptDownloads: boolean; resetRequired: boolean }>,
+  custody: { launch?: BrowserRootLaunch; reserved?: true }, assertCurrent: () => void): Promise<BrowserContext> {
+    const { config } = this.#options, { profileDirectory, system, browserMode, acceptDownloads } = input;
+    const rootOwner = this.#rootInput(input.workerId, profileDirectory, input.signInFingerprint);
+    if (profileReservations.has(profileDirectory)) throw new ProfileCustodyUnavailableError();
+    if (input.resetRequired) await this.#unusedProfile(rootOwner, async unused => { assertCurrent(); unused.remove(); });
+    assertCurrent();
+    if (profileReservations.has(profileDirectory)) throw new ProfileCustodyUnavailableError();
+    profileReservations.add(profileDirectory); custody.reserved = true;
+    const launch = this.#options.browserRoots.beginLaunch(rootOwner); custody.launch = launch;
     this.#launches.set(profileDirectory, launch);
     const extensionDirectory = join(profileDirectory, "relay-extension");
     try {
@@ -710,8 +724,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     try {
       context = await this.#launcher.launch({ profileDirectory, ...(config.features.duoWebAuthn ? {} : { nativeOnly: true }), headless: browserMode === "headless",
         extensionDirectory, acceptDownloads, downloadsPath: config.paths.downloadsDir,
-        viewport: browserMode === "headless" ? { width: config.display.screenWidth, height: config.display.screenHeight } : null,
-        ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+        viewport: browserMode === "headless" ? { width: config.display.screenWidth, height: config.display.screenHeight } : null });
       launch.opened();
       return context;
     } catch (error) {
@@ -835,27 +848,6 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
   }
 }
 
-
-function deleteOwnedExtension(profileRoot: string, profileDirectory: string): void {
-  const root = AbsolutePathSchema.parse(profileRoot), directory = AbsolutePathSchema.parse(profileDirectory);
-  if (!directory.endsWith(`${sep}relay-extension`)) throw new ProfileCustodyUnavailableError();
-  assertPrivateProfilePath(root, directory);
-  if ([...profileReservations].some(path => path === directory || path.startsWith(`${directory}${sep}`))) throw new ProfileCustodyUnavailableError();
-  const verify = (path: string): void => {
-    const metadata = fileStatus(path, true);
-    if (metadata === undefined) return;
-    if (metadata.isSymbolicLink() || privatePathRejects(path, metadata, "group-write")
-      || !(metadata.isDirectory() || metadata.isFile()) || metadata.isFile() && privateFileNumber(metadata.nlink) !== 1) throw new ProfileCustodyUnavailableError();
-    if (metadata.isDirectory()) for (const name of readdirSync(path)) {
-      if (["SingletonLock", "SingletonSocket", "SingletonCookie"].includes(name)) throw new ProfileCustodyUnavailableError();
-      verify(join(path, name));
-    }
-  };
-  verify(directory);
-  rmSync(directory, { recursive: true, force: true });
-  if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) throw new ProfileCustodyUnavailableError();
-}
-
 export class DuoProvisioningError extends Error {
   readonly code = "duo-extension-provisioning-unavailable";
   constructor(options?: ErrorOptions) { super("Duo extension session provisioning could not be verified.", options); this.name = "DuoProvisioningError"; }
@@ -873,10 +865,10 @@ export function browserSignInFingerprint(config: Config, secrets: ProtectedSecre
 
 // UCSD systems share an SSO realm and credential pair, but hold distinct application sessions.
 function readSsoCredentials(source: ProtectedSecretSource): SsoCredentials {
-  return {
-    userId: requireSecret("ucpathUserId", source),
-    password: requireSecret("ucpathPassword", source),
-  };
+  let record: unknown;
+  const captured: ProtectedSecretSource = { read: () => record ??= source.read() }; // One authentication sees one stored record.
+  return { userId: requireSecret("ucpathUserId", captured),
+    get password() { return requireSecret("ucpathPassword", captured); } }; // Read at guarded form submission only; a Duo-first sign-in never reads it.
 }
 
 export class OnbaseSessionHeldError extends Error {

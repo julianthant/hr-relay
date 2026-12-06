@@ -1,5 +1,6 @@
 import { composeWorkerArtifactProjector } from "./worker/artifact-output.js";
 import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.js";
+import { createWorkflowBrowserClient } from "../../runtime/browser/workflow-browser-client.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../../storage/configuration/duo-credential-store.js";
 import { DuoSetupRefusal } from "../../storage/configuration/duo-signing.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
@@ -13,6 +14,7 @@ import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
 import { createIpcRouter, type IpcRouter } from "../../runtime/workers/worker-ipc-router.js";
 import { createWorkerChildChannel, createWorkerLogChannel, type WorkerChildChannel } from "../../runtime/workers/worker-child-channel.js";
+import { WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type WorkerActivity, type WorkerChildMessage } from "../../runtime/workers/worker-messages.js";
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
@@ -42,11 +44,11 @@ import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
+import { OcrPublicationRefusedError } from "../../runs/lifecycle/ocr-checkpoint-publication.js";
 import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
-
 import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
@@ -69,17 +71,14 @@ import { createNoteTimelineWriter } from "../../storage/events/note-timeline-wri
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
-// Cadences are composition choices; the contracts constrain renewal and recovery ordering, not numeric defaults.
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
 
 export { createTimeoutDeadlineScheduler };
 
-// Worker stdout carries ids, states, codes and counts only; every other task field stays in the run log.
 const STDOUT_LOG_FIELDS: ReadonlySet<string> = new Set(["runId", "workerId", "nodeId", "taskId", "requestId", "writeIntentId", "attempt",
   "state", "status", "code", "capability", "method", "boundary", "captureFailure", "errorName", "HDH department",
   "candidates", "rosterRows", "subjects", "eidCellsUnusable", "nameCellsUnusable"]);
 
-/** The activity a worker publishes: a worker signing in for its claimed run still holds that run, so both panels show it. */
 export function workerActivityOf(input: Readonly<{
   browsing: readonly ("acquiring" | "authenticating" | "closing")[];
   claimedRun: RunId | undefined;
@@ -100,7 +99,6 @@ export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable
   };
 }
 
-/** Structured stdout logging for the worker CLI process (never `console.*`). */
 export function lineTaskLogger(write: (line: string) => void, clock: Clock): TaskLogger {
   const emit = (level: "debug" | "info" | "warn") =>
     (message: string, fields?: Readonly<Record<string, string | number | boolean>>): void => {
@@ -114,13 +112,10 @@ export function lineTaskLogger(write: (line: string) => void, clock: Clock): Tas
 export interface WorkerCliArguments {
   readonly workflowId: WorkflowId;
   readonly poolIndex: PositiveInt;
-  /** `--drain`: claim until the queue is idle once, then exit (harness mode). */
   readonly drain: boolean;
-  /** Present when the parent pool spawned this process; absent only for the harness `--drain` run. */
   readonly launch?: Readonly<{ workerId: WorkerId; ordinal: PositiveInt; commandId: string; profileId: string; sessionGeneration: number }>;
 }
 
-/** `worker <workflow-id> --pool-index <n> [--drain] [--worker-id <id> --ordinal <n> --launch-command-id <id> --profile-id <uuid> --session-generation <n>]`. */
 function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments {
   const [first, ...rest] = args;
   if (first === undefined) {
@@ -187,36 +182,26 @@ export interface WorkerComposeInput {
   readonly admission?: RuntimeAdmission;
   readonly preflightRunnerFactory?: RuntimePreflightRunnerFactory;
   readonly isolation: RuntimeIsolation;
-  /** Raw CLI args after `worker` — see `parseWorkerArguments`. */
   readonly args: readonly string[];
   readonly executionRegistry?: WorkerExecutionRegistry;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;
   readonly ids?: IdFactory;
-  /** Where the isolation state root resolves from; defaults to `process.cwd()`. */
   readonly repoRoot?: string;
-  /** Injects authority-open failure for cleanup checks. */
   readonly openDatabase?: (
     options: Readonly<{ path: string; busyTimeoutMs: number; migrationOwner: string }>,
     clock: Clock,
     slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
   ) => AuthorityDatabase;
-  /** Injects authority-close failure for cleanup checks. */
   readonly closeDatabase?: (database: AuthorityDatabase) => void;
-  /** Test seam over the concrete Playwright factory; production omits it. */
   readonly sessionFactory?: WorkerBrowserSessionFactory;
   readonly createSessionFactory?: (profiles: BrowserProfileAuthority) => WorkerBrowserSessionFactory;
-  /** Registered non-operator gate sources; production workflows without a provider fail at the gate. */
   readonly gateSourcePorts?: readonly GateSourcePort[];
-  // Tests may inject the ceremony factory without configuring live credential identity.
   readonly duoCeremony?: DuoCeremonyGateFactory;
-  /** Test seam over SIGINT/SIGTERM; production wires the real signals. */
   readonly stopSignal?: AbortSignal;
   readonly log?: TaskLogger;
   readonly heartbeatIntervalMs?: number;
-  // Runs inside the claim transaction after the pause check and before claim admission.
   readonly afterClaimAdmissionCheck?: () => void;
-  /** Structured line sink for the default logger; defaults to stdout. */
   readonly write?: (line: string) => void;
 }
 
@@ -322,7 +307,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       const stopController = new AbortController();
       const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
         channelFailure = error;
-        // Stop admitting work while the current claim can still commit or park.
         stopController.abort(error);
       });
       const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
@@ -353,14 +337,14 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let accountClosureProven = true;
   let removeStopListeners: (() => void) | undefined;
   let router: IpcRouter | undefined;
+  const browserHost = input.lifetimeLock instanceof WorkerRuntimeLifetimeLock ? createWorkflowBrowserClient() : undefined;
   let announcedWorkerReady = false, receivedProcessSignal = false;
   try {
   slowOperations.attach(debugEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
-  const executionDescriptor = resolveDescriptor;
   const runRecordService = new RunRecordService({ database, clock, ids,
-    resolveDescriptor: executionDescriptor,
+    resolveDescriptor,
     publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("queued run is missing its publication context");
       emitter.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -370,7 +354,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     ...(logChannel === undefined ? {} : { diagnostics: { flush: logChannel.flush, log } }),
     admission: { admitAndRelease: (context, plan) => runRecordService.admitDelegation(context, plan) },
     resolveTarget: id => {
-      const target = executionDescriptor(id);
+      const target = resolveDescriptor(id);
       if (target === undefined) throw new Error("delegation-target-descriptor-unavailable");
       return target;
     },
@@ -421,7 +405,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const artifacts = createContentAddressedArtifactWriter({
     admission,
   });
-  // The root initializes at construction; a worker never runs a task before it exists.
   await artifacts.ready;
   const artifactProjector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
   const diagnosticService = createDiagnosticCaptureService({
@@ -457,6 +440,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }),
     ...(input.sessionFactory === undefined ? {} : {sessionFactory:input.sessionFactory}),
     ...(input.createSessionFactory === undefined ? {} : {createSessionFactory:input.createSessionFactory}),
+    ...(browserHost === undefined ? {} : { browserHost }),
     ...(input.duoCeremony === undefined ? {} : {duoCeremony:input.duoCeremony})});
   const ownedResources = resources;
   const baselineResources = (() => {
@@ -484,7 +468,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   process.once("SIGINT", onSigint);
   process.once("SIGTERM", onSigterm);
-
   removeStopListeners = () => {
     if (externalStop !== undefined) externalStop.removeEventListener("abort", onExternalStop);
     process.removeListener("SIGINT", onSigint);
@@ -502,7 +485,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         + "under this worker id",
       );
     }
-
     const paused = (): boolean => database.authority.workerSlots.get(workerId)?.paused === true;
     let stopRequested = false;
     let boundSessions: WorkerSessionManager | undefined;
@@ -522,13 +504,13 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     const send = process.send?.bind(process);
     if (launch !== undefined) {
       if (send === undefined || !process.connected || process.disconnect === undefined) throw new Error("runtime-parent-channel-required");
-      const disconnect = process.disconnect.bind(process);
-      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); stopController.abort(error); };
+      const fail = (error: unknown): void => { channelFailure ??= error; logChannel?.fail(error); browserHost?.disconnect(error); stopController.abort(error); };
       router = createIpcRouter({ on: (event, listener) => process.on(event, listener), off: (event, listener) => process.off(event, listener),
-        disconnect }, fail);
-      const routed = router;
-      workerNominatim?.attach(routed);
-      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(routed, (message, done) => { send(message, undefined, undefined, done); });
+        disconnect: process.disconnect.bind(process) }, fail);
+      browserHost?.bind(router, message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); },
+        { browserLost: () => stopController.abort(new Error("Shared Chromium disconnected")), fault: fail });
+      workerNominatim?.attach(router);
+      if (runtimeProfile !== "production") readMode = createWorkerOcrModeReader(router, (message, done) => { send(message, undefined, undefined, done); });
       const opened = createWorkerChildChannel({ send: message => { send(message, undefined, undefined, error => { if (error !== null) fail(error); }); }, clock,
         handlers: createWorkerChildControls({
           sessions: () => { if (boundSessions === undefined) throw new WorkerControlRefusal("worker-sessions-unavailable"); return boundSessions; },
@@ -537,7 +519,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
             const owner = database.getMeta();
             if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
               || owner.installationId !== request.target.installationId || owner.profileId !== request.target.profileId) throw new WorkerControlRefusal("parked-check-profile-changed");
-            const target = executionDescriptor(request.target.workflowId);
+            const target = resolveDescriptor(request.target.workflowId);
             const { run } = requireParkedWriteCheckTarget(database.authority, request.target, target);
             const stores = await execution.prepareStores(run.envelope.workflow);
             return await checkParkedWrite({ repositories: database.authority, descriptor: target,
@@ -551,7 +533,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         }),
         onStop: () => { stopRequested = true; } });
       channel = opened;
-      routed.register(WORKER_MESSAGE_PREFIX, message => {
+      router.register(WORKER_MESSAGE_PREFIX, message => {
         try {
           if (message.kind === "worker-log-enabled") {
             WorkerLogEnableSchema.parse(message);
@@ -577,7 +559,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         stores: execution.initialStores,
         childRuns,
         resolveExecution: run => {
-          const target = executionDescriptor(run.envelope.workflow);
+          const target = resolveDescriptor(run.envelope.workflow);
           return target === undefined ? undefined : { descriptor: target, stores: execution.storesForExecution(target.id) };
         },
         authority: database,
@@ -619,7 +601,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         configFingerprint: resolved.fingerprint,
         onStanding: refusal => { standing = refusal; publish(activityNow()); },
         onClosureUnproved: error => { closureFailure = error; },
-        // The SQLite claim transaction fences settings and runtime tokens; the filesystem check fences its inode.
         claimNext: (request, sessions) => {
           assertCurrent();
           return claimWithPreflight({ preflight: runtimePreflight, signal: stopController.signal,
@@ -627,7 +608,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           onObservationChanged: attempt => { log.warn("preflight observation changed during claim; re-preparing", { workerId, attempt }); },
           candidateCurrent: run => database.authority.runs.get(run.envelope.runId)?.version === run.version,
           prepareRun: async (run, signal) => {
-            const target = executionDescriptor(run.envelope.workflow);
+            const target = resolveDescriptor(run.envelope.workflow);
             if (target === undefined) throw new Error("worker-execution-descriptor-unavailable");
             const stores = await execution.prepareStores(target.id);
             await sessions.parkForExecution(run.envelope.workflow, stores);
@@ -649,7 +630,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           },
           claim: admit => database.withAuthorityTransaction((repositories) => {
           assertCurrent();
-          // A stop can arrive after the loop's poll; the claim transaction itself refuses a paused slot.
           if (stopRequested) return { state: "refused" as const, refusal: { reason: "none-eligible" as const } };
           input.afterClaimAdmissionCheck?.();
           const outcome = lifecycle.claimNext({ commandId: request.commandId,
@@ -718,7 +698,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       code: "WORKER_CLEANUP_FAILED", reason: "resource-closure-unproved" }, { kind: "worker", workerId }); }
     catch (loggingError) { cleanupErrors.push(loggingError); }
   }
-  // The parent reconciles from state on exit when startup has not announced readiness or a process signal may have reached the parent too.
   if (announcedWorkerReady && !receivedProcessSignal) {
     try { await logChannel?.drain(); } catch (error) {
       if (error instanceof WorkerLogChannelError) runtimeError ??= error;
@@ -726,6 +705,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }
   }
   removeLogPublisher?.();
+  browserHost?.disconnect(new Error("Worker browser IPC closed"));
   router?.close();
   let databaseClosureProven = false;
   try {
@@ -751,7 +731,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   if (runtimeError !== undefined) {
     if (setupRefusal !== undefined && launch !== undefined) await sendWorkerExitMessage({ kind: "worker-setup-refused", code: setupRefusal.code });
-    else if (runtimeError instanceof WorkerLogChannelError && process.connected)
+    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError || runtimeError instanceof WorkerPoolError && runtimeError.code === "RUN_READ_UNAVAILABLE") && process.connected)
       await sendWorkerExitMessage({ kind: "worker-failed", code: runtimeError.code }, runtimeError);
     if (runtimeError instanceof Error) throw runtimeError;
     throw new Error(`worker ${workerId} failed with a non-Error value`, { cause: runtimeError });
@@ -759,8 +739,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   if (runtimeReport === undefined) throw new Error(`worker ${workerId} produced no report`);
   return runtimeReport;
 }
-
-async function sendWorkerExitMessage(message: WorkerChildMessage, logFailure?: WorkerLogChannelError): Promise<void> {
+async function sendWorkerExitMessage(message: WorkerChildMessage, failure?: Error): Promise<void> {
   const send = process.send?.bind(process);
   try {
     if (send === undefined || !process.connected) throw new Error("runtime-parent-channel-required");
@@ -768,7 +747,7 @@ async function sendWorkerExitMessage(message: WorkerChildMessage, logFailure?: W
       send(message, undefined, undefined, error => { if (error === null) resolve(); else reject(error); });
     });
   } catch (error) {
-    if (logFailure === undefined) throw error;
-    throw new WorkerLogChannelError(new AggregateError([logFailure, error], "worker-failure-report-undelivered"));
+    if (failure === undefined) throw error;
+    throw new WorkerLogChannelError(new AggregateError([failure, error], "worker-failure-report-undelivered"));
   }
 }

@@ -252,7 +252,7 @@ it("requires the genuine current registry during ordinary credential inventory",
   const inventory = composeProfileClosureInventory({ admission: w.f.admission, database: w.context.database,
     clock, hostFacts: { primaryDisplay: null } });
   try {
-    assert.equal(w.f.admission.hasCurrentBrowserRegistry(), true);
+    assert.equal(w.f.admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     unlinkSync(path); await assert.rejects(inventory.prepare());
     writeFileSync(path, "{", { mode: 0o600 }); await assert.rejects(inventory.prepare());
     writeFileSync(path, original, { mode: 0o600 }); await inventory.prepare();

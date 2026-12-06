@@ -155,7 +155,7 @@ export async function runBrowserRootRetentionCase(input: Readonly<{ scenario: st
       assert.ok(busy); assert.equal(busy.code, "BROWSER_PROFILE_STILL_CLOSING"); assert.equal(contains(busy, fault), true);
       assert.equal(failure, busy); assert.ok(busyLaunchFailure); assert.equal(busy.cause, busyLaunchFailure); assert.equal(busyLaunchFailure.cause, fault);
       assert.equal(hasUnprovedSourceClosure(failure), false);
-      f.admission.assertProfileRuntime(); f.admission.assertBrowserRegistryCustody();
+      f.admission.assertProfileRuntime(); f.admission.browserRegistry.assertBrowserRegistryCustody();
       f.lifetime.assertSourceCustody(); f.lifetime.assertRuntimeAvailable();
       const retainedBytes = fs.readFileSync(registryPath);
       assert.deepEqual(roots.inventory().roots[0], retained); assert.deepEqual(fs.readFileSync(registryPath), retainedBytes);

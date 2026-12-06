@@ -15,12 +15,12 @@ async function stoppedFixture() {
   const f = await createHistoricalIncompleteProfileFixture({ archivedAuthorityVersion: 7 });
   const archive = f.archive; assert.ok(archive);
   const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const control = maintenance.beginStoppedMachineControlUpgrade(maintenance.maintenanceOperation()), claim = control.profileInventory(f.profileId);
+  const control = maintenance.machine.beginStoppedMachineControlUpgrade(maintenance.machine.maintenanceOperation()), claim = control.profileInventory(f.profileId);
   const inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
   return { archive,
     inspect() { const inventory = composeStoppedControlCredentialInventory({ claim, clock: systemClock, hostFacts: { primaryDisplay: null } }); inventories.push(inventory); return inventory; },
     revalidate(inventory: ReturnType<typeof composeStoppedControlCredentialInventory>) { return readStoppedCredentialConversion(inventory.proof, claim); },
-    async cleanup() { releaseStoppedMachineControlUpgrade(control, maintenance.maintenanceOperation(), false, { inventories, admission: maintenance }); maintenance.release(); await f.close(); },
+    async cleanup() { releaseStoppedMachineControlUpgrade(control, maintenance.machine.maintenanceOperation(), false, { inventories, admission: maintenance }); maintenance.release(); await f.close(); },
   };
 }
 

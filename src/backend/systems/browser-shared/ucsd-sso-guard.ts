@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, CDPSession, Page, Response } from "playwright";
 
+export const PINNED_SSO_ORIGIN = "https://a5.ucsd.edu";
+
 export const NEW_KRONOS_SSO_PATH = "/tritON/profile/SAML2/POST/SSO";
 const ssoPaths = Object.freeze(["/tritON/profile/SAML2/Redirect/SSO", "/idp/profile/SAML2/Redirect/SSO", NEW_KRONOS_SSO_PATH] as const);
 export type UcsdSsoPath = typeof ssoPaths[number];
@@ -49,7 +51,7 @@ export async function withPinnedSsoPost(page: Page, destination: string, assertC
   assertCurrent();
   const source = new URL(page.url()), pin = new URL(destination);
   requireSsoPath(source.pathname);
-  if (source.origin !== "https://a5.ucsd.edu" || source.username || source.password
+  if (source.origin !== PINNED_SSO_ORIGIN || source.username || source.password
     || pin.origin !== source.origin || pin.username || pin.password || pin.pathname !== source.pathname
     || submittingPages.has(page)) throw new Error("UCSD_SSO_SCOPE");
   pin.hash = "";

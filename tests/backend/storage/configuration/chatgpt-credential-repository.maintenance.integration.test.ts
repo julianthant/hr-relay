@@ -82,9 +82,9 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     assert.equal(readFileSync(credentialPath).equals(currentBytes), true);
     assert.equal(existsSync(join(profile.workspace, "foreign-locks")), false);
     assert.notEqual(profile.workspace, process.cwd());
-    profile.admission.assertFixedProcessLockRoot(profile.workspace, processLockRoot);
-    assert.throws(() => profile.admission.assertFixedProcessLockRoot(process.cwd(), processLockRoot));
-    assert.throws(() => profile.admission.assertFixedProcessLockRoot(profile.workspace, join(profile.workspace, "foreign-locks")));
+    profile.admission.machine.assertFixedProcessLockRoot(profile.workspace, processLockRoot);
+    assert.throws(() => profile.admission.machine.assertFixedProcessLockRoot(process.cwd(), processLockRoot));
+    assert.throws(() => profile.admission.machine.assertFixedProcessLockRoot(profile.workspace, join(profile.workspace, "foreign-locks")));
     const restored = await withOfflineMaintenance(previous, operation => restoreNewestPersonBackup(previous, operation, clock));
     assert.equal(restored.state, "restored"); assert.equal(readFileSync(credentialPath).equals(currentBytes), true);
     assert.throws(() => previous.assertProfileRuntime());

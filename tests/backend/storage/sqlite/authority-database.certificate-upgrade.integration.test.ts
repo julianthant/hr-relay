@@ -97,7 +97,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
       const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
       try {
-        const stopped = machine.acquireOfflineMaintenance();
+        const stopped = machine.machine.acquireOfflineMaintenance();
         try {
           const moved = machine.admitStoppedProfileSettingsUpgrade(fixture.claim, stopped);
           try {

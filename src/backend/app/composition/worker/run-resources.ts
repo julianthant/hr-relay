@@ -13,6 +13,7 @@ import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { type BrowserSessionFactoryOptions, BrowserProfileAdmissionSchema, PlaywrightWorkerSessionFactory, ProfileCustodyUnavailableError } from "../../../runtime/browser/browser-session-factory.js";
+import type { WorkflowBrowserClient } from "../../../runtime/browser/workflow-browser-client.js";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkerId } from "../../../../rules/identity/ids.js";
@@ -52,6 +53,7 @@ export function createRunResourcesFactory(input:Readonly<{
  resolveDescriptor?:(workflowId:string)=>AnyWorkflowDescriptor|undefined;
  isolation:RuntimeIsolation;protectedSecrets:Pick<CredentialStore,"read">;scheduler:MonotonicDeadlineScheduler;
  environment:Readonly<Record<string,string|undefined>>;sessionFactory?:WorkerBrowserSessionFactory;duoCeremony?:DuoCeremonyGateFactory;
+ browserHost?:WorkflowBrowserClient;
  browserSessionsRequired?:boolean;
  assertProfileOwner:(workerId:WorkerId)=>void;
  assertBrowserRoot:(root:string)=>void;
@@ -71,7 +73,7 @@ export function createRunResourcesFactory(input:Readonly<{
    ? {openGate:request=>composeCeremony().openGate(request)} satisfies DuoCeremonyGateFactory : composeCeremony());
   return Object.freeze({
    sessionFactory:input.sessionFactory??input.createSessionFactory?.(profiles)??new PlaywrightWorkerSessionFactory({config,protectedSecrets:input.protectedSecrets,isolation:input.isolation,clock:input.clock,scheduler:input.scheduler,newSessionId:()=>input.ids.uuid(),
-    ...profiles,...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
+    ...profiles,...(input.browserHost===undefined?{}:{host:input.browserHost}),...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
    duoCeremony,
    taskDeadlineMs:config.timeouts.taskMs,sessionAcquireMs:config.timeouts.sessionAcquireMs,
    defaultBrowserMode:config.browser.headless?"headless":"headed",
@@ -136,7 +138,7 @@ export function createBrowserProfileAuthority(input: Readonly<{duo?:DuoSigningSo
      input.assertProfileOwner(profile.workerId);
      const slot=input.authority.workerSlots.get(profile.workerId);
      if(slot===undefined||slot.retiredAt!==null)throw new ProfileCustodyUnavailableError();
-     const machineRoot=input.admission.captureBrowserRegistryContext().machineRoot;
+     const machineRoot=input.admission.browserRegistry.captureBrowserRegistryContext().machineRoot;
      const row=browserRoots.inventory().roots.find(value=>value.profileId===profileId&&join(machineRoot,value.directory)===profile.profileDirectory);
      const resetRequired=row===undefined?lstatSync(profile.profileDirectory,{throwIfNoEntry:false})!==undefined
       :row.credentialFingerprint!==profile.signInFingerprint;
