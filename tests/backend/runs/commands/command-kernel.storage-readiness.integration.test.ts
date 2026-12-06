@@ -68,9 +68,9 @@ function readiness(fixture: Awaited<ReturnType<typeof settingsFixture>>) {
 
 it("keeps the event loop responsive through Rerun readiness, stored plan and first Start", async () => {
   const f = await settingsFixture();
-  const inspect = AuthorityDatabase.stopped.inspectExistingReadOnly.bind(AuthorityDatabase);
+  const inspect = AuthorityDatabase.stopped.inspectExistingReadOnly.bind(AuthorityDatabase.stopped);
   const wait = new Int32Array(new SharedArrayBuffer(4));
-  const mainScan = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly").mockImplementation((...args) => {
+  const mainScan = vi.spyOn(AuthorityDatabase.stopped, "inspectExistingReadOnly").mockImplementation((...args) => {
     Atomics.wait(wait, 0, 0, STALL_LIMIT_MS + 100);
     return inspect(...args);
   });
