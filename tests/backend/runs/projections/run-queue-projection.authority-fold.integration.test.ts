@@ -85,6 +85,41 @@ it("rejects an aborted wait and resolves a separate wait when authority reaches 
   }
 });
 
+it("settles an old generation's waiting read when authority rebuilds", async () => {
+  const world = await authorityFoldWorld();
+  try {
+    const { projection } = world;
+    const generation = projection.generation();
+    const waiting = projection.whenFolded(1);
+
+    projection.rebuildFromAuthority();
+    await waiting;
+
+    assert.ok(projection.generation() > generation);
+    assert.equal(projection.position(), 0);
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("keeps a fold's cursor below a later publication at the same authority position", async () => {
+  const world = await authorityFoldWorld();
+  try {
+    const { projection } = world;
+    world.advance();
+    assert.deepEqual(projection.foldCursor(1), { state: "at", cursor: 1 });
+
+    assert.equal(projection.takeCursor(), "pc:2");
+    projection.ingestAuthority();
+
+    assert.equal(projection.position(), 1);
+    assert.equal(projection.cursor(), "pc:2");
+    assert.deepEqual(projection.foldCursor(1), { state: "at", cursor: 1 });
+  } finally {
+    await world.dispose();
+  }
+});
+
 it("folds lookup changes in a 122-run batch without rebuilding siblings or unrelated runs", async () => {
   const target = runRecordOf({ seed: 63, parentSeed: 1 });
   let position = 0;
