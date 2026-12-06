@@ -225,7 +225,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
   if (classification.kind === "missing-run-search-projection") {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        const operation = machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
+        const operation = machine.machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
         owned.push(admission);
         AuthorityDatabase.repairMissingRunSearchProjection(admission, operation, clock);
       });
@@ -237,7 +237,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
     return;
   }
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const operation = machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
+    const operation = machine.machine.maintenanceOperation(), admission = machine.admitStoppedProfileRepair(profileId, operation);
     owned.push(admission);
     await restoreNewestPersonBackup(dependencies, admission, operation, clock);
   });
@@ -245,7 +245,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
 
 async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDependencies, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock) {
   const { profileBrowserClosure, rebuildStagedProjections } = dependencies;
-  admission.assertOfflineMaintenance(operation);
+  admission.machine.assertOfflineMaintenance(operation);
   assertMaintenanceCustodyAvailable("restore");
   const context = admission.readInstallationContext(); if (context === undefined) throw new Error("automatic-repair-installation-required");
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
@@ -259,10 +259,10 @@ async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDepende
 async function recoverRegisteredPersonCrash(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock): Promise<void> {
   const { withStoppedMachineStorage, profileBrowserClosure, openStoppedStartupRecovery, reconcileStoppedStartupCrash, StartupCrashRecoveryRefusedError } = dependencies;
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const admission = machine.admitStoppedProfileRepair(profileId, machine.maintenanceOperation()); owned.push(admission);
+    const admission = machine.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
     let database: AuthorityDatabase | undefined, primary: { error: unknown } | undefined;
     try {
-      await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), machine.maintenanceOperation(), clock, profileBrowserClosure);
+      await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), machine.machine.maintenanceOperation(), clock, profileBrowserClosure);
       database = openStoppedStartupRecovery(machine, admission, clock);
       reconcileStoppedStartupCrash({ machine, admission, database, clock, lock: lifetime });
     } catch (error) { primary = { error }; }
@@ -300,8 +300,8 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
   };
   try {
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
-      if (machine.requiresFlatStoreMigration()) return [];
-      return machine.readStartupProfileIds().flatMap(profileId => {
+      if (machine.machine.requiresFlatStoreMigration()) return [];
+      return machine.machine.readStartupProfileIds().flatMap(profileId => {
         let inspection: ReturnType<typeof AuthorityDatabase.inspectRegisteredPersonAtStartup> | undefined;
         try { inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(machine, profileId); }
         catch (error) { hold(profileId, error, "upgrade-inspection"); }
@@ -334,10 +334,10 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
   clock: Clock, standings: Map<string, PersonStartupStanding>) {
   const { withStoppedMachineStorage } = dependencies;
   const { stateRoot, profiles } = await withStoppedMachineStorage(workspace, lifetime, async machine => ({ stateRoot: machine.stateRoot,
-    profiles: machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }));
+    profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }));
   let repaired = takeCanonicalCredentialStartupStageRepairs(lifetime);
   const reconcileStages = (machine: RuntimeAdmission, profileId: string) => {
-    const operation = machine.maintenanceOperation();
+    const operation = machine.machine.maintenanceOperation();
     repaired += reclaimStartupArtifactStages(machine, profileId, operation);
     repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
   };
@@ -381,10 +381,10 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
     for (const profileId of registered) if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
       assertMaintenanceCustodyAvailable("backup-retirement");
-      const admission = machine.admitStoppedProfileRepair(profileId, machine.maintenanceOperation()); owned.push(admission);
+      const admission = machine.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
       await resumeShutdownBackupRetirement(admission, clock);
     }
-    return machine.requiresFlatStoreMigration() ? [] : machine.readPendingLogoutProfileIds();
+    return machine.machine.requiresFlatStoreMigration() ? [] : machine.readPendingLogoutProfileIds();
   });
   await inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock);
   return pendingLogouts;
@@ -418,7 +418,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
       if (logoutFailure !== undefined) throw logoutFailure.error;
     }
     const { registrationProofs, readyReenrolCommits } = await withStoppedMachineStorage(workspace, lifetime, async machine => {
-      if (machine.requiresFlatStoreMigration()) return { registrationProofs: undefined, readyReenrolCommits: [] };
+      if (machine.machine.requiresFlatStoreMigration()) return { registrationProofs: undefined, readyReenrolCommits: [] };
       const registrationProofs = await machine.captureStartupRegistrationProofs();
       // Onboarding may change the operations directory. In that case read it after recovery.
       const readyReenrolCommits = registrationProofs.length === 0 ? machine.readDuoReenrolCommitProfileIds() : undefined;
@@ -438,7 +438,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
       catch (error) { throw retainAuthoritySourceClosure(recoveryFailure === undefined ? [error] : [recoveryFailure.error, error], { admission: { recoveryMachine, recovery } }); }
       if (recoveryFailure !== undefined) throw recoveryFailure.error;
     }
-    const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine => machine.requiresFlatStoreMigration() ? [] : machine.readDuoReenrolCommitProfileIds());
+    const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine => machine.machine.requiresFlatStoreMigration() ? [] : machine.readDuoReenrolCommitProfileIds());
     if (reenrolCommits.length !== 0) {
       const commitMachine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
       let commits: ReturnType<typeof createProfileSession> | undefined;
@@ -458,13 +458,13 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
     let upgradeStarted = false;
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        if (machine.requiresFlatStoreMigration()) return [];
+        if (machine.machine.requiresFlatStoreMigration()) return [];
         const pending = new Set(machine.readPendingLogoutProfileIds());
         const registered = machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready"
           && !pending.has(row.profileId) && !isStartupHeld(standings, row.profileId)).map(row => row.profileId);
         upgradeStarted = true;
         const { upgradeProtectedSettings } = await import("./protected-settings-upgrade.js");
-        const operation = machine.maintenanceOperation(), processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
+        const operation = machine.machine.maintenanceOperation(), processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
         for (const profileId of registered) {
           const person = machine.readProfileRegistry().profiles.find(row => row.profileId === profileId);
           if (person === undefined) throw new Error("protected-settings-upgrade-profile-missing");
@@ -559,7 +559,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
     publication = await withDefaultLayoutSource(sourceWorkspace, lifetime, async () => {
       await resumePendingAutomaticRestore(dependencies, sourceWorkspace, lifetime);
       await withStoppedMachineStorage(sourceWorkspace, lifetime, async convert => {
-        if (convert.requiresFlatStoreMigration()) await convert.startCleanFlatStore(profileBrowserClosure);
+        if (convert.machine.requiresFlatStoreMigration()) await convert.startCleanFlatStore(profileBrowserClosure);
       });
       await withStoppedMachineStorage(sourceWorkspace, lifetime, control => upgradeStoppedControl(control, hostFacts, clock));
       await prepareRegisteredPersonStores(dependencies, sourceWorkspace, lifetime, hostFacts, clock);
@@ -568,8 +568,8 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
       if (held !== undefined) throw held.cause instanceof Error ? held.cause : new FixedLayoutRefusedError(held.cause);
       return withStoppedMachineStorage(sourceWorkspace, lifetime, async (machine, owned) => {
         const sources: Array<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }> = [], profiles: FixedLayoutActivation[] = [];
-        const operation = machine.maintenanceOperation();
-        for (const profileId of machine.readStartupProfileIds()) {
+        const operation = machine.machine.maintenanceOperation();
+        for (const profileId of machine.machine.readStartupProfileIds()) {
           const admission = await machine.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
           owned.push(admission);
           const processLockRoot = join(sourceWorkspace, rebuildRuntimeIsolation.processLockRoot);
@@ -608,10 +608,10 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
           try { database.close(); } catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database, admission }); }
           if (primary !== undefined) throw primary.error;
         }
-        return machine.prepareFixedLayoutPublication(FixedLayoutIntentSchema.parse({ schemaVersion: 1, operationId: operation.operationId,
+        return machine.machine.prepareFixedLayoutPublication(FixedLayoutIntentSchema.parse({ schemaVersion: 1, operationId: operation.operationId,
           installationId: machine.locator.installationId, sourceWorkspace, targetWorkspace, phase: "moving",
           data: fixedLayoutEntries(machine.stateRoot), control: fixedLayoutEntries(join(sourceWorkspace, ".tracker", "control")),
-          bindings: machine.fixedLayoutBindings(targetWorkspace), profiles }), sources);
+          bindings: machine.machine.fixedLayoutBindings(targetWorkspace), profiles }), sources);
       });
     });
   }

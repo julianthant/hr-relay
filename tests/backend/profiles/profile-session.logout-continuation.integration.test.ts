@@ -114,7 +114,7 @@ for (const mutation of ["operation", "epoch", "owner-close"] as const) it(`refus
     if (mutation === "operation") {
       const path = join(f.machine.stateRoot, "machine", "operations", `${f.pending.operationId}.json`);
       const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-      f.machine.publishProfileOperation({ ...operation, phase: "incomplete" });
+      f.machine.machine.publishProfileOperation({ ...operation, phase: "incomplete" });
     } else if (mutation === "epoch") createProfileRegistry(f.machine).advanceSession(null);
     else session.close();
     assert.equal(authorized.resume().state, "refused"); f.assertRetained(); assert.equal(session.logoutOperations().length, 1);

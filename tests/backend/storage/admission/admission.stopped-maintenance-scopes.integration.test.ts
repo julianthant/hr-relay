@@ -41,7 +41,7 @@ const releasedAdmission = "runtime-admission: missing or released admission";
 const offlineRequired = "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-unissued)";
 
 type Call = readonly [method: string, args: readonly unknown[]];
-type AdmissionCallKey = keyof RuntimeAdmission | `checks.${keyof RuntimeAdmission["checks"]}`;
+type AdmissionCallKey = keyof RuntimeAdmission | `checks.${keyof RuntimeAdmission["checks"]}` | `machine.${keyof RuntimeAdmission["machine"]}`;
 type Outcome = Readonly<{ message: string }> | readonly [] | readonly [boolean | number | string];
 
 function conversionStatement(binding: { installationId: string; profileId: string }, sourceFingerprint: string,
@@ -92,7 +92,7 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     admitStoppedProfileRepair: [profileId, null],
     assertStoppedStartupRecoveryDatabase: [path],
     readStoppedControlCredentialInventorySource: [{ profileId }],
-    beginStoppedMachineControlUpgrade: [null],
+    "machine.beginStoppedMachineControlUpgrade": [null],
     forStoppedIncompleteProfileInventory: [profileId],
     upgradeBrowserRoots: [null, null],
     startCleanFlatStore: [null],
@@ -100,7 +100,7 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     readIncompleteProfileRegistration: [null],
     reclassifyIncompleteProfileAsDraft: [profileId],
     assertStoppedIncompleteProfileInventory: [],
-    requiresFlatStoreMigration: [],
+    "machine.requiresFlatStoreMigration": [],
   } satisfies Partial<Record<AdmissionCallKey, readonly unknown[]>>;
 }
 
@@ -149,7 +149,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     admitStoppedProfileRepair: shared ? exclusive : offline,
     assertStoppedStartupRecoveryDatabase: refused(startupRecoveryRequired),
     readStoppedControlCredentialInventorySource: refused("stopped-control-inventory-unissued"),
-    beginStoppedMachineControlUpgrade: shared ? exclusive : offline,
+    "machine.beginStoppedMachineControlUpgrade": shared ? exclusive : offline,
     forStoppedIncompleteProfileInventory: shared ? exclusive : stopped,
     upgradeBrowserRoots: shared ? exclusive : stopped,
     startCleanFlatStore: shared ? exclusive : stopped,
@@ -157,7 +157,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     readIncompleteProfileRegistration: incomplete,
     reclassifyIncompleteProfileAsDraft: shared ? exclusive : stopped,
     assertStoppedIncompleteProfileInventory: incomplete,
-    requiresFlatStoreMigration: [flat],
+    "machine.requiresFlatStoreMigration": [flat],
   } satisfies Record<OrdinaryMethod, Outcome>;
 }
 
@@ -388,7 +388,7 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
     try {
       assert.throws(() => RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime),
         { message: "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-busy)" });
-      assert.equal(machine.requiresFlatStoreMigration(), true);
+      assert.equal(machine.machine.requiresFlatStoreMigration(), true);
       const flat = await machine.forStoppedFlatBackup();
       try {
         const path = join(flat.stateRoot, "state.db");
@@ -401,7 +401,7 @@ it("grants the flat archive and clean-start calls only to stopped machine custod
         assert.throws(() => flat.assertAuthorityBackupWrite(join(flat.stateRoot, "backups", "authority")), { message: "flat-backup-archive-only" });
         assert.throws(() => flat.assertAuthorityBackupSource(path, "a".repeat(64)), { message: "flat-backup-archive-only" });
         assert.throws(() => flat.authorityBackupExpectedSource(), { message: "flat-backup-archive-only" });
-        assert.throws(() => flat.requiresFlatStoreMigration(), { message: "profile-machine-authority-required" });
+        assert.throws(() => flat.machine.requiresFlatStoreMigration(), { message: "profile-machine-authority-required" });
       } finally { flat.release(); }
     } finally { machine.release(); }
     const clean = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
@@ -418,8 +418,8 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
     writeStoppedProfileControlPredecessor(fixture, 1);
     const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
     try {
-      const operation = stopped.maintenanceOperation();
-      const control = stopped.beginStoppedMachineControlUpgrade(operation);
+      const operation = stopped.machine.maintenanceOperation();
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
       try {
         const claim = control.profileInventory(fixture.profileId);
         assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ ...claim }), { message: "runtime-control: profile-control-upgrade-inventory-unissued" });

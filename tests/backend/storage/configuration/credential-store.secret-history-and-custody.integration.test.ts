@@ -30,7 +30,7 @@ async function freshProfile() {
     assert.equal(names.length, 1); const name = names[0]; assert.ok(name);
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))), document = initialDocument();
     initializeCanonicalCredentials(profile.machine, profile.admission, operation, { revision: document.record.revision, value: document });
-    profile.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } });
+    profile.machine.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } });
     return profile;
   } catch (error) { await profile.close(); throw error; }
 }

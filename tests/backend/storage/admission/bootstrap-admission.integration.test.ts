@@ -120,7 +120,7 @@ try {
     const manifestPath = join(directory, report.manifests[0].backupFileName + ".manifest.json");
 
 
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const service = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path, suspectDirectory: join(state, "backups", "suspects"),
       processLockRoot, busyTimeoutMs: 250}, async () => {}, undefined,
       { copyFile: copyFileSync, atomicReplace(source, destination) {
@@ -204,7 +204,7 @@ it("supported single-authority restore re-checks healthy without inventing repai
     AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},clock,undefined,undefined,undefined,boundProfileCredentials(admission)).close();
     const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot)).then(closure => backupStoppedAuthority(closure, admission, stateRoot, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot), operation, "schema-migration")));
     const manifest=backup.manifests.at(-1);assert.ok(manifest);
-    const restored=await restoreNewestPersonBackup(admission,admission.acquireOfflineMaintenance(),clock);
+    const restored=await restoreNewestPersonBackup(admission,admission.machine.acquireOfflineMaintenance(),clock);
     assert.equal(restored.state,"restored");
     const renewed = profile.renewAfterRestore();
     assert.throws(() => admission.assertLive(), /profile-restore-context-expired|released admission/u);
@@ -285,7 +285,7 @@ it("fresh machine admission creates its private fixed lock root before profile c
     assert.equal(nativeFirstBootFs.existsSync(processLockRoot), false);
     const lifetime = await runtimeLifetimeLock();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = machine;
-    machine.assertFixedProcessLockRoot(workspace, processLockRoot);
+    machine.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     const lock = nativeFirstBootFs.lstatSync(processLockRoot);
     assert.ok(lock.isDirectory() && !lock.isSymbolicLink());
     assert.equal(lock.mode & 0o777, 0o700);
@@ -296,7 +296,7 @@ it("fresh machine admission creates its private fixed lock root before profile c
     const registry = machine.readProfileRegistry(); assert.deepEqual(registry.profiles, []);
     machine.release();
     const reopened = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = reopened;
-    reopened.assertFixedProcessLockRoot(workspace, processLockRoot);
+    reopened.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     assert.equal(reopened.readInstallationContext()?.locator.installationId, context.locator.installationId);
     assert.deepEqual(reopened.readProfileRegistry(), registry);
     const sameLock = nativeFirstBootFs.lstatSync(processLockRoot);
@@ -315,7 +315,7 @@ it.each(["missing", "permissions"] as const)("ordinary admission refuses an exis
     const lifetime = await runtimeLifetimeLock();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = machine;
     const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
-    machine.assertFixedProcessLockRoot(workspace, processLockRoot);
+    machine.machine.assertFixedProcessLockRoot(workspace, processLockRoot);
     const context = machine.readInstallationContext(); assert.ok(context);
     const registry = machine.readProfileRegistry();
     machine.release();
@@ -325,7 +325,7 @@ it.each(["missing", "permissions"] as const)("ordinary admission refuses an exis
     const reopened = acquireEntrypointAdmission(workspace, "exclusive", lifetime); held.admission = reopened;
     reopened.assertLive();
     assert.equal(reopened.readInstallationContext()?.locator.installationId, context.locator.installationId);
-    assert.throws(() => reopened.assertFixedProcessLockRoot(workspace, processLockRoot), (error: unknown) => error instanceof Error
+    assert.throws(() => reopened.machine.assertFixedProcessLockRoot(workspace, processLockRoot), (error: unknown) => error instanceof Error
       && (kind === "missing" ? Reflect.get(error, "code") === "ENOENT" : error.message === `runtime-control: unsafe directory ${processLockRoot}`));
     assert.deepEqual(reopened.readProfileRegistry(), registry);
     if (kind === "missing") assert.equal(nativeFirstBootFs.existsSync(processLockRoot), false);

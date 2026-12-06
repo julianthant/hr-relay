@@ -50,7 +50,7 @@ async function priorFormatFixture(version: 1 | 2 | 3 | 4 = 1, keyFormat: "metada
       digest: createHash("sha256").update(readFileSync(path)).digest("hex") };
   };
   const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const restore = maintenance.maintenanceOperation(), control = maintenance.beginStoppedMachineControlUpgrade(restore);
+  const restore = maintenance.machine.maintenanceOperation(), control = maintenance.machine.beginStoppedMachineControlUpgrade(restore);
   let sourceInspection: ReturnType<typeof inspectAuthorityBackupReadOnly> | undefined;
   let primary: { error: unknown } | undefined;
   try { sourceInspection = inspectAuthorityBackupReadOnly(RuntimeAdmission.forStoppedControlInventory(control.profileInventory(f.profileId)), f.databasePath); }
@@ -669,7 +669,7 @@ for (const padding of [0, 16 * 1024 * 1024]) it(`converts an offline canonical5 
 for (const change of ["receipt-in-place", "authority-replacement"] as const) it(`refuses retained ${change} after its stopped proof is warm`, async () => {
   const f = await offlineCanonicalPredecessor();
   const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const restore = maintenance.maintenanceOperation(), control = maintenance.beginStoppedMachineControlUpgrade(restore);
+  const restore = maintenance.machine.maintenanceOperation(), control = maintenance.machine.beginStoppedMachineControlUpgrade(restore);
   let undo: (() => void) | undefined;
   try {
     await control.prepareBrowserInventory(false, createNativeBrowserProbe);

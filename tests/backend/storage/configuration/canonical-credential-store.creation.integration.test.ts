@@ -69,7 +69,7 @@ it.skipIf(process.platform !== "linux")("erases and removes a draft with exact h
   const operation = SignUpOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8"))); assert.ok(operation.onboarding);
   const abort = SignUpOperationSchema.parse({ ...operation, onboarding: { ...operation.onboarding, generation: operation.onboarding.generation + 1,
     abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
-  f.machine.publishProfileOperation(abort);
+  f.machine.machine.publishProfileOperation(abort);
   const root = join(f.machine.stateRoot, "machine"), note = join(f.stateRoot, "retained-note");
   fs.writeFileSync(note, "retained draft member", { mode: 0o600 });
   const restore = forceExactFileMetadata(path => path === note || path.startsWith(join(f.stateRoot, "credentials"))
@@ -78,7 +78,7 @@ it.skipIf(process.platform !== "linux")("erases and removes a draft with exact h
     eraseCanonicalDraftCredentials(f.machine, f.admission, abort);
     const head = captureCanonicalDraftErasure(f.machine, f.admission, abort);
     assert.equal(typeof head.inode, "string"); assert.ok(BigInt(head.inode) > 2n ** 53n);
-    assert.equal(f.machine.abortUnpublishedProfile(abort, head), true);
+    assert.equal(f.machine.machine.abortUnpublishedProfile(abort, head), true);
     assert.equal(fs.existsSync(f.stateRoot), false); assert.equal(fs.existsSync(operationPath), false);
   } finally { restore(); await f.close(); }
 });
@@ -90,7 +90,7 @@ it.skipIf(process.platform !== "linux")("preserves an erase plan on adjacent hig
   const operation = SignUpOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8"))); assert.ok(operation.onboarding);
   const abort = SignUpOperationSchema.parse({ ...operation, onboarding: { ...operation.onboarding, generation: operation.onboarding.generation + 1,
     abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
-  f.machine.publishProfileOperation(abort);
+  f.machine.machine.publishProfileOperation(abort);
   const sourcePath = join(f.stateRoot, "credentials", "protected.json"), planPath = join(machine, "credential-operations", `${id}.json`), headPath = join(machine, "credential-keys", `${id}.json`);
   let substituted = false, deleted = false;
   const restore = forceExactFileMetadata(path => path === sourcePath || path === headPath, (path, info) => {
@@ -142,7 +142,7 @@ for (const boundary of ["key-set", "protected", "duo", "chatgpt", "head", "creat
     assert.ok(operation.onboarding);
     const abort = SignUpOperationSchema.parse({ ...operation, onboarding: { ...operation.onboarding,
       generation: operation.onboarding.generation + 1, abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
-    f.machine.publishProfileOperation(abort);
+    f.machine.machine.publishProfileOperation(abort);
     try {
       eraseCanonicalDraftCredentials(f.machine, f.admission, abort);
       const head = CanonicalCredentialHeadSchema.parse(JSON.parse(fs.readFileSync(headPath, "utf8")));
@@ -167,7 +167,7 @@ it("preserves the prepared create plan when its native key never became availabl
   assert.ok(operation.onboarding);
   const abort = SignUpOperationSchema.parse({ ...operation, onboarding: { ...operation.onboarding,
     generation: operation.onboarding.generation + 1, abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
-  f.machine.publishProfileOperation(abort);
+  f.machine.machine.publishProfileOperation(abort);
   try {
     const entry = new FakeKeyringEntry("Relay", `${f.admission.profileBinding.installationId}:${profileId}`);
     assert.equal(entry.getPassword(), null);

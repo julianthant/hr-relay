@@ -50,7 +50,7 @@ for (const boundary of ["before", "after"] as const) for (const mutation of ["re
         const service = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission,
           { authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot },
           async () => {}, systemClock, { copyFile: copyFileSync, atomicReplace(source, target) { replacements++; rename(source, target); } }, store);
-        await assert.rejects(service.restore({ manifestPath }, f.admission.acquireOfflineMaintenance()),
+        await assert.rejects(service.restore({ manifestPath }, f.admission.machine.acquireOfflineMaintenance()),
           error => error instanceof OfflineRestoreFailure && error.authorityState === "replaced");
       } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
       assert.equal(interrupted, true); assert.equal(replacements, 1);

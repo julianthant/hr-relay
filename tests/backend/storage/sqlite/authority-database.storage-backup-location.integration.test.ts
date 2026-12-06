@@ -33,7 +33,7 @@ it("refuses inconsistent logical identity even with matching profile UUIDs befor
     const processLockRoot = join(f.workspace,rebuildRuntimeIsolation.processLockRoot);
 
 
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const suspects = join(f.stateRoot,"backups","suspects");
     const before = storageTree(f.workspace), bytes = readFileSync(f.path);
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure,f.admission,{authorityPath:f.path,suspectDirectory:suspects,

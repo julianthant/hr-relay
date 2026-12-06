@@ -88,7 +88,7 @@ async function fixture(ambiguous=false) {
     runtimeConfig:{
     generation:active.generation,settingsRevision:active.settingsRevision,settingsFingerprint:active.settingsFingerprint,configFingerprint:active.configFingerprint}}));
   database.close();
-  const issueOperation = () => profile.admission.acquireOfflineMaintenance();
+  const issueOperation = () => profile.admission.machine.acquireOfflineMaintenance();
   let operation: ReturnType<typeof issueOperation> | undefined;
   const service = new OfflineSpanRootRepairService(profileBrowserClosure, profile.admission,{
     stateRoot,
