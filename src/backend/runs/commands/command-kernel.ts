@@ -78,8 +78,6 @@ export interface CommandKernelDependencies {
   readonly assistantRevalidate?: (command: CommandRequest) => void;
   readonly failureResolution?: Readonly<{execute:typeof executeFailureResolution}>;
   readonly commandNotices?: Pick<NotificationInbox, "record">;
-
-
 }
 
 export interface CommandKernel {
@@ -93,11 +91,11 @@ export interface CommandKernel {
 }
 
 function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string): VersionChange[] {
-  if (request.family !== "run" || request.type !== "resume") return [];
-  return repositories.runs.listChildren(parentRunId).flatMap(({ envelope: { runId }, lifecycle, pause, version }) => {
-    const held = lifecycle.state !== "terminal" && pause !== undefined
-      && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId);
-    const resumed = held ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
+  return repositories.runs.listChildren(parentRunId).flatMap(({ envelope: { runId }, lifecycle, cancelRequested, pause, version }) => {
+    const resumable = pause !== undefined && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
+      && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
+      && captureDelegationResume(repositories, runId)?.length === 0;
+    const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
       commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
     return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, runId)];
   });
@@ -199,7 +197,9 @@ function dispatchActive(
               : lifecycleCommandId("operator-pause", request.commandId),
             ...request.target,
           }));
-          const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...resumeDelegatedDescendants(dependencies, repositories, request, next.envelope.runId)];
+          const descendants = request.type === "resume" && repositories.commands.parentId(request.commandId) === null
+            ? resumeDelegatedDescendants(dependencies, repositories, request, next.envelope.runId) : [];
+          const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
           return applied(request, changes.map(change => change.target), changes);
         }
         case "retry":
