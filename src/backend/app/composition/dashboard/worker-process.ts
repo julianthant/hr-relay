@@ -99,21 +99,21 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const profileId = input.admission.profileBinding.profileId;
   const children = new Map<string, ChildProcess>();
   const respawned = new Set<string>();
-  const waiting = new Set<string>();
+  const waiting = new Set<string>(), claimed = new Set<string>();
   let respawnOpen = true;
   // Stopping the pool closes starts: a pending preflight aborts and no member starts after it.
   const starts = new AbortController();
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const queuedWork = (workflowId: string): boolean => demand.queuedWorkflows([workflowId]).length !== 0;
-  const respawn = ({ member, activity }: WorkerMemberView): void => {
-    const { workerId, workflowId } = member;
-    // A crash after a claim fails that run, so respawns stay bounded by the queue; a crash before any claim gets one replacement.
-    if ((respawned.has(workerId) && activity?.state !== "busy") || !queuedWork(workflowId)) return;
+  // A lifetime that reported a claimed run consumed queued work, so replacing it again stays bounded by the queue.
+  const noteClaim = (view: WorkerMemberView): void => { if (view.activity?.state === "busy") claimed.add(view.lifetimeId); };
+  const respawn = ({ member, member: { workerId, workflowId }, lifetimeId }: WorkerMemberView): void => {
+    if ((respawned.has(workerId) && !claimed.has(lifetimeId)) || !queuedWork(workflowId)) return;
     respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
   };
   const onMemberChange = (view: WorkerMemberView): void => {
-    input.onChange?.(view);
+    input.onChange?.(view); noteClaim(view);
     if (!respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId } = view.member;
