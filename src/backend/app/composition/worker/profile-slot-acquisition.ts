@@ -1,17 +1,19 @@
 import { dirname } from "node:path";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
-import { captureSelectedProfileStorage } from "../../../profiles/profile-runtime.js";
+import type { captureSelectedProfileStorage } from "../../../profiles/profile-runtime.js";
 import { createWorkerLogChannel } from "../../../runtime/workers/worker-child-channel.js";
-import { readSettings } from "../../../runtime/settings/settings-runtime.js";
+import { readSettings, requireCurrentSettings, withCurrentSettings } from "../../../runtime/settings/settings-runtime.js";
 import { type RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
 import { withOperationProof } from "../../../storage/configuration/credential-safe-file.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../storage/source-closure.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import type { HostConfigFacts } from "../../../../models/config/host-display.js";
 import { WorkerIdSchema, type PositiveInt, type WorkerId, type WorkflowId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
+import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { assertProfileBrowserRoot } from "../profile-credential-inventory.js";
 import { createSlowOperationEvents } from "../storage-compose.js";
 
@@ -21,20 +23,21 @@ export type WorkerAuthorityOpener = (
   slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
 ) => AuthorityDatabase;
 
+type SelectedProfileStorage = ReturnType<typeof captureSelectedProfileStorage>;
+type ProtectedAuthority = ReturnType<typeof createCredentialStore>;
+
 interface WorkerProfileSlotRequest {
   readonly machine: RuntimeAdmission;
+  readonly selected: SelectedProfileStorage;
   readonly workflowId: WorkflowId;
   readonly poolIndex: PositiveInt;
   readonly launch: Readonly<{ workerId: WorkerId; ordinal: PositiveInt; profileId: string; sessionGeneration: number }> | undefined;
   readonly clock: Clock;
   readonly build: string;
-  readonly openDatabase: WorkerAuthorityOpener | undefined;
+  readonly injected: Readonly<{ openDatabase?: WorkerAuthorityOpener }>;
   readonly closeDatabase: (database: AuthorityDatabase) => void;
   readonly onChannelFailure: (error: unknown) => void;
 }
-
-type SelectedProfileStorage = ReturnType<typeof captureSelectedProfileStorage>;
-type ProtectedAuthority = ReturnType<typeof createCredentialStore>;
 
 interface SlotBinding {
   readonly request: WorkerProfileSlotRequest;
@@ -48,8 +51,7 @@ interface SlotBinding {
 }
 
 export function acquireWorkerProfileSlot(request: WorkerProfileSlotRequest) {
-  const { machine, clock } = request;
-  const selected = captureSelectedProfileStorage(machine);
+  const { machine, clock, selected } = request;
   const stateRoot = dirname(selected.authorityPath);
   const authorityPath = selected.authorityPath;
   const { admission, protectedAuthority } = issueProfileAdmission(machine, selected, stateRoot);
@@ -57,7 +59,32 @@ export function acquireWorkerProfileSlot(request: WorkerProfileSlotRequest) {
   const assertBrowserRoot = (root: string): void => { assertCurrent(); assertProfileBrowserRoot(admission, root); };
   const slowOperations = createSlowOperationEvents("worker", clock);
   const bound = bindWorkerSlot({ request, selected, admission, protectedAuthority, stateRoot, authorityPath, assertCurrent, slowOperations });
-  return { selected, stateRoot, admission, protectedAuthority, assertCurrent, assertBrowserRoot, slowOperations, ...bound };
+  const resolveSettings = (hostFacts: HostConfigFacts) => resolveProfileSettings({ database: bound.database, admission, clock, assertBrowserRoot }, hostFacts);
+  return { stateRoot, admission, protectedAuthority, assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, ...bound };
+}
+
+function resolveProfileSettings(profile: Readonly<{ database: AuthorityDatabase; admission: RuntimeAdmission; clock: Clock;
+  assertBrowserRoot: (root: string) => void }>, hostFacts: HostConfigFacts) {
+  const { database, admission, clock } = profile;
+  const persistedSettings = database.withAuthorityTransaction((repositories) =>
+    readSettings(repositories));
+  const resolved = resolveConfigWithProvenance(persistedSettings.settings, hostFacts, clock,
+    { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
+  profile.assertBrowserRoot(resolved.config.paths.browserProfileRoot);
+  const settingsExpectation = Object.freeze({
+    revision: persistedSettings.revision,
+    settingsFingerprint: persistedSettings.settingsFingerprint,
+  });
+  database.withAuthorityTransaction((repositories) =>
+    withCurrentSettings(repositories, settingsExpectation, () => {
+      requireCurrentSettings(persistedSettings, repositories);
+      return repositories.runtimeConfig.requireActive({
+        settingsRevision: persistedSettings.revision,
+        settingsFingerprint: persistedSettings.settingsFingerprint,
+        configFingerprint: resolved.fingerprint,
+      });
+    }));
+  return resolved;
 }
 
 function issueProfileAdmission(machine: RuntimeAdmission, selected: SelectedProfileStorage, stateRoot: string) {
@@ -120,7 +147,7 @@ function bindWorkerSlot(binding: SlotBinding) {
 function openWorkerAuthority(binding: SlotBinding): AuthorityDatabase {
   const { request: { clock, build }, admission, protectedAuthority, slowOperations, stateRoot } = binding;
   try {
-    return (binding.request.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
+    return (binding.request.injected.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
       undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
       { path: binding.authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock, slowOperations.hook);
   } catch (error) {
