@@ -1016,6 +1016,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/systems/new-kronos/driver",
+      "interfaces": ["src/backend/systems/new-kronos/driver/interpreter.ts"],
+      "private": ["src/backend/systems/new-kronos/driver/timecard-grid-reader.ts"],
+      "privateImporters": ["src/backend/systems/new-kronos/driver/interpreter.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/surfaces/intake",
       "interfaces": [
         "src/dashboard/surfaces/intake/intake.tsx",
