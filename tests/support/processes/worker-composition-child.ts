@@ -58,7 +58,7 @@ try {
     heartbeatIntervalMs: 600_000,
     write: () => undefined });
   assert.equal(report.closure, "proved");
-  const databaseIdentity = database.getSourceDatabaseIdentity();
+  const databaseIdentity = database.backup.getSourceDatabaseIdentity();
   database.close(); database = undefined;
   child.release(); child = undefined;
   machine.release(); proved = true;
@@ -78,6 +78,5 @@ try {
 } finally {
   moduleObserver.deregister();
   if (!entered) { database?.close(); child?.release(); machine.release(); }
-  // A worker never closes its lifetime listener; exiting after the channel drains releases it.
   if (proved || process.exitCode === 1) { process.once("disconnect", () => process.exit()); process.disconnect?.(); }
 }

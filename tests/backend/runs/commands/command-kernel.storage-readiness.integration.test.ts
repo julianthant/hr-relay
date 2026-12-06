@@ -53,7 +53,7 @@ function readiness(fixture: Awaited<ReturnType<typeof settingsFixture>>) {
   const preflight = createPreflightAdmission({
     clock, scheduler: createTimeoutDeadlineScheduler(clock), validate() {},
     runners: scope => requiredPreflightChecks(scope.requestedCapabilities).map(check => {
-      if (check === "authority.health") return new AuthorityHealthPreflightRunner(admission, options, clock, credentials, database);
+      if (check === "authority.health") return new AuthorityHealthPreflightRunner(admission, options, clock, credentials, database.backup);
       const spec = PREFLIGHT_CHECKS.find(candidate => candidate.id === check);
       assert.ok(spec);
       return { check, kind: spec.runner, async run() { return { check, state: "healthy" as const, summary: "Controlled test observation" }; } };

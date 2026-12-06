@@ -47,7 +47,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
         undefined, undefined, undefined, store);
       let backup: Awaited<ReturnType<AuthorityBackupService["request"]>>;
       try {
-        backup = await new AuthorityBackupService(f.admission, database, { directory: backupDirectory }, clock)
+        backup = await new AuthorityBackupService(f.admission, database.backup, { directory: backupDirectory }, clock)
           .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       } finally { database.close(); }
       const manifest = backup.manifests[0]; assert.ok(manifest);

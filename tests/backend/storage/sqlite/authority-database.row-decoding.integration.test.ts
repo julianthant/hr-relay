@@ -234,13 +234,13 @@ it("validates the surviving run while resuming a committed deletion inside a pee
   const parse = vi.spyOn(RunRecordSchema, "parse");
   try {
     reader.withAuthorityReadSnapshot(() => {
-      assert.equal(peer.resumeRunDeletionFiles(), 1);
+      assert.equal(peer.runLifecycle.resumeRunDeletionFiles(), 1);
       assert.ok(parse.mock.calls.length > 0, "deletion cleanup checks the surviving run even with a warm memo");
       parse.mockClear();
       assert.deepEqual(reader.authority.runs.get(runId), survivor);
       assert.equal(parse.mock.calls.length, 0, "the surrounding read snapshot still reuses the memo");
     });
-    assert.equal(peer.resumeRunDeletionFiles(), 0);
+    assert.equal(peer.runLifecycle.resumeRunDeletionFiles(), 0);
   } finally { parse.mockRestore(); }
 });
 

@@ -17,7 +17,7 @@ it("admits a current profile backup and refuses foreign profile, path and incons
     undefined, undefined, undefined, boundProfileCredentials(profile.admission));
   try {
     const directory = join(profile.stateRoot, "backups", "authority");
-    const report = await new AuthorityBackupService(profile.admission, database, { directory }).request({
+    const report = await new AuthorityBackupService(profile.admission, database.backup, { directory }).request({
       trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const produced = report.manifests[0]; assert.ok(produced);
     const manifest = AuthorityBackupManifestSchema.parse(produced);

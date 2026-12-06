@@ -162,7 +162,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
     let snapshotMeta = database.getMeta();
     return {
       getMeta: () => snapshotMeta,
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       async onlineBackupTo(destination: string): Promise<number> {
         snapshotMeta = database.getMeta();
         copies.push(destination);

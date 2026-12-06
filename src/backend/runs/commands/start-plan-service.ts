@@ -39,7 +39,6 @@ export interface StartPlanServiceDeps {
   readonly prepareOcrProvider?: (signal: AbortSignal) => Promise<void>;
   readonly recovery?: RunRecoveryMode;
   readonly protectedSecrets?: ProtectedSecretSource;
-  /** Internal test admission only; never accepted by the public ingress schema. */
   readonly protectedSubmissionBindings?: readonly ProtectedInputBinding[];
   readonly admitTestSubject?: (ingress: StartPlanIngress, signal: AbortSignal) => Promise<Readonly<{
     ingress: StartPlanIngress;
@@ -49,7 +48,7 @@ export interface StartPlanServiceDeps {
     withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result;
   };
   readonly authorityRead: StartPlannerDeps["authority"] & Readonly<{
-    evidenceSchemaHash?: EvidenceSchemaReader;
+    runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
     authority: Readonly<{ runs: Pick<AuthorityRepositories["runs"], "admission"> }>;
   }>;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
@@ -133,9 +132,6 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     }
 
     if (ingress.stepOmissions?.some(({ facts }) => Object.keys(facts).length > 0) === true && ingress.submissions.length !== 1) {
-      // Typed facts (a last day worked, a transaction number) describe ONE
-      // subject; a plan that fans out to several would assert them for all.
-      // A step done by hand carries none, so it may be off for every subject.
       throw new StartStepOmissionRefusedError(
         "single-subject-only",
         `${descriptor.id} typed step values require exactly one submission; this plan carries ${String(ingress.submissions.length)}`,
@@ -242,7 +238,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     repositories.runtimeConfig.requireSettingsCurrent();
     deps.preflight?.assertReady(workflowPreflightScope(descriptor, { ...record, resolvedInstance: record.resolvedInstance }));
     if (ingress.rerunSource !== undefined) {
-      const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, record.planned, ingress.warningAcknowledgment, record.stepOmissions, deps.authorityRead.evidenceSchemaHash?.bind(deps.authorityRead));
+      const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, record.planned, ingress.warningAcknowledgment, record.stepOmissions, deps.authorityRead.runLifecycle?.evidenceSchemaHash);
       record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
         record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, rerun, record.stepOmissions, record.testSubject) });
     } else if (ingress.warningAcknowledgment !== undefined) {
@@ -323,7 +319,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       if (descriptor === undefined) throw new TargetNotFoundError("Rerun workflow is not registered.");
       return deps.authority.withAuthorityTransaction((repositories) => RerunWarningWireSchema.parse({
         workflowId: descriptor.id,
-        rerun: projectRerunPlanForOperator(previewRerunWarnings(repositories, descriptor, request.source, deps.authorityRead.evidenceSchemaHash?.bind(deps.authorityRead))),
+        rerun: projectRerunPlanForOperator(previewRerunWarnings(repositories, descriptor, request.source, deps.authorityRead.runLifecycle?.evidenceSchemaHash)),
       }));
     },
     prepare,

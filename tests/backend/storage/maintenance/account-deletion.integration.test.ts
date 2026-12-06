@@ -47,7 +47,7 @@ async function fixture() {
   }
   async function retainBackup(active: Awaited<ReturnType<typeof signUp>>) {
     const context = runtime.storage.selectedContext(active.token), directory = join(machine.stateRoot, "profiles", active.profileId, "backups", "authority");
-    const backup = await new AuthorityBackupService(context.admission, context.database, { directory }, systemClock)
+    const backup = await new AuthorityBackupService(context.admission, context.database.backup, { directory }, systemClock)
       .request({ trigger: "schema-migration", requiredGeneration: context.database.getMeta().authorityGeneration });
     assert.equal(backup.state, "verified");
     const manifest = backup.manifests.at(-1); assert.ok(manifest);

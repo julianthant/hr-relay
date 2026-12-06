@@ -416,7 +416,7 @@ export async function harness(options: {
 
   const search = createCrossDateSearchService({
     clock,
-    sourceIdentity: database.getSourceDatabaseIdentity(),
+    sourceIdentity: database.backup.getSourceDatabaseIdentity(),
     cursorSigningKey: new Uint8Array(32).fill(0x42),
     descriptors: searchDescriptors,
     authority: {
@@ -464,7 +464,7 @@ export async function harness(options: {
     xlsxExports: createOperatorXlsxExportService({
       clock,
       ids,
-      sourceIdentity: database.getSourceDatabaseIdentity(),
+      sourceIdentity: database.backup.getSourceDatabaseIdentity(),
       artifacts,
       authority: database.authority.operatorXlsxExports,
       search,

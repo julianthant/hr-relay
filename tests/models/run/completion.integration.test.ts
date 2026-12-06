@@ -27,7 +27,7 @@ describe("atomic failure terminal authority", () => {
       failure: record,
       authorization: failureAuthorization(running),
     } as const;
-    const applied = database.terminalizeFailure(personLookupDescriptor, request);
+    const applied = database.runLifecycle.terminalizeFailure(personLookupDescriptor, request);
     assert.equal(applied.state, "applied");
     assert.deepEqual(applied.run.lifecycle, {
       state: "terminal",
@@ -39,9 +39,9 @@ describe("atomic failure terminal authority", () => {
     assert.deepEqual(database.authority.failures.get(UUID_6), record);
     assert.deepEqual(database.authority.failures.listByRun(RUN_ID), [record]);
     assert.deepEqual(database.authority.runs.get(RUN_ID)?.completion, completionFromAuthorization(TerminalAuthorizationRecordSchema.parse(request.authorization)));
-    assert.equal(database.terminalizeFailure(personLookupDescriptor, request).state, "replayed");
+    assert.equal(database.runLifecycle.terminalizeFailure(personLookupDescriptor, request).state, "replayed");
     assert.throws(
-      () => database.terminalizeFailure(personLookupDescriptor, {
+      () => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
         ...request,
         authorization: {
           ...request.authorization,
@@ -51,7 +51,7 @@ describe("atomic failure terminal authority", () => {
       /original pre-terminal claim/,
     );
     assert.throws(
-      () => database.terminalizeFailure(personLookupDescriptor, {
+      () => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
         ...request,
         authorization: {
           ...request.authorization,
@@ -61,7 +61,7 @@ describe("atomic failure terminal authority", () => {
       /original pre-terminal claim/,
     );
     assert.throws(
-      () => database.terminalizeFailure(personLookupDescriptor, {
+      () => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
         ...request,
         failure: { ...record, summary: "different safe summary" },
       }),
@@ -77,21 +77,21 @@ describe("atomic success terminal authority", () => {
     const running = startRunning(database);
     const { result, authorization, factoryAuthorization } = resultRequest(database, running);
     const request = { result, authorization };
-    const applied = database.terminalizeSuccess(request, factoryAuthorization);
+    const applied = database.runLifecycle.terminalizeSuccess(request, factoryAuthorization);
     assert.equal(applied.state, "applied");
     assert.deepEqual(applied.run.lifecycle, { state: "terminal", outcome: "done", endedAt: LATER });
     assert.deepEqual(database.authority.runResults.get(RUN_ID), result);
     assert.deepEqual(database.authority.runs.get(RUN_ID)?.completion, completionFromAuthorization(TerminalAuthorizationRecordSchema.parse(authorization)));
-    assert.equal(database.terminalizeSuccess(request).state, "replayed");
+    assert.equal(database.runLifecycle.terminalizeSuccess(request).state, "replayed");
     assert.throws(
-      () => database.terminalizeSuccess({
+      () => database.runLifecycle.terminalizeSuccess({
         ...request,
         authorization: { ...authorization, expectedVersion: authorization.expectedVersion - 1 },
       }),
       /original pre-terminal claim/,
     );
     assert.throws(
-      () => database.terminalizeSuccess({
+      () => database.runLifecycle.terminalizeSuccess({
         ...request,
         authorization: {
           ...authorization,
@@ -113,7 +113,7 @@ describe("atomic success terminal authority", () => {
       resultDigest: deriveRunResultDigest(changedResultValue),
     };
     assert.throws(
-      () => database.terminalizeSuccess({
+      () => database.runLifecycle.terminalizeSuccess({
         ...request,
         result: changedResult,
         authorization: { ...authorization, resultDigest: changedResult.resultDigest },

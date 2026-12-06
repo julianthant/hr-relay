@@ -52,7 +52,7 @@ describe("SQLite settings authority", () => {
       seedInitialSettingsRuntimeConfig(database, capturedInstantClock(NOW), pair);
       const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, { primaryDisplay: null }, clock, pair), store);
       const snapshot = join(profile.stateRoot, "prior.sqlite");
-      await database.onlineBackupTo(snapshot);
+      await database.backup.onlineBackupTo(snapshot);
       const revision = store.read().revision;
       const request = { family: "settings", type: "apply-protected-settings", commandId: randomUUID(), requestedAt: "2026-09-06T12:00:00.000Z",
         requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: revision },

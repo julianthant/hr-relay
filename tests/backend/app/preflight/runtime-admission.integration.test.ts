@@ -956,7 +956,7 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     await assert.rejects(factory.open(open), error => error === reachedBrowser);
     assert.equal(opens, 1);
     const directory = h.f.doctorOptions.backupDirectory;
-    await new AuthorityBackupService(h.database, { directory }, h.clock).request({
+    await new AuthorityBackupService(h.database.backup, { directory }, h.clock).request({
       trigger: "schema-migration", requiredGeneration: h.database.getMeta().authorityGeneration,
     });
     const createReadStream = fs.createReadStream;

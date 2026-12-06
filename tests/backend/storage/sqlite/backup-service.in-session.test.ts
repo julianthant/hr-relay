@@ -31,7 +31,7 @@ function commitChange(database: AuthorityDatabase): void {
 describe("in-session authority backup", () => {
   it("writes a .session backup and manifest that verify against the live profile", async () => {
     const { bound, database, directory, clock } = await liveStore();
-    const source: AuthorityBackupSource = { getMeta: () => database.getMeta(), getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+    const source: AuthorityBackupSource = { getMeta: () => database.getMeta(), getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: async destination => { await copyAuthorityOffThread(bound.admission, bound.path, destination, {}); return 0; } };
     const report = await new AuthorityBackupService(bound.admission, source, { directory, purpose: "in-session" }, clock)
       .request({ trigger: "interval", requiredGeneration: database.getMeta().authorityGeneration });
@@ -47,7 +47,7 @@ describe("in-session authority backup", () => {
     const { bound, database, directory, clock } = await liveStore();
     const copied = database.getMeta();
     let snapshot = copied, injected = false;
-    const source: AuthorityBackupSource = { getMeta: () => snapshot, getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+    const source: AuthorityBackupSource = { getMeta: () => snapshot, getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: async destination => {
         snapshot = database.getMeta();
         await copyAuthorityOffThread(bound.admission, bound.path, destination, {});

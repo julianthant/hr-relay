@@ -96,7 +96,7 @@ async function seededOwners() {
   const entry = library.catalog().find(candidate => candidate.libraryId === created.libraryId); assert.ok(entry);
   await library.libraryAction(created.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version,
     change: { kind: "metadata", metadata: { typeId: z.object({ id: z.string() }).parse(type).id, sharePoint: null } } }, new AbortController().signal);
-  const search = createCrossDateSearchService({ clock, sourceIdentity: database.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(7),
+  const search = createCrossDateSearchService({ clock, sourceIdentity: database.backup.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(7),
     descriptors: { resolve: () => subjectDescriptor }, authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: database.getMeta().authorityGeneration, searchRuns: input => database.authority.runs.search(input) })) } });
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });

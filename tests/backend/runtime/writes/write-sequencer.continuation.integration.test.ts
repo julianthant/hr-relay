@@ -48,7 +48,7 @@ function failAfterTransaction(h: Harness, run: RunRecord) {
     nodeId: NodeIdSchema.parse(WRITE_FIXTURE_NODE_ID), taskId: WriteFixtureCommit.id,
     error: new Error("Synthetic failure after the settled transaction"), occurredAt: now }));
   assert.equal(failure.writeState, "committed");
-  const failed = h.database.terminalizeFailure(writeFixtureDescriptor, { failure,
+  const failed = h.database.runLifecycle.terminalizeFailure(writeFixtureDescriptor, { failure,
     authorization: { kind: "failed", runId: current.envelope.runId, workflowId: current.envelope.workflow,
       attempt: current.envelope.attempt, descriptorVersion: current.envelope.descriptorVersion,
       contractFingerprint: current.envelope.contractFingerprint, expectedVersion: current.version,
@@ -122,9 +122,7 @@ async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheck
   function execute(overrides: AuthorityRepositories = repositories, candidate = context) {
     const sequencer = createWriteSequencer({ authority: { authority: overrides,
       withAuthorityTransaction: work => h.database.withAuthorityTransaction(work),
-      commitWriteAttempt: h.database.commitWriteAttempt.bind(h.database),
-      commitRecheckedParkedWrite: h.database.commitRecheckedParkedWrite.bind(h.database),
-      settleResolvedParkedAbsence: h.database.settleResolvedParkedAbsence.bind(h.database) }, lifecycle: testRunLifecycle(h.database, h.clock),
+      writes: h.database.writes }, lifecycle: testRunLifecycle(h.database, h.clock),
       stores: buildWriteFixtureRegistry(h.world), sessions: h.manager, emitter: h.emitter.emitter,
       clock: h.clock, ids: h.ids, scheduler: h.scheduler, taskDeadlineMs: 60_000, operator: "local-operator",
       log: recordingLogger().log  });

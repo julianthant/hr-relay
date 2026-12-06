@@ -25,7 +25,7 @@ it("displays safe operator names for unavailable workflows without indexing them
         { kind: "test-data-local", inputPath: "emplId", name: "personLookupCanaryEid", sourceId: uuidOf(99) },
       ] } } });
     database.authority.runs.enqueue(protectedRun);
-    const search = measuredSearchService(database, { clock, sourceIdentity: database.getSourceDatabaseIdentity(),
+    const search = measuredSearchService(database, { clock, sourceIdentity: database.backup.getSourceDatabaseIdentity(),
       cursorSigningKey: new Uint8Array(32).fill(9), descriptors: { resolve: () => undefined } });
     const page = search.search({ q: "" });
     assert.equal(page.results.find(row => row.runId === named.envelope.runId)?.displayTitle, "Intake packet");

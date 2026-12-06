@@ -25,7 +25,7 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
     using peer = churn === "mixed" ? new DatabaseSync(f.path) : undefined;
     seedRun(f, RunRecordSchema.parse(QUEUED_RUN));
     const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-    const service = new AuthorityBackupService(f.db, { directory }, f.clock);
+    const service = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
     for (let index = 0; index < backups; index++) {
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: index,
         observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));

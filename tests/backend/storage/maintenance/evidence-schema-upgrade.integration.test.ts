@@ -124,10 +124,10 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
         assert.deepEqual(frozenRows(f.path), before);
         const owner = { kind: "run-input" as const, id: f.run.envelope.runId };
         const current = deriveSchemaHash(descriptor.canonicalInput, "output"), old = f.run.input.parsed.schemaHash;
-        assert.notEqual(old, current); assert.equal(database.evidenceSchemaHash(owner, f.run.input, old, current), old);
-        assert.throws(() => database.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, old, current), /source-changed/u);
-        assert.equal(database.evidenceSchemaHash(owner, f.run.input, old, "f".repeat(64)), old);
-        assert.throws(() => database.evidenceSchemaHash(owner, f.run.input, "e".repeat(64), current), /source-changed/u);
+        assert.notEqual(old, current); assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, old, current), old);
+        assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, old, current), /source-changed/u);
+        assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, old, "f".repeat(64)), old);
+        assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, f.run.input, "e".repeat(64), current), /source-changed/u);
         const { AuthorityEvidenceSchemaUpgradeRecordSchema } = await import("../../../../src/models/config/authority.js");
         const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse(JSON.parse(String(journal[0]?.payload_json)));
         assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
@@ -138,7 +138,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
           if (intent.status !== "committed") throw new Error("fixture-completion-proof-required");
           const certificate: EvidenceSchemaAdmission | undefined = certified.admissions.find(entry => entry.owner.kind === "write-proof" && entry.owner.id === intent.writeIntentId);
           assert.ok(certificate);
-          assert.throws(() => database.evidenceSchemaHash(certificate.owner, { ...intent, bindingProofDigest: "f".repeat(64) }, certificate.sourceSchemaHash, certificate.currentSchemaHash), /source-changed/u);
+          assert.throws(() => database.runLifecycle.evidenceSchemaHash(certificate.owner, { ...intent, bindingProofDigest: "f".repeat(64) }, certificate.sourceSchemaHash, certificate.currentSchemaHash), /source-changed/u);
         }
       } finally { database.close(); admission.release(); }
     } finally { await runtime.logout.close(); machine.release(); }

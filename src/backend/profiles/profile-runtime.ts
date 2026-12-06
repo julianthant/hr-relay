@@ -313,9 +313,9 @@ type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<
   | { state: "busy"; commandId: string }
   | { state: "failed"; error: unknown });
 type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: ProfileWorkerPool };
-type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["capturePendingLogoutSource"]>;
+type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logout"]["capturePendingLogoutSource"]>;
   custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
-  operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>> };
+  operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["logout"]["settlePendingLogout"]>> };
 export type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
   inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; state: "open" | "closing" | "closed" };
 

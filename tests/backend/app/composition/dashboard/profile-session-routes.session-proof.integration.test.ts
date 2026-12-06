@@ -9,7 +9,8 @@ import { it, vi } from "vitest";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
-import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { observeSettlement } from "./profile-session-logout-observer.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -27,6 +28,7 @@ import { publicProfileShellFixture, readyPublicSignUp } from "../../../../suppor
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/runtime-startup.js", { spy: true });
 vi.mock("../../../../../src/backend/storage/configuration/verifier-store.js", { spy: true });
+vi.mock("../../../../../src/backend/storage/sqlite/authority-database/pending-logout.js", { spy: true });
 
 function start(fixture: Awaited<ReturnType<typeof publicProfileShellFixture>>, overrides: Partial<DashboardComposeInput> = {}) {
   return composeDashboardApplication({
@@ -293,7 +295,7 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   const clock = manualClock(new Date("2026-11-04T12:00:00Z"));
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout");
+  const settlement = await observeSettlement();
   const actual = await vi.importActual<typeof startup>("../../../../../src/backend/app/composition/dashboard/runtime-startup.js");
   vi.mocked(startup.composeDashboardRuntime).mockImplementationOnce(async input => {
     const mounted = await actual.composeDashboardRuntime(input);
@@ -420,10 +422,8 @@ it("tells a valid switch to another person why a busy pending logout still block
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, busy = false;
   const queued = RunRecordSchema.parse(QUEUED_RUN);
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
-    const stopped = await settle.apply(this, args);
+  const settlement = await observeSettlement(async (settle, ...args) => {
+    const stopped = await settle(...args);
     return busy ? { ...stopped, facts: { ...stopped.facts, runs: [queued] } } : stopped;
   });
   try {
@@ -459,11 +459,9 @@ it("joins a repeated log out to the pending one instead of refusing it", async (
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   const queued = RunRecordSchema.parse(QUEUED_RUN), entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>();
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+  const settlement = await observeSettlement(async (settle, ...args) => {
     entered.resolve(undefined); await gate.promise;
-    const stopped = await settle.apply(this, args);
+    const stopped = await settle(...args);
     return { ...stopped, facts: { ...stopped.facts, runs: [queued] } };
   });
   try {
@@ -552,11 +550,9 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
         changeCustody?.(); changeCustody = undefined;
       } } };
   });
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const settle = AuthorityDatabase.prototype.settlePendingLogout;
-  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+  const settlement = await observeSettlement(async (settle, ...args) => {
     if (resuming !== undefined) { settling.resolve(undefined); await resuming.promise; }
-    return settle.apply(this, args);
+    return settle(...args);
   });
   let proofHold: PromiseWithResolvers<undefined> | undefined;
   const proving = Promise.withResolvers<undefined>(), registryPath = join(fixture.machine.stateRoot, "machine", "profiles.json");
@@ -664,7 +660,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
 
     holding = false;
-    const observe = store.custody.readProfileResourceCustody.bind(store), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const observe = store.custody.readProfileResourceCustody.bind(store.custody), queued = RunRecordSchema.parse(QUEUED_RUN);
     changeCustody = () => { vi.spyOn(store.custody, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
     await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", undefined);
     assert.equal(store.authority.runs.admission().state, "draining");
@@ -719,7 +715,7 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     const switching = post("commit", { operationId });
     await entered.promise;
     assert.ok(database);
-    const observe = database.custody.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const observe = database.custody.readProfileResourceCustody.bind(database.custody), queued = RunRecordSchema.parse(QUEUED_RUN);
     const custody = vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     const busyCounts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
     const before = faults(), cancel = await post("cancel", { operationId });

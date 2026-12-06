@@ -33,7 +33,7 @@ async function fixture() {
   const clock = manualClock(new Date("2026-09-21T12:00:00Z"));
   let db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "search-test" }, clock);
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-  const service = () => createCrossDateSearchService({ clock, sourceIdentity: db.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(9),
+  const service = () => createCrossDateSearchService({ clock, sourceIdentity: db.backup.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(9),
     descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => db.withAuthorityReadSnapshot(() => read({
       authorityGeneration: db.getMeta().authorityGeneration, searchRuns: input => db.authority.runs.search(input),
     })) } });
@@ -185,7 +185,7 @@ hdh: true };
       finally { peer.close(); }
     } finally { raw.close(); }
     const failed = { ...failure(), runId: e.runId, traceId: e.traceId, attempt: e.attempt, workflowId: e.workflow };
-    f.db.terminalizeFailure(descriptor, { failure: failed, authorization: { kind: "failed", runId: e.runId,
+    f.db.runLifecycle.terminalizeFailure(descriptor, { failure: failed, authorization: { kind: "failed", runId: e.runId,
       workflowId: e.workflow, attempt: e.attempt, descriptorVersion: e.descriptorVersion, contractFingerprint: e.contractFingerprint,
       expectedVersion: run.version, claim, authorizedAt: NOW, failureId: failed.failureId } });
     assert.equal(search("", { failure: "FIXTURE_FAILURE", evidence: "failure", state: "failed" }).totalMatches, 1);
