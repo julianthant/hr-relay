@@ -1633,7 +1633,6 @@
     "src/backend/systems/browser-shared/ucsd-sso.ts": 3,
     "src/backend/systems/kuali/driver/interpreter.ts": 1,
     "src/backend/systems/sharepoint/driver/interpreter.ts": 1,
-    "src/backend/systems/ucpath/driver/contact-other-phones.ts": 1,
     "src/backend/systems/ucpath/driver/interpreter.ts": 1,
     "src/backend/systems/ucpath/driver/person-org-operation.ts": 3,
     "src/backend/transports/cli/storage-command.ts": 2,

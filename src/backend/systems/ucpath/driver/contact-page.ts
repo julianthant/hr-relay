@@ -26,16 +26,23 @@ function contactPageAccess(assertCurrent: () => void, page: Page) {
       throw new UcpathContactRefusedError("unexpected-contact-page", { cause });
     }
   }
+  async function press(action: () => Promise<void>): Promise<void> {
+    await current(async () => {
+      await page.bringToFront();
+      await action();
+    });
+  }
   async function settle(): Promise<void> {
     await current(() => page.locator(recipes.busy).waitFor({ state: "hidden", timeout: 10_000 }));
     await current(() => page.waitForLoadState("networkidle", { timeout: 10_000 }));
   }
 
-  return { current, settle };
+  return { current, press, settle };
 }
 
 export function createUcpathContactOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathEmergencyContactDriver {
-  const { current, settle } = contactPageAccess(assertCurrent, page);
+  const access = contactPageAccess(assertCurrent, page);
+  const { current, press, settle } = access;
   const rowField = (key: keyof typeof recipes.rowFields, index: number): Locator =>
     page.locator(`[id="${recipes.rowFields[key]}$${String(index)}"]${key === "primary" || key === "sameAddressAsEmployee" ? '[type="checkbox"]' : ""}`);
   const addressField = (label: string): Locator => page.getByRole("textbox", { name: label, exact: true });
@@ -107,13 +114,13 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     }
 
     async function readAddress(index: number) {
-      await current(() => rowField("editAddress", index).click());
+      await press(() => rowField("editAddress", index).click());
       await current(() => addressField(recipes.addressFields[0][1]).waitFor({ state: "visible", timeout: 10_000 }));
       const values = await current(() => Promise.all(recipes.addressFields.map(async ([key, label]) => {
         return [key, (await addressField(label).inputValue()).trim() || null] as const;
       })));
       const country = await current(() => page.locator(recipes.countryDisplay).innerText());
-      await current(() => page.getByRole("button", { name: "Cancel", exact: true }).click());
+      await press(() => page.getByRole("button", { name: "Cancel", exact: true }).click());
       await current(() => addressField(recipes.addressFields[0][1]).waitFor({ state: "hidden", timeout: 10_000 }));
       await settle();
       if (values.every(([, value]) => value === null) && country.trim() === "") return null;
@@ -147,40 +154,40 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
         const matches = before.rows.filter(row => row.kind === "contact" && canonicalJsonStringify(row.effect) === canonicalJsonStringify(expected));
         if (!expected.primary || matches.length !== 1 || matches[0]?.rowIndex !== index) throw new UcpathContactRefusedError("contact-set-changed");
         observation = "staged";
-        await current(() => rowField("primary", index).setChecked(false));
+        await press(() => rowField("primary", index).setChecked(false));
         await settle();
       },
       async viewAll() {
-        await current(() => page.locator(recipes.grid).getByRole("link", { name: "View All", exact: true }).click());
+        await press(() => page.locator(recipes.grid).getByRole("link", { name: "View All", exact: true }).click());
         await settle();
       },
       async addBlankRow() {
         observation = "staged";
-        await current(() => page.getByRole("button", { name: /add a new row/iu }).click());
+        await press(() => page.getByRole("button", { name: /add a new row/iu }).click());
         await settle();
         if ((await core()).view === "paged") {
-          await current(() => page.locator(recipes.grid).getByRole("link", { name: "View All", exact: true }).click());
+          await press(() => page.locator(recipes.grid).getByRole("link", { name: "View All", exact: true }).click());
           await settle();
         }
       },
       async fillFields(index, effect) {
         observation = "staged";
         await assertTarget(index);
-        await current(() => rowField("primary", index).setChecked(effect.primary));
+        await press(() => rowField("primary", index).setChecked(effect.primary));
         await settle();
         await assertTarget(index);
         await current(() => rowField("relationship", index).selectOption({ label: effect.relationship }));
         await settle();
         await assertTarget(index);
-        await current(() => rowField("sameAddressAsEmployee", index).setChecked(effect.address.kind === "same-as-employee"));
+        await press(() => rowField("sameAddressAsEmployee", index).setChecked(effect.address.kind === "same-as-employee"));
         await settle();
         await assertTarget(index);
         if (effect.address.kind === "explicit") {
-          await current(() => rowField("editAddress", index).click());
+          await press(() => rowField("editAddress", index).click());
           await current(() => addressField(recipes.addressFields[0][1]).waitFor({ state: "visible", timeout: 10_000 }));
           const country = await current(() => page.locator(recipes.countryDisplay).innerText());
           if ((country.trim() || null) !== effect.address.fields.country) {
-            await current(() => page.getByRole("button", { name: "Cancel", exact: true }).click());
+            await press(() => page.getByRole("button", { name: "Cancel", exact: true }).click());
             await settle();
             throw new UcpathContactRefusedError("staged-effect-mismatch");
           }
@@ -188,7 +195,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
             const value = effect.address.fields[key];
             await current(() => addressField(label).fill(value ?? ""));
           }
-          await current(() => page.getByRole("button", { name: "OK", exact: true }).click());
+          await press(() => page.getByRole("button", { name: "OK", exact: true }).click());
           await current(() => addressField(recipes.addressFields[0][1]).waitFor({ state: "hidden", timeout: 10_000 }));
           await settle();
         }
@@ -209,10 +216,9 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     if (url.protocol !== "https:" || url.hostname !== "ucphrprdpub.universityofcalifornia.edu") {
       throw new UcpathContactRefusedError("unexpected-contact-page");
     }
-    await current(() => page.bringToFront());
     await current(() => page.goto(new URL(recipes.path, url.origin).href, { waitUntil: "domcontentloaded" }));
     await current(() => page.locator(recipes.searchEid).fill(input.emplId));
-    await current(() => page.getByRole("button", { name: "Search", exact: true }).click());
+    await press(() => page.getByRole("button", { name: "Search", exact: true }).click());
     await current(() => page.locator(recipes.displayedEid).waitFor({ state: "visible", timeout: 10_000 }));
     return port(input);
   }
@@ -253,7 +259,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     ...operations,
     async readContactsWithOtherPhones(input) {
       const contacts = await operations.readEmergencyContacts(input);
-      const result = await readContactOtherPhones(page, current, settle, input, contacts);
+      const result = await readContactOtherPhones(page, access, input, contacts);
       return { ...result, observedAt: IsoInstantSchema.parse(clock.now().toISOString()) };
     },
   };
