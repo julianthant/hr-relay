@@ -113,7 +113,7 @@ it(`authenticates ${choice.visibility} parent membership through admission and $
   assert.deepEqual([...first.items, ...next].map(row => row.runId).sort(),
     (choice.topLevel ? [f.run.envelope.runId, child.envelope.runId] : [f.run.envelope.runId]).sort());
   const day = f.run.envelope.enqueuedAt.slice(0, 10);
-  assert.deepEqual(f.database.queryRunCalendar({ month: day.slice(0, 7), day, today: day }).monthCounts,
+  assert.deepEqual(f.database.dashboard.queryRunCalendar({ month: day.slice(0, 7), day, today: day }).monthCounts,
     [{ day, count: choice.topLevel ? 2 : 1 }]);
   await f.execution.execute(f.run, world.SIGNAL);
   const settled = f.database.authority.runs.get(child.envelope.runId);

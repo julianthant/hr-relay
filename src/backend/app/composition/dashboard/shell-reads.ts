@@ -26,6 +26,6 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
     preflightReport: input.preflightReport, projection: input.projection,
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
     workbookCompatibility: input.workbookCompatibility };
-  return { routes: { bootstrap, search, calendar: lane?.calendar ?? createCalendarQuery(database, clock),
+  return { routes: { bootstrap, search, calendar: lane?.calendar ?? createCalendarQuery(database.dashboard, clock),
     ...(lane?.searchPage === undefined ? {} : { searchPage: lane.searchPage }) }, sourceIdentity };
 }

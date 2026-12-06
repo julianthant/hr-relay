@@ -66,7 +66,7 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
         assert.equal(projection.health().state, "live");
         const day = projection.buildDashboardDayWire(searchPartitionDay(clock.now()));
         return { rows: day.queueSurfaces, counts: day.monthCounts, workers: day.workerCards, unavailableWorkers: day.unavailableWorkerCards,
-          summaries: database.readRunSummaries(), search: database.authority.runs.search({ q: runId, scope: "run", facets: {}, limit: 1 }),
+          summaries: database.dashboard.readRunSummaries(), search: database.authority.runs.search({ q: runId, scope: "run", facets: {}, limit: 1 }),
           searchTitle: storedSearchQueuedTitle(database, runId), notices: notices() };
       };
       const before = read();

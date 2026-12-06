@@ -40,14 +40,14 @@ async function fixture() {
 it("refuses another profile controller before opening dashboard storage or changing its current context", async () => {
   const f = await fixture(), other = await fixture();
   const context = f.runtime.storage.selectedContext(f.active.token), generation = context.database.getMeta().authorityGeneration;
-  const before = context.database.readProfileResourceCustody();
+  const before = context.database.custody.readProfileResourceCustody();
   const open = vi.spyOn(AuthorityDatabase, "open");
   try {
     await assert.rejects(composeDashboardRuntime({ ...f.input, lifetimeLock: other.lifetime }), /runtime-lifetime-admission-mismatch/u);
     assert.equal(open.mock.calls.length, 0);
     context.assertCurrent();
     assert.equal(context.database.getMeta().authorityGeneration, generation);
-    assert.deepEqual(context.database.readProfileResourceCustody(), before);
+    assert.deepEqual(context.database.custody.readProfileResourceCustody(), before);
     f.lifetime.assertHeld(); other.lifetime.assertHeld();
   } finally { open.mockRestore(); await f.runtime.logout.close(); await other.runtime.logout.close(); await f.close(); await other.close(); }
 });

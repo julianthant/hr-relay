@@ -95,7 +95,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount,
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
   const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
-  const history = database.dashboardHistory();
+  const history = database.history.dashboardHistory();
   let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
   let startupPending: (workflowId: string) => boolean = () => false;
   const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,
@@ -175,7 +175,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     } finally { await stopLogWriter(); }
   });
   custody.closeWorkerControl = stopWorkerControl;
-  const { writeResolution, artifacts } = prepareWriteSafety({ database, admission, lifecycle, descriptors, ids });
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
+  const { writeResolution, artifacts } = prepareWriteSafety({ admission, lifecycle, readableDescriptors, ids });
   await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({
     admission,
@@ -192,7 +193,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
-  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const applicationLifecycle = createApplicationLifecycle({ database,
     workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
     requestQuit: input.requestApplicationQuit ?? resolveQuit,
@@ -409,7 +409,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       } };
     } });
   const workbookLibrary = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: workbookSync });
-  const workbookReadPosition = database.trackAuthorityTables([
+  const workbookReadPosition = database.changes.trackAuthorityTables([
     "workbook_library", "workbook_library_state", "workbook_payloads",
     "workbook_types", "workflow_workbook_selections",
   ]);
@@ -520,7 +520,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
   composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
-  const watchRevision = database.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
+  const watchRevision = database.changes.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
   let observedWatchRevision: number | undefined;
   const reconcileWatches = () => {
     const revision = watchRevision();

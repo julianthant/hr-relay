@@ -15,10 +15,9 @@ import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js
 import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
 import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 
-type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
+type ActivityRun = ReturnType<AuthorityDatabase["dashboard"]["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
 
-/** A zone change can shift a local date by at most two days; inspect that bounded edge so it cannot hide a run as zero. */
 function shiftActivityDay(value:string,days:number):string {
   const date=new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate()+days);
@@ -36,7 +35,6 @@ function* activityRunPages(database: AuthorityDatabase, from: string, to: string
   const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 4;
   const inRange = (rows: ActivityRun[]) => rows.filter(row => {
       const { workflow, enqueuedAt } = row.run.envelope;
-      // Separations uses canonical person evidence from inline runs as well.
       if (timeZone === PACIFIC_TIME_ZONE && workflow !== "separations" && !row.topLevel) return false;
       const enqueuedDay = reportDayOf(enqueuedAt);
       const storedDayIsInRange = row.localDay >= from && row.localDay <= to;
@@ -47,13 +45,13 @@ function* activityRunPages(database: AuthorityDatabase, from: string, to: string
       return storedDayIsInRange;
   });
   if (!chunked) {
-    yield inRange(database.readActivityRuns(lower, upper));
+    yield inRange(database.dashboard.readActivityRuns(lower, upper));
     return;
   }
-  for (const workflow of database.activityRunWorkflows()) {
+  for (const workflow of database.dashboard.activityRunWorkflows()) {
     let after: readonly [string, string] | undefined;
     for (;;) {
-      const page = database.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
+      const page = database.dashboard.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
       yield inRange(page);
       const last = page.at(-1);
       if (last === undefined || page.length < limit) break;
@@ -102,7 +100,7 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
     if (page.length === 0) continue;
     const inRange = page.filter(row => row.topLevel);
     const peopleRuns = page.map(row => row.run).filter(run => run.envelope.workflow === "separations" && run.envelope.shape !== "operation");
-    const evidence = database.readActivityEvidence({
+    const evidence = database.dashboard.readActivityEvidence({
       terminal: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" ? [run.envelope.runId] : []),
       people: peopleRuns.flatMap(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" ? [run.envelope.runId] : []),
       failures: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined ? [run.lifecycle.failureId] : []),

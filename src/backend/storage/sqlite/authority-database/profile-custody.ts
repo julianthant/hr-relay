@@ -12,7 +12,7 @@ import type { AuthorityDatabase } from "../authority-database.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { readAuthorityUpgradeRecords } from "../authority-upgrades.js";
 import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
-type ApplicationActivity = ReturnType<AuthorityDatabase["readApplicationActivity"]>;
+type ApplicationActivity = ReturnType<AuthorityDatabase["dashboard"]["readApplicationActivity"]>;
 
 export type ProfileCustodyConnection = Readonly<{
   ownsAdmission(admission: RuntimeAdmission): boolean;

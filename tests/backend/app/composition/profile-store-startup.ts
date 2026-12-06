@@ -174,8 +174,8 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   profileBrowserClosure.probeClosed = (...args) => timedAsync("retained browser closure", () => probeBrowsers(...args));
   AuthorityDatabase.open = (...args) => {
     const database = timed("profile authority open", () => open(...args));
-    const history = database.dashboardHistory.bind(database);
-    database.dashboardHistory = () => timed("history admission", history);
+    const { dashboardHistory } = database.history;
+    Object.assign(database.history, { dashboardHistory: () => timed("history admission", dashboardHistory) });
     return database;
   };
   const firstPasses = new Map<string, string>();

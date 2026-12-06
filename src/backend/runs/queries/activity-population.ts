@@ -65,7 +65,6 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
 
 export function createActivityPopulationService(input: {
   database: AuthorityDatabase; clock: Pick<Clock, "now" | "nowMs">;
-  /** One key signs both the report and the population tokens, so a read lane can issue and validate them for this runtime. */
   signingKey?: Uint8Array;
   sourceIdentity?: string;
   descriptors: Parameters<typeof queryActivitySummaries>[2]["descriptors"];
@@ -81,13 +80,13 @@ export function createActivityPopulationService(input: {
   });
   const signer = createActivitySnapshotSigner(ActivityPopulationIdentitySchema, "ap1", clock, signingKey);
   const retained = new Map<string, ActivityPopulationSelection>();
-  let retainedPosition: ReturnType<AuthorityDatabase["runSummaryReadPosition"]>;
+  let retainedPosition: ReturnType<AuthorityDatabase["dashboard"]["runSummaryReadPosition"]>;
   function* read(rangeInput: unknown, token: { encoded: unknown } | undefined, chunked: boolean): Generator<void, ActivityPopulationSelection, void> {
     const selected = token === undefined ? undefined : signer.decode(token.encoded);
     const bounds = ActivityPopulationRangeSchema.safeParse(rangeInput);
     if (!bounds.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
     const { from, to } = bounds.data;
-    const position = database.runSummaryReadPosition();
+    const position = database.dashboard.runSummaryReadPosition();
     if (retainedPosition?.authorityGeneration !== position?.authorityGeneration
       || retainedPosition?.searchState !== position?.searchState
       || retainedPosition?.schemaCookie !== position?.schemaCookie
@@ -178,9 +177,7 @@ export function createActivityPopulationService(input: {
   });
 }
 type Awaitable<T> = T | Promise<T>;
-/** What the population routes serve: answered now on the request thread, or later from a read lane. */
 export interface ActivityPopulationService {
-  /** A lane answers the two reads with the served body, built and validated there. */
   read(range: unknown): ActivityPopulationSelection | Promise<string>;
   readSelected(range: unknown, token: unknown, browse?: unknown): ActivityPopulationSelectedRead | Promise<string>;
   exportSelected(range: unknown, token: unknown): Awaitable<Omit<ActivityPopulationExport, "selection">>;

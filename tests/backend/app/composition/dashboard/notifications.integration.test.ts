@@ -138,7 +138,7 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
     return runId;
   };
   let timer: ReturnType<typeof startNotificationPolling> | undefined;
-  const track = vi.spyOn(f.db, "trackAuthorityTables");
+  const track = vi.spyOn(f.db.changes, "trackAuthorityTables");
   const list = vi.spyOn(f.reader, "list");
   try {
     await lanes.ready;

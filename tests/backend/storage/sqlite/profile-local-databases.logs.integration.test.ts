@@ -245,7 +245,7 @@ it("hands log rows only to the log files, which assign their cursors and prune t
         { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 6 },
         { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 2 },
       ]);
-      assert.equal(database.inspectSchema().pragmas.synchronous, 2);
+      assert.equal(database.dashboard.inspectSchema().pragmas.synchronous, 2);
       logs.apply(published);
       using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
       using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });

@@ -24,7 +24,7 @@ owns preview eligibility, accounting and receipts.
 | Worker slot | `WorkerSlotRecord` in `src/models/run/worker-slot.ts`; `worker_slots` stores its workflow, global `ordinal`, `poolIndex`, and `membershipRevision`. |
 | Worker lifetime | `WorkerMemberView` in `src/backend/runtime/workers/worker-pool.ts` tracks the supervised child’s lifetime ID, version, process, directive, and observed exit. |
 | Browser session | A resource's `sessionId`; `WorkerSessionManager` owns the context-backed driver, and `browser_sessions` stores observed identity and health. |
-| Workflow browser profile | `<browserProfileRoot>/workflow-host`, registered under the active profile. The dashboard owns the Chromium process and workers lease individual tabs. |
+| Workflow browser profile | `<browserProfileRoot>/workflow-host` is shared. `<browserProfileRoot>/workflow-host-ucpath` serves a second concurrent UCPath session. Both roots are registered under the active profile. The dashboard owns the Chromium processes and workers lease tabs. |
 | Driver lease | Callback access through `WorkerSessionManager.withDriver` or the write sequencer's `withTransactionDriver`. |
 | Workflow batch | `RunSessionRecord.sessionId` in `src/models/run/session.ts`; `run_batches` stores the grouping, and member run rows carry `batch_id`. |
 | Duo lease | One credential-keyed row in `auth_leases`, exposed through `authority.duoCeremonyLeases`. |
@@ -372,8 +372,11 @@ again and refuses the tab when it changed. A request whose launch settings, prof
 differ retires the running Chromium: it opens no new tab, other workers keep theirs, and it stops once
 they detach. The next launch then deletes a profile whose stored sign-in changed. With
 `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the manual Duo
-prompt runs in the tab. A second UCPath attachment waits for the current one to settle. Other
-systems open another tab for each concurrent run. A waiting open reports itself every five seconds, or
+prompt runs in the tab. While the shared UCPath tab is busy, a second UCPath attachment can start
+another Chromium with its own profile and sign-in. Each profile serves one UCPath attachment.
+The second profile is available when `concurrency.defaultWorkers` allows at least two workers, and
+its browser closes five minutes after its last attachment releases. Other systems use tabs in the
+shared browser. A waiting open reports itself every five seconds, or
 every half of its acquisition budget when that is shorter, and the worker extends its acquisition
 deadline each time. A worker never waits on a tab it holds
 itself; that request is refused. A failed tab open retires the Chromium instead of closing it. The Fast Duo
@@ -397,7 +400,7 @@ header, cookie or body. Stored sign-in credentials are read when a recipe submit
 and never on a Duo-first sign-in.
 
 Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
-arrives after a refusal is closed. Shutdown and logout close the shared Chromium after the worker pool drains and before profile
+arrives after a refusal is closed. Shutdown and logout close both workflow browsers after the worker pool drains and before profile
 closure checks every browser launch. The close runs even when worker settlement fails, and both
 failures are reported.
 
@@ -577,7 +580,10 @@ closure, calls the factory's `discardProfile` for the admitted profile, and atte
 once more under that same gate. A second refusal fails with the profile named; a factory without
 `discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
 
-With the shared Chromium, `discardProfile` deletes the workflow profile only when no tab is attached.
+For a hosted UCPath session, `discardProfile` selects the workflow profile that served the recovering
+claim, and that claim's next UCPath open returns to the same profile. A hosted profile is deleted
+only when no tab is attached to its browser. Each open receipt names the profile directory that
+served it, so a Reopen that lands on the other profile fails its identity check.
 While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
 ceremony lease, so no attached tab is inside a ceremony. The removal reads and expires cookies over
 the CDP pipe's private request channel, so the dashboard's protocol diagnostics never carry a
@@ -696,7 +702,7 @@ refuses release. There are no geocode election, endpoint or PID files.
 
 `src/backend/storage/browser-roots.ts` owns the private `machine/browser-roots.json` registry outside person
 SQLite. Reads and publications share the registry mutex, so readers inspect only settled publications.
-Its strict bounded document records actual worker, signup or command ownership and launch generations.
+Its strict bounded document records worker, workflow-host, signup and command ownership and launch generations.
 Schema 3 assigns monotone, never-reused numeric handles. Signup roots use `browsers/onboarding/r<base36 handle>`;
 their full operation, person, account and provider-generation binding stays in the registry. Reopening
 the same registered owner keeps its handle; cleanup retires it. Unregistered physical targets refuse.
