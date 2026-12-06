@@ -150,7 +150,7 @@ function exitFact(record: MemberRecord): WorkerExitFact & { settlement: "settled
 }
 
 function settle(deps: WorkerPoolDependencies, record: MemberRecord, fact: WorkerExitFact): Promise<ExitSettlement> {
-  return settleWorkerExit(fact, () => record.port.reconcileExit?.(fact), () => deps.settleExit(record.member, fact));
+  return settleWorkerExit(fact, record.port, () => deps.settleExit(record.member, fact));
 }
 
 export function createWorkerPool(deps: WorkerPoolDependencies) {

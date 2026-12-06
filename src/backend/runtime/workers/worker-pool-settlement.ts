@@ -1,15 +1,15 @@
 import type { MonotonicDeadlineHandle } from "../scheduling/deadline-scheduler.js";
-import type { WorkerExitFact } from "./worker-pool.js";
+import type { WorkerExitFact, WorkerProcessPort } from "./worker-pool.js";
 
 export type ExitSettlement = Readonly<{ fact: WorkerExitFact }> & Readonly<
   | { state: "pending" | "settled" }
   | { state: "failed"; cause: unknown }
 >;
 
-export async function settleWorkerExit(fact: WorkerExitFact, reconcileLogs: () => void | Promise<void>,
+export async function settleWorkerExit(fact: WorkerExitFact, port: Pick<WorkerProcessPort, "reconcileExit">,
   settleRuns: () => void | Promise<void>): Promise<ExitSettlement> {
   const failures: unknown[] = [];
-  try { await reconcileLogs(); } catch (error) { failures.push(error); }
+  try { if (port.reconcileExit !== undefined) await port.reconcileExit(fact); } catch (error) { failures.push(error); }
   // Log reconciliation can fail after the OS exit. The run authority still owns cancellation and recovery.
   try { await settleRuns(); } catch (error) { failures.push(error); }
   if (failures.length === 0) return { fact, state: "settled" };
