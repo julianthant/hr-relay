@@ -29,7 +29,7 @@ const ALLOWLIST: Readonly<Record<string, string>> = {
     "Credential inventory scans every migration table of a profile store; moves to a storage repository.",
   "src/backend/app/composition/profile-credential-inventory.ts#composeStoppedControlCredentialInventory.assess.observe sql":
     "Stopped-control inventory scans every migration table of a source store; moves to a storage repository.",
-  "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime.bound.workerId transaction":
+  "src/backend/app/composition/worker/profile-slot-acquisition.ts#readWorkerSlot transaction":
     "Worker slot lookup checks runtime currency and the slot's pool before binding.",
   "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime transaction":
     "Worker boot requires the active runtime config under the current settings revision.",
