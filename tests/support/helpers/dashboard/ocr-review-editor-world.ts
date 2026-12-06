@@ -14,7 +14,7 @@ import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detai
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { ReviewPageSchema, RunDetailWireSchema, type ReviewPage } from "../../../../src/models/dashboard/run-detail.js";
 import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } from "../../../../src/models/ocr/review.js";
-import type { LocalDate } from "../../../../src/rules/identity/ids.js";
+import { LocalDateSchema, type LocalDate } from "../../../../src/rules/identity/ids.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../fixtures/dashboard/fixture-queue.js";
@@ -57,8 +57,8 @@ type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPa
   lookup: RecordedLookup; show: () => void; churn: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void>;
   day: LocalDate; open: boolean; streams: DayStream[]; scope?: CommandExecutionScope };
 
-function dayFrame(state: WorldState, day: LocalDate) {
-  if (day !== FIXTURE_DAY_WIRE.day) return { ...FIXTURE_DAY_WIRE, day };
+function dayFrame(state: WorldState, day: string) {
+  if (day !== FIXTURE_DAY_WIRE.day) return { ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day) };
   const hosted = state.hosted, surface = hosted === undefined ? selection(state.deliveredVersion).row
     : QueueSurfaceWireSchema.parse({ ...hosted.surface ?? hostedReviewRow(hosted.parent), rowRevision: state.deliveredVersion + hosted.lag });
   return { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] };
