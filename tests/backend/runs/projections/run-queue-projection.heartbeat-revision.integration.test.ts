@@ -46,7 +46,10 @@ it.each([
   ["a claimed standalone run", (version: number) => claimedLookup(5, version)],
   ["a claimed run with a pause requested", (version: number) => RunRecordSchema.parse({ ...claimedLookup(6, version),
     pause: { state: "requested", commandId: uuidOf(40), requestedAt: instantOffsetOf(0, 100) } })],
-])("advances %s to the row a heartbeat re-projects", async (_name, record) => {
+  ["a parked write", (version: number) => runRecordOf({ seed: 7, version, descriptor: personLookupDescriptor,
+    lifecycle: { state: "parked-write", writeIntentId: uuidOf(91), intentGeneration: 1, parkedAt: instantOffsetOf(0),
+      code: "unknown", message: "Check whether the change was saved." } })],
+])("matches a fresh Queue projection for %s when the revision advances", async (_name, record) => {
   const { world } = await journalWorld(personLookupDescriptor);
   const first = record(1);
   world.authority.put(first);

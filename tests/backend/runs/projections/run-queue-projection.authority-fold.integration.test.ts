@@ -386,11 +386,11 @@ it("publishes repeated non-OCR fan-out commits through the day read without fami
   }
 });
 
-it("advances inline and linked members on another day than their holder without a day read", async () => {
+it("advances cross-day revisions for inline, linked and hidden members without a day read", async () => {
   let position = 0;
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [uuidOf(2), uuidOf(3)], evidenceRunIds: [] }),
+    changes: after => ({ position, runIds: after === position ? [] : [uuidOf(2), uuidOf(3), uuidOf(4)], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection } = world;
@@ -399,29 +399,35 @@ it("advances inline and linked members on another day than their holder without 
     const member = (seed: number, shape: "operation-member" | "single", version: number) => runRecordOf({ seed, parentSeed: 1, shape,
       enqueuedAt: instantOffsetOf(1), claimGeneration: 1, version, lifecycle: running(version * 5_000) });
     authority.put(runRecordOf({ seed: 1, shape: "operation" }));
-    authority.put(member(2, "operation-member", 1));
-    authority.put(member(3, "single", 1));
-    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun });
+    const members = (version: number) => [member(2, "operation-member", version), member(3, "single", version), member(4, "single", version)];
+    for (const run of members(1)) authority.put(run);
+    const queueParents = authority.queueParents;
+    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, queueParents(envelopes: Parameters<typeof queueParents>[0]) {
+      const facts = new Map(queueParents(envelopes));
+      const hidden = facts.get(uuidOf(4));
+      if (hidden != null) facts.set(uuidOf(4), { ...hidden, visibility: "hidden-unless-failed" });
+      return facts;
+    } });
     projection.rebuildFromAuthority();
     const days = [0, 1].map(offset => searchPartitionDay(new Date(instantOffsetOf(offset))));
     let held = days.map(day => projection.buildDashboardDayWire(day));
     for (const version of [2, 3]) {
-      authority.put(member(2, "operation-member", version));
-      authority.put(member(3, "single", version));
+      for (const run of members(version)) authority.put(run);
       position += 1;
       const changes: RunQueueProjectionChange[] = [];
       const stop = projection.onChange(change => changes.push(change));
       try { projection.ingestAuthority(); } finally { stop(); }
       assert.deepEqual(changes.map(change => change.kind === "patch" ? change.patch.operation : change.kind),
-        ["advance-queue-revision", "advance-queue-revision"]);
+        ["advance-queue-revision", "advance-queue-revision", "advance-queue-revision"]);
       held = held.map(day => changes.reduce((current, change) => change.kind === "patch" ? applyDashboardDayPatch(current, change.patch) : current, day));
       held.forEach((day, index) => {
         const rebuilt = projection.buildDashboardDayWire(days[index] ?? "");
         assert.deepEqual(JSON.parse(JSON.stringify(day.queueSurfaces)), JSON.parse(JSON.stringify(rebuilt.queueSurfaces)));
       });
     }
-    const inline = held.flatMap(day => day.queueSurfaces).filter(surface => surface.runId === uuidOf(2));
-    assert.ok(inline.length > 0);
+    assert.deepEqual(held[0]?.queueSurfaces.map(surface => surface.runId).sort(), [uuidOf(1), uuidOf(2)].sort());
+    const inline = held.flatMap(day => day.queueSurfaces.filter(surface => surface.runId === uuidOf(2)));
+    assert.equal(inline.length, 2);
     for (const surface of inline) {
       assert.equal(surface.rowRevision, 3);
       assert.deepEqual(surface.actions.flatMap(action => action.kind === "command" ? [action.expectedVersion] : []).filter(version => version !== 3), []);
