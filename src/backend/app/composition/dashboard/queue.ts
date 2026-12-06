@@ -32,7 +32,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   const { database, descriptors } = input;
   const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"]);
   const commandsKey = database.trackAuthorityTables(["commands"]);
-  const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"]);
+  const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string> } | undefined;
   return {
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
