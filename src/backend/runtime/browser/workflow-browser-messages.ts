@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AbsolutePathSchema } from "../../../models/config/schema.js";
 import { BrowserPresentationModeSchema } from "../../../models/run/envelope.js";
 import { BrowserSystemIdSchema, FingerprintSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -17,7 +18,7 @@ export const BrowserHostOperation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start-duo"), attachment: Id, generation: PositiveIntSchema }),
   z.strictObject({ type: z.literal("admit-duo"), attachment: Id }),
   z.strictObject({ type: z.literal("stop-duo"), attachment: Id }),
-  z.strictObject({ type: z.literal("discard"), profileDirectory: z.string().min(1) }),
+  z.strictObject({ type: z.literal("discard"), profileDirectory: z.string().min(1), system: BrowserSystemIdSchema }),
 ]);
 export type BrowserHostOperation = z.infer<typeof BrowserHostOperation>;
 
@@ -29,8 +30,9 @@ export const BrowserHostRequest = z.discriminatedUnion("kind", [
 export type BrowserHostRequest = z.infer<typeof BrowserHostRequest>;
 
 export const BrowserHostResponse = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-browser-response"), id: Id, outcome: z.literal("opened"), revision: PositiveIntSchema }),
+  z.strictObject({ kind: z.literal("workflow-browser-response"), id: Id, outcome: z.literal("opened"), revision: PositiveIntSchema, profileDirectory: AbsolutePathSchema }),
   z.strictObject({ kind: z.literal("workflow-browser-done"), id: Id }),
+  z.strictObject({ kind: z.literal("workflow-browser-profile-discarded"), id: Id, profileDirectory: AbsolutePathSchema }),
   z.strictObject({ kind: z.literal("workflow-browser-waiting"), id: Id }),
   z.strictObject({ kind: z.literal("workflow-browser-refused"), id: Id, reason: z.enum(["unavailable", "closing-unproved", "cancelled"]) }),
   z.strictObject({ kind: z.literal("workflow-browser-message"), attachment: Id, message: z.record(z.string(), JsonValueSchema) }),

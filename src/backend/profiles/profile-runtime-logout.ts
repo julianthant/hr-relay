@@ -38,7 +38,7 @@ function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock):
   } catch { return; }
 }
 
-export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): ProfileBusyCounts {
+export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>): ProfileBusyCounts {
   return { runs: before.runs.filter(run => run.lifecycle.state !== "terminal" && run.pause?.state !== "paused").length,
     writes: before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
     duo: before.duoLeases.filter(lease => lease.state === "held").length, artifacts: before.pendingArtifacts.length, children: 0, commands: 0 };
@@ -259,7 +259,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
       entry.logoutDrain = { state: "busy", epoch, commandId }; entry.state = "open";
       throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
     }
-    entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() }; entry.state = "closing";
+    entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.custody.readProfileResourceCustody() }; entry.state = "closing";
   };
   return { pendingLogout, prepareColdLogout, completedLogout,
     beginClose, awaitClosurePreparation, close, busyCounts,
@@ -317,7 +317,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
         || machine.readProfileRegistry().sessionGeneration !== drain.epoch) {
         throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }
-      if (canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
+      if (canonicalJsonStringify(entry.context.database.custody.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
         entry.logoutDrain = { state: "busy", epoch: drain.epoch, commandId: drain.commandId }; entry.state = "open";
         throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }

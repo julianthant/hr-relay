@@ -339,7 +339,7 @@ for (const content of ["clean", "escaped-key", "escaped-shadowed", "key-material
   try {
     const worker = { workerId: f.context.database.withAuthorityTransaction(repositories =>
       admitFixtureSlot(repositories, "person-lookup", 1, f.clock.now().toISOString()).workerId) };
-    const custody = f.context.database.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
+    const custody = f.context.database.custody.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
     assert.ok(slot); assert.ok(config);
     const directory = workerProfileDirectory({ profileRoot: config.config.paths.browserProfileRoot, slotOrdinal: slot.ordinal, system: "crm" });
     await createBrowserRoots(f.admission).probe({ profileId: f.admission.profileBinding.profileId,

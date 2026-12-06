@@ -28,16 +28,16 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
   samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
   const { database, descriptors } = input;
-  const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
-  const commandsHint = database.trackAuthorityTables(["commands"], "poll-hint");
-  const validateCommands = database.trackAuthorityTables(["commands"]);
-  const workerTablesKey = database.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
+  const changeKey = database.changes.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
+  const commandsHint = database.changes.trackAuthorityTables(["commands"], "poll-hint");
+  const validateCommands = database.changes.trackAuthorityTables(["commands"]);
+  const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string>; validated: boolean } | undefined;
   const assistantStarted = (runId: string, validate: boolean): boolean => {
     const revision = commandsHint();
     if (revision !== undefined && assistantRuns?.revision === revision && (assistantRuns.validated || !validate)) return assistantRuns.ids.has(runId);
     if (validate) validateCommands();
-    const ids = database.assistantStartedRunIds();
+    const ids = database.custody.assistantStartedRunIds();
     if (revision !== undefined) assistantRuns = { revision, ids, validated: validate };
     return ids.has(runId);
   };
@@ -64,7 +64,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
     ...(input.workerMembers === undefined ? {} : { workerMembers: input.workerMembers }),
     ...(input.workerStartupPending === undefined ? {} : { workerStartupPending: input.workerStartupPending }),
-    heldDuoLeases: workerId => input.samples?.leases(workerId) ?? database.heldDuoLeases(workerId),
+    heldDuoLeases: workerId => input.samples?.leases(workerId) ?? database.custody.heldDuoLeases(workerId),
     listWorkerPools: () => database.authority.workerPools.list(),
     listRunBatches: () => database.authority.runSessions.list(),
     getRunBatch: (id) => database.authority.runSessions.get(id),
@@ -72,11 +72,11 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     changeKey,
     workerTablesKey,
-    checkDaySources: (day, previous) => database.checkQueueDaySources(day, previous),
-    nextDuoLeaseExpiry: nowMs => database.nextDuoLeaseExpiry(nowMs),
+    checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
+    nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),
     delegationWait: runId => database.authority.dependencies.waitState(runId),
     getReceipt: (runId) => database.authority.evidenceReceipts.findByRun(runId),
-    canonicalPerson: (runId) => database.canonicalPerson(runId),
+    canonicalPerson: (runId) => database.custody.canonicalPerson(runId),
     startedByAssistant: (runId, read = "served") => assistantStarted(runId, read === "served"),
     latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
       database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
@@ -194,7 +194,7 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
       replica.state.factsKey = factsKey;
       replica.projection.processFactsChanged();
     }
-    return context.history.withDashboardQueueRead(() => {
+    return context.history.dashboard.withDashboardQueueRead(() => {
       replica.projection.ingestAuthority();
       const health = replica.projection.health();
       if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);

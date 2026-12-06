@@ -30,8 +30,6 @@ async function setup() {
   return { fixture, capture, path };
 }
 
-// A peer connection keeps the run's queued row and writes it back just before the sweeper's nth write
-// lock: the run is active again, as a delegation refresh would leave it.
 function peerRequeue(fixture: Awaited<ReturnType<typeof trustWorld>>, runId: string) {
   const peer = new DatabaseSync(fixture.profile.path);
   const row = peer.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
@@ -65,7 +63,7 @@ it("keeps the bundle and bytes of a run requeued between the eligibility check a
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(1);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, []);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId)?.availability, undefined);
@@ -88,7 +86,7 @@ it("keeps the bundle and bytes of a run requeued between the purge mark and byte
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(2);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, []);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId)?.availability, undefined);
@@ -115,7 +113,7 @@ it("keeps bytes a requeued run shares with a later due bundle of a finished run"
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(2);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, [shared.bundleId]);
     assert.equal(fixture.database.authority.diagnosticBundles.get(kept.bundleId)?.availability, undefined);
@@ -138,10 +136,10 @@ it("keeps an earlier completed purge refused after its run is requeued", async (
     peer = peerRequeue(fixture, run.envelope.runId);
     fixture.cancel(run, 840);
     fixture.world.clock.advanceWall(31 * DAY_MS);
-    assert.deepEqual(fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString()).purged, [purged.bundleId]);
+    assert.deepEqual(fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString()).purged, [purged.bundleId]);
     peer.now();
 
-    fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.equal(fixture.database.authority.diagnosticBundles.get(purged.bundleId)?.availability?.state, "purged");
     assert.equal(existsSync(path(pinned)), true);
@@ -165,10 +163,9 @@ it("keeps a requeued run's remaining shared bytes when a later due bundle is pur
     fixture.cancel(requeued, 843);
     fixture.cancel(finished, 844);
     fixture.world.clock.advanceWall(31 * DAY_MS);
-    // Lock 3 follows every byte removal of the owner on this code; on per-attachment removal it fell between them.
     peer.beforeLock(3);
 
-    fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.equal(existsSync(path(owner, 1)), true);
   } finally {

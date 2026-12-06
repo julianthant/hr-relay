@@ -17,31 +17,23 @@ const ResultSchema = z.strictObject({
     batchVersions: z.array(z.strictObject({ sessionId: RunSessionIdSchema, version: PositiveIntSchema })).max(1000),
     heldDuoLeases: z.array(z.strictObject({ workerId: WorkerIdSchema, system: BrowserSystemIdSchema, since: IsoInstantSchema, expiresAt: IsoInstantSchema })).max(1000) }),
 });
-/** cursor resumes the timeline through its captured high water. workers.next resumes the same durable facts. */
 export type DashboardBackgroundReadResult = z.infer<typeof ResultSchema>;
 
-/** One native connection per lane validates peer commits and captures a page and its reconciliation facts together. */
-const snapshotQueries = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["createReadLaneTimelineQuery"]>>();
+const snapshotQueries = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["history"]["createReadLaneTimelineQuery"]>>();
 
-/**
- * Timeline pages and worker facts, read in the navigation lane. Archive rows come from the lane's history reader below the
- * logical cursor offset; native rows and worker facts come from one native snapshot, shifted by that offset.
- */
 const dashboardTimelinePage = defineLaneRead(import.meta.url, "dashboard-timeline-page", {
   lane: "navigation", priority: "background", args: RequestSchema,
   run(context, request) {
     let query = snapshotQueries.get(context.native);
     if (query === undefined) {
-      query = context.native.createReadLaneTimelineQuery();
+      query = context.native.history.createReadLaneTimelineQuery();
       snapshotQueries.set(context.native, query);
     }
-    // The reply's position is the native snapshot's, the one the native rows and worker facts were read in.
     const snapshotAt = (position: DashboardSnapshotPosition) => { context.snapshotAt(position); };
     if (request.readLogFiles === true) {
       const timeline = context.logs.timeline();
       return query(request, snapshotAt, () => timeline.withReadSnapshot(() => {
         const head = timeline.highWaterMark();
-        // The startup projection may have folded state before the first mirror batch.
         const through = request.through ?? Math.max(head, request.after);
         if (request.after > through) throw new Error("timeline-cursor-reset-required");
         const records = timeline.page({ through, after: request.after, limit: request.limit, spanTypes: request.spanTypes });
@@ -55,7 +47,6 @@ const dashboardTimelinePage = defineLaneRead(import.meta.url, "dashboard-timelin
     const archive = request.after < offset ? context.history.authority.timelineEvents.page({ after: request.after,
       through: Math.min(request.through ?? offset, offset), limit: request.limit, spanTypes: request.spanTypes }) : [];
     const throughNative = request.through === undefined ? undefined : nativeCursor(request.through);
-    // A full archive page needs worker facts and a valid high water, but no native rows.
     const page = query({ ...request, through: throughNative,
       after: archive.length === request.limit && throughNative !== undefined ? throughNative : nativeCursor(request.after) }, snapshotAt);
     const through = request.through ?? page.through + offset;
@@ -66,7 +57,6 @@ const dashboardTimelinePage = defineLaneRead(import.meta.url, "dashboard-timelin
   },
 });
 
-/** #484's background reader on the navigation lane: one page per request, abandoned when the caller's signal aborts. */
 export function createDashboardBackgroundReader(lanes: DashboardReadLanes) {
   return {
     async read(input: DashboardBackgroundReadRequest, signal?: AbortSignal): Promise<DashboardBackgroundReadResult> {

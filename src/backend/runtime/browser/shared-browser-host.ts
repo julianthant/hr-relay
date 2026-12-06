@@ -4,8 +4,9 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { BrowserDeadlineScheduler } from "./native-browser.js";
 
 const IDLE_MS = 300_000;
-/** A request queued behind another worker's attachment reports it at most this far apart, and within half its acquisition budget. */
 const WAIT_HEARTBEAT_MS = 5_000;
+
+export type BrowserHostProfile = "shared" | "ucpath-overflow";
 
 interface Tab {
   isClosed(): boolean;
@@ -14,7 +15,6 @@ interface Tab {
 
 interface HostedBrowser<TabType extends Tab> {
   openTab(): Promise<TabType>;
-  /** Removes Duo's cookies from the live profile. */
   clearDuoState(): Promise<void>;
   close(): Promise<void>;
   onDisconnect(callback: () => void): void;
@@ -22,38 +22,38 @@ interface HostedBrowser<TabType extends Tab> {
 
 interface TabSlot<TabType extends Tab> {
   tab?: TabType;
-  /** The attached worker; a slot without one is free. */
   owner?: string;
 }
 
+interface Profile<TabType extends Tab> {
+  readonly kind: BrowserHostProfile;
+  current?: Generation<TabType>;
+  resetting?: Promise<void>;
+  idle?: ReturnType<BrowserDeadlineScheduler["schedule"]>;
+}
+
 interface Generation<TabType extends Tab> {
+  readonly profile: Profile<TabType>;
   readonly key: string;
   readonly browser: Promise<HostedBrowser<TabType>>;
   readonly tabs: Map<BrowserSystemId, TabSlot<TabType>[]>;
-  /** Each system's sign-in fingerprint in this generation's profile. */
   readonly fingerprints: Map<BrowserSystemId, string>;
   active: number;
-  /** Hands out no new tab; stops once its attachments drain, so the next launch can reset a changed sign-in. */
   state: "accepting" | "retired";
   closing?: Promise<void>;
 }
 
-/** The launch-relevant part of a run's settings. */
 type LaunchSettings = Readonly<{ features: Readonly<{ duoWebAuthn: boolean }>; paths: Readonly<{ duoExtensionDir: string }> }>;
 
 interface TabRequest<Settings extends LaunchSettings = LaunchSettings> {
   readonly system: BrowserSystemId;
   readonly fingerprint: string;
-  /** The profile-wide sign-in (credentials and Duo identity); every system's tab in a generation shares its SSO cookies. */
   readonly signIn: string;
-  /** The requester's acquisition budget, which each wait heartbeat renews. */
   readonly acquireMs: number;
-  /** The requesting worker. */
   readonly owner: string;
-  /** Called while the request waits behind another worker's attachment. */
+  readonly profile?: BrowserHostProfile;
   readonly waiting?: () => void;
   readonly browserMode: BrowserPresentationMode;
-  /** The requesting run's settings; a request whose launch settings differ waits for a relaunch. */
   readonly config: Settings;
   readonly signal: AbortSignal;
 }
@@ -63,18 +63,18 @@ const launchKey = (request: TabRequest): string => JSON.stringify([request.brows
 interface Options<TabType extends Tab, Settings extends LaunchSettings> {
   readonly clock: Clock;
   readonly scheduler: BrowserDeadlineScheduler;
-  launch(mode: BrowserPresentationMode, config: Settings): Promise<HostedBrowser<TabType>>;
+  launch(mode: BrowserPresentationMode, config: Settings, profile: BrowserHostProfile): Promise<HostedBrowser<TabType>>;
   closeTab?(tab: TabType, closeMain: boolean): Promise<void>;
-  /** Systems with one session per profile; their second request waits for the tab. */
-  singleTab?(system: BrowserSystemId): boolean;
+  readonly secondUcpathProfile?: boolean;
   onFault?(error: unknown): void;
 }
 
 class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
-  #current: Generation<TabType> | undefined;
+  readonly #profiles: Record<BrowserHostProfile, Profile<TabType>> = {
+    shared: { kind: "shared" },
+    "ucpath-overflow": { kind: "ucpath-overflow" },
+  };
   #stopped = false;
-  #resetting: Promise<void> | undefined;
-  #idle: ReturnType<BrowserDeadlineScheduler["schedule"]> | undefined;
   readonly #waiters = new Set<() => void>();
   readonly #options: Options<TabType, Settings>;
 
@@ -102,23 +102,23 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
 
   #stop(gen: Generation<TabType>): Promise<void> {
     if (gen.closing !== undefined) return gen.closing;
-    this.#idle?.cancel();
+    const { profile } = gen;
+    profile.idle?.cancel();
     gen.closing = gen.browser.then(
       browser => browser.close(),
-      // Launch owns its cleanup and reports a held profile when it cannot prove native closure.
       () => undefined,
     ).then(() => {
-      if (this.#current === gen) this.#current = undefined;
+      if (profile.current === gen) delete profile.current;
       this.#notify();
     });
     this.#notify();
     return gen.closing;
   }
 
-  #start(request: TabRequest<Settings>): Generation<TabType> {
-    const browser = Promise.resolve().then(() => this.#options.launch(request.browserMode, request.config));
-    const gen: Generation<TabType> = { key: launchKey(request), browser, tabs: new Map(), fingerprints: new Map(), active: 0, state: "accepting" };
-    this.#current = gen;
+  #start(profile: Profile<TabType>, request: TabRequest<Settings>): Generation<TabType> {
+    const browser = Promise.resolve().then(() => this.#options.launch(request.browserMode, request.config, profile.kind));
+    const gen: Generation<TabType> = { profile, key: launchKey(request), browser, tabs: new Map(), fingerprints: new Map(), active: 0, state: "accepting" };
+    profile.current = gen;
     void browser.then(
       value => value.onDisconnect(() => { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); }),
       () => this.#stop(gen),
@@ -127,25 +127,40 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
   }
 
   #free(gen: Generation<TabType>, slot: TabSlot<TabType>): void {
+    const { profile } = gen;
     delete slot.owner;
     gen.active -= 1;
     this.#notify();
-    if (gen.active !== 0 || gen.closing !== undefined || this.#current !== gen) return;
+    if (gen.active !== 0 || gen.closing !== undefined || profile.current !== gen) return;
     if (gen.state === "retired") { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); return; }
-    this.#idle = this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + IDLE_MS, () => {
-      if (this.#current === gen && gen.active === 0) void this.#stop(gen).catch(error => this.#options.onFault?.(error));
+    profile.idle = this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + IDLE_MS, () => {
+      if (profile.current === gen && gen.active === 0) void this.#stop(gen).catch(error => this.#options.onFault?.(error));
     });
+  }
+
+  #chooseProfile(request: TabRequest<Settings>): Profile<TabType> {
+    const { shared, "ucpath-overflow": overflow } = this.#profiles;
+    if (request.system !== "ucpath" || this.#options.secondUcpathProfile !== true) return shared;
+    const sharedOwner = ucpathOwner(shared), overflowOwner = ucpathOwner(overflow);
+    if (sharedOwner === request.owner || overflowOwner === request.owner) {
+      throw new Error("Shared browser tab waits on the requesting worker's own attachment");
+    }
+    if (request.profile !== undefined) return this.#profiles[request.profile];
+    if (sharedOwner === undefined || shared.current?.closing !== undefined || overflowOwner !== undefined
+      || overflow.resetting !== undefined || overflow.current?.closing !== undefined) return shared;
+    return overflow;
   }
 
   async #reserve(request: TabRequest<Settings>): Promise<Readonly<{ gen: Generation<TabType>; slot: TabSlot<TabType> }>> {
     for (;;) {
       request.signal.throwIfAborted();
       if (this.#stopped) throw new Error("Shared browser host is stopped");
-      if (this.#resetting) { await this.#wait(request.signal); continue; }
-      const gen = this.#current ?? this.#start(request);
+      const profile = this.#chooseProfile(request);
+      if (profile.resetting) { await this.#wait(request.signal); continue; }
+      const gen = profile.current ?? this.#start(profile, request);
       if (gen.closing !== undefined) { await gen.closing; continue; }
       const slots = gen.tabs.get(request.system) ?? [];
-      const slot = freeSlot(gen, request, slots, this.#options.singleTab?.(request.system) === true);
+      const slot = freeSlot(gen, request, slots);
       if (slot === undefined) {
         if (gen.state === "retired" && gen.active === 0) await this.#stop(gen);
         else await this.#queue(gen, request, slots);
@@ -155,12 +170,11 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       gen.fingerprints.set(request.system, request.fingerprint);
       slot.owner = request.owner;
       gen.active += 1;
-      this.#idle?.cancel();
+      profile.idle?.cancel();
       return { gen, slot };
     }
   }
 
-  /** Waits only on other workers: a requester that holds what it waits for would never be released. */
   #queue(gen: Generation<TabType>, request: TabRequest<Settings>, slots: readonly TabSlot<TabType>[]): Promise<void> {
     const blockers = gen.state === "retired" ? [...gen.tabs.values()].flat() : slots;
     if (blockers.some(slot => slot.owner === request.owner)) throw new Error("Shared browser tab waits on the requesting worker's own attachment");
@@ -180,29 +194,26 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       request.signal.throwIfAborted();
       if (gen.closing !== undefined) throw new Error("Shared browser disconnected");
     } catch (error) {
-      // Other workers keep their tabs. A failed open can leave a stray tab, so this generation relaunches once they drain.
       if (!request.signal.aborted) gen.state = "retired";
       this.#free(gen, slot);
       throw error;
     }
     let releasing: Promise<void> | undefined;
     const assertCurrent = (): void => {
-      if (releasing !== undefined || this.#current !== gen || gen.closing !== undefined || page.isClosed()) {
+      if (releasing !== undefined || gen.profile.current !== gen || gen.closing !== undefined || page.isClosed()) {
         throw new Error("Shared browser tab attachment is no longer current");
       }
     };
     const release = (input: Readonly<{ closeTab: boolean; browserLost?: boolean }>): Promise<void> => {
       return releasing ??= Promise.resolve().then(async () => {
-        // A lost Chromium cannot close a tab: its generation stops and the native close proof settles the tab, or holds it.
         if (input.browserLost === true || gen.closing !== undefined) await this.#stop(gen);
         else await this.#closeTab(page, input.closeTab);
         this.#free(gen, slot);
       });
     };
-    return Object.freeze({ tab: page, assertCurrent, release });
+    return Object.freeze({ tab: page, profile: gen.profile.kind, assertCurrent, release });
   }
 
-  /** Settles on abort even when Chromium never answers; a tab that arrives after the abort is closed. */
   #openTab(gen: Generation<TabType>, browser: HostedBrowser<TabType>, signal: AbortSignal): Promise<TabType> {
     signal.throwIfAborted();
     const opening = browser.openTab();
@@ -225,35 +236,40 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     if (closeMain && !page.isClosed()) throw new Error("Shared browser tab closure is unproved");
   }
 
-  /**
-   * Deletes the profile when no tab is attached. Otherwise only Duo's cookies are cleared and the other workers keep their tabs:
-   * the recovering worker holds the Duo ceremony lease, so no attached tab is inside a Duo ceremony.
-   */
-  discard(discardProfile: () => Promise<void>): Promise<void> {
-    if (this.#stopped || this.#resetting !== undefined) throw new Error("Shared browser profile is in use");
-    const gen = this.#current;
+  discard(discardProfile: () => Promise<void>, kind: BrowserHostProfile = "shared"): Promise<void> {
+    const profile = this.#profiles[kind];
+    if (this.#stopped || profile.resetting !== undefined) throw new Error("Shared browser profile is in use");
+    const gen = profile.current;
     if (gen !== undefined && gen.active !== 0 && gen.closing === undefined) return gen.browser.then(browser => browser.clearDuoState());
-    return this.#resetting = Promise.resolve().then(async () => {
-      if (this.#current !== undefined) await this.#stop(this.#current);
+    return profile.resetting = Promise.resolve().then(async () => {
+      if (profile.current !== undefined) await this.#stop(profile.current);
       await discardProfile();
-    }).finally(() => { this.#resetting = undefined; this.#notify(); });
+    }).finally(() => { delete profile.resetting; this.#notify(); });
   }
 
   async close(): Promise<void> {
     this.#stopped = true;
     this.#notify();
-    await this.#resetting;
-    if (this.#current !== undefined) await this.#stop(this.#current);
+    const results = await Promise.allSettled(Object.values(this.#profiles).map(async profile => {
+      await profile.resetting;
+      if (profile.current !== undefined) await this.#stop(profile.current);
+    }));
+    const failures: unknown[] = [];
+    for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; failures.push(reason); }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, "Workflow browser closure failed");
   }
 }
 
-/** Marks the generation retired when the request's launch settings, profile sign-in or system sign-in differ from it; a retired generation grants nothing. */
-function freeSlot<TabType extends Tab>(gen: Generation<TabType>, request: TabRequest, slots: readonly TabSlot<TabType>[], singleTab: boolean): TabSlot<TabType> | undefined {
+function ucpathOwner(profile: Profile<Tab>): string | undefined {
+  return profile.current?.tabs.get("ucpath")?.[0]?.owner;
+}
+
+function freeSlot<TabType extends Tab>(gen: Generation<TabType>, request: TabRequest, slots: readonly TabSlot<TabType>[]): TabSlot<TabType> | undefined {
   const known = gen.fingerprints.get(request.system);
-  // A changed sign-in (credentials, Duo identity or system address) shares no cookies with the old one.
   if (gen.key !== launchKey(request) || (known !== undefined && known !== request.fingerprint)) gen.state = "retired";
   if (gen.state === "retired") return undefined;
-  return slots.find(candidate => candidate.owner === undefined) ?? (singleTab && slots.length > 0 ? undefined : {});
+  return slots.find(candidate => candidate.owner === undefined) ?? (request.system === "ucpath" && slots.length > 0 ? undefined : {});
 }
 
 export function createSharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings = LaunchSettings>(options: Options<TabType, Settings>) {

@@ -10,7 +10,7 @@ import type { IpcRouter } from "../workers/worker-ipc-router.js";
 import { workerCdpCommand } from "./shared-cdp-pipe.js";
 import { BrowserHostResponse, WORKFLOW_BROWSER_PREFIX, type BrowserHostOperation, type BrowserHostRequest } from "./workflow-browser-messages.js";
 
-type Receipt = Extract<BrowserHostResponse, { kind: "workflow-browser-done" | "workflow-browser-response" }>;
+type Receipt = Extract<BrowserHostResponse, { kind: "workflow-browser-done" | "workflow-browser-response" | "workflow-browser-profile-discarded" }>;
 
 class WorkflowBrowserConnection {
   #transmit: ((value: BrowserHostRequest) => void) | undefined;
@@ -61,8 +61,10 @@ class WorkflowBrowserConnection {
     this.#attachments.clear();
   }
 
-  async discard(profileDirectory: string): Promise<void> {
-    await this.#request({ type: "discard", profileDirectory });
+  async discard(profileDirectory: string, system: BrowserSystemId): Promise<string> {
+    const receipt = await this.#request({ type: "discard", profileDirectory, system });
+    if (receipt.kind !== "workflow-browser-profile-discarded") throw new Error("Workflow browser missing profile discard receipt");
+    return receipt.profileDirectory;
   }
   async probe(profileDirectory: string, signal: AbortSignal): Promise<void> {
     await this.#request({ type: "probe", profileDirectory }, undefined, signal);
@@ -122,7 +124,7 @@ async function attachBrowser(input: Readonly<{
     }
     await installNativeSsoGuard(context);
     return Object.freeze({
-      page, revision: receipt.revision,
+      page, revision: receipt.revision, profileDirectory: receipt.profileDirectory,
       async close(closeTab: boolean) {
         await request({ type: "release", attachment: id, closeTab });
         await browser.close();

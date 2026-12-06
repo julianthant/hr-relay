@@ -422,7 +422,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     const credential = signedUp.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
     assert.ok(context);
     const { stateRoot: profileStateRoot, profileBinding } = context.admission;
-    const custody = context.database.readProfileResourceCustody();
+    const custody = context.database.custody.readProfileResourceCustody();
     assert.deepEqual(custody.runs, []); assert.deepEqual(custody.slots, []);
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
     const subscribe = () => fetch(`${base}/events/v1?topics=dashboard-day:2026-11-05`, { headers: { "x-relay-session": credential } });
