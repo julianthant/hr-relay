@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { signReleaseManifest } from "../../../electron/release/release-signing.js";
-import { prepareMacUpdate } from "../../../electron/update/mac-release.js";
+import { macReleaseUrl, prepareMacUpdate } from "../../../electron/update/mac-release.js";
 
 const archive = "Relay-mac-arm64.zip";
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -58,4 +58,26 @@ it.each([
   expect(fetchAsset.mock.calls.some(([url]) => basename(url.pathname) === archive)).toBe(fetchedArchive);
   expect(unpack).not.toHaveBeenCalled();
   expect((await readdir(root)).sort()).toEqual([archive, "Relay.app"].sort());
+});
+
+it.each([
+  [undefined, "https://github.com/julianthant/hr-relay/releases/latest/download/"],
+  ["http://127.0.0.1:8123/feed/", "http://127.0.0.1:8123/feed/"],
+  ["http://localhost:8123/", "http://localhost:8123/"],
+  ["http://[::1]:8123/", "http://[::1]:8123/"],
+])("reads the update feed from %s", (feedOverride, expected) => {
+  expect(macReleaseUrl(feedOverride).href).toBe(expected);
+});
+
+it.each([
+  "",
+  "https://127.0.0.1/",
+  "http://example.com/",
+  "http://127.0.0.2/",
+  "http://127.0.0.1/feed",
+  "http://user@127.0.0.1/",
+  "http://127.0.0.1/?next=https://example.com/",
+  "file:///tmp/feed/",
+])("refuses the non-loopback update feed override %j", feedOverride => {
+  expect(() => macReleaseUrl(feedOverride)).toThrow(/RELAY_UPDATE_FEED_URL must be a loopback http URL/u);
 });

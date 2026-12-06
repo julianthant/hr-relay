@@ -6,14 +6,13 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { macBundleIdentity, MacUpdateLaunchSchema } from "./mac-installer.js";
-import { installedMacBundle, MacUpdateLocationError, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
+import { installedMacBundle, MacUpdateLocationError, macReleaseUrl, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
 import { clearMacUpdateMarker, writeMacUpdateMarker } from "./mac-update-marker.js";
 
 export { reportMacUpdateReady, UPDATE_READY_SWITCH, UPDATE_ROLLBACK_SWITCH } from "./mac-installer.js";
 export { requestIdleMacQuit } from "./mac-quit.js";
 export { macUpdateStartup } from "./mac-update-marker.js";
 
-const RELEASE_URL = "https://github.com/julianthant/hr-relay/releases/latest/download/";
 const INTERVAL_MS = 24 * 60 * 60_000;
 
 interface MacUpdaterHost {
@@ -79,11 +78,12 @@ export class MacUpdater {
     if (process.arch !== "arm64" && process.arch !== "x64") return;
     const { executable, version, resources } = this.#host;
     const { signal } = this.#cancel;
+    const releaseUrl = macReleaseUrl(process.env.RELAY_UPDATE_FEED_URL);
     const bundle = await installedMacBundle(executable, version, signal);
     const installedIdentity = await macBundleIdentity(bundle);
     const publicKey = createPublicKey(await readFile(join(resources, "release-signing-ed25519.pub.pem")));
     const update = await prepareMacUpdate({ installedBundle: bundle, installedVersion: this.#pending?.update.version ?? version,
-      arch: process.arch, publicKey, releaseUrl: new URL(RELEASE_URL), signal });
+      arch: process.arch, publicKey, releaseUrl, signal });
     if (signal.aborted || this.#admission !== undefined) {
       await rm(update.directory, { recursive: true, force: true });
       return;
