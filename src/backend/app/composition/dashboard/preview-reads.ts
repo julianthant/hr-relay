@@ -39,7 +39,7 @@ function rebuildPreviewProjection(projection: ReturnType<typeof composeDashboard
 }
 
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
-  const { database, history, admission, account, presentationTimeline, logs } = store;
+  const { database, history, admission, account, presentationTimeline, activityTiming } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
   const { authority } = history;
   const clock = systemClock;
@@ -49,7 +49,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const reader = createRunReadLaneReader(history);
   const ledger = createTransactionHistory(authority);
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
-  const activityInput = { database: history, timing: logs.timeline(), clock, descriptors, ledger, sourceIdentity };
+  const activityInput = { database: history, timing: activityTiming, clock, descriptors, ledger, sourceIdentity };
   const activityPopulation = createActivityPopulationService(activityInput);
   const { reports } = activityPopulation;
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,

@@ -130,7 +130,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const [sample, untimed] = plan.runs.filter(({ run }) => run.envelope.workflow === "person-lookup" && run.lifecycle.state === "terminal"
       && run.lifecycle.outcome === "done" && run.sessionId === undefined);
     assert.ok(sample && untimed);
-    const unmeasured = { ...untimed, events: untimed.events.filter(event => event.t !== "run.queued" && (event.t !== "span.ended" || event.kind !== "run")) };
+    const unmeasured = { ...untimed, events: untimed.events.filter(event => event.t !== "span.ended" || event.kind !== "run") };
     await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
       build: () => ({ runs: [sample, unmeasured], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
         notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: FingerprintSchema.parse("f".repeat(64)) }] }) }));

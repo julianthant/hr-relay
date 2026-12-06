@@ -262,5 +262,5 @@ export function openPreviewReadLane(admission: RuntimeAdmission, retain: Retain)
   const logs = { ...logSources, timeline: () => timelineLog };
   const presentationTimeline = { ...history.authority.timelineEvents, page: timelineLog.page, highWaterMark: timelineLog.highWaterMark,
     withReadSnapshot: timelineLog.withReadSnapshot };
-  return { lane, native, history, logs, presentationTimeline };
+  return { lane, native, history, logs, presentationTimeline, activityTiming: timelineLog };
 }

@@ -27,10 +27,10 @@ export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, c
   const admission = machine.admitProfile(row.profileId);
   cleanups.push(() => admission.release());
   const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
-  const { lane, native: database, history, logs, presentationTimeline } = openPreviewReadLane(admission, retain);
+  const { lane, native: database, history, logs, presentationTimeline, activityTiming } = openPreviewReadLane(admission, retain);
   const account = profileAccount(row, () => "unknown");
   const profile = PublicProfileStateSchema.parse({
     state: "active", profileId: row.profileId, duoState: row.duoState, epoch: registry.sessionGeneration, account,
   });
-  return { profile, account, admission, database, history, logs, presentationTimeline, lane, retain };
+  return { profile, account, admission, database, history, logs, presentationTimeline, activityTiming, lane, retain };
 }
