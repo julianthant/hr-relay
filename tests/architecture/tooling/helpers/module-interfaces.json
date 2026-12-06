@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/accounts",
+      "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
+      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src",
       "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
       "private": ["src/rules/onboarding/hire-result.ts"],
