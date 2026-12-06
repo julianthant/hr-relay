@@ -1,11 +1,11 @@
 /// <reference types="vite/client" />
 import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-policy.js";
-/** Development proxies keep the typed client on the BFF's same origin. */
 import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
+import { readDashboardBuildStamp, writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
+import { DASHBOARD_BUILD_STAMP_META } from "./src/models/dashboard/environment.js";
 import {
   DASHBOARD_FRONTEND_HOST,
   DASHBOARD_FRONTEND_OWNER_PATH,
@@ -30,9 +30,9 @@ if (previewRuntime !== undefined && ownerNonce === undefined) throw new PreviewR
 const previewCache = previewRuntime !== undefined && ownerNonce !== undefined ? previewViteCacheDirectory(ownerNonce) : undefined;
 
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
+const buildStamp = readDashboardBuildStamp(import.meta.dirname);
 return defineConfig({
   root: "src/dashboard",
-  // A preview reads no environment files.
   ...(previewCache === undefined ? {} : { envDir: false, cacheDir: previewCache }),
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
@@ -62,6 +62,10 @@ return defineConfig({
         distDir: outDir,
       });
     },
+  }, {
+    name: "hrauto-dashboard-build-stamp",
+    transformIndexHtml: () => [{ tag: "meta", injectTo: "head",
+      attrs: { name: DASHBOARD_BUILD_STAMP_META, content: JSON.stringify(buildStamp) } }],
   }, react(), tailwindcss()],
   resolve: {
     alias: {
@@ -71,7 +75,6 @@ return defineConfig({
   build: {
     outDir,
     emptyOutDir: true,
-    // Build the dashboard and design-system specimen together.
     rolldownOptions: {
       input: {
         index: resolve(import.meta.dirname, "src/dashboard/index.html"),

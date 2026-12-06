@@ -11,11 +11,10 @@ import { healthyRuntimePreflightRunners } from "../../../fixtures/preflight-seam
 import { SCENARIO_READY_PREFIX } from "./scenario-server.js";
 import { SEEDED_AT } from "./seeded-identity.js";
 
-/** Seeds one scenario, serves the built dashboard over it with the real backend, prints its port and resume proof, and stops when stdin closes. */
 async function hostScenario(name: string, directory: string): Promise<void> {
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined) throw new Error(`scenario-host-unknown-scenario: ${name}`);
-  await seed(directory, SEEDED_AT);
+  await seed(name, directory, SEEDED_AT);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
   const { activeProfileId: profileId, installationId, sessionGeneration: epoch } = machine.readProfileRegistry();

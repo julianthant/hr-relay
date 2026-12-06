@@ -11,7 +11,7 @@
     "src/backend/app/composition/dashboard/assistant.ts": 291,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts": 568,
     "src/backend/app/composition/dashboard/notification-wiring.ts": 314,
-    "src/backend/app/composition/dashboard/profile-session-routes.ts": 668,
+    "src/backend/app/composition/dashboard/profile-session-routes.ts": 661,
     "src/backend/app/composition/dashboard/queue.ts": 253,
     "src/backend/app/composition/dashboard/runtime-resources.ts": 323,
     "src/backend/app/composition/dashboard/worker-process.ts": 333,

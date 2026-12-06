@@ -6,6 +6,7 @@ import { z } from "zod";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles } from "../../../../models/config/define-runtime-isolation.js";
+import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import {
 CancelProfileOnboardingDuoRequestSchema,
@@ -183,7 +184,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const path = new URL(request.url).pathname;
     return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/")) || path.startsWith("/events") || path.startsWith("/artifacts");
   };
-  /** The pending log out state of the session this request's credential belongs to, if any. */
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
     if (selection !== undefined && carries(request, selection.sessionId)) {
       const state = transitioning ? "logout-draining" : profileRuntime.logout.logoutHeld(selection.profileId) ? "logout-held" : undefined;
@@ -191,7 +191,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return pending !== undefined && transitioning && carries(request, pending.sessionId) ? { state: "logout-resuming", profileId: pending.profileId } : undefined;
   };
-  /** Refuses with the wait the lifecycle names for this request, carrying the profile's counts; returns when the request is served. */
   const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
     const held = pendingState(request);
     if (held === undefined) return;
@@ -276,14 +275,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     return c.json(state);
   };
   app.get("/api/v1/profile/state", c => readState(c));
-  app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/logout", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/account/*", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/duo/reenrol/*", operatorMutationIngressGuard);
+  app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
+  for (const path of ["sign-in", "resume", "sign-up", "logout", "delete-account", "onboarding/*", "account/*", "duo/reenrol/*"]) app.use(`/api/v1/profile/${path}`, operatorMutationIngressGuard);
   const activeState = (profileId: string, epoch: number, registry = machine.readProfileRegistry()) => {
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createShellQueries } from "../../../../src/dashboard/client/queries/shell-queries.js";
+import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
 import { CROSS_DATE_SEARCH_ORDER } from "../../../../src/models/dashboard/search.js";
 
@@ -18,4 +19,24 @@ it("resumes search with an opaque cursor and accepts the lane's JSON response", 
   } });
   const queries = createShellQueries(transport);
   assert.deepEqual(await queries.searchRuns({ q: "", facets: { day: "2026-08-03" }, limit: 1, cursor }), page);
+});
+
+it.each([
+  [{ kind: "installed", profile: "staging" }],
+  [{ kind: "preview", scenario: "needs-you" }],
+])("reads the served environment %j", async environment => {
+  const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async input => {
+    assert.equal(new URL(String(input)).pathname, "/api/v1/environment");
+    return Response.json(environment);
+  } });
+  assert.deepEqual(await createShellQueries(transport).environment(), environment);
+});
+
+it.each([
+  [{ kind: "installed" }],
+  [{ kind: "preview", scenario: "" }],
+  [{ kind: "installed", profile: "production", scenario: "everyday" }],
+])("refuses an environment the backend did not fully serve %j", async environment => {
+  const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async () => Response.json(environment) });
+  await assert.rejects(createShellQueries(transport).environment(), DashboardClientError);
 });
