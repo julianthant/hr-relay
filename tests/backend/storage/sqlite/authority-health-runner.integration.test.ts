@@ -159,7 +159,6 @@ describe("live readiness with an attached owner", () => {
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
-    // An out-of-contract request makes the worker throw while handling it.
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),
       /storage-doctor-worker-failed/u);
     assert.equal((await runner.run(CONTEXT)).state, "healthy");

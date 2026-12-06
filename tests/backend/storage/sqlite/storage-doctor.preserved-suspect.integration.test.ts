@@ -20,7 +20,6 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); cleanups.length = 0; });
 const { fixture } = createCredentialDoctorFixtures(cleanups);
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
-/** Readiness with and without the open owner, which moves the validation to a worker thread. */
 const readiness = (f: Awaited<ReturnType<typeof fixture>>) => Promise.all([undefined, f.database].map(owner =>
   new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, owner).run(context)));
 

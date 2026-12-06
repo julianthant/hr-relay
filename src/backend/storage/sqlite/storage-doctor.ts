@@ -679,7 +679,6 @@ function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: strin
 const StorageReadinessReportSchema = StorageDoctorReportSchema.pick({ authority: true, spanAuthority: true, protectedSettings: true, authorityUpgrades: true });
 export type StorageReadinessReport = z.infer<typeof StorageReadinessReportSchema>;
 
-/** An unproved closure or a changed observation never folds into a finding. */
 function foldedCause(error: unknown, lockedChangesObservation = true) {
   if (hasUnprovedSourceClosure(error)) throw error;
   const cause = storageHealthCauseOf(error);
@@ -750,7 +749,6 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   const report = source.state === "available" ? await readReadinessWorker(admission, {
     path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path),
   }, context.signal) : undefined;
-  // The cheap reads come before the final custody checks, so every finding describes the same observation.
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);
   if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
@@ -835,7 +833,6 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       || backupDirectory !== join(stateRoot, "backups", "authority")) {
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
-    // An unproved closure anywhere in the live pass stays on the admission, which then refuses release.
     if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
       { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
     const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
