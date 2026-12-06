@@ -5,7 +5,7 @@ import { CHANGE_LOG_TABLE } from "../../../models/config/authority.js";
 import { readIntPragma } from "./authority-connection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { storedRowContext, validateStoredRow } from "./authority-stored-rows.js";
-import type { ChangePositionConnection } from "./authority-database/change-position.js";
+import type { ChangeLogReader } from "./authority-change-admission.js";
 
 export const AdmittedChangePositionSchema = z.strictObject({
   changeLogSeq: z.number().int().nonnegative(),
@@ -15,7 +15,9 @@ export type AdmittedChangePosition = z.infer<typeof AdmittedChangePositionSchema
 
 const admittedImage = new AsyncLocalStorage<AdmittedChangePosition>();
 
-export function admittedChangePosition(connection: Pick<ChangePositionConnection, "state" | "validateChanges" | "highWater" | "schemaCookie">): AdmittedChangePosition | undefined {
+type AdmittingConnection = Readonly<{ state: Readonly<{ reader?: ChangeLogReader }>; validateChanges(): void; highWater(): number; schemaCookie(): number }>;
+
+export function admittedChangePosition(connection: AdmittingConnection): AdmittedChangePosition | undefined {
   let refusal: unknown;
   try { connection.validateChanges(); }
   catch (error) { refusal = error; }
@@ -25,8 +27,8 @@ export function admittedChangePosition(connection: Pick<ChangePositionConnection
   return Object.freeze({ changeLogSeq: high, schemaCookie: cookie });
 }
 
-export function withAdmittedChangePosition<T>(position: AdmittedChangePosition | undefined, read: () => T): T {
-  return position === undefined ? read() : admittedImage.run(position, read);
+export function withAdmittedChangePosition<A extends unknown[], T>(position: AdmittedChangePosition | undefined, read: (...args: A) => T, ...args: A): T {
+  return position === undefined ? read(...args) : admittedImage.run(position, read, ...args);
 }
 
 export function rowsAdmittedAt(database: DatabaseSync, expectedSchemaVersion: number): boolean {

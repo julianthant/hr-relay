@@ -219,6 +219,7 @@ describe("live readiness with an attached owner", () => {
 describe("readiness through the owner's admitted change log", () => {
   it("skips the row-schema scan for an image at the owner's admitted position", async () => {
     const f = await fixture();
+    hooks.rowScans = 0;
     const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, admitted: changePosition(f.options.authorityPath) });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 0);
@@ -230,6 +231,7 @@ describe("readiness through the owner's admitted change log", () => {
     ["no admitted position", () => undefined],
   ])("runs the full row-schema scan for an image with %s", async (_name, admittedFor) => {
     const f = await fixture();
+    hooks.rowScans = 0;
     const admitted = admittedFor(changePosition(f.options.authorityPath));
     const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, ...(admitted === undefined ? {} : { admitted }) });
     assert.equal(report.authority.state, "healthy");

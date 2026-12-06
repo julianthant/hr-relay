@@ -3,7 +3,7 @@ import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
 const SQLITE = "src/backend/storage/sqlite/";
 
 export const SQLITE_BOUNDARY_PATHS = Object.freeze([
-  "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
+  "admitted-change-position.ts", "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/change-position.ts", "authority-database/flat-archive-inventory.ts",
@@ -94,6 +94,7 @@ export const EXTRA_SQL = {
     dynamic: "0d0065e229e34c0c19e19e827c0b8ecea4b807e5eb082b3eb1fec7f23900133a",
   },
   ...STOPPED_AUTHORITY_SQL,
+  [`${SQLITE}admitted-change-position.ts`]: { reason: "Validates the one authority row the change log does not capture when readiness skips the row scan.", tables: { database_states: 1 } },
   [`${SQLITE}authority-doctor-reads.ts`]: { reason: "Reads current and preserved authority evidence for read-only storage diagnosis.", tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 }, dynamic: "8cf373ecda349fd23e6c4ced9e18ca7a195b07f0316cf9c2f1a0bb884fb07294" },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",

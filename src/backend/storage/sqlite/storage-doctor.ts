@@ -696,8 +696,8 @@ function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSna
 export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admitted }: ReadinessSnapshotRequest) {
   return withOperationProof(() => {
     let inspectedImage: string | undefined;
-    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => withAdmittedChangePosition(admitted, () =>
-      inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false, location => { inspectedImage = location; })));
+    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => withAdmittedChangePosition(admitted,
+      inspectExistingDatabaseReadOnly, path, busyTimeoutMs, false, location => { inspectedImage = location; }));
     const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
     const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
     const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
