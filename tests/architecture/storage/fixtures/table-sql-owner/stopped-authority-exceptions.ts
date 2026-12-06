@@ -1,6 +1,15 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}activity-reads.ts`]: {
+    reason: "Reads admitted activity, failure-pattern inputs, and current run evidence.",
+    tables: { auth_leases: 1, command_audits: 1, run_failures: 1, run_receipts: 2, run_results: 2, run_search: 1, run_state_facts: 1, runs: 7, write_intents: 1 },
+  },
+  [`${STOPPED}queue-day-reads.ts`]: {
+    reason: "Reads the committed change window and run inputs for queue day counts and attempts.",
+    tables: { authority_changes: 9, commands: 2, deleted_runs: 1, run_references: 2, runs: 8 },
+    dynamic: "160b1700fb5a2a5945c42f61425903924f3cf12d3b30c3763dcffcf62334b1a1",
+  },
   [`${STOPPED}change-position.ts`]: { reason: "Proves the retained change interval for selected authority tables.", tables: { authority_changes: 3 } },
   [`${STOPPED}evidence-schema-conversion.ts`]: {
     reason: "Publishes a sealed evidence conversion in the stopped upgrade journal.",

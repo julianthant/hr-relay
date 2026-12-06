@@ -76,7 +76,7 @@
     "src/backend/storage/maintenance/startup-person-stores.ts": 631,
     "src/backend/storage/maintenance/upgrade.ts": 350,
     "src/backend/storage/sqlite/assistant-history.ts": 562,
-    "src/backend/storage/sqlite/authority-database.ts": 2982,
+    "src/backend/storage/sqlite/authority-database.ts": 2607,
     "src/backend/storage/sqlite/authority-inspection.ts": 340,
     "src/backend/storage/sqlite/authority-repositories.ts": 512,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 429,
@@ -527,7 +527,7 @@
     "src/backend/runtime/workers/worker-sessions.ts#WorkerSessionManager": 33,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 141,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
-    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 162,
+    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 161,
     "src/backend/transports/http/subscriptions/stream-outbox.ts#StreamOutbox": 17,
     "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24,
     "tests/support/helpers/dashboard/smoke/dashboard-page.ts#DashboardPage": 18
