@@ -494,6 +494,7 @@
         "tests/backend/profiles/profile-session.file-identities.integration.test.ts",
         "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts",
+        "tests/backend/runs/commands/run-lifecycle-commands.integration.test.ts",
         "tests/backend/runs/commands/settings-service.integration.test.ts",
         "tests/backend/storage/admission/admission.pending-logout-inventory.integration.test.ts",
         "tests/backend/storage/admission/bootstrap-admission.integration.test.ts",

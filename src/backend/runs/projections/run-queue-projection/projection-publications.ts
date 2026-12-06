@@ -150,6 +150,7 @@ class PublicationPass {
   batchChanged = false;
   dependentRowsChanged = false;
   crossDay = false;
+  filingChanged = false;
   heartbeat = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
@@ -174,6 +175,21 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   const runs = [...nearby.values()];
   const read = openQueueRowRead(deps, { runs, parents: index.parentsOf(runs, deps.authority), cacheReview: true });
   return { byId: index.runs, children, read, affected, ...(fold ? { fold: true as const } : {}) };
+}
+
+function addFilingAttempts(affected: Set<string>, index: PublicationRunIndex): void {
+  for (const child of [...affected].flatMap(id => index.childrenOf(id))) {
+    if (child.envelope.parent?.edgeId !== "approved-records") continue;
+    affected.add(child.envelope.runId);
+    for (const filing of index.childrenOf(child.envelope.runId)) {
+      if (filing.envelope.parent?.edgeId === "onbase-filing") affected.add(filing.envelope.runId);
+    }
+  }
+}
+
+function hasFiling(surface: QueueSurfaceWire): boolean {
+  return surface.parent?.filing !== undefined || (surface.surfaceKind === "operation"
+    && surface.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined) === true);
 }
 
 function markDependentRows(pass: PublicationPass, children: readonly RunRecord[], affected: ReadonlySet<string>): void {
@@ -253,6 +269,7 @@ export class QueuePublications {
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
     const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
+    addFilingAttempts(affected, index);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
       if (moved || evidenceRunIds.some(id => affected.has(id))) {
@@ -294,6 +311,7 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
+    if (hasFiling(replacement)) pass.filingChanged = true;
     markDependentRows(pass, children, scope.affected);
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
@@ -321,7 +339,7 @@ export class QueuePublications {
   }
 
   #publish(pass: PublicationPass, runs: () => LiveRunFacts, workerChanged: boolean): RunQueueProjectionChange[] {
-    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || (pass.patches.length > 1 && !pass.heartbeat);
+    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || pass.filingChanged || (pass.patches.length > 1 && !pass.heartbeat);
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());
     const position = this.#ports.position();
