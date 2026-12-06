@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
-import { button, changeInput, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { changeInput, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
 beforeEach(stubEditorGlobals);
@@ -21,79 +21,40 @@ it("refuses edits to a hosted review whose OCR editing version is stale", async 
   assert.equal(host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, true);
 });
 
-it("edits a hosted review as its OCR run and keeps one retained editor across the batch and the OCR row", async () => {
-  const h = editorWorld(true, true, { parent: parentRow(40), lag: 0 }), host = await mountEditor(h);
-  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
-  await saveEdits();
-  const request = h.commands[0]; assert.ok(request.family === "ocr-review");
-  assert.equal(request.target.runId, SOURCE_RUN_ID);
-  assert.ok(button(host, "Check result"));
-  h.showParent(false);
-  await act(async () => root?.render(createElement(h.Harness)));
-  await saveEdits();
-  assert.ok(button(host, "Check result"));
-  const second = host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]; assert.ok(second);
-  assert.equal(second.disabled, true);
-  await act(async () => second.click());
-  await saveEdits();
-  assert.equal(h.commands.length, 1);
-  await act(async () => button(host, "Check result").click());
-  await saveEdits();
-  assert.equal(h.commands.length, 1);
-  h.showParent(true);
-  await act(async () => root?.render(createElement(h.Harness)));
-  await saveEdits();
-  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
-  assert.equal(host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, false);
-});
+const HOSTS = ["batch", "child"] as const, EDITORS = ["mounted", "unmounted", "remounted"] as const;
+const REPLIES = ["before-advance", "after-advance", "lost"] as const;
+const LIFECYCLE = HOSTS.flatMap(host => EDITORS.flatMap(editor => REPLIES.map(reply => ({ host, editor, reply }))));
 
-it("settles a pending batch save on the remounted OCR row that already advanced without reopening the day", async () => {
-  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }); let host = await mountEditor(h);
+async function closeEditor(host: HTMLElement) {
+  await act(async () => root?.unmount());
+  root = undefined;
+  host.remove();
+}
+async function passDeadline() { await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); }); }
+
+it.each(LIFECYCLE)("keeps one OCR command lifecycle for a $host editor that is $editor when the reply is $reply", async ({ host, editor, reply }) => {
+  const h = editorWorld(reply === "lost", true, { parent: parentRow(40), lag: 0 });
+  h.showParent(host === "batch");
+  let shown = await mountEditor(h);
   const release = h.holdReplies();
   h.pauseRefresh();
-  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
+  await act(async () => changeInput(shown, "contact.name", "Lifecycle Edit"));
   await saveEdits();
-  assert.equal(h.commands.length, 1);
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  h.showParent(false);
-  host = await mountEditor(h);
-  await act(async () => h.resumeRefresh());
+  if (editor !== "mounted") await closeEditor(shown);
+  if (editor === "remounted") {
+    h.showParent(host !== "batch");
+    shown = await mountEditor(h);
+  }
+  if (reply === "after-advance") await act(async () => h.resumeRefresh());
   await act(async () => release());
   await saveEdits();
-  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
-  assert.equal(h.dayRefreshes(), 0);
-  assert.equal(h.commands.length, 1);
-  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Batch Edit");
-  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
-});
-
-it("reopens the day once when a batch save confirms and the remounted OCR row never advances", async () => {
-  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }); let host = await mountEditor(h);
-  h.pauseRefresh();
-  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
-  await saveEdits();
-  assert.equal(h.commands.length, 1);
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  h.showParent(false);
-  host = await mountEditor(h);
-  assert.equal(h.dayRefreshes(), 0);
-  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
-  assert.equal(h.dayRefreshes(), 1);
-  assert.equal(h.commands.length, 1);
-});
-
-it("keeps a confirmed batch save's row refresh owed while Records is closed and pays it once on reopen", async () => {
-  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }); let host = await mountEditor(h);
-  const release = h.holdReplies();
-  h.pauseRefresh();
-  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
-  await saveEdits();
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  await act(async () => release());
-  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
-  assert.equal(h.dayRefreshes(), 0);
-  host = await mountEditor(h);
-  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
-  assert.equal(h.dayRefreshes(), 1);
-  assert.equal(h.commands.length, 1);
+  await passDeadline();
+  if (editor === "unmounted") {
+    shown = await mountEditor(h);
+    await passDeadline();
+  }
+  assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), [SOURCE_RUN_ID]);
+  assert.equal(h.dayRefreshes(), reply === "before-advance" ? 1 : 0);
+  assert.equal([...shown.querySelectorAll("button")].some(candidate => candidate.textContent === "Check result"), reply === "lost");
+  assert.equal(shown.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, reply !== "after-advance");
 });

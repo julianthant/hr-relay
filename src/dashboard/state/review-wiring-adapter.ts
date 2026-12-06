@@ -109,9 +109,7 @@ interface ReviewMemory {
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
 }
-function hasReviewDraft(draft: ReviewDraft | undefined): draft is ReviewDraft {
-  return draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
-}
+const hasReviewDraft = (draft: ReviewDraft | undefined): draft is ReviewDraft => draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
 const reviewMemories = new WeakMap<DashboardClient, WeakMap<object, Map<string, ReviewMemory>>>();
 function reviewMemory(client: DashboardClient, runId: string, epoch: object | undefined, actor: string | undefined, day: string | undefined): ReviewMemory {
   let clients = reviewMemories.get(client);
@@ -164,6 +162,48 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
     default: return "refused";
   }
 }
+type ReviewSend = { client: DashboardClient; memory: ReviewMemory; request: CommandRequest; captured?: Pick<ReviewDraft, "fields" | "includes">; check?: boolean };
+async function sendReviewCommand({ client, memory, request, captured, check = false }: ReviewSend): Promise<void> {
+  const start = memory.binding;
+  if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
+  const actedOn = check ? memory.attempt?.actedOn ?? memory.heldRevision : memory.heldRevision;
+  memory.attempt = { actedOn, request, captured, state: "pending", text: "Pending" };
+  publishReview(memory);
+  const options = { scope: start.scope, readback: (input: DashboardCommandRequest) => verifyOcrReviewEffect(client, input) };
+  let outcome = check ? await start.executor.check(request.commandId, { ...options, observe: async input => {
+    if (!(input.family === "ocr-review" || input.family === "gate")) throw new Error("RUN_REVIEW_COMMAND_MISMATCH");
+    const result = await client.ocrCommandResult(input.target.runId, input.commandId);
+    if (result.state !== "recorded" || canonicalJsonStringify(result.request) !== canonicalJsonStringify(input)) return undefined;
+    return result.result;
+  } }) : await start.executor.execute(request, options);
+  const confirmed = outcome.kind === "confirmed";
+  if (outcome.kind === "confirmed") {
+    const saved = ReviewPageSchema.parse(outcome.readback);
+    if (saved.ocr === undefined) throw new Error("RUN_REVIEW_OCR_UNAVAILABLE");
+    memory.confirmed = { revision: saved.ocr.revision.revision, approved: saved.ocr.approvedSnapshots.length > 0 };
+    if (request.family === "ocr-review" && saved.ocr.revision.revision > request.target.expectedRevision + 1) {
+      outcome = { ...outcome, kind: "conflict", feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_CONFLICT", {})) };
+    } else {
+      if (memory.draft !== undefined) {
+        const fields = Object.fromEntries(Object.entries(memory.draft.fields).flatMap(([id, values]) => {
+          const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
+          return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
+        }));
+        const includes = Object.fromEntries(Object.entries(memory.draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
+        memory.draft = Object.keys(fields).length > 0 || Object.keys(includes).length > 0
+          ? { revision: saved.ocr.revision.revision, fields, includes } : undefined;
+      }
+      memory.attempt = undefined;
+    }
+  }
+  if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
+  if (confirmed && actedOn !== undefined) memory.awaited = { revision: actedOn, scope: start.scope };
+  publishReview(memory);
+  if (memory.listeners.size > 0) {
+    memory.binding?.feedback(outcome);
+    armRowWait(memory);
+  }
+}
 export function useOcrReviewEditor(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined) {
   const resource = useRunReview(client, selection, binding), reviewRunId = resource.page?.runId ?? selection.row.runId;
   const memory = useMemo(() => reviewMemory(client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day),
@@ -180,47 +220,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const dirty = hasReviewDraft(draft), blocked = attempt !== undefined && attempt.state !== "refused";
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
-  const send = useCallback(async (request: CommandRequest, captured?: Pick<ReviewDraft, "fields" | "includes">, check = false) => {
-    const start = memory.binding;
-    if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
-    const actedOn = check ? memory.attempt?.actedOn ?? memory.heldRevision : memory.heldRevision;
-    memory.attempt = { actedOn, request, captured, state: "pending", text: "Pending" };
-    publishReview(memory);
-    const options = { scope: start.scope, readback: (input: DashboardCommandRequest) => verifyOcrReviewEffect(client, input) };
-    let outcome = check ? await start.executor.check(request.commandId, { ...options, observe: async input => {
-      if (!(input.family === "ocr-review" || input.family === "gate")) throw new Error("RUN_REVIEW_COMMAND_MISMATCH");
-      const result = await client.ocrCommandResult(input.target.runId, input.commandId);
-      if (result.state !== "recorded" || canonicalJsonStringify(result.request) !== canonicalJsonStringify(input)) return undefined;
-      return result.result;
-    } }) : await start.executor.execute(request, options);
-    const confirmed = outcome.kind === "confirmed";
-    if (outcome.kind === "confirmed") {
-      const saved = ReviewPageSchema.parse(outcome.readback);
-      if (saved.ocr === undefined) throw new Error("RUN_REVIEW_OCR_UNAVAILABLE");
-      memory.confirmed = { revision: saved.ocr.revision.revision, approved: saved.ocr.approvedSnapshots.length > 0 };
-      if (request.family === "ocr-review" && saved.ocr.revision.revision > request.target.expectedRevision + 1) {
-        outcome = { ...outcome, kind: "conflict", feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_CONFLICT", {})) };
-      } else {
-        if (memory.draft !== undefined) {
-          const fields = Object.fromEntries(Object.entries(memory.draft.fields).flatMap(([id, values]) => {
-            const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
-            return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
-          }));
-          const includes = Object.fromEntries(Object.entries(memory.draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
-          memory.draft = Object.keys(fields).length > 0 || Object.keys(includes).length > 0
-            ? { revision: saved.ocr.revision.revision, fields, includes } : undefined;
-        }
-        memory.attempt = undefined;
-      }
-    }
-    if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
-    if (confirmed && actedOn !== undefined) memory.awaited = { revision: actedOn, scope: start.scope };
-    publishReview(memory);
-    if (memory.listeners.size > 0) {
-      memory.binding?.feedback(outcome);
-      armRowWait(memory);
-    }
-  }, [client, memory]);
+  const send = useCallback((request: CommandRequest, captured?: Pick<ReviewDraft, "fields" | "includes">, check = false) => sendReviewCommand({ client, memory, request, captured, check }), [client, memory]);
   const save = useCallback(() => {
     if (!fresh || !dirty || blocked || conflict || draft === undefined || page === undefined || review === undefined || binding === undefined
       || draft.revision !== review.revision.revision || attempt?.state === "refused") return;
