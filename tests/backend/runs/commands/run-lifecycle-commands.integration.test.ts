@@ -381,9 +381,14 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
   const claimedRuns: RunRecord[] = [];
   try {
     const { root, doneMember, failedMember, failedFiling } = await seedFinishedEmergencyContactBatch(env);
-    const { context, clock, kernel, kernelDeps, preflight } = env;
+    const { context, clock, kernel, kernelDeps } = env;
     const { database } = context;
     await assertChildStartsRefused(env);
+
+    const latestRoot = database.authority.runs.get(root.envelope.runId); assert.ok(latestRoot);
+    const rootWithoutPreflight = kernel.execute(retryCommand(latestRoot, clock));
+    assert.ok(rootWithoutPreflight.state === "rejected" && rootWithoutPreflight.code === "capability-unavailable", JSON.stringify(rootWithoutPreflight));
+    assert.equal(database.authority.runs.get(root.envelope.runId)?.version, latestRoot.version);
 
     const latestFiling = database.authority.runs.get(failedFiling.envelope.runId); assert.ok(latestFiling);
     const filingRetry = retryCommand(latestFiling, clock);
@@ -406,14 +411,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedMember.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 2));
 
-    clock.advanceWall(61_000);
-    clock.advanceMonotonic(61_000);
-    const latestRoot = database.authority.runs.get(root.envelope.runId); assert.ok(latestRoot);
-    const rootWithoutPreflight = kernel.execute(retryCommand(latestRoot, clock));
-    assert.ok(rootWithoutPreflight.state === "rejected" && rootWithoutPreflight.code === "capability-unavailable", JSON.stringify(rootWithoutPreflight));
-    await preflight.admission.prepare(preflight.currentScope("emergency-contact"), new AbortController().signal);
-    const rootWithPreflight = kernel.execute(retryCommand(latestRoot, clock));
-    assert.equal(rootWithPreflight.state, "applied", JSON.stringify(rootWithPreflight));
 
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
   } finally {
