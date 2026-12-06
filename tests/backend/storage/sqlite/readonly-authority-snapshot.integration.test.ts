@@ -240,7 +240,7 @@ it("reads a closed incomplete profile inventory without changing source database
       modified: String(value.mtimeNs), changed: String(value.ctimeNs) }) };
   });
   const before = identity(), failures: unknown[] = [];
-  try { assert.equal(AuthorityDatabase.readIncompleteOnboardingInventory(admission).empty, true); }
+  try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty, true); }
   catch (error) { failures.push(error); }
   try { assert.deepEqual(identity(), before); }
   catch (error) { failures.push(error); }

@@ -91,7 +91,6 @@ afterEach(_afterEachFixture0);
       throw new Error("transaction did not unwind");
     };
     const recovery=createBrowserSourceRecovery();
-    // Reads the closure the admission holds, then proves it so the fixture's lifetime can close.
     const takeCustody=async(primary:Error):Promise<void>=>{
       let held:unknown;
       try{f.admission.browserRegistry.assertBrowserRegistryCustody();}catch(error){held=error;}
@@ -201,7 +200,7 @@ afterEach(_afterEachFixture0);
         .run(app.initialization.commandId,app.initialization.auditId,app.initialization.commandId,app.initialization.auditId);
     }finally{raw.close();}
     effects.credentials=0;
-    expect(()=>AuthorityDatabase.inspectExistingReadOnly(f.admission,f.path,250)).toThrow(/settings.*failed native record validation/u);
+    expect(()=>AuthorityDatabase.stopped.inspectExistingReadOnly(f.admission,f.path,250)).toThrow(/settings.*failed native record validation/u);
     expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);
     expect(effects.credentials).toBe(0);
   });

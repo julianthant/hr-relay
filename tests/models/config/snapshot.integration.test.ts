@@ -65,7 +65,7 @@ describe("strict current config snapshots", () => {
     it(`refuses missing ${leaf} on boot and read without applying live defaults`, async () => {
       const path = await databaseWithSnapshotMissing(leaf);
       assert.throws(() => AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "snapshot-test" }, CLOCK), /authority table settings_snapshots failed native record validation/u);
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(path, 250), (error: unknown) => storageHealthCauseOf(error).code === "authority-record-invalid");
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(path, 250), (error: unknown) => storageHealthCauseOf(error).code === "authority-record-invalid");
     });
   }
   it("preserves exact current snapshot bytes and refuses overwriting immutable evidence", async () => {

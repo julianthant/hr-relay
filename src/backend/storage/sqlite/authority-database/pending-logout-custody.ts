@@ -38,7 +38,7 @@ export type LogoutCustody = {
   batch: Readonly<{ admission: RuntimeAdmission }> | undefined;
 };
 
-type LogoutInventory = typeof AuthorityDatabase.readProfileMaintenanceInventory;
+type LogoutInventory = typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory;
 
 type LogoutCompletionSource = Readonly<{
   custody: LogoutCustody;

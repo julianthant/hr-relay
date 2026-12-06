@@ -474,7 +474,10 @@ does not establish rename, journal-recovery or power-loss durability for Windows
 
 ### Dashboard preview runtime
 
-Launch a preview from the checkout with an existing private directory under the operating system's
+Run `npm run preview -- --scenario everyday` to build and serve a dashboard with sample data.
+The command gets free ports, seeds a fresh temporary store and removes it when the preview stops.
+
+The lower-level developer launcher takes an existing private directory under the operating system's
 temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
 path of that private child directory.
 

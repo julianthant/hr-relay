@@ -34,12 +34,12 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       await (async () => {
       const clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
       const store = createCredentialStore({ admission: f.admission, stateRoot: f.stateRoot });
-      assert.equal(AuthorityDatabase.readProfileMaintenanceInventory(f.admission).settingsAuthority.state, "never-initialized");
+      assert.equal(AuthorityDatabase.stopped.readProfileMaintenanceInventory(f.admission).settingsAuthority.state, "never-initialized");
       if (copy !== "never-initialized") {
         const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials: store,
           clock, hostFacts: { primaryDisplay: null } });
         await context.account.close(); context.database.close();
-        assert.equal(AuthorityDatabase.readProfileMaintenanceInventory(f.admission).settingsAuthority.state, "initialized");
+        assert.equal(AuthorityDatabase.stopped.readProfileMaintenanceInventory(f.admission).settingsAuthority.state, "initialized");
       }
       const backupDirectory = join(f.stateRoot, "backups", "authority");
       const originalPassword = store.read().entries.ucpathPassword?.value; assert.ok(originalPassword);
@@ -73,7 +73,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
         processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot) };
       const projection = async (path: string, operation: Parameters<OfflineAuthorityRestoreService["restore"]>[1]) => {
         const admission = f.admission.stoppedRestoreProjection(path, operation);
-        try { const staged = AuthorityDatabase.openStoppedRestoreProjection(admission, { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock); staged.close(); }
+        try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(admission, { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock); staged.close(); }
         finally { admission.release(); }
       };
       if (copy === "missing-owner") {
@@ -85,7 +85,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
         const source = new DatabaseSync(f.path);
         try { source.prepare("DELETE FROM settings WHERE id='current'").run(); } finally { source.close(); }
         const before = snapshot([f.path, ...paths]);
-        assert.throws(() => AuthorityDatabase.readProfileMaintenanceInventory(f.admission), /settings-current-missing-with-history/u);
+        assert.throws(() => AuthorityDatabase.stopped.readProfileMaintenanceInventory(f.admission), /settings-current-missing-with-history/u);
         unchanged(before); assert.equal(entry.getPassword() === key, true); return;
       }
       let companion: string | undefined;
