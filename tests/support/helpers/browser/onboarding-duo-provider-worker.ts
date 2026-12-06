@@ -99,20 +99,20 @@ function workerControls(clock: TestClock, pages: BrowserPages) {
   return {
     active, browser, attemptRequests, browserRequests,
     reply: (args: unknown[]) => replies.get(String(args[0]))?.(args[1]),
-    send(kind: string, data: unknown) {
+    send(this: void, kind: string, data: unknown) {
       const id = randomUUID();
       const result = new Promise(resolve => replies.set(id, resolve));
       attemptRequests.send({ id, kind, data });
       return result;
     },
-    sendBrowser(kind: string) {
+    sendBrowser(this: void, kind: string) {
       const id = randomUUID();
       const result = new Promise(resolve => replies.set(id, resolve));
       browserRequests.send({ id, kind });
       return result;
     },
-    close() { active.close(); browserRequests.stop(); },
-    rejectPoll(method: "next" | "browserNext", error: Error) {
+    close(this: void) { active.close(); browserRequests.stop(); },
+    rejectPoll(this: void, method: "next" | "browserNext", error: Error) {
       (method === "next" ? attemptRequests : browserRequests).reject(error);
     },
   };
@@ -146,7 +146,7 @@ export function fakeOnboardingDuoWorker(clock: TestClock, pages: BrowserPages, d
       }
     },
   } as unknown as Worker;
-  return { worker, workerCalls, closeWorker() { for (const listener of closeListeners) listener(); }, ...controls };
+  return { worker, workerCalls, closeWorker(this: void) { for (const listener of closeListeners) listener(); }, ...controls };
 }
 
 type WorkerControls = ReturnType<typeof workerControls>;

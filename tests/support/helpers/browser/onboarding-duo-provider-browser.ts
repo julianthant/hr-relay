@@ -203,7 +203,7 @@ function nativeControls(owner: DraftDuoBrowserOwner, revoke: () => void) {
 export function fakeOnboardingDuoLauncher(
   { pages, lifetime }: ReturnType<typeof fakeOnboardingDuoBrowser>,
   context: BrowserContext,
-  native: { owner: DraftDuoBrowserOwner; revoke(): void },
+  native: { owner: DraftDuoBrowserOwner; revoke(this: void): void },
   duoPage: boolean,
 ) {
   const probe = nativeControls(native.owner, native.revoke);
