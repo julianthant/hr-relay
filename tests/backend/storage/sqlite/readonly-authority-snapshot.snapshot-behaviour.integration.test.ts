@@ -185,8 +185,10 @@ function readPair(snapshotPath: string): { a: number; b: number; quick: string }
 }
 
 it("with an owner open, a doctor pass leaves live authority names and bytes unchanged, and child scripts do not open sqlite", async () => {
-  const source = readFileSync(new URL("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.ts", import.meta.url), "utf8");
-  const scripts = [...source.matchAll(/Script = `([\s\S]*?)`;/gu)];
+  const sources = ["readonly-authority-snapshot.ts", "readonly-authority-copy.ts"];
+  const scripts = sources.flatMap(file => [...readFileSync(
+    new URL(`../../../../src/backend/storage/sqlite/${file}`, import.meta.url), "utf8",
+  ).matchAll(/Script = `([\s\S]*?)`;/gu)]);
   assert.ok(scripts.length >= 1);
   for (const script of scripts) {
     const body = script[1] ?? "";
@@ -203,7 +205,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
     try {
       const before = inventory(admission.stateRoot);
       await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
-        authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database);
+        authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       const after = inventory(admission.stateRoot);
       assert.deepEqual(after.map(file => file.name), before.map(file => file.name));
       for (const name of ["state.db", "state.db-wal"]) {
@@ -310,11 +312,11 @@ it("refuses an owner image inside a transaction and the doctor reports a copy fa
       undefined, undefined, undefined, undefined, credentials);
     try {
       database.withAuthorityTransaction(() => {
-        assert.throws(() => database.serializeCommittedImage(), /authority-image-inside-transaction/u);
+        assert.throws(() => database.backup.serializeCommittedImage(), /authority-image-inside-transaction/u);
       });
-      vi.spyOn(database, "serializeCommittedImage").mockImplementation(() => { throw new Error("authority-image-inside-transaction"); });
+      vi.spyOn(database.backup, "serializeCommittedImage").mockImplementation(() => { throw new Error("authority-image-inside-transaction"); });
       const report = await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
-        authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database);
+        authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       if (report.authority.state !== "degraded") throw new Error("owner-image-copy-failure-unreported");
       assert.match(report.authority.cause.summary, /authority-readonly-snapshot-copy-failed/u);
     } finally { database.close(); }
@@ -346,7 +348,7 @@ it("reads the file now at the path when another database replaced it after the o
         bumped = row.g;
       } finally { other.close(); }
       renameSync(replacement, path);
-      await withActiveAuthorityObservation(path, database, async () => {
+      await withActiveAuthorityObservation(path, database.backup, async () => {
         const snapshot = createReadonlyAuthoritySnapshot(path);
         const reader = openReadOnlyDatabase(snapshot.path, 250);
         try {

@@ -109,7 +109,7 @@ describe("operator failure text", () => {
       workflowId: created.envelope.workflow,
       fingerprint: HASH_A,
     });
-    trust.database.terminalizeFailure(personLookupDescriptor, {
+    trust.database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: stored,
       authorization: {
         kind: "failed", runId: created.envelope.runId, workflowId: created.envelope.workflow,

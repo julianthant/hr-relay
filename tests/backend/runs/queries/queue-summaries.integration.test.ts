@@ -173,7 +173,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
     const commit = ledgerCommitFixture(78, { runId: run.envelope.runId, workflowId: run.envelope.workflow,
       itemId: run.envelope.itemId, traceId: run.envelope.traceId, configFingerprint: run.envelope.configFingerprint, confirmedAt: NOW });
     assert.equal(fenceWriteFixture(database, { intent: commit.intent, attempt: commit.attempt }, f.path).state, "fenced");
-    database.commitWriteAttempt(commit.commit, { ...atomicWriteCheckpoint(commit.commit),
+    database.writes.commitWriteAttempt(commit.commit, { ...atomicWriteCheckpoint(commit.commit),
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint });
     const read = () => {
       const db = database;
@@ -226,7 +226,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
       const csv = activityReportCsv(report);
       const workbook = await composeOperatorXlsxWorkbook({ selection: { kind: "activity", snapshot: {
         from: report.from, to: report.to, generatedAt: report.generatedAt,
-        sourceIdentity: database.getSourceDatabaseIdentity(), totalRuns: report.totalRuns,
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(), totalRuns: report.totalRuns,
         authorityGeneration, reportDigest: sha256Hex(canonicalJsonStringify(report)),
       } }, report });
       const sheets = await readXlsxFile(workbook.bytes);

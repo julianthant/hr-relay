@@ -160,7 +160,7 @@ function failedFollowup(database: AuthorityDatabase, attempt: number, retryOf?: 
     code: "RUN_INTERRUPTED_BY_CRASH", summary: "fixture", transient: false, writeState: "not-attempted",
     causeChain: [{ code: "RUN_INTERRUPTED_BY_CRASH", summary: "fixture", role: "primary", transient: false }],
     remediation: [{ kind: "operator-action", message: "fixture" }], occurredAt: now });
-  return database.terminalizeFailure(personLookupDescriptor, { failure,
+  return database.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure,
     authorization: { kind: "failed", runId, workflowId: run.envelope.workflow, attempt,
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
       expectedVersion: run.version, claim, authorizedAt: now, failureId: failure.failureId } }).run;

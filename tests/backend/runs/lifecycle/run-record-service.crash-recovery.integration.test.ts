@@ -60,7 +60,7 @@ it("records a crash after the run's own committed write as a failure after that 
     transaction: { ...LEDGER_PAYLOAD, ...owner, configFingerprint: owned.envelope.configFingerprint, fencedAt: intent.fencedAt,
       instance: owned.envelope.resolvedInstance.ucpath },
     committedSpan: { ...SPAN_OUTBOX_PAYLOAD, ...owner } };
-  f.database.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
+  f.database.writes.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
     descriptorVersion: owned.envelope.descriptorVersion, contractFingerprint: owned.envelope.contractFingerprint });
   const committed = f.database.authority.writeIntents.listByRun(f.run.envelope.runId);
   assert.deepEqual(committed.map(({ status }) => status), ["committed"]);

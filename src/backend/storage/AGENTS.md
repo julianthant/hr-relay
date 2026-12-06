@@ -5,7 +5,7 @@ maintenance. Find the caller's entry below before opening the SQLite implementat
 
 | Job | Entry |
 | --- | --- |
-| Admit machine and person state | `admission/bootstrap-admission.ts` prepares the machine root. `admission/admission.ts` binds the runtime to the selected authority and settings; callers reach its scope and path checks, machine lease, browser registry, profile admissions and registration, authority restore and pending logout through the `checks`, `machine`, `browserRegistry`, `profiles`, `restore` and `logout` facets. |
+| Admit machine and person state | `admission/bootstrap-admission.ts` prepares the machine root. `admission/admission.ts` binds the runtime to the selected authority and settings; callers reach its scope and path checks, machine lease, browser registry, profile admissions and registration, authority restore, pending logout, profile upgrade and backup, stopped-maintenance, flat-store and incomplete-profile admissions and verified copies through the `checks`, `machine`, `browserRegistry`, `profiles`, `restore`, `logout`, `upgrade`, `stopped` and `copies` facets. |
 | Resolve browser custody | `browser-roots.ts` admits scoped browser roots and records launch and closure evidence. |
 | Read or write credentials | `configuration/credential-store.ts`, `configuration/duo-credential-store.ts`, and `configuration/chatgpt-credential-repository.ts` expose the purpose-specific stores. |
 | Publish or read artifacts | `artifacts/artifact-sink.ts` defines sink contracts. `artifacts/server-verified-artifact-reader.ts` checks retained artifacts at read time. |

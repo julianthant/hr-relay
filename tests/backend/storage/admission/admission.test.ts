@@ -69,7 +69,7 @@ it("delegates stopped-stage installation context only while its exclusive parent
   releaseAdmissionFixture(workspace);
   const profile = await createBoundProfileFixture({ workspace });
   const parent = profile.admission;
-  const staged = parent.stoppedStagedAuthority(join(parent.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`));
+  const staged = parent.stopped.stoppedStagedAuthority(join(parent.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`));
   try {
     assert.deepEqual(staged.readInstallationContext(), parent.readInstallationContext());
     assert.equal(staged.readInstallationContext()?.workspace, workspace);

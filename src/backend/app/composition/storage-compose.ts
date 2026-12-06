@@ -15,7 +15,7 @@ export async function withStoppedMachineStorage<Result>(workspace: string, lifet
   const machine = StorageAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), owned: RuntimeAdmission[] = [];
   let outcome: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
-    await machine.upgradeBrowserRoots(createNativeBrowserProbe, systemClock);
+    await machine.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock);
     outcome = { value: await work(machine, owned) };
   }
   catch (error) { primary = { error }; }

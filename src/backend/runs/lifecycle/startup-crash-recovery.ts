@@ -45,7 +45,7 @@ export function reconcileStoppedLogout(database: AuthorityDatabase, operation: L
     if (run.lifecycle.state === "parked-write") appendRecoveryNotification(database.authority, "RUN_CRASH_WRITE_UNRESOLVED",
       { runId: request.runId, version: request.expectedVersion }, settlement.stoppedAt, request.runId);
   }
-  for (const released of database.releaseHeldSessionLeases(lifetime, settlement.stoppedAt)) {
+  for (const released of database.runLifecycle.releaseHeldSessionLeases(lifetime, settlement.stoppedAt)) {
     appendRecoveryNotification(database.authority, "RUN_CRASH_RESOURCES_RELEASED", released, settlement.stoppedAt);
   }
 }
@@ -71,7 +71,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
   const notify = (code: CleanupCode, identity: unknown, runId?: string) => appendRecoveryNotification(database.authority, code, identity, clock.now().toISOString(), runId);
 
   try {
-    if (stopped) admission.assertStoppedProfile(admission.machine.maintenanceOperation()); else admission.assertProfileRuntime();
+    if (stopped) admission.stopped.assertStoppedProfile(admission.machine.maintenanceOperation()); else admission.assertProfileRuntime();
     machine.assertLive();
     if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
     lock.assertHeld();
@@ -88,15 +88,15 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
           if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
         } else if (workerId === undefined && run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
           && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now())) {
-          database.assertPristineQueuedRun(run.envelope.runId, run.version);
+          database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
             runId: run.envelope.runId, expectedVersion: run.version,
             lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString(), errorSummary: `RUN_STALE_QUEUE_CANCELLED: ${ERROR_CATALOG.RUN_STALE_QUEUE_CANCELLED.text}` } }));
           notify("RUN_STALE_QUEUE_CANCELLED", run.envelope.runId, run.envelope.runId);
         }
       }
-      const released = workerId === undefined ? database.releaseHeldSessionLeases(lock, clock.now().toISOString())
-        : database.settleInterruptedWorker(lock, workerId, clock.now().toISOString());
+      const released = workerId === undefined ? database.runLifecycle.releaseHeldSessionLeases(lock, clock.now().toISOString())
+        : database.runLifecycle.settleInterruptedWorker(lock, workerId, clock.now().toISOString());
       for (const lease of released) notify("RUN_CRASH_RESOURCES_RELEASED", lease);
     });
   } catch (cause) {

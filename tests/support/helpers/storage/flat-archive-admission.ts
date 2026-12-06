@@ -4,7 +4,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../..
 
 export async function acquireFlatArchiveFixture(workspace: string, lifetime: RuntimeLifetimeLock): Promise<RuntimeAdmission> {
   const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-  try { return await machine.forStoppedFlatBackup(); }
+  try { return await machine.stopped.forStoppedFlatBackup(); }
   catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: machine });
     try { machine.release(); }

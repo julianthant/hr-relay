@@ -592,7 +592,7 @@ try {
     assert.deepEqual(service.retry({ commandId: randomUUID(), runId: before.runId, expectedVersion: before.version,
       runtimeConfig: selectRunRuntime(newer.authority) }, writeFixtureDescriptor), { state: "refused", refusal: { reason: "invalid-state" } });
     assert.equal(newer.getMeta().authorityGeneration, generation);
-    assert.throws(() => newer.commitWriteAttempt(commit, checkpoint));
+    assert.throws(() => newer.writes.commitWriteAttempt(commit, checkpoint));
     assert.deepEqual(inspect(p.authorityPath), before);
     assert.equal(newer.getMeta().authorityGeneration, generation);
     const worker = testAdmittedWorker(newer, clock, { path: p.authorityPath, workflow: writeFixtureDescriptor.id, poolIndex: 2, browserSystems: [] });
@@ -614,7 +614,7 @@ try {
     assert.ok(requested?.status === "parked" && requested.recheck !== undefined);
     const recheck = requested.recheck;
     newer.withAuthorityTransaction(() => {
-      newer.commitRecheckedParkedWrite({ commit, checkpoint: { ...checkpoint, claimGeneration: running.run.claimGeneration }, claim: recheckClaim,
+      newer.writes.commitRecheckedParkedWrite({ commit, checkpoint: { ...checkpoint, claimGeneration: running.run.claimGeneration }, claim: recheckClaim,
         expectedIntentVersion: requested.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
           expectedRunVersion: before.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
           generation: intent.generation, bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,

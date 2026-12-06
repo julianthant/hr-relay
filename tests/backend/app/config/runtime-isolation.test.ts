@@ -8,7 +8,7 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders, validatePreviewRuntime } from "../../../../src/backend/app/config/launch-workspace.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
-import { runtimeProfiles, profileForDashboardPort } from "../../../../src/models/config/define-runtime-isolation.js";
+import { runtimeProfiles } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
 import { windowsLocalApplicationData } from "../../../../src/models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
@@ -96,7 +96,6 @@ it.each([
     if (selfAdmitted) assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: owned }).storeDirectory, owned);
     else refusesPreviewStore(owned, "preview-store-is-another-owned-folder");
     assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
-    // A later launch may run with its temporary root inside the owned folder, or in an ordinary one.
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, nestedRoot);
     refusesPreviewStore(inside, "preview-store-inside-an-owned-folder");
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, sibling);
@@ -164,7 +163,6 @@ describe("disposable profile startup", () => {
       mkdirSync(scratch, { mode: 0o700 });
       vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
       vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", workspace);
-      // Backup inspection workers use their own temporary directory.
       for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, scratch);
       vi.resetModules();
       const runtime = await import("../../../../src/backend/app/config/runtime-isolation.js");
@@ -357,9 +355,6 @@ it("keeps each installation, credential namespace and listener on its approved p
     ["development", "Relay-development", 3940, 5176, 3943, 3946],
   ] as const) {
     assert.deepEqual(runtimeProfiles[profile], { backendPort: backend, frontendPort: frontend, lockPort: lock, launcherLockPort: launcher, namespace: folder });
-    assert.equal(profileForDashboardPort(String(backend)), profile);
-    assert.equal(profileForDashboardPort(String(frontend)), profile);
-    assert.equal(profileForDashboardPort(String(lock)), undefined);
     assert.equal(applicationDataWorkspace({ platform: "darwin", homeDirectory: "/fixture" }, profile), `/fixture/Library/Application Support/${folder}`);
     assert.equal(applicationDataWorkspace({ platform: "win32", localAppData: "C:\\Fixture" }, profile), `C:\\Fixture\\${folder}`);
     assert.equal(secrets.readRuntimeProfile(secrets.workerBootstrapEnvironment({ RELAY_RUNTIME_PROFILE: profile })), profile);

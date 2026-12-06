@@ -91,7 +91,7 @@ describe("permanent system-scoped write keys", () => {
       attempt: WRITE_ATTEMPT,
     }).state, "fenced");
     seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     const generationAfterCommit = database.getMeta().authorityGeneration;
 
     const replay = fenceWriteFixture(database, competingFence());

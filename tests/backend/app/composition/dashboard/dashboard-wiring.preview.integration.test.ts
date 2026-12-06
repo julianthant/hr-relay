@@ -18,6 +18,7 @@ import { ActivityPopulationSelectionSchema, ActivityReportSelectionSchema } from
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
 import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
+import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
@@ -166,7 +167,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const nativeNote = "Preview fixture retained note";
     seedTimelineNote(fixture, run.envelope, nativeNote);
     const { profileId } = fixture.admission.profileBinding;
-    writeFileSync(join(fixture.workspace, ".relay-preview-store"), "", { mode: 0o600 });
+    writeFileSync(join(fixture.workspace, ".relay-preview-store"), "everyday", { mode: 0o600 });
     const earlier = new Date(now.getTime() - 86_400_000);
     const scenario = everydayHistory(earlier, profileId);
     const archiveNoticeId = NotificationIdSchema.parse(uuidOf(4281));
@@ -199,6 +200,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.equal(profile.profileId, profileId);
     assert.ok(profile.account);
     assert.equal(profile.account.name, "Fixture Example");
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/environment")), { kind: "preview", scenario: "everyday" });
     const bootstrap = FrontendBootstrapWireSchema.parse(await read("/bootstrap"));
     assert.equal(bootstrap.actor.label, "Fixture Example");
     const queue = DashboardDayWireSchema.parse(await read(`/dashboard?day=${searchPartitionDay(now)}`));

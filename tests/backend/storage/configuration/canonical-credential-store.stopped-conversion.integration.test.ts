@@ -94,7 +94,7 @@ async function legacyFixture() {
       const control = machine.machine.beginStoppedMachineControlUpgrade(machine.machine.maintenanceOperation());
       try {
         const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.forStoppedControlInventory(claim);
-        const source = admission.readStoppedControlCredentialInventorySource(claim);
+        const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
         assert.equal(source.credentialFormat, "legacy");
         const paths = credentialPaths(f.stateRoot, f.profileRoot, f.profileId), context = admission.readInstallationContext();
         const nativeKey = new FakeKeyringEntry("Relay", f.nativeKeyAccount);
@@ -103,19 +103,18 @@ async function legacyFixture() {
         return {
           get admission() { return owner; },
           claim, source, paths, nativeKey, assertHeld,
-          useSource(observed: ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>, current = false) {
+          useSource(observed: ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, current = false) {
             const overrides = {
               assertLive: assertHeld,
-              readStoppedControlCredentialInventorySource(request: typeof claim) {
+              stopped: Object.freeze({ ...admission.stopped, readStoppedControlCredentialInventorySource(request: typeof claim) {
                 assertHeld();
                 assert.equal(request, claim);
                 return observed;
-              },
+              }, ...(current ? { assertStoppedIncompleteProfileInventory: assertHeld } : {}) }),
               ...(current ? {
                 profileBinding: observed.binding,
                 stateRoot: observed.stateRoot,
                 readInstallationContext: () => context,
-                assertStoppedIncompleteProfileInventory: assertHeld,
                 profiles: Object.freeze({ ...admission.profiles, assertStoppedStartupRecoveryDatabase: assertHeld }),
               } : {}),
             } satisfies Partial<RuntimeAdmission>;

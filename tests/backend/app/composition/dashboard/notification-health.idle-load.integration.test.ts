@@ -25,7 +25,7 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
     using peer = churn === "mixed" ? new DatabaseSync(f.path) : undefined;
     seedRun(f, RunRecordSchema.parse(QUEUED_RUN));
     const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-    const service = new AuthorityBackupService(f.db, { directory }, f.clock);
+    const service = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
     for (let index = 0; index < backups; index++) {
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: index,
         observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
@@ -76,10 +76,8 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
 }
 
 describe("dashboard idle load", () => {
-  it("reads the store and each backup once over an idle period, not once a minute", async () => {
-    const small = await idleReads(1);
-    const large = await idleReads(4);
-    expect({ small, large }).toEqual({ small: idle(1), large: idle(4) });
+  it.each([1, 4])("reads the store and each of %i backup(s) once over an idle period, not once a minute", async backups => {
+    expect(await idleReads(backups)).toEqual(idle(backups));
   });
 
   it("does not re-read the store because of its own event-loop stall lines", async () => {

@@ -126,7 +126,7 @@ it("announces inspection before checking current-schema registration twice with 
 it("shares full inspection across backup publication while verifying the manifest binding and backup bytes on each read", async () => {
   const fixture = await readyBoundEight(), operation = fixture.acquireRestore();
   try {
-    const owner = await fixture.machine.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
     try {
       const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
       const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
