@@ -366,7 +366,8 @@ Records toggle uses the native record count. Fields and selection save through r
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
 save retains its exact command and offers read-only Check result without sending it again. Local
-drafts and uncertainty survive panel remounts within the same person/client epoch. Conflicting drafts
+drafts and uncertainty survive panel remounts within the same person/client epoch. A pending save
+still sends, and a confirmed save still refreshes a stale row once, after Records closes. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
 selected set; deselecting every record alone leaves the editor open.
 

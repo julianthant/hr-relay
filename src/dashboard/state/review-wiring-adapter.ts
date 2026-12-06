@@ -13,7 +13,7 @@ import { OcrApprovalReferenceSchema } from "../../models/workflows/ocr/result.js
 import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
-import { createRowWait } from "./run-wiring-adapter.js";
+import { hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 import { checkedCommandResult } from "../client/commands/shared-commands.js";
 
 type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage; error?: string }>;
@@ -95,65 +95,6 @@ export async function verifyOcrReviewEffect(client: DashboardClient, request: Da
     && review.revision.origin.commandId === request.commandId && effect ? { state: "matched" as const, evidence: page } : { state: "mismatch" as const, evidence: page };
 }
 
-type ReviewDraftFields = Record<string, Record<string, string>>;
-type ReviewDraft = { revision: number; fields: ReviewDraftFields; includes: Record<string, boolean> };
-type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: Pick<ReviewDraft, "fields" | "includes">;
-  state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
-interface ReviewMemory {
-  draft?: ReviewDraft; attempt?: ReviewAttempt;
-  confirmed?: { revision: number; approved: boolean }; discardedRecords?: readonly string[];
-  binding?: DashboardCommandBinding;
-  rowWait?: ReturnType<typeof createRowWait>;
-  heldRevision?: number; awaited?: { revision: number; scope: object };
-  version: number; listeners: Set<() => void>;
-  readonly subscribe: (notify: () => void) => () => void;
-  readonly prune: () => void;
-}
-const hasReviewDraft = (draft: ReviewDraft | undefined): draft is ReviewDraft => draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
-const reviewMemories = new WeakMap<DashboardClient, WeakMap<object, Map<string, ReviewMemory>>>();
-function reviewMemory(client: DashboardClient, runId: string, epoch: object | undefined, actor: string | undefined, day: string | undefined): ReviewMemory {
-  let clients = reviewMemories.get(client);
-  if (clients === undefined) { clients = new WeakMap(); reviewMemories.set(client, clients); }
-  let memories = clients.get(epoch ?? client);
-  if (memories === undefined) { memories = new Map(); clients.set(epoch ?? client, memories); }
-  const key = JSON.stringify([actor, day, runId]), held = memories.get(key);
-  if (held !== undefined) return held;
-  const memory: ReviewMemory = {
-    version: 0, listeners: new Set(),
-    subscribe: notify => {
-      memories.set(key, memory);
-      memory.listeners.add(notify);
-      return () => {
-        memory.listeners.delete(notify);
-        // StrictMode can unsubscribe and resubscribe within the same commit.
-        queueMicrotask(memory.prune);
-      };
-    },
-    prune: () => {
-      if (memory.listeners.size > 0) return;
-      memory.binding = undefined;
-      if (memory.awaited === undefined && !hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
-        && memories.get(key) === memory) memories.delete(key);
-    },
-  };
-  return memory;
-}
-function publishReview(memory: ReviewMemory): void {
-  memory.version++;
-  for (const notify of memory.listeners) notify();
-  memory.prune();
-}
-function armRowWait(memory: ReviewMemory): void {
-  const awaited = memory.awaited, held = memory.heldRevision;
-  if (awaited === undefined || held !== undefined && held > awaited.revision) { memory.awaited = undefined; return; }
-  (memory.rowWait ??= createRowWait()).wait(awaited.revision, held ?? awaited.revision, () => {
-    if (memory.binding === undefined || memory.awaited !== awaited) return;
-    memory.awaited = undefined;
-    if (memory.binding.scope === awaited.scope) memory.binding.authority.dayState.refresh();
-    memory.prune();
-  });
-}
-
 export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conflict" | "refused" {
   switch (commandAttemptView(outcome).view) {
     case "unknown": return "uncertain";
@@ -162,7 +103,15 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
     default: return "refused";
   }
 }
-type ReviewSend = { client: DashboardClient; memory: ReviewMemory; request: CommandRequest; captured?: Pick<ReviewDraft, "fields" | "includes">; check?: boolean };
+function remainingDraft(draft: ReviewDraft, captured: ReviewCapture | undefined, revision: number): ReviewDraft | undefined {
+  const fields = Object.fromEntries(Object.entries(draft.fields).flatMap(([id, values]) => {
+    const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
+    return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
+  }));
+  const includes = Object.fromEntries(Object.entries(draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
+  return Object.keys(fields).length > 0 || Object.keys(includes).length > 0 ? { revision, fields, includes } : undefined;
+}
+type ReviewSend = { client: DashboardClient; memory: ReviewMemory; request: CommandRequest; captured?: ReviewCapture; check?: boolean };
 async function sendReviewCommand({ client, memory, request, captured, check = false }: ReviewSend): Promise<void> {
   const start = memory.binding;
   if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
@@ -184,70 +133,82 @@ async function sendReviewCommand({ client, memory, request, captured, check = fa
     if (request.family === "ocr-review" && saved.ocr.revision.revision > request.target.expectedRevision + 1) {
       outcome = { ...outcome, kind: "conflict", feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_CONFLICT", {})) };
     } else {
-      if (memory.draft !== undefined) {
-        const fields = Object.fromEntries(Object.entries(memory.draft.fields).flatMap(([id, values]) => {
-          const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
-          return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
-        }));
-        const includes = Object.fromEntries(Object.entries(memory.draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
-        memory.draft = Object.keys(fields).length > 0 || Object.keys(includes).length > 0
-          ? { revision: saved.ocr.revision.revision, fields, includes } : undefined;
-      }
+      if (memory.draft !== undefined) memory.draft = remainingDraft(memory.draft, captured, saved.ocr.revision.revision);
       memory.attempt = undefined;
     }
   }
   if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
-  if (confirmed && actedOn !== undefined) memory.awaited = { revision: actedOn, scope: start.scope };
+  if (confirmed && actedOn !== undefined) oweRowRefresh(memory, actedOn, start);
   publishReview(memory);
-  if (memory.listeners.size > 0) {
-    memory.binding?.feedback(outcome);
-    armRowWait(memory);
+  if (memory.listeners.size > 0) memory.binding?.feedback(outcome);
+}
+type ReviewFreshness = { page: ReviewPage | undefined; runRevision: number | undefined; confirmed: ReviewMemory["confirmed"] };
+function reviewFresh({ page, runRevision, confirmed }: ReviewFreshness): boolean {
+  const review = page?.ocr;
+  return review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
+    && (confirmed === undefined || !confirmed.approved && review.revision.revision >= confirmed.revision);
+}
+function sendableDraft(client: DashboardClient, memory: ReviewMemory) {
+  const { binding, page, draft } = memory, review = page?.ocr;
+  if (binding === undefined || binding.scope.client !== client || page === undefined || review === undefined || !hasReviewDraft(draft) || memory.attempt !== undefined) return undefined;
+  const served = binding.authority.dayState.queueRowRevision(memory.runId);
+  if (served !== undefined && served !== memory.heldRevision || draft.revision !== review.revision.revision) return undefined;
+  return reviewFresh({ page, runRevision: memory.heldRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision: review.revision.revision } : undefined;
+}
+function saveReviewDraft(client: DashboardClient, memory: ReviewMemory): void {
+  const sendable = sendableDraft(client, memory);
+  if (sendable === undefined) return;
+  const { binding, page, draft, revision } = sendable;
+  const first = Object.entries(draft.fields)[0], include = Object.entries(draft.includes)[0];
+  let request: CommandRequest;
+  try {
+    const mutation = first === undefined ? { type: include[1] ? "restore-ocr-record" : "discard-ocr-record", payload: { recordId: include[0] } }
+      : { type: "correct-ocr-record", payload: correctedOcrRecord(page, first[0], first[1]) };
+    request = parseCommand({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
+      requestedAt: binding.authority.now(), source: "dashboard", target: { runId: page.runId, expectedRevision: revision } });
+  } catch {
+    memory.attempt = { state: "refused", text: formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text };
+    publishReview(memory);
+    return;
   }
+  void sendReviewCommand({ client, memory, request, captured: { fields: first === undefined ? {} : { [first[0]]: first[1] }, includes: first !== undefined ? {} : { [include[0]]: include[1] } } });
+}
+function flushReviewSave(client: DashboardClient, memory: ReviewMemory): void {
+  clearTimeout(memory.saveTimer);
+  memory.saveTimer = undefined;
+  saveReviewDraft(client, memory);
+  memory.prune();
+}
+function scheduleReviewSave(client: DashboardClient, memory: ReviewMemory): void {
+  clearTimeout(memory.saveTimer);
+  const delay = memory.draft !== undefined && Object.keys(memory.draft.fields).length > 0 ? 400 : 0;
+  memory.saveTimer = setTimeout(() => flushReviewSave(client, memory), delay);
 }
 export function useOcrReviewEditor(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined) {
   const resource = useRunReview(client, selection, binding), reviewRunId = resource.page?.runId ?? selection.row.runId;
-  const memory = useMemo(() => reviewMemory(client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day),
+  const memory = useMemo(() => reviewMemory({ client, runId: reviewRunId, epoch: binding?.authority.epoch, actor: binding?.scope.actorId, day: binding?.authority.day }),
     [client, reviewRunId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day]);
   const snapshot = useCallback(() => memory.version, [memory]);
   useSyncExternalStore(memory.subscribe, snapshot, snapshot);
   const { attempt, draft } = memory, page = resource.page, review = page?.ocr, day = binding?.authority.dayState.day;
   const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
     ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
-  useEffect(() => { memory.binding = binding; memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); armRowWait(memory); }, [memory, binding, runRevision]);
-  const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded"
-    && review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
-    && (memory.confirmed === undefined || !memory.confirmed.approved && review.revision.revision >= memory.confirmed.revision);
+  const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded" && reviewFresh({ page, runRevision, confirmed: memory.confirmed });
   const dirty = hasReviewDraft(draft), blocked = attempt !== undefined && attempt.state !== "refused";
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
-  const send = useCallback((request: CommandRequest, captured?: Pick<ReviewDraft, "fields" | "includes">, check = false) => sendReviewCommand({ client, memory, request, captured, check }), [client, memory]);
-  const save = useCallback(() => {
-    if (!fresh || !dirty || blocked || conflict || draft === undefined || page === undefined || review === undefined || binding === undefined
-      || draft.revision !== review.revision.revision || attempt?.state === "refused") return;
-    const first = Object.entries(draft.fields)[0], include = Object.entries(draft.includes)[0];
-    let request: CommandRequest;
-    try {
-      const mutation = first === undefined ? { type: include[1] ? "restore-ocr-record" : "discard-ocr-record", payload: { recordId: include[0] } }
-        : { type: "correct-ocr-record", payload: correctedOcrRecord(page, first[0], first[1]) };
-      request = parseCommand({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
-        requestedAt: binding.authority.now(), source: "dashboard", target: { runId: page.runId, expectedRevision: review.revision.revision } });
-    } catch {
-      memory.attempt = { state: "refused", text: formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text };
-      publishReview(memory);
-      return;
-    }
-    void send(request, { fields: first === undefined ? {} : { [first[0]]: first[1] }, includes: first !== undefined ? {} : { [include[0]]: include[1] } });
-  }, [fresh, dirty, blocked, conflict, draft, page, review, binding, attempt?.state, memory, send]);
+  const loadedPage = resource.state === "loaded" ? page : undefined;
   useEffect(() => {
-    if (!dirty) return;
-    const timer = setTimeout(save, draft !== undefined && Object.keys(draft.fields).length > 0 ? 400 : 0);
-    return () => clearTimeout(timer);
-  }, [dirty, draft, save]);
+    memory.binding = binding; memory.heldRevision = runRevision; memory.page = loadedPage;
+    if (fresh && dirty && !conflict && memory.attempt === undefined && memory.saveTimer === undefined) scheduleReviewSave(client, memory);
+  }, [client, memory, binding, runRevision, loadedPage, fresh, dirty, conflict]);
+  const send = useCallback((request: CommandRequest, captured?: ReviewCapture, check = false) => sendReviewCommand({ client, memory, request, captured, check }), [client, memory]);
   const edit = (recordId: string, key: string, value: string) => {
     if (!fresh || conflict || attempt?.state === "uncertain" || attempt?.state === "conflict" || review === undefined) return;
     memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
       fields: { ...draft?.fields, [recordId]: { ...draft?.fields[recordId], [key]: value } } };
     if (attempt?.state === "refused") memory.attempt = undefined;
+    scheduleReviewSave(client, memory);
     publishReview(memory);
   };
   const include = (records: readonly { id: string; selected: boolean }[], discardReview = false) => {
@@ -255,6 +216,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     memory.draft = { revision: review.revision.revision, fields: {}, includes: Object.fromEntries(records.map(record => [record.id, record.selected])) };
     if (discardReview) memory.discardedRecords = records.map(record => record.id);
     memory.attempt = undefined;
+    scheduleReviewSave(client, memory);
     publishReview(memory);
   };
   const discarded = memory.discardedRecords !== undefined && memory.discardedRecords.length > 0
@@ -277,7 +239,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
         snapshotId: commandId, sourceRunId: page.runId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
       ocrApproval: { expectedRevision: snapshot.revision, reviewDigest: review.digest, selectedRecordIds: snapshot.selectedRecordIds } } }));
   };
-  return { ...resource, drafts: draft?.fields ?? {}, includes: draft?.includes ?? {}, edit, include, approve, restore, discarded, flush: save,
+  return { ...resource, drafts: draft?.fields ?? {}, includes: draft?.includes ?? {}, edit, include, approve, restore, discarded, flush: () => flushReviewSave(client, memory),
     readOnly: review?.editing?.state !== "available" || memory.confirmed?.approved === true, disabled: !fresh || conflict || attempt?.state === "uncertain" || attempt?.state === "conflict",
     actionsDisabled: !fresh || dirty || blocked, feedback: conflict ? formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_CONFLICT", {})).text : attempt?.text ?? (dirty ? "Pending" : undefined),
     reload: conflict || attempt?.state === "conflict" || attempt?.state === "refused" ? () => {

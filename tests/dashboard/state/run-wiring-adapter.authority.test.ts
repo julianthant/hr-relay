@@ -273,7 +273,7 @@ async function harness(client: DashboardClient, confirm?: RunWiringConfirm, rend
   mountedHarnesses.add(unmount);
   const h: Harness = { outcomes: [], refreshed: 0, rows, serve: () => serveRunPanel(rows, client, RUN), render: async () => undefined, unmount };
   const scope = Object.freeze({ actorId: ActorIdSchema.parse("local-operator"), client, authority: {}, dayRequest: {} });
-  const dayState = { subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded" as const, value: FIXTURE_DAY_WIRE }, connection: { state: "live" as const }, rows, refresh: () => { h.refreshed++; } };
+  const dayState = { queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded" as const, value: FIXTURE_DAY_WIRE }, connection: { state: "live" as const }, rows, refresh: () => { h.refreshed++; } };
   const binding = { scope, executor: new CommandExecutor(() => scope), feedback: (outcome: CommandOutcome) => { h.outcomes.push(outcome); },
     authority: { epoch: scope.authority, catalog: [], now: () => AT, today: "2026-08-03", day: "2026-08-03", dayState, selection: { route: { start: false }, workflowId: "separations" } } } as unknown as DashboardCommandBinding;
   function Probe({ selected }: { selected: LogSelection }) {

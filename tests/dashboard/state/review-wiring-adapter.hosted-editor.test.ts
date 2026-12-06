@@ -31,30 +31,61 @@ async function closeEditor(host: HTMLElement) {
   host.remove();
 }
 async function passDeadline() { await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); }); }
+const hasButton = (host: HTMLElement, label: string) => [...host.querySelectorAll("button")].some(candidate => candidate.textContent === label);
+const feedbackShows = (host: HTMLElement, text: string) => (host.textContent ?? "").includes(text);
+const REFRESHES = { "before-advance": 1, "after-advance": 0, lost: 0 } as const;
 
 it.each(LIFECYCLE)("keeps one OCR command lifecycle for a $host editor that is $editor when the reply is $reply", async ({ host, editor, reply }) => {
   const h = editorWorld(reply === "lost", true, { parent: parentRow(40), lag: 0 });
   h.showParent(host === "batch");
-  let shown = await mountEditor(h);
+  const first = await mountEditor(h);
+  let shown: HTMLElement | undefined = first;
   const release = h.holdReplies();
   h.pauseRefresh();
-  await act(async () => changeInput(shown, "contact.name", "Lifecycle Edit"));
+  await act(async () => changeInput(first, "contact.name", "Lifecycle Edit"));
   await saveEdits();
-  if (editor !== "mounted") await closeEditor(shown);
+  if (editor !== "mounted") { await closeEditor(first); shown = undefined; }
   if (editor === "remounted") {
     h.showParent(host !== "batch");
     shown = await mountEditor(h);
   }
   if (reply === "after-advance") await act(async () => h.resumeRefresh());
+  if (shown !== undefined) assert.ok(feedbackShows(shown, "Pending"));
   await act(async () => release());
   await saveEdits();
   await passDeadline();
-  if (editor === "unmounted") {
-    shown = await mountEditor(h);
-    await passDeadline();
-  }
+  assert.equal(h.dayRefreshes(), REFRESHES[reply]);
+  shown ??= await mountEditor(h);
+  await passDeadline();
   assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), [SOURCE_RUN_ID]);
-  assert.equal(h.dayRefreshes(), reply === "before-advance" ? 1 : 0);
-  assert.equal([...shown.querySelectorAll("button")].some(candidate => candidate.textContent === "Check result"), reply === "lost");
+  assert.equal(h.dayRefreshes(), REFRESHES[reply]);
+  assert.equal(hasButton(shown, "Check result"), reply === "lost");
   assert.equal(shown.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, reply !== "after-advance");
+});
+
+it("keeps one row deadline from the confirming save through same-scope binding churn", async () => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }), shown = await mountEditor(h);
+  h.pauseRefresh();
+  await act(async () => changeInput(shown, "contact.name", "Churned Edit"));
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 0.6); });
+  await act(async () => h.churnBinding());
+  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 0.6); });
+  assert.equal(h.dayRefreshes(), 1);
+  await passDeadline();
+  assert.equal(h.dayRefreshes(), 1);
+});
+
+it.each(["closed", "switched"] as const)("dispatches one save when Records is %s during the autosave debounce", async change => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 });
+  h.showParent(true);
+  const shown = await mountEditor(h);
+  await act(async () => changeInput(shown, "contact.name", "Debounced Edit"));
+  await closeEditor(shown);
+  if (change === "switched") { h.showParent(false); await mountEditor(h); }
+  await saveEdits();
+  await passDeadline();
+  assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), [SOURCE_RUN_ID]);
+  assert.match(JSON.stringify(h.commands[0]), /Debounced Edit/u);
 });

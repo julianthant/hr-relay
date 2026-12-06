@@ -6,6 +6,7 @@ import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import { createDashboardClient, createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
+import { createQueueRowRevisions } from "../../../../src/dashboard/state/use-dashboard-day.js";
 import { RunReview } from "../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
@@ -54,7 +55,16 @@ type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatche
 type OcrReview = NonNullable<ReviewPage["ocr"]>;
 type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
-  lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void> };
+  lookup: RecordedLookup; show: () => void; churn: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void>;
+  queueRows: ReturnType<typeof createQueueRowRevisions> };
+
+function deliverDay(state: WorldState) {
+  state.deliveredVersion = state.runVersion;
+  const surface = state.hosted === undefined ? selection(state.deliveredVersion).row
+    : QueueSurfaceWireSchema.parse({ ...hostedReviewRow(state.hosted.parent), rowRevision: state.deliveredVersion + state.hosted.lag });
+  state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] });
+  state.show();
+}
 
 function editablePage(state: WorldState, ocr: Omit<OcrReview, "digest"> & { digest: string }): ReviewPage {
   return ReviewPageSchema.parse({ ...state.page, ocr: { ...ocr, editing: { state: "available", runVersion: state.runVersion },
@@ -94,12 +104,13 @@ function commitCommand(state: WorldState, body: unknown) {
   const ocr = state.page.ocr; assert.ok(ocr);
   if (request.family === "ocr-review") applyReviewCommand(state, ocr, request);
   else applyApproval(state, ocr, request);
-  setTimeout(() => { if (!state.refreshPaused) state.refresh(); }, 0);
+  setTimeout(() => { if (!state.refreshPaused) deliverDay(state); }, 0);
   const runId = state.page.runId;
   const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [request.family === "gate" ? { family: "gate", runId, gateId: request.target.gateId } : { family: "ocr-review", runId }, { family: "run", runId }] });
   state.recorded.set(request.commandId, { request, result });
-  if (state.loseReply) { state.loseReply = false; throw new TypeError("Synthetic lost response after commit"); }
-  return Response.json(result);
+  if (!state.loseReply) return Response.json(result);
+  state.loseReply = false;
+  return undefined;
 }
 
 async function serveWorld(state: WorldState, url: string, init: RequestInit | undefined) {
@@ -107,6 +118,7 @@ async function serveWorld(state: WorldState, url: string, init: RequestInit | un
   if (init?.method === "POST") {
     const reply = commitCommand(state, init.body);
     await state.replyHeld;
+    if (reply === undefined) throw new TypeError("Synthetic lost response after commit");
     return reply;
   }
   if (path.endsWith("/review")) return Response.json({ section: "review", payload: state.page });
@@ -127,15 +139,16 @@ function worldBinding(state: WorldState, client: DashboardClient): DashboardComm
   return { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
     authority: { epoch, catalog: [], now: () => FIXTURE_BOOTSTRAP.serverClock.now, today: day, day,
       dayState: { rows: createRowStore(), request: dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE }, connection: { state: "connecting" },
-        refresh: () => { state.dayRefreshes++; if (!state.refreshPaused) state.refresh(); }, subscribePublications: () => () => undefined },
+        refresh: () => { state.dayRefreshes++; if (!state.refreshPaused) deliverDay(state); }, subscribePublications: () => () => undefined, ...state.queueRows.read },
       selection: { route: { start: false }, workflowId: "ocr" } } };
 }
 
 function worldHarness(state: WorldState, client: DashboardClient, binding: DashboardCommandBinding) {
   return function Harness() {
-    const [revision, setRevision] = useState(state.deliveredVersion);
-    state.refresh = () => { state.deliveredVersion = state.runVersion; setRevision(state.deliveredVersion); };
-    const view = useMemo(() => state.hosted === undefined ? binding : hostedBinding(binding, state.hosted, revision), [revision]);
+    const [revision, setRevision] = useState(state.deliveredVersion), [churned, setChurned] = useState(0);
+    state.show = () => setRevision(state.deliveredVersion);
+    state.churn = () => setChurned(value => value + 1);
+    const view = useMemo(() => ({ ...state.hosted === undefined ? binding : hostedBinding(binding, state.hosted, revision) }), [revision, churned]);
     const selected = state.hosted !== undefined && state.onParent ? state.hosted.parent : selection(revision);
     return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: view,
       children: createElement(RunReview, { selection: selected }) }) });
@@ -156,20 +169,21 @@ function externalChange(state: WorldState, values: Readonly<Record<string, strin
       ? { ...record, ...correctedOcrRecord(previous, record.recordId, values) } : record) });
   state.runVersion++;
   state.page = editablePage(state, { ...review, revision, digest: ocrReviewDigest(revision) });
-  state.refresh();
+  deliverDay(state);
 }
 
 export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
   const state: WorldState = { runVersion: 1, deliveredVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
     recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(),
-    loseReply: unknownOnce, lookup: "recorded", refresh: () => undefined, refreshPaused: false, dayRefreshes: 0 };
+    loseReply: unknownOnce, lookup: "recorded", show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, queueRows: createQueueRowRevisions() };
   const initial = state.page.ocr; assert.ok(initial);
   state.page = editablePage(state, initial);
+  deliverDay(state);
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => serveWorld(state, String(url), init) });
   const binding = worldBinding(state, client);
   return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
     page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
-    showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; state.refresh(); },
+    showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }
 
