@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import { it, vi } from "vitest";
 import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -71,6 +72,14 @@ const composed = vi.hoisted((): {
   kernels: { deps: CommandKernelDependencies; kernel: ReturnType<typeof createCommandKernel> }[];
   preflights: RuntimePreflight[];
 } => ({ kernels: [], preflights: [] }));
+const transferFaults = vi.hoisted((): string[] => []);
+
+vi.mock("../../../../src/backend/transports/http/http-server.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/transports/http/http-server.js")>();
+  return { ...actual, startDashboardHttpServer: (deps: Parameters<typeof actual.startDashboardHttpServer>[0]) => actual.startDashboardHttpServer({
+    ...deps, onTransferError: error => { transferFaults.push(inspect(error, { depth: 8 })); deps.onTransferError?.(error); },
+  }) };
+});
 const overlappingReads = vi.hoisted(() => ({ tab: crypto.randomUUID(), dispatchFirst: undefined as (() => void) | undefined }));
 
 vi.mock("../../../../src/backend/app/composition/dashboard/write-safety.js", async importOriginal => {
@@ -442,7 +451,7 @@ async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDa
     await read(`/api/v1/runs/${runId}/logs`, value => assert.equal(RunDetailSectionResponseSchema.parse(value).section, "logs"));
     await read(`/api/v1/runs/${runId}/attempt-history`, value => { ItemAttemptHistoryResponseSchema.parse(value); });
   }
-  assert.deepEqual(failures, []);
+  assert.deepEqual(failures, [], transferFaults.join("\n"));
 }
 
 async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openComposedDashboard>>, member: RunRecord) {
