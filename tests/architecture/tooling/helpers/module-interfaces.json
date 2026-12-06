@@ -644,6 +644,7 @@
         "src/backend/storage/sqlite/authority-database.ts",
         "src/backend/storage/sqlite/authority-repositories/command-journal.ts",
         "src/backend/storage/sqlite/authority-repositories/delegation-dependencies.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
         "src/backend/storage/sqlite/authority-repositories/delegation-read-memo.ts",
         "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",
         "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts",

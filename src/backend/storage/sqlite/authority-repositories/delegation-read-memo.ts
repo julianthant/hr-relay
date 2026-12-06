@@ -1,21 +1,20 @@
 import { z } from "zod";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { DelegationManifest } from "../../../../rules/workflow/dependencies.js";
-import {
-  authenticateDelegationGroup, type DelegationAuthenticationMemo, memoizedDelegationGroup, newDelegationAuthenticationMemo, readDelegationWaitState,
-} from "../delegation-authority.js";
-import type { AuthorityConnection } from "./connection.js";
+import { type DelegationAuthenticationMemo, memoizedDelegationGroup, newDelegationAuthenticationMemo } from "../delegation-authority.js";
+import type { AuthorityConnection, AuthorityDelegationOperations } from "./connection.js";
 
 type DelegationInvocations = ReturnType<AuthorityConnection["readDelegationInvocations"]>;
 /** Delegation reads one locked operation reuses: group proofs and invocation commands. */
 type OperationReads = { memo: DelegationAuthenticationMemo; invocations: Map<string, DelegationInvocations> };
-type SnapshotReads = OperationReads & { waits: Map<string, ReturnType<typeof readDelegationWaitState>> };
+type SnapshotReads = OperationReads & { waits: Map<string, ReturnType<AuthorityDelegationOperations["readDelegationWaitState"]>> };
 type MemoState = {
   snapshot: SnapshotReads | undefined;
   /** Delegation reads inside one write transaction, valid while total_changes() and the savepoint rollback count stay the same. */
   transaction: OperationReads & { changes: number; rollbacks: number } | undefined;
 };
-type MemoConnection = Pick<AuthorityConnection, "authority" | "prepare" | "transactionMode"> & Readonly<{
+type MemoConnection = Pick<AuthorityConnection, "prepare" | "transactionMode"> & Readonly<{
+  delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationGroup" | "getRun" | "readDelegationWaitState">;
   /** How many savepoints this connection has rolled back. */
   savepointRollbacks(): number;
 }>;
@@ -35,20 +34,20 @@ function operationReads(connection: MemoConnection, state: MemoState): Operation
   return state.transaction;
 }
 
-function readGroup(connection: MemoConnection, state: MemoState, manifest: DelegationManifest): ReturnType<typeof authenticateDelegationGroup> {
+function readGroup(connection: MemoConnection, state: MemoState, manifest: DelegationManifest) {
   const memo = operationReads(connection, state)?.memo;
   // The memo shares proofs between authentications, so each caller gets its own copy.
-  if (memo === undefined) return authenticateDelegationGroup(connection.authority(), manifest);
-  return structuredClone(memoizedDelegationGroup(memo, manifest) ?? authenticateDelegationGroup(connection.authority(), manifest, new Set(), memo));
+  if (memo === undefined) return connection.delegation.authenticateDelegationGroup(manifest);
+  return structuredClone(memoizedDelegationGroup(memo, manifest) ?? connection.delegation.authenticateDelegationGroup(manifest, new Set(), memo));
 }
 
 function readWaitState(connection: MemoConnection, state: MemoState, run: RunRecord | string) {
   const runId = typeof run === "string" ? run : run.envelope.runId;
   const cached = state.snapshot?.waits.get(runId);
   if (cached !== undefined) return cached === null ? null : { ...cached };
-  const parent = typeof run === "string" ? connection.authority().runs.get(runId) : run;
+  const parent = typeof run === "string" ? connection.delegation.getRun(runId) : run;
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
-  const wait = readDelegationWaitState(connection.authority(), parent);
+  const wait = connection.delegation.readDelegationWaitState(parent);
   state.snapshot?.waits.set(runId, wait === null ? null : { ...wait });
   return wait;
 }

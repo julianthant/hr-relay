@@ -6,6 +6,7 @@ import { createLifecycleJournalRepository } from "./authority-repositories/lifec
 import { bindNativeReads } from "./authority-repositories/native-reads.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
+import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
 import { createDelegationReadMemo } from "./authority-repositories/delegation-read-memo.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
@@ -303,7 +304,8 @@ export class AuthorityDatabase implements Disposable {
   #transactionDepth = 0;
   #savepointSequence = 0;
   #transactionMode: "authority" | "projection" | "read" | undefined;
-  readonly #delegationReads = createDelegationReadMemo({ prepare: sql => this.#database.prepare(sql), authority: () => this.authority,
+  readonly #delegation = bindDelegationOperations(() => this.authority);
+  readonly #delegationReads = createDelegationReadMemo({ prepare: sql => this.#database.prepare(sql), delegation: this.#delegation,
     transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode, savepointRollbacks: () => this.#savepointRollbacks });
   #savepointRollbacks = 0;
   #authorityDirty = false;
@@ -476,7 +478,7 @@ export class AuthorityDatabase implements Disposable {
       readDelegationGroup: (manifest) => this.#delegationReads.group(manifest),
       readDelegationWaitState: (run) => this.#delegationReads.waitState(run),
       delegationSnapshotMemo: () => this.#delegationReads.snapshotMemo(),
-      authority: () => this.authority,
+      delegation: this.#delegation,
       updateRunRow: (run) => { this.#writeRunRow(run, "update"); },
       transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
       readCommandRow: (commandId) => this.#readCommandRow(commandId),

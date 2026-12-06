@@ -11,8 +11,14 @@ import type {
   assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication, readDelegationRefreshCommands, readTimelineRun,
 } from "../authority-run-evidence.js";
 import type { insertNativeCommand, settleNativeCommand } from "../command-record-row.js";
-import type { DelegationAuthenticationMemo } from "../delegation-authority.js";
+import type {
+  assertDelegationReplacement, authenticateDelegationDependency, authenticateDelegationGroup, childTerminalSettlement, currentDelegationManifests,
+  DelegationAuthenticationMemo, delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence,
+  readDelegationReadiness, readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
+} from "../delegation-authority.js";
+import type { admitDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
+import type { continuationDelegationGroups } from "../run-continuation-delegation.js";
 import type { readRunSettlementRow } from "../run-settlement-row.js";
 import type { appendRunStateFact, createRunStateFacts } from "../run-state-facts.js";
 import type { countActivityConfirmations, selectTransactions } from "../transaction-selection.js";
@@ -59,6 +65,35 @@ export interface AuthorityNativeReads {
   readonly runStateFacts: ReturnType<typeof createRunStateFacts>;
 }
 
+/** The delegation authenticators and the cross-repository reads they need, bound by the coordinator to its own repositories. */
+export interface AuthorityDelegationOperations {
+  readonly admitDelegationRefresh: Bound<typeof admitDelegationRefresh>;
+  readonly assertDelegationReplacement: Bound<typeof assertDelegationReplacement>;
+  readonly authenticateDelegationDependency: Bound<typeof authenticateDelegationDependency>;
+  readonly authenticateDelegationGroup: Bound<typeof authenticateDelegationGroup>;
+  readonly continuationDelegationGroups: Bound<typeof continuationDelegationGroups>;
+  readonly currentDelegationManifests: Bound<typeof currentDelegationManifests>;
+  readonly delegationEdgeForChild: Bound<typeof delegationEdgeForChild>;
+  readonly lifecycleChildEdge: Bound<typeof lifecycleChildEdge>;
+  readonly prepareDelegationRetry: Bound<typeof prepareDelegationRetry>;
+  readonly readDelegationCancellation: Bound<typeof readDelegationCancellation>;
+  readonly readDelegationEvidence: Bound<typeof readDelegationEvidence>;
+  readonly readDelegationReadiness: Bound<typeof readDelegationReadiness>;
+  readonly readDelegationWait: Bound<typeof readDelegationWait>;
+  readonly readDelegationWaitState: Bound<typeof readDelegationWaitState>;
+  readonly readQueueParents: Bound<typeof readQueueParents>;
+  readonly retainedDelegationManifests: Bound<typeof retainedDelegationManifests>;
+  readonly settleDelegationRefresh: Bound<typeof settleDelegationRefresh>;
+  childTerminalSettlement(child: RunRecord): ReturnType<typeof childTerminalSettlement>;
+  /** The delegation evidence a continued run carries for one node and edge. */
+  continuedDelegation(envelope: RunRecord["envelope"], nodeId: string, edgeId: string): ReturnType<Dependencies["continuedEvidence"]>;
+  readonly getRun: AuthorityRepositories["runs"]["get"];
+  readonly getCommand: AuthorityRepositories["commands"]["get"];
+  readonly lifecycleJournal: Pick<LifecycleJournal, "findAuditByCommand" | "getCommand" | "insertAudit" | "insertCommand">;
+  /** Whether `repositories` is this database's own repository object. */
+  isOwnAuthority(repositories: AuthorityRepositories): boolean;
+}
+
 interface AuthorityStatement {
   all(...parameters: SqlParameter[]): readonly unknown[];
   get(...parameters: SqlParameter[]): unknown;
@@ -98,8 +133,7 @@ export interface AuthorityConnection {
   readDelegationWaitState(run: RunRecord | string): ReturnType<Dependencies["waitState"]>;
   /** The open read snapshot's delegation authentications; undefined outside a snapshot. */
   delegationSnapshotMemo(): DelegationAuthenticationMemo | undefined;
-  /** Every repository of this database, for the delegation authenticators that read across them. */
-  authority(): AuthorityRepositories;
+  readonly delegation: AuthorityDelegationOperations;
   /** Stores a changed run over its current row. */
   updateRunRow(run: RunRecord): void;
   /** The open transaction's mode; undefined outside a transaction. */
