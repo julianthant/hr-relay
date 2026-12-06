@@ -435,8 +435,8 @@ Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
-The served assistant starts closed and opens through its launcher; the mock harness opens it through
-the `assistantOpen` URL switch.
+The assistant starts closed and opens through its launcher. The launcher counts unread priority
+notifications and open Assistant proposals.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -674,7 +674,7 @@ The mounted component set and the approved mock define presentation. Wiring chan
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
 [The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
 surface's required identity, persistence, transitions, and acceptance checks. Shared
-[design rules](../../DESIGN.md) and [mock scene runner](../../src/dashboard/MOCKS.md)
+[design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`

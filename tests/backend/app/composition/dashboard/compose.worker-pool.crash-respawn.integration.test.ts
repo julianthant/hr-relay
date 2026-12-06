@@ -39,7 +39,7 @@ async function stopMember(h: ControlHarness, reason: "operator" | "shutdown") {
   await h.workers.pool.stop({ workerId: current.member.workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version }, "operator");
 }
 
-describe("a crashed pool member is respawned once", () => {
+describe("a crashed pool member is respawned while queued work remains", () => {
   it.each([
     { code: "DUO_READY_CREDENTIAL_REQUIRED", summary: "Duo isn't set up. Set it up in Settings." },
     { code: "DUO_DISPOSABLE_PROFILE_CLONE", summary: "This copied profile cannot sign in to Duo." },
@@ -78,7 +78,7 @@ describe("a crashed pool member is respawned once", () => {
     assert.equal(queueRow(h, run.envelope.runId)?.notStarting, undefined);
   });
 
-  it("respawns a crashed member once when work is queued, then leaves the next crash exited with Cancel", async () => {
+  it("respawns a crashed member once, then leaves a replacement that crashes without holding a claim exited with Cancel", async () => {
     const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
     assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 2 }).request)).state, "applied");
     await settleMicrotasks();
@@ -87,9 +87,6 @@ describe("a crashed pool member is respawned once", () => {
     await settleMicrotasks();
     assert.equal(h.children.length, 2, "one crash with queued work spawns one replacement");
     assert.equal(view(h).state, "running");
-    const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
-    assert.equal(claimed.state, "claimed");
-    assert.equal(h.children.length, 2);
     h.children[1]?.exit(1, null);
     await settleMicrotasks();
     assert.equal(h.children.length, 2, "the replacement's crash does not spawn a third process");
@@ -98,13 +95,38 @@ describe("a crashed pool member is respawned once", () => {
     const runs = h.database.authority.runs.listByWorkflow(WORKFLOW);
     const queued = runs.filter(run => run.lifecycle.state === "queued");
     const failed = runs.filter(run => run.lifecycle.state === "terminal");
-    assert.equal(queued.length, 1);
-    assert.equal(failed.length, 1);
+    assert.equal(queued.length, 2);
+    assert.equal(failed.length, 0);
     const row = queueRow(h, queued[0]?.envelope.runId ?? "");
     assert.ok(row);
     assert.equal(row.status, "queued");
     assert.deepEqual(row.notStarting, QUEUE_NOT_STARTING_NO_WORKER);
     assert.equal(row.actions.some(action => action.key === "cancel"), true);
+  });
+
+  it("replaces each member that exits holding a durable claim, failing only that run, and the replacement claims the next", async () => {
+    const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
+    assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 4 }).request)).state, "applied");
+    await settleMicrotasks();
+    for (const index of [0, 1, 2]) {
+      const child = h.children[index];
+      assert.ok(child);
+      const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
+      assert.ok(claimed.state === "claimed");
+      // Replacements decide from the durable claim alone: one unwinds to idle as a flush timeout does, the next exits without any activity.
+      if (index === 1) child.emit({ kind: "worker-activity", activity: { state: "idle" } });
+      child.emit({ kind: "worker-failed", code: "WORKER_LOG_CHANNEL_FAILED" });
+      child.exit(1, null);
+      await settleMicrotasks();
+      assert.equal(h.children.length, index + 2, `exit ${String(index + 1)} holding a claim spawns a replacement`);
+      assert.equal(view(h).state, "running");
+      const failed = h.database.authority.runs.get(claimed.run.envelope.runId);
+      assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
+      assert.equal(h.database.authority.failures.get(failed.lifecycle.failureId ?? "")?.code, "RUN_INTERRUPTED_BY_CRASH");
+    }
+    const next = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
+    assert.equal(next.state, "claimed");
+    assert.equal(h.faults.length, 0);
   });
 
   it("does not respawn a requested stop or a shutdown drain", async () => {
@@ -120,7 +142,7 @@ describe("a crashed pool member is respawned once", () => {
     }
   });
 
-  it("does not respawn a crash when the workflow has no queued work", async () => {
+  it("does not respawn a crash when the workflow has no queued work, and shutdown then completes", async () => {
     const h = await openControlHarness();
     await planWorkers(h, 1);
     await settleMicrotasks();
@@ -129,5 +151,7 @@ describe("a crashed pool member is respawned once", () => {
     assert.equal(h.children.length, 1);
     assert.equal(view(h).state, "exited");
     assert.equal(view(h).exit?.outcome, "crashed");
+    const views = await h.workers.pool.stopAll("shutdown");
+    assert.deepEqual(views.map(member => member.exit?.outcome), ["crashed"]);
   });
 });

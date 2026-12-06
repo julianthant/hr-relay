@@ -618,11 +618,15 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": [
-        "src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}",
-        "src/backend/storage/sqlite/run-checkpoint-reads.ts"
-      ],
+      "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/run-checkpoint-reads.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-repositories/native-reads.ts"],
       "frozenImports": []
     },
     {
@@ -638,9 +642,15 @@
       "private": ["src/backend/storage/sqlite/authority-repositories/connection.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-repositories/command-journal.ts",
         "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",
         "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts",
+        "src/backend/storage/sqlite/authority-repositories/evidence-receipts.ts",
+        "src/backend/storage/sqlite/authority-repositories/lifecycle-command-lookups.ts",
+        "src/backend/storage/sqlite/authority-repositories/lifecycle-journal.ts",
+        "src/backend/storage/sqlite/authority-repositories/native-reads.ts",
         "src/backend/storage/sqlite/authority-repositories/notifications.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-outcome-records.ts",
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
         "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
