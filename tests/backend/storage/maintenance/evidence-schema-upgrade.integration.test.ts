@@ -130,8 +130,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
         assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, f.run.input, "e".repeat(64), current), /source-changed/u);
         const { AuthorityEvidenceSchemaUpgradeRecordSchema } = await import("../../../../src/models/config/authority.js");
         const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse(JSON.parse(String(journal[0]?.payload_json)));
-        assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
-        assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemas: { ...record.evidenceSchemas, profileId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } }), /foreign/u);
+        assert.throws(() => admission.upgrade.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
+        assert.throws(() => admission.upgrade.assertEvidenceSchemaConversion({ ...record, evidenceSchemas: { ...record.evidenceSchemas, profileId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } }), /foreign/u);
         const certified = record.evidenceSchemas;
         if (certified.id !== "profile-name-domain") throw new Error("profile-name-domain-record-required");
         for (const intent of f.writes) {

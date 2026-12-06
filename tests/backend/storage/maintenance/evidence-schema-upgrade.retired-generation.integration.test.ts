@@ -89,7 +89,7 @@ it("admits a store written by the pre-initials build as retired history without 
           assert.equal(fresh, deriveSchemaHash(descriptor.canonicalInput, "output")); assert.notEqual(fresh, stored);
           assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
           assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, stored, fresh), /source-changed/u);
-          assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
+          assert.throws(() => admission.upgrade.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
           assert.deepEqual(createReceiptService({ database, runReader: testRunService(database, CLOCK), descriptors: [descriptor] }).ensureReceipt(f.run.envelope.runId), f.receipt);
           assert.deepEqual(frozenRows(f.path), before);
         } finally { database.close(); admission.release(); }
@@ -198,7 +198,7 @@ it("converts both pending generations on one startup, one backed record each", a
       const owner = { kind: "run-input" as const, id: f.run.envelope.runId };
       assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
       await assertGenerationOneStillVerifies(f, domain, database);
-      for (const record of [domain, retired]) assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
+      for (const record of [domain, retired]) assert.throws(() => admission.upgrade.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
       assert.deepEqual(frozenRows(f.path), before);
     });
   } finally { await f.cleanup(); }

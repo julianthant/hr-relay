@@ -86,7 +86,7 @@ function assertLayoutProfileBackup({ profileId, machine, operation, sources, int
   }>): void {
   const source = sources.filter(source => source.admission.profileBinding.profileId === profileId), plan = intent.profiles.find(plan => plan.profileId === profileId);
   if (source.length !== 1 || source[0] === undefined || plan === undefined) fail("fixed-layout-profile-membership-mismatch");
-  source[0].admission.assertReadyStoppedProfileLayoutOwner(machine);
+  source[0].admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
   assertStoppedBackupClosure(source[0].closure, source[0].admission, operation);
   const manifestPath = join(source[0].admission.stateRoot, "backups", "authority", `${plan.backupFileName}.manifest.json`);
   const backup = verifyStoppedBackupManifestAtPath(source[0].admission, manifestPath);
