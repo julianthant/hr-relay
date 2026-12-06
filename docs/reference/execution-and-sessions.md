@@ -355,20 +355,29 @@ transaction check is separate from authentication and browser reuse.
 ### 6.2 Observed closure
 
 The dashboard starts bundled Chromium on demand in a persistent workflow profile. A worker attaches
-over its parent IPC channel and receives CDP access to its system's tab. A second UCPath attachment
+over its parent IPC channel and receives CDP access to its system's tab. Before any tab effect the
+dashboard checks that the worker is a live pool member whose workflow, with its delegated children,
+opens that system. Chromium launches with the settings the worker's claimed run retained, or the
+active settings when no run is claimed. A request whose launch settings differ waits for the host to
+relaunch. With `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the
+manual Duo prompt runs in the tab. A second UCPath attachment
 waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
 broker checks the durable ceremony lease against the attached worker, system and generation, and
 accepts Duo requests only from the native tab the host identified when it opened that tab. A Duo
-request that arrives before the ceremony is refused; installing the ceremony reloads that Duo tab so
-Duo asks again inside the scope. Each worker installs the UCSD sign-in form guard on its own
+request that arrives before its ceremony, including one from another tab while a ceremony is open, is
+refused and recorded for its own tab. Installing a ceremony reloads only that tab so Duo asks again
+inside the scope. A failed reload revokes the ceremony before installation fails and keeps the retry
+record. A broker that can no longer answer has lost its ceremony with its Chromium, so stopping it
+needs no reply; the host then proves closure through the native process. Each worker installs the UCSD sign-in form guard on its own
 attachment, so the guard keys stay in the worker that submits credentials. A worker's page CDP
 sessions use browser sessions filtered to its tab; the shared Chromium exposes no browser-wide
 endpoint. Page sessions cannot run context-wide cookie or cache commands, and cookie reads return
 only the tab's host cookies.
 
 Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
-arrives after a refusal is closed. Shutdown reaches the native Chromium close even when an attachment
-or a worker handoff fails.
+arrives after a refusal is closed. Shutdown and logout close the shared Chromium after the worker pool drains and before profile
+closure checks every browser launch. The close runs even when worker settlement fails, and both
+failures are reported.
 
 Run settlement detaches the worker after its browser operations settle. For a healthy tab the
 host preserves its authenticated state. An OnBase release also proves page closure before releasing
@@ -377,10 +386,11 @@ an unproved closure fails the settlement and holds the worker's leases. A Chromi
 invalidates its attachments and interrupts the owning workers so the existing claim recovery can
 settle the interrupted work.
 
-A login recipe records its main-frame navigation chain. A Duo landing counts only when its last
-non-Duo predecessor is the target application or the pinned UCSD SSO origin. Before a ceremony, the
-recipe waits within the navigation budget for the authenticated application, an admitted Duo
-landing or a visible sign-in form; an idle intermediate page ends none of these waits.
+A login recipe records every main-frame navigation it makes, including each HTTP redirect hop. A Duo
+landing counts only when its last non-Duo hop is an origin of the system's configured routes or the
+pinned UCSD SSO origin. Before a ceremony, the recipe waits within the navigation budget for the
+authenticated application, an admitted Duo landing or a visible sign-in form. An idle page, on any
+origin, ends none of these waits.
 
 The host closes Chromium after five minutes without an attachment. Process exit and the page/context
 close proof must both settle before releasing the profile reservation. The durable root is included
