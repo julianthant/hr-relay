@@ -19,6 +19,7 @@ import { aggregateMemberRetryAvailable } from "../../../../src/backend/runs/quer
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { assertDelegationRefreshEligible } from "../../../../src/backend/storage/sqlite/delegation-refresh.js";
+import type { DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -32,6 +33,7 @@ import { projectRunLogs, runPanelSnapshot } from "../../../../src/dashboard/stat
 import { ocrForm } from "../../../../src/models/ocr/form-registry.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
+import { RowRevisionSchema } from "../../../../src/models/dashboard/primitives.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -69,6 +71,25 @@ const composed = vi.hoisted((): {
   kernels: { deps: CommandKernelDependencies; kernel: ReturnType<typeof createCommandKernel> }[];
   preflights: RuntimePreflight[];
 } => ({ kernels: [], preflights: [] }));
+const overlappingReads = vi.hoisted(() => ({ tab: crypto.randomUUID(), dispatchFirst: undefined as (() => void) | undefined }));
+
+vi.mock("../../../../src/backend/app/composition/dashboard/write-safety.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/app/composition/dashboard/write-safety.js")>();
+  return { ...actual, composeWriteSafety: (input: Parameters<typeof actual.composeWriteSafety>[0]) => {
+    const lanes = input.readLanes; assert.ok(lanes);
+    const readLanes: DashboardReadLanes = { ...lanes, read(definition, args, options) {
+      if (options?.slot?.subscriberId !== overlappingReads.tab) return lanes.read(definition, args, options);
+      const first = overlappingReads.dispatchFirst;
+      if (first === undefined) return new Promise((resolve, reject) => {
+        overlappingReads.dispatchFirst = () => { void lanes.read(definition, args, options).then(resolve, reject); };
+      });
+      overlappingReads.dispatchFirst = undefined;
+      first();
+      return lanes.read(definition, args, options);
+    } };
+    return actual.composeWriteSafety({ ...input, readLanes });
+  } };
+});
 
 vi.mock("../../../../src/backend/runs/commands/command-kernel.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/runs/commands/command-kernel.js")>();
@@ -429,11 +450,25 @@ async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openCompose
   const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
   const { panel } = await measureRunDetailReads(origin, runId, searchPartitionDay(new Date(enqueuedAt)));
   assert.equal(panel.value.detail.rowRevision, member.version, "Logs must serve the settled attempt");
-  const snapshot = runPanelSnapshot({ runId, workflowId, attempt, traceId, rowRevision: member.version }, panel.value);
+  const snapshot = runPanelSnapshot({ runId, workflowId, attempt, traceId, rowRevision: RowRevisionSchema.parse(member.version) }, panel.value);
   const { steps } = projectRunLogs(snapshot, { artifactUrl: id => `/artifacts/${id}` });
   const failure = steps.flatMap(step => step.entries).find(entry => entry.kind === "decision" && entry.decision.state === "failed");
   assert.ok(failure?.kind === "decision");
   assert.match(failure.decision.message ?? "", /UCPath did not show the Emergency Contact page/u);
+}
+
+async function assertDistinctAttemptReads(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly [string, string]) {
+  const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
+  const reads = await Promise.all(runIds.map(async runId => {
+    const response = await fetch(`${origin}/api/v1/runs/${runId}`, {
+      headers: { origin, connection: "close", "x-relay-tab": overlappingReads.tab },
+    });
+    return { runId, status: response.status, body: await response.text() };
+  }));
+  for (const read of reads) {
+    assert.equal(read.status, 200, read.body);
+    assert.equal(RunDetailWireSchema.parse(JSON.parse(read.body)).runId, read.runId);
+  }
 }
 
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
@@ -504,6 +539,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     const settledMember = database.authority.runs.get(retriedMember.envelope.runId); assert.ok(settledMember);
     await assertFailedMemberLogs(env, failedMember);
     await assertFailedMemberLogs(env, settledMember);
+    await assertDistinctAttemptReads(env, [failedMember.envelope.runId, settledMember.envelope.runId]);
   } finally {
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
