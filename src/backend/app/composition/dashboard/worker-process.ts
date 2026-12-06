@@ -77,6 +77,7 @@ export interface WorkerPoolCompositionInput {
   readonly preflight?: Readonly<{ admission: Pick<PreflightAdmission, "assertReady"> & { prepare(scope: PreflightAdmissionScope, signal: AbortSignal): Promise<unknown> };
     currentScope(): PreflightAdmissionScope }>;
   readonly assertAssistantEffect?: (commandId: string) => void;
+  readonly browserControl?: <Result>(workerId: string, work: () => Promise<Result>) => Promise<Result>; // Wraps each browser control sent to a worker.
   readonly platform?: NodeJS.Platform;
 }
 function workerFault(error: unknown): Error {
@@ -95,9 +96,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   own(work: Promise<void>): void;
 }> {
   const profileId = input.admission.profileBinding.profileId;
-  const children = new Map<string, ChildProcess>();
-  const respawned = new Set<string>();
-  const waiting = new Set<string>();
+  const children = new Map<string, ChildProcess>(), respawned = new Set<string>(), waiting = new Set<string>();
+  const control: NonNullable<WorkerPoolCompositionInput["browserControl"]> = input.browserControl ?? ((_workerId, work) => work());
   let respawnOpen = true;
   // Stopping the pool closes starts: a pending preflight aborts and no member starts after it.
   const starts = new AbortController();
@@ -234,11 +234,11 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       } catch (error) { input.onFault(workerFault(error), { workerId }); }
     },
     async browser(target, type) {
-      await pool.request(target, { type, browserSessionId: BrowserSessionIdSchema.parse(target.browserSessionId) }, WORKER_REQUEST_DEADLINE_MS);
+      await control(target.workerId, () => pool.request(target, { type, browserSessionId: BrowserSessionIdSchema.parse(target.browserSessionId) }, WORKER_REQUEST_DEADLINE_MS));
     },
     async checkParkedWrite(target, command) {
-      return await pool.request({ workerId: target.workerId, lifetimeId: target.lifetimeId, expectedVersion: target.expectedVersion },
-        { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS);
+      return await control(target.workerId, () => pool.request({ workerId: target.workerId, lifetimeId: target.lifetimeId, expectedVersion: target.expectedVersion },
+        { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS));
     },
   };
   const demand = createWorkerDemand({ database: input.database, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: member => seam.ensure(member) });

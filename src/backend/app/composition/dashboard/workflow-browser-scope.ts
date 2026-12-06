@@ -22,24 +22,49 @@ function workflowSystems(resolve: Resolve, workflowId: string, systems = new Set
   return systems;
 }
 
+/** The browser controls the dashboard has sent a worker and not yet heard back from. */
+export function createBrowserControlAdmissions() {
+  const open = new Map<string, number>();
+  return Object.freeze({
+    admitted: (workerId: string): boolean => open.has(workerId),
+    async during<Result>(workerId: string, work: () => Promise<Result>): Promise<Result> {
+      open.set(workerId, (open.get(workerId) ?? 0) + 1);
+      try { return await work(); }
+      finally {
+        const left = (open.get(workerId) ?? 1) - 1;
+        if (left === 0) open.delete(workerId); else open.set(workerId, left);
+      }
+    },
+  });
+}
+
 /**
- * Server-owned scope for a worker's shared-browser tab: the worker must be a live pool member whose workflow opens the system.
- * The tab launches with the claimed run's retained settings, or the active settings for a control operation without a claim.
+ * Server-owned authority for a worker's shared-browser tab or profile discard. The worker must be running and hold either
+ * a claimed run, whose retained settings launch the tab, or a browser control the dashboard sent it and still awaits,
+ * which uses the active settings. `identity` names that claim or control: the server compares it again after a tab wait.
  */
 export function authorizeWorkflowBrowser(input: Readonly<{
   snapshot(): readonly WorkerMemberView[];
+  controlAdmitted(workerId: WorkerId): boolean;
   database: Pick<AuthorityDatabase, "authority" | "readApplicationActivity">;
   resolve: Resolve;
 }>) {
-  return (workerId: WorkerId, system: BrowserSystemId): Config => {
-    const view = input.snapshot().find(candidate => candidate.member.workerId === workerId && candidate.state !== "exited");
-    if (view === undefined) throw new Error("Shared browser peer is not a live worker");
-    if (!workflowSystems(input.resolve, view.member.workflowId).has(system)) throw new Error("Shared browser system is outside the worker's workflow");
-    const run = input.database.readApplicationActivity("non-terminal-runs").find(candidate => runClaim(candidate)?.workerId === workerId);
-    if (run === undefined) return activeSettingsConfig(input.database.authority);
+  return (workerId: WorkerId, system: BrowserSystemId | undefined): Readonly<{ config: Config; identity: string }> => {
+    const view = input.snapshot().find(candidate => candidate.member.workerId === workerId && candidate.state === "running");
+    if (view === undefined) throw new Error("Shared browser peer is not a running worker");
+    if (system !== undefined && !workflowSystems(input.resolve, view.member.workflowId).has(system)) throw new Error("Shared browser system is outside the worker's workflow");
+    const claims = input.database.readApplicationActivity("non-terminal-runs").flatMap(run => {
+      const claim = runClaim(run);
+      return claim?.workerId === workerId ? [{ run, key: `${run.envelope.runId}:${String(claim.claimGeneration)}:${run.envelope.configFingerprint}` }] : [];
+    }).sort((left, right) => left.key < right.key ? -1 : 1);
+    const claimed = claims[0];
+    if (claimed === undefined) {
+      if (!input.controlAdmitted(workerId)) throw new Error("Shared browser worker holds no claim and no admitted control");
+      return { config: activeSettingsConfig(input.database.authority), identity: "control" };
+    }
     // Retained snapshots are immutable, so the claim and its settings need no shared read.
-    const snapshot = ConfigSnapshotRecordSchema.parse(selectRunSettings(input.database.authority, run.envelope));
+    const snapshot = ConfigSnapshotRecordSchema.parse(selectRunSettings(input.database.authority, claimed.run.envelope));
     if (sha256Hex(canonicalJsonStringify(snapshot.config)) !== snapshot.fingerprint) throw new Error("Shared browser run settings are unavailable");
-    return StoredConfigSchema.parse(snapshot.config);
+    return { config: StoredConfigSchema.parse(snapshot.config), identity: claims.map(claim => claim.key).join("|") };
   };
 }
