@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../../workflow-kit/duo-ceremony-lease.js";
-import type { AuthorityRepositories } from "../authority-repositories.js";
+import type { AuthorityRepositories, RunRepository } from "../authority-repositories.js";
 import type { AuthorityConnection } from "../authority-repositories/connection.js";
 import { bindNativeOperations } from "../authority-repositories/native-operations.js";
 import { createEvidenceReceiptRepositories } from "../authority-repositories/evidence-receipts.js";
@@ -35,7 +35,7 @@ export function bindAuthorityConnection(database: DatabaseSync, access: Omit<Aut
   return connection;
 }
 
-function buildRunRepository(connection: AuthorityConnection): AuthorityRepositories["runs"] {
+function buildRunRepository(connection: AuthorityConnection): RunRepository {
   return Object.freeze({
     ...createRunAdmissionRepository(connection),
     ...createRunQueryRepository(connection),

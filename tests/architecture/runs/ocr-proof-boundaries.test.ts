@@ -79,12 +79,16 @@ function usesAuthorityOcrPorts({ authority: authorityText, binding, native }: Oc
     && read.includes("withReadSnapshot:(read)=>withReadSnapshot(this.#readSnapshotConnection,read)")
     && write.includes("authorityWrite:(table,operation)=>authorityWrite(this.#transactionConnection,table,operation)")
     && exactCall(authority, "buildAuthorityRepositories", "buildAuthorityRepositories(this.#repositoryConnection,{database:this.#database,state:this.#transactionState,epoch:()=>this.#assistantEpoch(),cursorOffset:()=>this.#historyLanes.cursorOffset,changeKey:()=>this.changeKey(),})")
-    && exactVariable(parse(binding), 'withReadSnapshot:AuthorityConnection["withReadSnapshot"]=read=>connection.withReadSnapshot(read)')
-    && exactVariable(parse(binding), 'authorityWrite:AuthorityConnection["authorityWrite"]=(table,write)=>connection.authorityWrite(table,write)')
-    && exactVariable(parse(binding), "connection:AuthorityConnection={...access,nativeOperations:bindNativeOperations(database,(table,row,schema)=>access.parseNativeRow(table,row,schema)),assertCommandIdentity:(record,parentCommandId)=>{assertCommandIdentity(connection,record,parentCommandId);},mintCeremonyToken:mintDuoCeremonyLeaseToken,retireCeremonyToken:retireDuoCeremonyLeaseToken,}")
-    && exactCall(parse(binding), "bindNativeRepositories", "bindNativeRepositories({database,state,changeKey,cursorOffset,withReadSnapshot,authorityWrite,readRecord})")
-    && exactCall(parse(native), "createOcrReviewRepository", "createOcrReviewRepository({database,read,mutate:authorityWrite})")
-    && exactVariable(parse(native), "{database,withReadSnapshot:read,authorityWrite,readRecord,state,changeKey,cursorOffset}=connection");
+    && usesBoundOcrPorts(parse(binding), parse(native));
+}
+
+function usesBoundOcrPorts(binding: ts.SourceFile, native: ts.SourceFile): boolean {
+  return exactVariable(binding, 'withReadSnapshot:AuthorityConnection["withReadSnapshot"]=read=>connection.withReadSnapshot(read)')
+    && exactVariable(binding, 'authorityWrite:AuthorityConnection["authorityWrite"]=(table,write)=>connection.authorityWrite(table,write)')
+    && exactVariable(binding, "connection:AuthorityConnection={...access,nativeOperations:bindNativeOperations(database,(table,row,schema)=>access.parseNativeRow(table,row,schema)),assertCommandIdentity:(record,parentCommandId)=>{assertCommandIdentity(connection,record,parentCommandId);},mintCeremonyToken:mintDuoCeremonyLeaseToken,retireCeremonyToken:retireDuoCeremonyLeaseToken,}")
+    && exactCall(binding, "bindNativeRepositories", "bindNativeRepositories({database,state,changeKey,cursorOffset,withReadSnapshot,authorityWrite,readRecord})")
+    && exactCall(native, "createOcrReviewRepository", "createOcrReviewRepository({database,read,mutate:authorityWrite})")
+    && exactVariable(native, "{database,withReadSnapshot:read,authorityWrite,readRecord,state,changeKey,cursorOffset}=connection");
 }
 
 function ocrSqliteIssues(repositoryText: string, owners: OcrOwners): string[] {
