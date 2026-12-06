@@ -1,6 +1,15 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}native-open.ts`]: { reason: "Proves and repairs the opened authority metadata.", tables: { database_states: 2 } },
+  [`${STOPPED}native-schema.ts`]: { reason: "Initializes authority metadata and seals the migration journal.", tables: { database_states: 1, database_upgrades: 1 } },
+  [`${STOPPED}native-rows.ts`]: {
+    reason: "Decodes and writes native records through the statement cache.",
+    tables: { commands: 1, runs: 1 },
+    dynamic: "a895a312e2c3181ba6f22d3edd5bd1ae50f45e4aeef4741e7576e1b2f43b89b9",
+  },
+  [`${STOPPED}read-snapshots.ts`]: { reason: "Validates and prunes the retained changes during the admitted snapshot.", tables: { authority_changes: 1 } },
+  [`${STOPPED}transaction-scope.ts`]: { reason: "Commits the new authority generation with the validated write.", tables: { database_states: 1 } },
   [`${STOPPED}crash-recovery.ts`]: { reason: "Checks interrupted run and held session state.", tables: { auth_leases: 2, run_checkpoints: 1, write_intents: 1 } },
   [`${STOPPED}stored-terminal-dependencies.ts`]: { reason: "Reads checkpoint rows required to prove terminal dependencies.", tables: { run_checkpoints: 2 } },
   [`${STOPPED}terminal-result-rows.ts`]: { reason: "Records the terminal result and failure in the authority transaction.", tables: { run_failures: 1, run_results: 1 } },
