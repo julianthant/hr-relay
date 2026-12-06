@@ -22,7 +22,7 @@ export function liveRunDigest(run: RunRecord): bigint {
     lifecycle, run.cancelRequested, run.pause]))}`);
 }
 
-export function liveRunFactsOf(runs: readonly RunRecord[]): LiveRunFacts {
+function liveRunFactsOf(runs: readonly RunRecord[]): LiveRunFacts {
   return { sum: runs.reduce((total, run) => total + liveRunDigest(run), 0n),
     claimedIds: runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId).sort() };
 }
